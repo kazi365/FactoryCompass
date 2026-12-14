@@ -1,0 +1,51 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using FactoryCompass;
+class SpecTests {
+    static void Main(){
+        var p=new PlanSpec{Goal=1,Tier=1,Shape=2,Mode=2,Feed=2,Choice="SD222",External=true,UsePlanet=true,Refill=true};
+        p.Orders[2303]=1;p.Orders[2001]=1;p.Rates[2001]=6;p.Limits[2303]=50;p.Confirmed.Add(1201);p.Buy.Add(1101);
+        string raw=p.Encode();if(PlanSpec.Parse(raw).Encode()!=raw)throw new Exception("settings");
+        foreach(string bad in new[]{raw.Replace("2303=1","2303=-1"),raw.Replace("SD222","../"),raw.Replace("2001=6","2001=10001"),raw+"|abc","",new string('a',32769)}){
+            try{PlanSpec.Parse(bad);}catch(InvalidDataException){continue;}throw new Exception("bad settings accepted");
+        }
+        if(PlanSpec.Hash(raw+"8") == PlanSpec.Hash(raw+"12"))throw new Exception("metadata collision");
+        string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".fcplan");
+        try{
+            PlanSpec.Save(path,raw);PlanSpec.Save(path,raw);
+            bool refused=false;try{PlanSpec.Save(path,raw+"a");}catch(IOException){refused=true;}
+            if(!refused||File.ReadAllText(path)!=raw)throw new Exception("original modified");
+        }finally{if(File.Exists(path))File.Delete(path);}
+        var factory=new PlanSpec{Factory=true,Spray=2,Grade=2,Variant=19,Height=3,Choice="SB16"};
+        factory.Orders[6001]=1;factory.Rates[6001]=120;factory.Recipes[6001]=9;factory.Machines[6001]=2901;
+        var line=factory.Encode();var copy=PlanSpec.Parse(line);
+        if(!line.StartsWith("FC2|")||copy.Encode()!=line||copy.Rates[6001]!=120||copy.Grade!=2||copy.Height!=3)throw new Exception("FC2");
+        factory.BeltTier=2;factory.ArmTier=4;
+        var v3=PlanSpec.Parse(factory.Encode());
+        if(!v3.Encode().StartsWith("FC3|")||v3.BeltTier!=2||v3.ArmTier!=4||v3.Machines[6001]!=2901)throw new Exception("FC3");
+        for(int k=1;k<=3;k++){
+            factory.Outlet=k;
+            var v4=PlanSpec.Parse(factory.Encode());
+            if(!v4.Encode().StartsWith("FC4|")||v4.Outlet!=k||v4.Encode()!=factory.Encode())throw new Exception("FC4");
+        }
+        for(int mode=0;mode<=3;mode++)for(int grid=0;grid<=3;grid++){
+            factory.Grid=grid;factory.Routing=mode;factory.Outlet=0;
+            var v5=PlanSpec.Parse(factory.Encode());
+            if(v5.Grid!=grid||v5.Routing!=mode||v5.Outlet!=0||v5.Encode()!=factory.Encode())throw new Exception("FC5");
+        }
+        factory.Dock=2;factory.DockSide=1;factory.Cluster=true;factory.Reverse=true;factory.SiteWidth=60;factory.SiteHeight=54;factory.RowSpan=32;factory.Trade[1101]=2;
+        var v6=PlanSpec.Parse(factory.Encode());
+        if(!v6.Encode().StartsWith("FC6|")||v6.Dock!=2||v6.DockSide!=1||v6.Trade[1101]!=2||!v6.Cluster||!v6.Reverse||v6.SiteWidth!=60||v6.Encode()!=factory.Encode())throw new Exception("FC6");
+        factory.SelfSpray=factory.Narrow=true;
+        var v7=PlanSpec.Parse(factory.Encode());
+        if(!v7.Encode().StartsWith("FC7|")||!v7.Narrow||!v7.SelfSpray||v7.Encode()!=factory.Encode()||v6.Narrow||v6.SelfSpray)throw new Exception("FC7");
+        factory.DockStack=4;factory.DockWarper=true;factory.Fractionate=true;factory.LoopRecipe=58;
+        var v8=PlanSpec.Parse(factory.Encode());
+        if(!v8.Encode().StartsWith("FC8|")||v8.DockStack!=4||!v8.DockWarper||!v8.Fractionate||v8.LoopRecipe!=58||v8.Encode()!=factory.Encode())throw new Exception("FC8");
+        bool refusedGrade=false;try{PlanSpec.Parse(line.Replace("|2|2|19|3|","|2|5|19|3|"));}catch(InvalidDataException){refusedGrade=true;}
+        if(!refusedGrade)throw new Exception("invalid grade");
+        Console.WriteLine("Settings roundtrip, bounds, signature and non-overwrite checks OK");
+    }
+}
