@@ -124,6 +124,7 @@ namespace FactoryCompass {
             TextAnchor align=TextAnchor.MiddleLeft,bool bold=false,bool wrap=false) {
             var t=Box(host,"Text",x,y,w,h).gameObject.AddComponent<Text>();
             size=TypeSize(size);
+            if(page==Page.Calc&&size>=12&&canvas.scaleFactor>=.97f)size--;
             t.font=font; t.text=s??""; t.fontSize=size; t.color=c; t.alignment=align; t.raycastTarget=false;
             t.fontStyle=bold ? FontStyle.Bold : FontStyle.Normal; t.supportRichText=false;
             t.horizontalOverflow=HorizontalWrapMode.Wrap; t.verticalOverflow=VerticalWrapMode.Truncate;
@@ -157,7 +158,7 @@ namespace FactoryCompass {
             return t;
         }
         void Icon(Transform host,int id,float x,float y,float size) {
-            float fit=Math.Min(size,size>55?32:26);
+            float fit=Math.Min(size,page==Page.Calc?(size>=38?24:20):size>55?32:26);
             MapIcon(host,id,x+(size-fit)/2,y+(size-fit)/2,fit);
         }
         void MapIcon(Transform host,int id,float x,float y,float size) {
@@ -215,14 +216,14 @@ namespace FactoryCompass {
             mallSearch=InputBox(20,68,279,33,"搜建筑名称、简称或编号","",55,delegate(string t){Top("choose");Dirty();});
             goalField=InputBox(236,240,432,60,"输入数量或算式","",28,delegate(string t){});
             rateField=InputBox(36,170,151,39,"如 60 × 3","90",60,delegate(string t){ResetLists();if(page==Page.Calc)Schedule(true);else Dirty();});
-            rateField.textComponent.fontSize=15;rateField.textComponent.fontStyle=FontStyle.Bold;
+            rateField.textComponent.fontSize=14;rateField.textComponent.fontStyle=FontStyle.Bold;
             toast=Border(window,0,H+10,W,48,C(0x122b40),C(0x597185));
             foot=Label(toast,"",16,0,W-32,46,16,Gold,TextAnchor.MiddleCenter);
             Resize();
         }
         void Resize() {
             resX=Screen.width;resY=Screen.height;
-            float fit=Mathf.Min(resX/(Broad?1148f:946f),resY/(Broad?749f:697f));
+            float fit=Mathf.Min(resX/(Broad?WorkWidth+36f:946f),resY/(page==Page.Calc?CalcH+109f:Broad?749f:697f));
             float target=Mathf.Max(1,Mathf.Min(resX/1410f,resY/910f));
             canvas.scaleFactor=Mathf.Clamp(page==Page.Enlarge?Mathf.Min(resX/1150f,resY/696f):Mathf.Min(fit,target),.40f,2.7f);
         }
@@ -239,7 +240,7 @@ namespace FactoryCompass {
             dirty=false;flip=null;
             if(body!=null) { body.gameObject.SetActive(false);Destroy(body.gameObject); }
             bool wide=Broad;
-            int w=wide?BenchW:W,h=wide?BenchH:H;
+            int w=wide?WorkWidth:W,h=page==Page.Calc?CalcH:wide?BenchH:H;
             Resize();
             window.sizeDelta=new Vector2(w,h);
             body=Box(window,"Panel",0,0,w,h);

@@ -31,9 +31,24 @@ p,loader=m["payloads"]()
 with tempfile.TemporaryDirectory(dir=m["ROOT"]/"build") as td:
     d=Path(td)
     for key,val in p.items():m["write_archive"](d/key,val)
+    sums=d/m["SUMS"]
+    def refresh():
+        sums.write_bytes(m["checksum_file"](d,p))
+    refresh()
+    sums.write_bytes(sums.read_bytes().replace(b"\n",b"\r\n"))
+    m["validate"](d,p,loader)
+    sums.write_bytes(sums.read_bytes()+sums.read_bytes().splitlines(keepends=True)[0])
+    reject("duplicate checksum",lambda:m["validate"](d,p,loader))
+    store=m["STORE"]
+    m["write_archive"](d/store,{**p[store],m["MODPATH"]:p[m["PLUGIN"]][m["MANUAL"]]})
+    refresh()
+    reject("manual DLL in Thunderstore package despite matching ZIP checksum",lambda:m["validate"](d,p,loader))
+    m["write_archive"](d/store,p[store])
     victim=m["PLUGIN"]
     m["write_archive"](d/victim,{**p[victim],"log-private.txt":b"x"})
+    refresh()
     reject("extra ZIP entry",lambda:m["validate"](d,p,loader))
     m["write_archive"](d/victim,{**p[victim],m["MANUAL"]:b"unexpected binary"})
+    refresh()
     reject("swapped plugin",lambda:m["validate"](d,p,loader))
 print("Privacy negative tests OK")

@@ -31,7 +31,7 @@ namespace FactoryCompass {
             double make=local==null?0:PlantBalance.At(local.Make,id);
             var row=Round(body,32,222,840,81,Panel,10);
             Label(row,canBorrow?"本星已有产能  "+Num(make)+" / 分":"进入存档后可按现有设备补缺",15,2,391,39,16,Blue);
-            Label(row,lineUi.LineSpray==0?"设备随科技与库存选型，手选机型优先":World.Name(GameIds.Proliferator(lineUi.LineGrade))+" · "+sprayNames[lineUi.LineSpray]+"，从下方药带输入",15,37,490,38,15,lineUi.LineSpray==0?Mute:Gold);
+            Label(row,lineUi.LineSpray==0?"设备随科技与库存选型，手选机型优先":World.Name(GameIds.Proliferator(lineUi.LineGrade))+" · "+sprayNames[lineUi.LineSpray]+"，按图中药带或物流塔供药",15,37,490,38,15,lineUi.LineSpray==0?Mute:Gold);
             bool labs=chain!=null&&chain.Steps.Any(n=>n.Kind==2);
             if(labs)ButtonAt(row,lineUi.LabCap==1?"研究站平铺":"研究站叠 "+LabDepth()+" 层",504,17,158,47,delegate{lineUi.LabCap=lineUi.LabCap==1?0:1;ComputePlan();},1,15);
             if(canBorrow&&!mallUi.Refill)ButtonAt(row,lineUi.ExpandedTarget>0?"恢复原目标":"只补缺口",677,17,145,47,delegate{
@@ -68,22 +68,34 @@ namespace FactoryCompass {
             int netDoses=lineUi.CoatFeed?Math.Max(1,proto.HpMax+(int)(proto.HpMax*Cargo.incTableMilli[proto.Ability]+.1)-1):Math.Max(1,proto.HpMax);
             try{for(int i=0;i<3;i++){
                 planner.Spray=i;var a=SpecialTheoretical(rate);data[i]=a;
-                if(i>0)usage[i]=a.Steps.Values.Where(l=>i==2||l.Formula.Productive).Sum(l=>l.Rate*l.Formula.Qty.Sum()/(Math.Max(1,l.Formula.Amount(l.Product))*l.Boost))/netDoses;
+                usage[i]=a.SprayDoses(i)/netDoses;
             }}finally{planner.Spray=original;}
             double baseRaw=data[0].Supply.Values.Sum();
-            var best=Enumerable.Range(0,World.Item(proto.ID)?3:1).OrderBy(i=>data[i].Supply.Values.Sum()/Math.Max(1,baseRaw)*.50+data[i].Machines/Math.Max(1,data[0].Machines)*.30+data[i].MW/Math.Max(.01,data[0].MW)*.2+usage[i]/Math.Max(1,baseRaw)).First();
+            bool fraction=lineUi.Fractionate&&lineUi.Product==GameIds.Deuterium;
+            var counts=fraction&&HasLayout?lineUi.Displayed.FractionatorCounts:null;
+            Formula lf;
+            bool speedOnly=lineUi.LoopRecipe>0&&planner.Loops.TryGetValue(lineUi.LoopRecipe,out lf)&&!lf.Productive;
+            Func<int,bool> valid=i=>(i==0||World.Item(proto.ID))&&!(speedOnly&&i==1)&&
+                (!fraction||counts!=null&&counts[i>0?1:0]>0);
+            var best=Enumerable.Range(0,3).Where(valid).OrderBy(i=>data[i].Supply.Values.Sum()/Math.Max(1,baseRaw)*.50+data[i].Machines/Math.Max(1,data[0].Machines)*.30+data[i].MW/Math.Max(.01,data[0].MW)*.2+usage[i]/Math.Max(1,baseRaw)).DefaultIfEmpty(-1).First();
             for(int i=0;i<3;i++){
                 int mode=i;var a=data[i];
                 var row=Round(host,16,111+i*68,704,61,i==original?Selected:Panel,8);
                 Title(row,sprayNames[i]+(best==i?"   ·   推荐":""),14,0,140,61,15);
+                if(!valid(i)){
+                    string why=speedOnly&&i==1?"该配方不支持额外产出":i>0&&!World.Item(proto.ID)?"该等级增产剂未解锁":
+                        counts==null&&lineUi.Invalid==""?"正在计算分馏方案…":"当前科技或场地无法排布此方案";
+                    Label(row,why,162,3,420,48,13,Mute);
+                    continue;
+                }
                 Label(row,Num(a.Machines)+" 台      "+Num(a.MW)+" MW      增产剂 "+Num(usage[i])+" 瓶 / 分",162,3,420,29,13,Ice);
                 double delta=baseRaw-a.Supply.Values.Sum();
                 Label(row,delta>0?"每分钟少用 "+Num(delta)+" 件外接料":"外接原料 "+Num(a.Supply.Values.Sum())+" 件 / 分",162,31,420,27,13,Blue);
                 ButtonAt(row,mode==original?"已选":"应用",593,14,96,33,delegate{planner.Spray=mode;Schedule();},mode==original?1:0,13);
             }
-            Label(host,"推荐优先节省外接原料，再比较设备、用电和药剂消耗。按每件输入喷一次估算。",19,324,695,32,13,Mute);
+            Label(host,fraction?"分馏的两种喷涂效果相同。塔数按各自布局计算，耗药按目标补氢量估算。":lineUi.LoopRecipe>0?"按目标净产量计算耗药，包含回流料。整图满载用量见预览。":"推荐优先节省外接原料，再比较设备、用电和药剂消耗。按每件输入喷一次估算。",19,324,695,32,13,Mute);
             Label(host,lineUi.CoatFeed?"图内有喷涂机和内置自喷环，药剂用量已按自喷节省估算。未计制药及喷涂机电耗。":"图内有喷涂机和药带，需外接增产剂。未计制药、喷涂机电耗及自喷。",19,365,536,43,12,Gold);
-            ButtonAt(host,"使用推荐",570,369,150,35,delegate{planner.Spray=best;Schedule();},1,13);
+            if(best>=0)ButtonAt(host,"使用推荐",570,369,150,35,delegate{planner.Spray=best;Schedule();},1,13);
         }
     }
 }

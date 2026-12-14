@@ -29,7 +29,18 @@ namespace FactoryCompass
         public int Paired, Linked, Docks;
         public int Drug, Coaters;
         public double Bottles, PlainBottles;
-        public bool Turned;
+        public bool Turned, Reversed, TowerIn, TowerOut;
+        internal string Inlet { get { return TowerIn ? "物流塔" : Turned ? (Reversed ? "下方" : "上方") : Reversed ? "右侧" : "左侧"; } }
+        internal string Outlet { get { return TowerOut ? "物流塔" : Turned ? (Reversed ? "上方" : "下方") : Reversed ? "左侧" : "右侧"; } }
+        internal string DrugInlet { get { return TowerIn ? "物流塔" : Turned ? (Reversed ? "右侧" : "左侧") : Reversed ? "上方" : "下方"; } }
+        internal string ConnectionHint {
+            get {
+                return Inlet+"进料，"+Outlet+"出货。"+(Drug>0?DrugInlet+"供药。":"")+
+                    (Docks>0?"配置对端塔、补运输工具并通电。":"接通电网。");
+            }
+        }
+        internal int SpecialProduct, SpecialTarget;
+        internal bool SpecialLine { get { return IsFractionator || LoopRecipe > 0; } }
         public readonly Dictionary<int, double> Reuse = new Dictionary<int, double>();
         public readonly Dictionary<int, double> Surplus = new Dictionary<int, double>();
         public readonly Dictionary<int, int> SideOutlets = new Dictionary<int, int>();
@@ -745,6 +756,9 @@ namespace FactoryCompass
 
         void OrientLine(BlueprintData blueprint)
         {
+            one.Reversed = s.Reverse;
+            one.TowerIn = one.Docks > 0 && s.DockSide != 2;
+            one.TowerOut = one.Docks > 0 && s.DockSide != 1;
             if (s.Reverse)
                 ReverseLine(blueprint);
             bool fitsAcross = (s.SiteWidth == 0 || blueprint.dragBoxSize_y <= s.SiteWidth) &&
@@ -769,11 +783,10 @@ namespace FactoryCompass
         void DescribeLine(BlueprintData blueprint, Need finalStage, List<Circuit> feeds)
         {
             string input = string.Join("、", feeds.GroupBy(c => c.Id).Select(g => s.Name(g.Key) + (g.Count() > 1 ? "×" + g.Count() : "")).ToArray());
-            string paint = ink ? (one.Turned ? (s.Reverse ? "右侧药带接 " : "左侧药带接 ") : s.Reverse ? "上方药带接 " : "下方药带接 ") + s.Name(one.Drug) + "，约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
+            string paint = ink ? one.DrugInlet + "药带接 " + s.Name(one.Drug) + "，约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
             blueprint.shortDesc = "一体 " + s.Name(finalStage.Id) + " " + finalStage.Final.ToString("0.##") + "/分";
             string network = one.FeedSplitters == 0 ? "" : "线内分流器 ×" + one.FeedSplitters + "、集装机 ×" + one.FeedPilers + "。";
-            string inlet = one.Turned ? (s.Reverse ? "下方" : "上方") : s.Reverse ? "右侧" : "左侧";
-            string outlet = one.Turned ? (s.Reverse ? "上方" : "下方") : s.Reverse ? "左侧" : "右侧";
+            string inlet = one.Inlet, outlet = one.Outlet;
             blueprint.desc = inlet + "按带头进料 " + input + "。" + outlet + one.OutfeedName + " "
                 + one.Discharge.Count + " 路，另接电网。" + network
                 + (one.Pilers + one.FeedPilers > 0 ? "集装需要连续供料。" : "") + paint;

@@ -21,7 +21,7 @@ namespace FactoryCompass {
             var f=World.Playing && GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
             canBorrow=f!=null&&f.factorySystem!=null;
             if(!canBorrow)return stock;
-            var types=planner.Recipes.Values.SelectMany(v=>v).GroupBy(q=>q.Id).ToDictionary(q=>q.Key,q=>q.First());
+            var types=planner.Recipes.Values.SelectMany(v=>v).Concat(planner.Loops.Values).GroupBy(q=>q.Id).ToDictionary(q=>q.Key,q=>q.First());
             var system=f.factorySystem;
             var speeds=planner.Machines.Values.SelectMany(q=>q).GroupBy(m=>m.Id).ToDictionary(q=>q.Key,q=>q.First().Speed);
             Action<int,int> register=delegate(int entity,int recipe) {
@@ -113,7 +113,8 @@ namespace FactoryCompass {
                 if(!lineUi.FactoryMode)ButtonAt(body,borrowLocal?"已用本星余量":"用本星余量",579,71,165,33,delegate{borrowLocal=!borrowLocal;planTab=0;Top("plan");ComputePlan(true);},borrowLocal?1:0,15);
                 ButtonAt(body,"刷新",754,71,118,33,delegate{ComputePlan(true);},0,15);
             } else Right(body,"进入存档后可按本星产能补缺",566,71,302,33,15,Mute);
-            Options(body,32,112,360,33,new[]{"生产工序","外部进料","检查"},planTab,delegate(int k){planTab=k;Top("plan");Dirty();},15);
+            if(sheets!=null&&sheets.SpecialLine)Title(body,"单级循环方案",32,112,360,33,16);
+            else Options(body,32,112,360,33,new[]{"生产工序","外部进料","检查"},planTab,delegate(int k){planTab=k;Top("plan");Dirty();},15);
             if(chain==null){
                 if(sheets!=null&&(sheets.IsFractionator||sheets.LoopRecipe>0)){
                     Right(body,sheets.Units.Values.Sum(q=>q.Count)+" 台生产设备    ·    "+Num(sheets.Power)+" MW    ·    "+sheets.Layouts.Pages.Count+" 张图",396,112,475,33,16,Blue);
@@ -248,10 +249,10 @@ namespace FactoryCompass {
             if(sheets.Single)ButtonAt(body,"放大",755,98,114,38,delegate{OpenLarge(bp);},1,15);
             else Pager(body,stagePage,d.Pages.Count,678,98,194,delegate(int k){SetPage(k);});
             if(sheets.Single)PaintPlan(body,bp,42,153,820,237,false);else DrawMap(bp,sheets.Bots,true);
-            Label(body,sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标 ×0 的箱子由上游送货，这里不用放运输机。":"接好电网，供货箱需同星、同物品，并在配送范围内。"):(sheets.Single?"按带头图标进料    ":"从上到下    ")+string.Join("、",row.Feeds.Select(World.Name).ToArray()),34,399,836,39,16,Ice);
+            Label(body,sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标 ×0 的箱子由上游送货，这里不用放运输机。":"接好电网，供货箱需同星、同物品，并在配送范围内。"):(sheets.Single?(sheets.TowerIn?"物流塔需求    ":"按带头图标进料    "):"从上到下    ")+string.Join("、",row.Feeds.Select(World.Name).ToArray()),34,399,836,39,16,Ice);
             string status=sheets.Bots?"运输机建议    "+sheets.Flights[stagePage]:
                 row.Form==5?"左侧上方接铁矿，下方接铜矿。从右侧的两个箱子取货。":
-                sheets.Single?(bp.buildings.Any(x=>x.itemId==GameIds.SprayCoater)?"左接原料，右端出货。下方药带接增产剂并通电。":"左接原料，右侧接成品带，接通电网。"):
+                sheets.Single?sheets.ConnectionHint:
                 sheets.Joined?"从左侧接入原矿，通电后从下方取货。":
                 sheets.Level[stagePage]==0?"接好上游和外部原料，成品从箱子取。":"将出料带接到后续页的同名入口，侧出料箱另接分拣器。";
             Label(body,status,34,439,830,38,15,Mute);

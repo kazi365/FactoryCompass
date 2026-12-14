@@ -12,3 +12,9 @@ index.tsv
 .vs/
 bin/
 obj/
+*.pending.info
+*.previous
+installed.json
+__pycache__/
+BepInEx_win_x64_*.zip
+public/notices/UnityDoorstop-*.zip

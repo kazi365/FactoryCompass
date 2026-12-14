@@ -1,5 +1,7 @@
 using System;
 using FactoryCompass;
+using System.Collections.Generic;
+using System.Linq;
 class Check {
     static int cases;
     static void Test(bool pass,string text) {
@@ -42,6 +44,24 @@ class Check {
         p=c.Calculate(6003,48); Test(p.Loop && p.Supply[7]==192,"cycle detection");
         c.Add(new Formula{Id=10,Type=1,Ticks=60,In=new[]{10},Qty=new[]{1},Out=new[]{10},Yield=new[]{2}});
         Test(!c.Recipes.ContainsKey(10),"ignore self-feeding formulas");
+        Planner tree=new Planner();
+        tree.Machines[1]=c.Machines[1];
+        tree.Add(new Formula{Id=100,Type=1,Ticks=60,In=new[]{1301,1302},Qty=new[]{2,2},Out=new[]{1303},Yield=new[]{1}});
+        tree.Add(new Formula{Id=101,Type=1,Ticks=60,In=new[]{1101,1104},Qty=new[]{2,1},Out=new[]{1301},Yield=new[]{2}});
+        tree.Add(new Formula{Id=102,Type=1,Ticks=60,In=new[]{1105,1104},Qty=new[]{2,1},Out=new[]{1302},Yield=new[]{1}});
+        foreach(int id in new[]{1101,1104,1105})tree.Add(new Formula{Id=id,Type=1,Ticks=60,In=new[]{id==1101?1001:id==1104?1002:1003},Qty=new[]{1},Out=new[]{id},Yield=new[]{1}});
+        var chip=tree.Calculate(1303,90);
+        var route=tree.Route(chip,1303);
+        Test(route.Select(q=>q.Item).SequenceEqual(new[]{1301,1101,1001,1104,1002,1302,1105,1003,1104}),"processor route follows both branches");
+        Test(route[0].Depth==0&&route[1].Depth==1&&route[2].Depth==2&&route[0].Quantity==2&&route[2].Toggle==false,"recipe depth, quantity and raw leaf");
+        Test(route.Last().Shared&&route.Last().Parent==1302&&route.Count(q=>q.Item==1002)==1,"shared copper inputs expanded once");
+        var hidden=tree.Route(chip,1303,new HashSet<int>{1301});
+        Test(hidden.Count==6&&!hidden.Any(q=>q.Item==1101)&&hidden.Any(q=>q.Item==1002)&&chip.Steps.ContainsKey(1301),"collapse changes display only");
+        tree.External.Add(1301);
+        route=tree.Route(tree.Calculate(1303,90),1303);
+        Test(route[0].External&&!route.Any(q=>q.Item==1001)&&route.Any(q=>q.Item==1002),"supply stops only selected branch");
+        tree.External.Remove(1301);
+        Test(tree.Route(tree.Calculate(1303,90),1303).Count==9,"restore internal production");
         Console.WriteLine(cases+" passed.");
     }
 }

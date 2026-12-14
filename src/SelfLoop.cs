@@ -8,6 +8,10 @@ namespace FactoryCompass
     public sealed partial class ChainSheets
     {
         public int LoopRecipe;
+        internal static double LoopDuty(int machineId, double speed)
+        {
+            return speed > 1 && machineId == GameIds.Refinery ? .9 : 1;
+        }
 
         public static ChainSheets LoopOne(Planner recipes, Stock source, Formula formula, int product, int targetRate, Func<int, int> family)
         {
@@ -31,6 +35,7 @@ namespace FactoryCompass
             flow.Delivered[product] = actualRate;
             flow.First[product] = 15;
             set.Trial = flow;
+            set.EstimateSpecial(product, targetRate);
             return set;
         }
     }
@@ -116,7 +121,7 @@ namespace FactoryCompass
 
             // A boosted refinery needs to reload the recycled ingredient between
             // batches. Size the line for sustained throughput, not a perfect duty cycle.
-            double duty = speed > 1 && machineId == GameIds.Refinery ? .9 : 1;
+            double duty = ChainSheets.LoopDuty(machineId, speed);
             double unitCycles = machineInfo.Speed * 3600.0 * speed * duty / formula.Ticks;
             double inLoopRate = unitCycles * formula.Qty[loopInIdx];
             double grossLoopRate = unitCycles * formula.Amount(loopId) * gain;
@@ -379,8 +384,9 @@ namespace FactoryCompass
             OrientLine(bp);
 
             bp.shortDesc = "循环 " + s.Name(product) + " " + totalOutput.ToString("0.#") + "/分";
-            string dockInfo = one.Docks > 0 ? ((s.Dock == 1 ? "行星" : "星际") + "物流塔 ×" + one.Docks + "。") : "左进外料、右出净产。";
-            string sprayInfo = useSpray ? (s.SelfSpray ? "内置自喷环，" : "下方进药，") + s.Name(one.Drug) + "约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
+            string dockInfo = (one.Docks > 0 ? (s.Dock == 1 ? "行星" : "星际") + "物流塔 ×" + one.Docks + "。" : "")
+                + one.Inlet + "进外料、" + one.Outlet + "出净产。";
+            string sprayInfo = useSpray ? one.DrugInlet + "进药，" + (s.SelfSpray ? "内置自喷环，" : "") + s.Name(one.Drug) + "约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
             bp.desc = ChainSheets.Latitude(bp.dragBoxSize_y) + "。" + s.Name(machineId) + " ×" + totalUnits + "（" + numRows + " 组闭环，优先回流 " + s.Name(loopId) + "）。" + dockInfo + sprayInfo + "首次启动投入少量 " + s.Name(loopId) + " 即可自循环。";
             if (bp.desc.Length > 185)
                 bp.desc = bp.desc.Substring(0, 184) + "…";

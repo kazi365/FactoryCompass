@@ -32,6 +32,9 @@ namespace FactoryCompass
             internal List<ChainSheets> Options;
             internal Dictionary<ChainSheets, Stock> Settings;
             internal bool Complete;
+            // Off and sprayed fractionation use different probabilities. Both
+            // spray buttons are equivalent for this process.
+            internal int[] FractionatorCounts;
             internal int Tested;
             internal string Problem = "";
         }
@@ -445,7 +448,27 @@ namespace FactoryCompass
             {
                 if (Stock.Single && Stock.Fractionate && Product == GameIds.Deuterium)
                 {
-                    SolveFractionator(canceled, output);
+                    SolveFractionator(canceled, result => {
+                        if (!result.Complete) { output(result); return; }
+                        int mode = Stock.Spray > 0 ? 1 : 0;
+                        var counts = new int[2];
+                        counts[mode] = result.Pick.Units[Product].Count;
+                        // Run the other probability through the same inventory,
+                        // belt, stacking and site search on the worker thread.
+                        var alt = new AutoPlan { Stock = Stock.Fresh(), Product = Product,
+                            PerMinute = PerMinute, Priority = Priority };
+                        alt.Stock.Spray = mode == 0 ? 2 : 0;
+                        try {
+                            alt.SolveFractionator(canceled, other => {
+                                if (other.Complete) counts[1-mode] = other.Pick.Units[Product].Count;
+                            });
+                        } catch (InvalidOperationException) {
+                            // A locked coater or a restricted site may rule out just one mode.
+                        }
+                        if (canceled()) return;
+                        result.FractionatorCounts = counts;
+                        output(result);
+                    });
                     return;
                 }
                 if (Stock.Single && Stock.LoopRecipe > 0 && Recipes.Loops.ContainsKey(Stock.LoopRecipe))

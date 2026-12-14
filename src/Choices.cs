@@ -13,12 +13,22 @@ namespace FactoryCompass {
         public double FillMinutes;
         // Normalize site comparisons. One service square on each side of
         // each page. Six connection belts per input, or an external supply row.
-        void Estimate(SupplyChain plan){
-            int outside=plan.Active.Count(n=>n.Import>1e-7);
-            int links=Bots?0:6*Layouts.Strips.Sum(r=>r.Feeds.Length);
+        void EstimateSpecial(int product,int target){
+            SpecialProduct=product;
+            SpecialTarget=target;
+            int inputs=TowerIn?0:Layouts.Pages.SelectMany(bp=>bp.buildings).Count(b=>
+                Stock.Belts.Contains(b.itemId)&&b.parameters!=null&&b.parameters.Length>1&&b.parameters[0]>0&&
+                b.outputObj!=null&&b.inputObj==null&&!Discharge.ContainsKey(b.index)&&!SideOutlets.ContainsKey(b.index));
+            EstimateSite(inputs,0);
+        }
+        void EstimateSite(int inputs,int outside){
+            int links=Bots?0:6*inputs;
             ServiceArea=Layouts.Pages.Sum(p=>(p.dragBoxSize_x+2)*(p.dragBoxSize_y+2))+links;
             Installed=Parts+links;
             if(Bots&&outside>0){ServiceArea+=(4*outside+4)*6;Installed+=2*outside+(outside+2)/3;}
+        }
+        void Estimate(SupplyChain plan){
+            EstimateSite(Layouts.Strips.Sum(r=>r.Feeds.Length),plan.Active.Count(n=>n.Import>1e-7));
             if(Shelf.Count==0)return;
             var work=new Dictionary<int,double>();
             foreach(var item in Shelf)Plan.Add(work,item.Key,item.Value);

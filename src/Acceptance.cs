@@ -8,7 +8,7 @@ namespace FactoryCompass {
     internal sealed class Acceptance {
         internal sealed class Meter {
             public int Entity,Model,Recipe,Need;
-            public long Cycles;
+            public long Cycles,Extra;
             public Vector3 Pos;
             public string State;
             public double Power;
@@ -43,12 +43,12 @@ namespace FactoryCompass {
         }
         public void Reset(){Seconds=0;window.Clear();Rates.Clear();Cause=null;Faults=0;}
         static int Key(int machine,int recipe){return (machine<<16)|recipe;}
-        Meter ReadMachine(int id,int recipe,long cycles,bool running,int[] served,int[] stock){
+        Meter ReadMachine(int id,int recipe,long cycles,long extra,bool running,int[] served,int[] stock){
             if(id<=0||id>=world.entityCursor||recipe<=0)return null;
             var e=world.entityPool[id];
             if(e.id!=id||!plan.ContainsKey(Key(e.protoId,recipe)))return null;
             var power=FactoryScan.Power(world,e.powerConId);
-            var m=new Meter{Entity=id,Model=e.protoId,Recipe=recipe,Pos=e.pos,Cycles=cycles,Power=power,State=""};
+            var m=new Meter{Entity=id,Model=e.protoId,Recipe=recipe,Pos=e.pos,Cycles=cycles,Extra=extra,Power=power,State=""};
             if(power<.95)m.State="供电 "+Math.Round(power*100)+"%";
             else if(!running){
                 var f=LDB.recipes.Select(recipe);
@@ -64,13 +64,13 @@ namespace FactoryCompass {
             for(int i=1;i<sys.assemblerCursor;i++){
                 var a=sys.assemblerPool[i];if(a.id!=i||a.recipeId==0)continue;
                 if(!nearby&&previous.Contains(a.entityId))continue;
-                var m=ReadMachine(a.entityId,a.recipeId,(long)a.cycleCount+a.extraCycleCount,a.replicating,a.served,a.produced);
+                var m=ReadMachine(a.entityId,a.recipeId,a.cycleCount,a.extraCycleCount,a.replicating,a.served,a.produced);
                 if(m!=null)yield return m;
             }
             for(int i=1;i<sys.labCursor;i++){
                 var a=sys.labPool[i];if(a.id!=i||a.recipeId==0||a.researchMode)continue;
                 if(!nearby&&previous.Contains(a.entityId))continue;
-                var m=ReadMachine(a.entityId,a.recipeId,(long)a.cycleCount+a.extraCycleCount,a.replicating,a.served,a.produced);
+                var m=ReadMachine(a.entityId,a.recipeId,a.cycleCount,a.extraCycleCount,a.replicating,a.served,a.produced);
                 if(m!=null)yield return m;
             }
             if(sys.fractionatorPool!=null&&plan.ContainsKey(Key(GameIds.Fractionator,115)))for(int i=1;i<sys.fractionatorCursor;i++){
@@ -100,7 +100,7 @@ namespace FactoryCompass {
             }
             Count=actual.Count;
             if(Count!=bound.Count||actual.Any(m=>!bound.ContainsKey(m.Entity)||bound[m.Entity].Recipe!=m.Recipe||
-                (bound[m.Entity].Pos-m.Pos).sqrMagnitude>.1f||bound[m.Entity].Cycles>m.Cycles))Reset();
+                (bound[m.Entity].Pos-m.Pos).sqrMagnitude>.1f||bound[m.Entity].Cycles>m.Cycles||bound[m.Entity].Extra>m.Extra))Reset();
             var symptom=actual.Where(m=>m.State!=""&&bound.ContainsKey(m.Entity)&&bound[m.Entity].State==m.State)
                 .GroupBy(m=>m.State).OrderByDescending(g=>g.Count()).FirstOrDefault();
             Cause=symptom==null?null:symptom.First();Faults=symptom==null?0:symptom.Count();
@@ -116,7 +116,13 @@ namespace FactoryCompass {
                 var r=LDB.recipes.Select(m.Recipe);if(r==null)continue;
                 for(int i=0;i<r.Results.Length;i++){
                     long qty;row.Items.TryGetValue(r.Results[i],out qty);
-                    row.Items[r.Results[i]]=qty+m.Cycles*r.ResultCounts[i];
+                    // Recycling consumes the same item only on ordinary cycles.
+                    // Deduct each recipe's own return once, never another line's inputs.
+                    long made=(m.Cycles+m.Extra)*r.ResultCounts[i];
+                    if(Array.IndexOf(r.Results,r.Results[i])==i)
+                        for(int j=0;j<r.Items.Length;j++)
+                            if(r.Items[j]==r.Results[i])made-=m.Cycles*r.ItemCounts[j];
+                    row.Items[r.Results[i]]=qty+made;
                 }
             }
             if(Count==0||ambiguous){Reset();return;}
@@ -184,12 +190,12 @@ namespace FactoryCompass {
             Icon(body,id,36,82,33);Title(body,World.Name(id),79,80,237,36,17);
             Right(body,a.Status,296,80,570,36,13,a.Count==a.Total?Teal:Gold);
             var card=Round(body,33,125,839,83,Panel,8);
-            string[] titles={"目标 / 分","模拟出货 / 分","所选设备实产 / 分","本星产 / 耗"};
+            string[] titles={"目标 / 分","模拟出货 / 分","设备净产估算 / 分","本星产 / 耗"};
             string[] values={target.ToString(),simulated?Num(Math.Round(model,2)):"—",valid?Num(Math.Round(actual,2)):"采样中",r.Make+" / "+r.Use};
             for(int k=0;k<4;k++){Label(card,titles[k],17+202*k,7,190,26,12,Mute);Title(card,values[k],17+202*k,34,191,37,18);}
             string conclusion=a.Count==0?"等待建造。已有产线可在厂区中心选取附近设备。":!valid||a.Seconds<55?"预热采样中":
                 a.Count<a.Total?"只找到部分设备，请核对施工进度":actual>=target*.99?"本次采样达到目标的 99%":"每分钟差 "+Num(Math.Round(target-actual,2));
-            Label(body,conclusion+"     ·     已观察 "+Math.Round(a.Seconds)+" 秒，按配方完成次数统计，含增产。",36,213,834,35,13,Blue);
+            Label(body,conclusion+"     ·     已观察 "+Math.Round(a.Seconds)+" 秒，按轮次扣除配方回流，含增产。",36,213,834,35,13,Blue);
             var m=a.Cause;
             if(m!=null){
                 Label(body,World.Name(m.Model)+"   "+m.State+"  × "+a.Faults+"    #"+m.Entity,36,252,421,31,14,Gold);

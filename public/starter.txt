@@ -1,0 +1,24 @@
+戴森球计划 · 工业助手 FactoryCompass {version}
+Windows 64 位｜游戏测试版本 0.10.35.29659｜含 BepInEx 5.4.23.5
+
+先确认安装环境
+本包适合第一次安装 Mod 的玩家。已安装 BepInEx 或使用 r2modman 的玩家请改用单插件包，勿直接覆盖原有 BepInEx。
+
+Steam 安装三步
+1. 退出游戏。在 Steam 库右键《戴森球计划》→ 管理 → 浏览本地文件。
+2. 将压缩包内的内容直接解压到 DSPGAME.exe 所在目录。确认 BepInEx 文件夹、winhttp.dll 与 DSPGAME.exe 在同一层。如提示覆盖已有加载器，请取消并改用单插件包。
+3. 从 Steam 启动游戏，等待主菜单加载完成，按 F8 打开工业助手。Esc 返回，F8 收起。
+
+关于安全软件提示
+winhttp.dll 是 BepInEx 官方 Windows 发行包所带的 UnityDoorstop 加载器。若遇拦截，请先核对来源及下方 SHA-256，确认是误报后再按需仅为核验过的文件添加信任。来源不明或校验不一致时请停止安装，不要关闭防护。
+官方发行页 https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5
+winhttp.dll 的 SHA-256
+{loader_hash}
+
+{features}
+
+卸载并还原
+如果这里的全部 Mod 文件都来自本包，退出游戏后移除 BepInEx 文件夹、winhttp.dll、doorstop_config.ini 和 .doorstop_version 即可。说明和许可文本也可一并移除。不会删除存档和已保存的蓝图。
+如果后来又装了其他 Mod，请保留共享加载器，只移除 BepInEx/plugins/FactoryCompass 文件夹。需要清理助手配置时可在备份后移除 BepInEx/config/local.dsp.factorycompass.cfg 和 BepInEx/config/FactoryCompass 下的施工进度。
+
+本包使用未经修改的加载器。许可、来源和对应源码位置见 BepInEx-LICENSE.txt。

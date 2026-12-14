@@ -6,7 +6,8 @@ using UnityEngine;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
-        const int BenchW=1112,BenchH=640;
+        const int BenchW=1112,BenchH=640,CalcW=1404,CalcH=684;
+        int WorkWidth {get{return page==Page.Calc&&!lineUi.HideRoute?CalcW:BenchW;}}
 
         void Schedule(bool typing=false){
             Interlocked.Increment(ref lineUi.CurrentDesign);

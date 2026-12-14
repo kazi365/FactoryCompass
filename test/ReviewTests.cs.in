@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.Serialization;
+using System.Text;
+using System.Diagnostics;
+using System.IO;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using System.Linq;
+using System.Security.Cryptography;
+using FactoryCompass;
+using UnityEngine;
+
+namespace FactoryCompass {
+    /*ACCEPT*/
+    /*MANIFEST*/
+    static class FactoryScan { public static double Power(PlanetFactory f,int pc){return 1;} }
+    static class World {
+        public static bool Playing=true;
+        public static string Name(int id){return id.ToString();}
+    }
+    class FixturePlanet{public PlanetFactory factory;}
+    static class GameMain{public static FixturePlanet localPlanet=new FixturePlanet();}
+    class FormulaSet {
+        public Dictionary<int,Formula> rows=new Dictionary<int,Formula>();
+        public RecipeProto Select(int id){
+            var f=rows[id];
+            var r=(RecipeProto)FormatterServices.GetUninitializedObject(typeof(RecipeProto));
+            r.ID=f.Id;r.Items=f.In;r.ItemCounts=f.Qty;r.Results=f.Out;r.ResultCounts=f.Yield;
+            return r;
+        }
+    }
+    static class LDB {public static FormulaSet recipes=new FormulaSet();}
+    static class Cargo { public static double[] incTableMilli={.25}; }
+    class FixtureUi { public bool Fractionate,CoatFeed=false; public int Product,LoopRecipe; public AutoPlan.Result Displayed; }
+    class FixtureProto { public int HpMax=60,Ability=0; }
+    class Tester {
+        public Planner planner;
+        bool canBorrow;
+        public FixtureUi lineUi=new FixtureUi();
+        bool HasLayout{get{return lineUi.Displayed!=null;}}
+        /*LOCAL*/
+        /*THEORY*/
+        public void Spray(double rate){
+            int original=planner.Spray;
+            var proto=new FixtureProto();
+            /*USAGE*/
+            var branch=planner.Route(data[0],lineUi.Product);
+            if(branch.Any(q=>q.Toggle)||!lineUi.Fractionate&&branch.Count(q=>q.Return)!=1)
+                throw new Exception("forced feeds or internal return have incorrect controls");
+            if(lineUi.Fractionate){
+                if(data[0].Machines!=28||data[1].Machines!=15||data[2].Machines!=15||usage[1]!=30||usage[2]!=30)
+                    throw new Exception("fractionator comparison depended on selected layout");
+            }else if(data[2].Machines!=7||usage[2]!=(lineUi.LoopRecipe==121?12:9))throw new Exception("loop spray or duty mismatch");
+            Console.WriteLine("compare: units(off,extra,speed)={0}/{1}/{2}, bottles={3:F2}/{4:F2}/{5:F2}",data[0].Machines,data[1].Machines,data[2].Machines,usage[0],usage[1],usage[2]);
+        }
+        public void Supplies(int input, double rate){
+            planner.External.Add(input);
+            var before=SpecialTheoretical(rate);
+            planner.External.Remove(input);
+            var after=SpecialTheoretical(rate);
+            if(PlantBalance.At(before.Supply,input)!=rate||PlantBalance.At(after.Supply,input)!=rate)throw new Exception("make-up hydrogen supply");
+            Console.WriteLine("input {0}: external before={1}, after switch to local={2}",input,PlantBalance.At(before.Supply,input),PlantBalance.At(after.Supply,input));
+        }
+        public void Line(ChainSheets q,Formula f,int product,int cycles,int extra=0){
+            LDB.recipes.rows[f.Id]=f;
+            var fac=(PlanetFactory)FormatterServices.GetUninitializedObject(typeof(PlanetFactory));
+            var sys=(FactorySystem)FormatterServices.GetUninitializedObject(typeof(FactorySystem));
+            fac.factorySystem=sys;
+            int units=q.Units[product].Count;
+            fac.entityPool=new EntityData[units+1];sys.assemblerPool=new AssemblerComponent[units+1];sys.labCursor=0;
+            var acceptance=new Acceptance(fac,q);
+            fac.entityCursor=sys.assemblerCursor=units+1;
+            for(int i=1;i<=units;i++){
+                fac.entityPool[i].id=i;fac.entityPool[i].protoId=2308;
+                sys.assemblerPool[i].id=sys.assemblerPool[i].entityId=i;
+                sys.assemblerPool[i].recipeId=f.Id;sys.assemblerPool[i].replicating=true;
+            }
+            acceptance.Sample(0);
+            for(int i=1;i<=units;i++)sys.assemblerPool[i].cycleCount=cycles/units+(i<=cycles%units?1:0);
+            sys.assemblerPool[1].extraCycleCount=extra;
+            acceptance.Sample(3600);
+            int inflow=f.In.Contains(product)?f.Qty[Array.IndexOf(f.In,product)]:0;
+            int expected=cycles*(f.Amount(product)-inflow)+extra*f.Amount(product);
+            if(acceptance.Seconds!=60||acceptance.Count!=units||acceptance.Rates[product]!=expected)throw new Exception("net acceptance mismatch");
+            Console.WriteLine("recipe {0}, target {1}, {2}/{3} units, {4} cycles in {5}s, net={6}, Acceptance.Rates={7}, pass180={8}",f.Id,product,acceptance.Count,acceptance.Total,cycles,acceptance.Seconds,expected,acceptance.Rates[product],acceptance.Rates[product]>=180*.99);
+            GameMain.localPlanet.factory=fac;
+            var balance=ReadPlanet();
+            if(PlantBalance.At(balance.Make,product)!=180||balance.Free(product)!=180||PlantBalance.At(balance.Use,product)!=0)
+                throw new Exception("nominal capacity mismatch");
+            if(f.Id==58&&(PlantBalance.At(balance.Use,1114)!=180||balance.Free(1109)!=180))throw new Exception("cracking coproduct or net input");
+            if(f.Id==121&&(PlantBalance.At(balance.Use,1120)!=180||PlantBalance.At(balance.Use,1006)!=180))throw new Exception("reforming inputs");
+            Console.WriteLine("ReadPlanet: make={0}, use={1}, free={2}, expected nominal net={3}",PlantBalance.At(balance.Make,product),PlantBalance.At(balance.Use,product),balance.Free(product),units*3600.0/f.Ticks*(f.Amount(product)-inflow));
+        }
+    }
+}
+public static partial class ChainTests {
+    public static void Review(){
+        var p=Warper();
+        p.Add(new Formula{Id=58,Type=5,Ticks=240,Productive=false,In=new[]{1114,1120},Qty=new[]{1,2},Out=new[]{1120,1109},Yield=new[]{3,1}});
+        p.Add(new Formula{Id=121,Type=5,Ticks=240,Productive=false,In=new[]{1114,1120,1006},Qty=new[]{2,1,1},Out=new[]{1114},Yield=new[]{3}});
+        var t=new Tester{planner=p};
+        var control=Inventory(p);control.Factory=control.Single=true;control.Mode=1;control.BeltTier=control.ArmTier=3;
+        var plain=GetOne(p,control,1114,180).Pick;
+        Console.WriteLine("Control: regular refining");
+        t.Line(plain,p.Recipes[1114].First(x=>x.Id==16),1114,90);
+        Console.WriteLine("Loops: no extra production");
+        foreach(var pair in new[]{new[]{58,1120},new[]{121,1114},new[]{58,1109}}){
+            int id=pair[1];
+            var s=Inventory(p);s.Factory=s.Single=true;s.Mode=1;s.BeltTier=s.ArmTier=3;s.LoopRecipe=pair[0];
+            var q=GetOne(p,s,id,180).Pick;
+            Console.WriteLine("layout base: area={0}, parts={1}, ServiceArea={2}, Installed={3}",q.Area,q.Parts,q.ServiceArea,q.Installed);
+            foreach(var cycles in new[]{180,75})t.Line(q,p.Loops[s.LoopRecipe],id,cycles);
+            if(id==1120)t.Line(q,p.Loops[58],id,75,2);
+            if(q.ServiceArea<=q.Area||q.Installed<=q.Parts||q.SpecialProduct!=id||q.SpecialTarget!=180||q.Trial==null)throw new Exception("loop estimate or trial");
+            t.lineUi.LoopRecipe=pair[0];t.lineUi.Product=id;t.Spray(180);
+            s.Spray=2;
+            var fast=GetOne(p,s,id,180).Pick;
+            Console.WriteLine("speed layout: units={0}, forecast={1}, bottles={2:F2}, feeds={3}",fast.Units[id].Count,fast.Trial.Rate[id],fast.Bottles,string.Join(",",fast.Layouts.Strips[0].InputRates.Select(z=>z.Key+"="+z.Value).ToArray()));
+        }
+        t.lineUi.LoopRecipe=0;t.lineUi.Product=1121;t.lineUi.Fractionate=true;
+        foreach(int mode in new[]{0,1,2}){
+            var s=Inventory(p); s.Factory=s.Single=s.Fractionate=true;s.Mode=1;s.BeltTier=3;s.Spray=mode;
+            s.Dock=2;s.StationStack=4;
+            var result=GetOne(p,s,1121,1800);
+            t.lineUi.Displayed=result;
+            Console.WriteLine("layout base: area={0}, parts={1}, ServiceArea={2}, Installed={3}",result.Pick.Area,result.Pick.Parts,result.Pick.ServiceArea,result.Pick.Installed);
+            Console.WriteLine("Fractionation: selected spray={0}, actual layout units={1}, predicted rate={2:F2}, bottles={3:F2}",mode,result.Pick.Units[1121].Count,result.Pick.Trial.Rate[1121],result.Pick.Bottles);
+            if(result.Pick.ServiceArea<=result.Pick.Area||result.Pick.Installed!=result.Pick.Parts||result.Pick.SpecialTarget!=1800||result.Pick.Trial==null)
+                throw new Exception("tower layout cost or trial");
+            t.Spray(1800);
+            if(mode==0)t.Supplies(1120,1800);
+        }
+        foreach(bool reverse in new[]{false,true}){
+            var s=Inventory(p);s.Factory=s.Single=s.Fractionate=true;s.Mode=1;s.BeltTier=3;s.Reverse=reverse;
+            var q=GetOne(p,s,1121,90).Pick;var bp=q.Layouts.Pages[0];
+            var start=bp.buildings.First(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]==1120);
+            var end=bp.buildings[q.Discharge.Keys.First()];
+            if((start.localOffset_x>end.localOffset_x)!=reverse||!bp.desc.Contains(reverse?"右侧进氢、左侧出重氢":"左侧进氢、右侧出重氢"))throw new Exception("wrong port label");
+            Console.WriteLine("fractionator: reverse={0}, hydrogen x={1}, deuterium x={2}, desc={3}",reverse,start.localOffset_x,end.localOffset_x,bp.desc);
+        }
+        foreach(string txt in new[]{
+            "{\"version\":\"0.1.2\",\"notes\":\"OK\"}","{\"version\":\"v0.1.2\"}",
+            "{\"version\":\"V0.1.2.0\",\"notes\":\"line\\n\\u4e2d\"}"}){
+            var parsed=UpdateManifest.Parse(txt);
+            if(parsed==null||parsed.Version!="0.1.2"||!UpdateManifest.IsNewer(parsed.Version,"0.1.1")||UpdateManifest.IsNewer(parsed.Version,"0.1.2"))
+                throw new Exception("valid manifest rejected: "+txt);
+        }
+        foreach(string bad in new[]{null,"", "[]", "{\"version\":\"0.1.2\",\"notes\":\"\\q\"}", "{\"version\":\"0.1.2\"",
+            "{\"version\":\"vNEXT\"}", "{\"version\":\"0.1.2\",\"version\":\"1.2.3\"}", "{\"version\":1}",
+            "{\"version\":\"0.1.2\",\"dll_size\":-1}", "{\"version\":\"0.1.2\"} trailing"}){
+            if(UpdateManifest.Parse(bad)!=null)throw new Exception("invalid manifest accepted: "+bad);
+        }
+        Console.WriteLine("Version, checksum metadata, malformed JSON and prefix checks OK");
+    }
+}

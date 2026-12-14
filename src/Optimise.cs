@@ -69,12 +69,27 @@ namespace FactoryCompass {
             if(results.Length>0)ButtonAt(body,"使用均衡方案",651,516,221,52,()=>ChoosePick(results[0]),2,17);
         }
         void OpenTrial(){
-            if(sheets==null||chain==null)return;
-            sheets.Trial=sheets.Forecast(chain,lineUi.ActiveStock);Top("trial");Go(Page.Trial);
+            if(sheets==null)return;
+            if(!sheets.SpecialLine&&chain!=null)sheets.Trial=sheets.Forecast(chain,lineUi.ActiveStock);
+            if(sheets.Trial==null||(!sheets.SpecialLine&&chain==null)){Alert("请先重新计算方案");return;}
+            Top("trial");Go(Page.Trial);
         }
         void TrialPage(){
-            if(sheets==null||sheets.Trial==null||chain==null){Back();return;}
+            if(sheets==null||sheets.Trial==null||(!sheets.SpecialLine&&chain==null)){Back();return;}
             var t=sheets.Trial;
+            if(sheets.SpecialLine){
+                int id=sheets.SpecialProduct;
+                Section("试运行","单级循环 · 稳态估算");
+                Title(body,World.Name(id)+"    目标 "+sheets.SpecialTarget+" / 分    预计 "+Num(t.Rate[id])+" / 分",34,88,830,45,19);
+                Label(body,"达标率 "+(100*t.Fulfilment).ToString("0.#")+"%    ·    生产设备 "+sheets.Units[id].Count+" 台    ·    "+Num(sheets.Power)+" MW",34,143,830,38,16,Teal);
+                Label(body,"满载进料 / 分    "+RatesText(sheets.Layouts.Strips[0].InputRates),34,204,830,62,15,Ice);
+                Label(body,sheets.ConnectionHint,34,282,830,42,15,Ice);
+                Label(body,sheets.IsFractionator?"按循环带吞吐量与分馏概率估算，短时产量会波动。":"按回流稳定后的净产量估算。首次启动需要投入少量循环原料。",34,360,830,42,15,Gold);
+                Label(body,"假设供料和供电充足，产物及时取走。建成后可在施工验收中核对。",34,422,830,42,15,Mute);
+                Rule();ButtonAt(body,"返回目标",32,518,164,46,Back,0,16);
+                ButtonAt(body,"看布局   →",651,516,221,52,BeginJob,2,17);
+                return;
+            }
             Section("试运行","模拟 "+t.Seconds+" 秒");
             int missing=t.Lost.OrderByDescending(x=>x.Value).Select(x=>x.Key).FirstOrDefault();
             string note=missing>0?"等料最多    "+World.Name(missing):"未发现持续缺料";

@@ -84,7 +84,8 @@ namespace FactoryCompass {
         void ChoicesView(){
             Section("比较方案","按现有条件试排");
             Options(body,32,74,302,34,new[]{"图内","含外接估算"},mallUi.SiteCost?1:0,delegate(int i){mallUi.SiteCost=i==1;Dirty();},15);
-            ButtonAt(body,"深度优选",352,74,148,34,OpenOptimise,1,15);
+            if(chain!=null)ButtonAt(body,"深度优选",352,74,148,34,OpenOptimise,1,15);
+            else Center(body,"单级循环方案",352,74,148,34,14,Mute);
             ButtonAt(body,"历史参考",511,74,158,34,OpenExamples,0,15);
             ButtonAt(body,"刷新背包与科技",687,74,185,34,delegate{ComputePlan(true);if(sheets==null)Back();},0,15);
             Rows(body,"choices",32,121,840,322,mallUi.Choices.Count,46,(host,i)=>{
@@ -95,7 +96,7 @@ namespace FactoryCompass {
                 string cost=v.Layouts.Pages.Count+" 张    "+(mallUi.SiteCost?v.ServiceArea:v.Area)+" 格    "+(mallUi.SiteCost?v.Installed:v.Parts)+" 件"+(v.Bots?"    "+v.Couriers+" 架运输机":"");
                 Label(row,cost,287,0,380,22,13,Ice);
                 var note=v.Constraints.FirstOrDefault()??(v.Balanced?"制造台独立供齿轮":v.Layouts.Pages.Count==1?"整张放置":v.Bots?"段间由配送器运输":"需手动连接各段");
-                if(v.Trial!=null&&!mallUi.Refill)note="模拟达标 "+(100*v.Trial.Fulfilment).ToString("0.#")+"%   "+note;
+                if(v.Trial!=null&&!mallUi.Refill)note=(v.SpecialLine?"预计达标 ":"模拟达标 ")+(100*v.Trial.Fulfilment).ToString("0.#")+"%   "+note;
                 if(mallUi.Refill&&v.FillMinutes>0&&v.Constraints.Count==0)note+="    理想补满至少 "+Math.Floor(v.FillMinutes*10)/10+" 分钟";
                 Label(row,(World.Playing?(v.Missing>0?"缺 "+v.Missing+" 件":"清单齐全"):"试排")+"    ·    "+note,11,21,707,21,12,v.Missing>0||v.Constraints.Count>0?Gold:Mute);
                 Right(row,active?"已选":v==mallUi.Choices[0]?"推荐  ›":"选用  ›",704,0,109,43,13,active?Teal:Blue);

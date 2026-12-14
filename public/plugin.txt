@@ -1,0 +1,13 @@
+戴森球计划 · 工业助手 FactoryCompass {version}
+Windows 64 位｜需已有 BepInEx 5｜游戏测试版本 0.10.35.29659
+
+手动安装
+退出游戏，将包内 BepInEx 文件夹合并到 DSPGAME.exe 所在目录。包中只有插件，不会覆盖加载器。最终文件位于
+BepInEx/plugins/FactoryCompass/FactoryCompass.dll
+
+使用 r2modman
+请改用带 manifest.json 的 Thunderstore 专用包导入。专用包通过管理器维护版本。请只保留一份插件，避免手动版与管理器版重复加载。
+
+进入主菜单后按 F8 打开或收起助手，Esc 返回。退出游戏后移除本配置中的 FactoryCompass 插件文件夹即可卸载。不要删除共享的 BepInEx 文件夹。卸载不影响存档与已保存的蓝图。
+
+{features}

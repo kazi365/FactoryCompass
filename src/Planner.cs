@@ -51,6 +51,12 @@ namespace FactoryCompass {
         public int Id,Type,Ticks;
         public int[] In,Qty,Out,Yield;
         public bool Productive;
+        internal Dictionary<int,double> NetFlow(double yield) {
+            var net=new Dictionary<int,double>();
+            for(int j=0;j<In.Length;j++)Plan.Add(net,In[j],-Qty[j]);
+            for(int j=0;j<Out.Length;j++)Plan.Add(net,Out[j],Yield[j]*yield);
+            return net;
+        }
         public int Amount(int product) {
             int a=0;
             for(int i=0;i<Out.Length;++i) if(Out[i]==product) a+=Yield[i];
@@ -73,10 +79,29 @@ namespace FactoryCompass {
         public double Cycles;
         public readonly Dictionary<int,double> Seed=new Dictionary<int,double>();
         public double Machines { get { return Steps.Values.Sum(x=>x.Count); } }
+        internal double SprayDoses(int mode) {
+            if(mode==0)return 0;
+            double doses=0;
+            foreach(var l in Steps.Values){
+                var f=l.Formula;
+                if(f.Id==115&&l.Product==GameIds.Deuterium){doses+=l.Rate;continue;}
+                if(mode==1&&!f.Productive)continue;
+                // Closed loops already know their required cycles from net yield.
+                double cycles=Seed.Count>0?Cycles:l.Rate/(Math.Max(1,f.Amount(l.Product))*l.Boost);
+                doses+=cycles*f.Qty.Sum();
+            }
+            return doses;
+        }
         public double MW { get { return Steps.Values.Sum(x=>x.MW); } }
         internal static void Add(Dictionary<int,double> table,int id,double n) {
             double v; table.TryGetValue(id,out v); table[id]=v+n;
         }
+    }
+    // One edge per ingredient, in recipe order. Repeated ingredients remain
+    // visible under each parent. Shared subtrees are expanded only once.
+    public sealed class RecipeEdge {
+        public int Item,Parent,Depth,Quantity;
+        public bool Last,Toggle,External,Expandable,Shared,Return,Byproduct;
     }
     public sealed class Planner {
         public Dictionary<int,List<Formula>> Recipes=new Dictionary<int,List<Formula>>();
@@ -112,13 +137,10 @@ namespace FactoryCompass {
         public static Plan Balance(Formula f,int product,double perMinute,double bonus=0){
             if(f==null||f.Ticks<=0||!(perMinute>0&&perMinute<=1e9))throw new ArgumentException("循环配方或目标无效");
             double yield=bonus>0&&f.Productive?1+bonus:1;
-            var net=new Dictionary<int,double>();
+            var net=f.NetFlow(yield);
             var result=new Plan();
-            for(int j=0;j<f.In.Length;j++){
-                Plan.Add(net,f.In[j],-f.Qty[j]);
+            for(int j=0;j<f.In.Length;j++)
                 if(f.Out.Contains(f.In[j]))Plan.Add(result.Seed,f.In[j],f.Qty[j]);
-            }
-            for(int j=0;j<f.Out.Length;j++)Plan.Add(net,f.Out[j],f.Yield[j]*yield);
             double gain;
             if(result.Seed.Count==0||!net.TryGetValue(product,out gain)||gain<=0)
                 throw new InvalidOperationException("该循环没有正的净产出");
@@ -167,6 +189,35 @@ namespace FactoryCompass {
             if(f==null || !Machines.TryGetValue(f.Type,out ms)) return 0;
             Machine machine=ms.FirstOrDefault(q=>q.Id==machineId);
             return machine==null ? 0 : count*machine.Speed*3600.0*f.Amount(product)/f.Ticks;
+        }
+        public List<RecipeEdge> Route(Plan plan,int product,HashSet<int> folded=null) {
+            var rows=new List<RecipeEdge>();
+            var expanded=new HashSet<int>();
+            var path=new HashSet<int>();
+            WalkRoute(plan,product,0,rows,expanded,path,folded);
+            return rows;
+        }
+        void WalkRoute(Plan plan,int parent,int depth,List<RecipeEdge> rows,
+                       HashSet<int> expanded,HashSet<int> path,HashSet<int> folded) {
+            Line stage;
+            if(depth>=48||!plan.Steps.TryGetValue(parent,out stage)||!path.Add(parent))return;
+            var f=stage.Formula;
+            bool special=plan.Seed.Count!=0||f.Id==115&&parent==GameIds.Deuterium;
+            for(int i=0;i<f.In.Length;i++){
+                int id=f.In[i];
+                bool recycle=special&&plan.Seed.ContainsKey(id);
+                bool toggle=!special&&!path.Contains(id)&&id>GameIds.LastRawResource&&Recipes.ContainsKey(id);
+                bool outside=toggle&&External.Contains(id);
+                bool build=!special&&!outside&&!path.Contains(id)&&plan.Steps.ContainsKey(id);
+                bool shared=build&&!expanded.Add(id);
+                rows.Add(new RecipeEdge{Item=id,Parent=parent,Depth=depth,Quantity=f.Qty[i],
+                    Last=i+1==f.In.Length,Toggle=toggle,External=outside,Return=recycle,Shared=shared,
+                    Byproduct=!special&&!build&&!outside&&!plan.Supply.ContainsKey(id),
+                    Expandable=build&&!shared});
+                if(build&&!shared&&(folded==null||!folded.Contains(id)))
+                    WalkRoute(plan,id,depth+1,rows,expanded,path,folded);
+            }
+            path.Remove(parent);
         }
         public Plan Calculate(int product,double perMinute) {
             if(!(perMinute>0) || perMinute>1e9) throw new ArgumentOutOfRangeException("perMinute");

@@ -30,6 +30,7 @@ namespace FactoryCompass
             flow.Delivered[GameIds.Deuterium] = actualRate;
             flow.First[GameIds.Deuterium] = 10;
             set.Trial = flow;
+            set.EstimateSpecial(GameIds.Deuterium, targetRate);
             return set;
         }
     }
@@ -289,8 +290,9 @@ namespace FactoryCompass
             OrientLine(bp);
 
             bp.shortDesc = "分馏重氢 " + totalOutput.ToString("0.#") + "/分";
-            string dockInfo = one.Docks > 0 ? ((s.Dock == 1 ? "行星" : "星际") + "物流塔 ×" + one.Docks + "。") : "左进氢、右出重氢。";
-            string sprayInfo = useSpray ? (s.SelfSpray ? "内置自喷环，" : "下方进药，") + s.Name(one.Drug) + "约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
+            string dockInfo = (one.Docks > 0 ? (s.Dock == 1 ? "行星" : "星际") + "物流塔 ×" + one.Docks + "。" : "")
+                + one.Inlet + "进氢、" + one.Outlet + "出重氢。";
+            string sprayInfo = useSpray ? one.DrugInlet + "进药，" + (s.SelfSpray ? "内置自喷环，" : "") + s.Name(one.Drug) + "约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
             bp.desc = ChainSheets.Latitude(bp.dragBoxSize_y) + "。分馏塔 ×" + totalUnits + "（" + loops + " 组循环，" + loopStack + " 叠）。" + dockInfo + sprayInfo + "优先回流防卡死，接电通氢即可运行。";
             if (bp.desc.Length > 185)
                 bp.desc = bp.desc.Substring(0, 184) + "…";

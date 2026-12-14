@@ -14,6 +14,15 @@ namespace FactoryCompass {
         public void Count(Formula f,double speed) {
             if(f==null || f.Ticks<=0 || speed<=0)return;
             double cycles=speed*3600/f.Ticks;
+            // Make is also used directly by "只补缺口". Net internal returns
+            // per recipe, before aggregating unrelated machines on the planet.
+            for(int i=0;i<f.In.Length;i++)if(Array.IndexOf(f.Out,f.In[i])>=0){
+                foreach(var flow in f.NetFlow(1)){
+                    if(flow.Value>0)Plan.Add(Make,flow.Key,cycles*flow.Value);
+                    if(flow.Value<0)Plan.Add(Use,flow.Key,-cycles*flow.Value);
+                }
+                return;
+            }
             for(int n=0;n<f.In.Length;n++)Plan.Add(Use,f.In[n],cycles*f.Qty[n]);
             for(int n=0;n<f.Out.Length;n++)Plan.Add(Make,f.Out[n],cycles*f.Yield[n]);
         }

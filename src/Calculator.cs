@@ -19,7 +19,7 @@ namespace FactoryCompass {
         string Unit { get { return lineUi.Seconds ? "/ 秒" : "/ 分"; } }
         void ToProduct(int id) {
             if(!planner.Recipes.ContainsKey(id)) { Alert("该物品按外接原料处理。"); return; }
-            if(id!=lineUi.Product){lineUi.Fractionate=false;lineUi.LoopRecipe=0;}
+            if(id!=lineUi.Product){lineUi.Folded.Clear();Top("route");lineUi.Fractionate=false;lineUi.LoopRecipe=0;}
             ResetPlanTabs();RememberProduct(id);planner.Chain=true;lineUi.Product=id; Top("materials");Top("intakes");ResetLists(); Go(Page.Calc);
         }
 
@@ -213,7 +213,7 @@ namespace FactoryCompass {
                 Icon(t,id,4,4,22);Label(t,World.Name(id),29,0,98,30,12,v.extra?Gold:Ice);
                 Right(t,Num(v.amount),126,0,66,30,13,Teal);
                 Right(t,Num(v.amount/60),195,0,70,30,12,Ice);
-                if(!v.extra&&planner.Recipes.ContainsKey(id)&&planner.External.Contains(id))
+                if(!v.extra&&!lineUi.Fractionate&&lineUi.LoopRecipe==0&&planner.Recipes.ContainsKey(id)&&planner.External.Contains(id))
                     ButtonAt(t,"改自制",269,2,66,26,delegate{planner.External.Remove(id);Schedule();},1,12);
                 else Center(t,v.extra?"副产":"外供",271,0,68,30,12,v.extra?Gold:Mute);
             });
