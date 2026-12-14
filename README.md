@@ -6,8 +6,8 @@
 
 ## 下载与安装（前往右侧 [Releases](../../releases)）
 
-- **纯新手（没装过 Mod）**：下载 `戴森球计划_工业助手_0.1.0_新手整合包.zip`（含干净官方 BepInEx 5.4.23.5），解压到《戴森球计划》游戏根目录（确保 `winhttp.dll` 与 `DSPGAME.exe` 在同一层），正常启动游戏按 **F8** 即可。
-- **已有 BepInEx / r2modman 的老玩家**：下载 `戴森球计划_工业助手_0.1.0_单插件包.zip`，将 `BepInEx/plugins/FactoryCompass/FactoryCompass.dll` 放入游戏 `BepInEx` 目录（请勿覆盖原有 BepInEx）。
+- **纯新手（没装过 Mod）**：下载 `FactoryCompass_0.1.0_AllInOne_BepInEx.zip`（新手整合包，含干净官方 BepInEx 5.4.23.5），解压到《戴森球计划》游戏根目录（确保 `winhttp.dll` 与 `DSPGAME.exe` 在同一层），正常启动游戏按 **F8** 即可。
+- **已有 BepInEx / r2modman 的老玩家**：下载 `FactoryCompass_0.1.0_PluginOnly.zip`（单插件包），将 `BepInEx/plugins/FactoryCompass/FactoryCompass.dll` 放入游戏 `BepInEx` 目录（请勿覆盖原有 BepInEx）。
 - **r2modman 本地导入**：也可直接导入 `FactoryCompass_0.1.0_Thunderstore.zip`。
 
 ## 主要功能
