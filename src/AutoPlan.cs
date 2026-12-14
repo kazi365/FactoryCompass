@@ -4,6 +4,87 @@ using System.Linq;
 
 namespace FactoryCompass
 {
+    // Rates are items/min. Stock only proves there is a possible pickup point.
+    internal sealed class LocalFeed {
+        internal double Nominal,NominalUse,Made,Used;
+        internal long Inventory,Stock;
+        internal bool Measured;
+        internal double Net {get{return Measured?Math.Max(0,Made-Used):0;}}
+        internal double Available {get{return Stock>0?Net:0;}}
+        internal double Gap(double need){return Math.Max(0,need-Available);}
+        internal bool Covers(double need){return need>0&&Available>0&&Gap(need)<1e-7;}
+    }
+
+    internal sealed class FeedOption {
+        internal readonly Dictionary<int,double> Imports=new Dictionary<int,double>();
+        internal int Machines,Parts,Area,Missing,Warnings;
+        internal double MW,Output;
+        internal bool Supplied;
+    }
+
+    // Use exactly the preview solver, including the chosen site, equipment,
+    // logistics and spray. No blueprints need to survive the comparison.
+    internal sealed class FeedComparison {
+        internal readonly List<FeedOption> Results=new List<FeedOption>();
+        internal int Tested;
+        internal string Error="";
+        internal static HashSet<int> Match(Planner planner,Plan plan,int product,Dictionary<int,LocalFeed> local){
+            var matches=new HashSet<int>(planner.Route(plan,product)
+                .Where(e=>e.Toggle&&!e.External&&plan.Steps.ContainsKey(e.Item)&&
+                    local.ContainsKey(e.Item)&&local[e.Item].Covers(plan.Required(e.Item))).Select(e=>e.Item));
+            // An upstream source hidden by a downstream import must stay untouched.
+            matches.IntersectWith(planner.Route(plan,product,matches).Select(e=>e.Item).ToArray());
+            return matches;
+        }
+        internal static int[] Shortlist(Planner planner,Plan plan,int product,Dictionary<int,LocalFeed> local){
+            return planner.Route(plan,product)
+                .Where(e=>e.Toggle&&!e.External&&plan.Steps.ContainsKey(e.Item))
+                .GroupBy(e=>e.Item)
+                .OrderByDescending(g=>local.ContainsKey(g.Key)&&local[g.Key].Covers(plan.Required(g.Key)))
+                .ThenBy(g=>g.Min(e=>e.Depth)).ThenByDescending(g=>plan.Steps[g.Key].Count)
+                .ThenByDescending(g=>plan.Steps[g.Key].MW).Select(g=>g.Key).Take(6).ToArray();
+        }
+        internal static FeedComparison Compare(AutoPlan model,int[] ids,Dictionary<int,LocalFeed> local,Func<bool> stop){
+            var report=new FeedComparison();
+            var groups=ids.Select(id=>new[]{id}).ToList();
+            // At most six singles and three pairs. Skip redundant pairs where
+            // one import cuts off the only path to the other.
+            for(int i=0;i<Math.Min(3,ids.Length);i++)
+                for(int j=i+1;j<Math.Min(3,ids.Length);j++)groups.Add(new[]{ids[i],ids[j]});
+            foreach(var group in groups){
+                if(stop())break;
+                var alt=new AutoPlan{Stock=model.Stock.Fresh(),Product=model.Product,PerMinute=model.PerMinute,
+                    Recipes=model.Recipes,Priority=model.Priority,Family=model.Family,Outside=new HashSet<int>(model.Outside)};
+                alt.Outside.UnionWith(group);
+                AutoPlan.Result final=null;
+                alt.Run(stop,r=>{if(r.Complete)final=r;});
+                if(stop())break;
+                report.Tested++;
+                if(final==null||final.Pick==null||!String.IsNullOrEmpty(final.Problem))continue;
+                var bp=final.Pick;
+                double output;
+                if(bp.Trial==null||!bp.Trial.Rate.TryGetValue(model.Product,out output)||output+.01<model.PerMinute||
+                    model.Stock.Limit>0&&bp.Parts>model.Stock.Limit)continue;
+                var option=new FeedOption{Machines=bp.Units.Values.Sum(q=>q.Count),Parts=bp.Parts,MW=bp.Power,
+                    Area=bp.Area,Missing=bp.Missing,Warnings=bp.Constraints.Count,Output=output};
+                foreach(int id in group){
+                    double need=bp.Layouts.Strips.Sum(row=>PlantBalance.At(row.InputRates,id));
+                    if(need>1e-7)option.Imports.Add(id,need);
+                }
+                if(option.Imports.Count!=group.Length)continue;
+                option.Supplied=option.Imports.All(p=>local.ContainsKey(p.Key)&&local[p.Key].Covers(p.Value));
+                report.Results.Add(option);
+            }
+            var ranking=report.Results.OrderByDescending(q=>q.Supplied).ThenBy(q=>q.Warnings);
+            if(model.Priority==1)ranking=ranking.ThenBy(q=>q.Area);
+            if(model.Priority==2)ranking=ranking.ThenByDescending(q=>q.Output);
+            if(model.Priority==3)ranking=ranking.ThenBy(q=>q.Parts);
+            var sorted=ranking.ThenBy(q=>q.Missing).ThenBy(q=>q.Parts).ThenBy(q=>q.Machines).ThenBy(q=>q.MW).ToList();
+            report.Results.Clear();report.Results.AddRange(sorted);
+            return report;
+        }
+    }
+
     // Everything reachable here is a snapshot. No player, inventory or Unity callbacks.
     internal sealed class AutoPlan
     {

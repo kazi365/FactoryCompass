@@ -79,6 +79,17 @@ namespace FactoryCompass {
         public double Cycles;
         public readonly Dictionary<int,double> Seed=new Dictionary<int,double>();
         public double Machines { get { return Steps.Values.Sum(x=>x.Count); } }
+        internal double Runs(Line line) {
+            if(Seed.Count>0)return Cycles;
+            return line.Rate/(Math.Max(1,line.Formula.Amount(line.Product))*line.Boost);
+        }
+        // Each branch is a customer's gross intake. Total feed is net of
+        // reuse, and a shared line already covers all of its customers.
+        internal double Required(int id) {
+            Line line; double rate;
+            if(Steps.TryGetValue(id,out line))return line.Rate;
+            return Supply.TryGetValue(id,out rate)?rate:0;
+        }
         internal double SprayDoses(int mode) {
             if(mode==0)return 0;
             double doses=0;
@@ -87,7 +98,7 @@ namespace FactoryCompass {
                 if(f.Id==115&&l.Product==GameIds.Deuterium){doses+=l.Rate;continue;}
                 if(mode==1&&!f.Productive)continue;
                 // Closed loops already know their required cycles from net yield.
-                double cycles=Seed.Count>0?Cycles:l.Rate/(Math.Max(1,f.Amount(l.Product))*l.Boost);
+                double cycles=Runs(l);
                 doses+=cycles*f.Qty.Sum();
             }
             return doses;
@@ -101,6 +112,8 @@ namespace FactoryCompass {
     // visible under each parent. Shared subtrees are expanded only once.
     public sealed class RecipeEdge {
         public int Item,Parent,Depth,Quantity;
+        public double PerMinute;
+        public double Amount(int unit) { return unit==0?Quantity:unit==2?PerMinute/60:PerMinute; }
         public bool Last,Toggle,External,Expandable,Shared,Return,Byproduct;
     }
     public sealed class Planner {
@@ -210,7 +223,7 @@ namespace FactoryCompass {
                 bool outside=toggle&&External.Contains(id);
                 bool build=!special&&!outside&&!path.Contains(id)&&plan.Steps.ContainsKey(id);
                 bool shared=build&&!expanded.Add(id);
-                rows.Add(new RecipeEdge{Item=id,Parent=parent,Depth=depth,Quantity=f.Qty[i],
+                rows.Add(new RecipeEdge{Item=id,Parent=parent,Depth=depth,Quantity=f.Qty[i],PerMinute=plan.Runs(stage)*f.Qty[i],
                     Last=i+1==f.In.Length,Toggle=toggle,External=outside,Return=recycle,Shared=shared,
                     Byproduct=!special&&!build&&!outside&&!plan.Supply.ContainsKey(id),
                     Expandable=build&&!shared});

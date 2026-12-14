@@ -22,10 +22,11 @@ function Get-ReviewSlice([string]$sourceName,[string]$begin,[string]$until){
 $accept=Get-ReviewSlice 'Acceptance' 'internal sealed class Acceptance' 'public sealed partial class Assistant'
 $manifest=Get-ReviewSlice 'Updater' 'internal sealed class UpdateManifest' 'public sealed partial class Assistant'
 $local=Get-ReviewSlice 'PlanningView' 'PlantBalance ReadPlanet()' 'void OpenPlanning()'
+$feeds=Get-ReviewSlice 'SupplyDesk' 'static Dictionary<int,LocalFeed> CollectFeeds(' 'void SupplyTab('
 $theory=Get-ReviewSlice 'Workbench' 'Plan SpecialTheoretical(' 'void Workbench()'
 $usage=Get-ReviewSlice 'FactoryMode' 'var data=new Plan[3]' 'double baseRaw='
 $source=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ReviewTests.cs.in') -Encoding utf8 -Raw
-$source=$source.Replace('/*ACCEPT*/',$accept).Replace('/*MANIFEST*/',$manifest).Replace('/*LOCAL*/',$local).Replace('/*THEORY*/',$theory).Replace('/*USAGE*/',$usage)
+$source=$source.Replace('/*ACCEPT*/',$accept).Replace('/*MANIFEST*/',$manifest).Replace('/*LOCAL*/',$local).Replace('/*FEEDS*/',$feeds).Replace('/*THEORY*/',$theory).Replace('/*USAGE*/',$usage)
 Set-Content -LiteralPath (Join-Path $reviewDir 'Fixture.cs') -Value $source -Encoding utf8
 & $csc /nologo /codepage:65001 /noconfig /nostdlib+ /target:library "/out:$reviewDir\Fixture.dll" @refs @units test\MallTests.cs test\BusTests.cs test\ChainTests.cs test\OutputTests.cs test\NetworkTests.cs "$reviewDir\Fixture.cs"
 if($LASTEXITCODE){throw 'Failed to build test fixture'}

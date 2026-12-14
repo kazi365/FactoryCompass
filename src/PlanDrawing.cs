@@ -10,7 +10,19 @@ namespace FactoryCompass {
         internal float Scale;
         internal float InsetX,InsetY;
         internal bool Small,ShowGrid,Heat;
-        internal int Trace,SelectedIndex=-1;
+        internal int Trace,SelectedIndex=-1,FocusRecipe;
+        internal bool FocusFraction;
+        bool Focused(BlueprintBuilding b){
+            return FocusRecipe!=0&&b.recipeId==FocusRecipe||FocusFraction&&b.itemId==GameIds.Fractionator;
+        }
+        Color Frame(BlueprintBuilding b){
+            if(Trace==0)return Tint(b.index,edge);
+            return Focused(b)?new Color(1,.9f,.36f):new Color(.24f,.33f,.42f);
+        }
+        Color Surface(BlueprintBuilding b){
+            if(Trace==0)return baseFill;
+            return Focused(b)?new Color(.09f,.54f,.45f):new Color(.06f,.12f,.18f);
+        }
         internal Dictionary<int,LoadInfo> Rates;
         Color Tint(int index,Color original){
             LoadInfo l;
@@ -92,14 +104,14 @@ namespace FactoryCompass {
                 if(b.recipeId>0&&b.localOffset_z<1){
                     float bw=b.itemId==GameIds.ParticleCollider?8:b.itemId==GameIds.Refinery||b.itemId==GameIds.ChemicalPlant||b.itemId==GameIds.QuantumChemicalPlant?5.8f:b.itemId==GameIds.MatrixLab||b.itemId==GameIds.SelfEvolutionLab?4:2.82f;
                     float bh=b.itemId==GameIds.ParticleCollider?4.2f:b.itemId==GameIds.MatrixLab||b.itemId==GameIds.SelfEvolutionLab?4f:2.8f;
-                    Pad(vh,p,t*bw,t*bh,Mathf.Clamp(t*.11f,.7f,2.1f),Tint(b.index,edge),baseFill);
+                    Pad(vh,p,t*bw,t*bh,Mathf.Clamp(t*.11f,.7f,2.1f),Frame(b),Surface(b));
                     if(bw>4)Block(vh,p+Vector2.up*t*.85f,t*1.6f,t*.16f,edge);
                 }else if(b.itemId==GameIds.SmallStorage&&b.localOffset_z<1)Pad(vh,p,t*2.25f,t*2.12f,Mathf.Clamp(t*.1f,.65f,1.5f),slot,new Color(.14f,.25f,.37f));
                 else if(b.itemId==GameIds.SprayCoater)Pad(vh,p,Mathf.Max(3,t*1.4f),Mathf.Max(2,t*.92f),1,new Color(1,.63f,.9f),new Color(.65f,.16f,.51f));
                 else if(b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler)Pad(vh,p,Mathf.Max(3,t*1.65f),Mathf.Max(3,t*1.65f),1.1f,
                     b.itemId==GameIds.Splitter?new Color(.44f,.91f,1f):new Color(.94f,.63f,1f),new Color(.11f,.22f,.32f));
                 else if(Layout.Tower(b.itemId))Pad(vh,p,t*4,t*4,1.5f,slot,baseFill);
-                else if(b.itemId==GameIds.Fractionator)Pad(vh,p,t*2.82f,t*2.8f,Mathf.Clamp(t*.11f,.7f,2.1f),Tint(b.index,edge),baseFill);
+                else if(b.itemId==GameIds.Fractionator)Pad(vh,p,t*2.82f,t*2.8f,Mathf.Clamp(t*.11f,.7f,2.1f),Frame(b),Surface(b));
                 else if(b.itemId==GameIds.AnalysisBase)Pad(vh,p,t*4.3f,t*5.65f,1.7f,edge,baseFill);
                 else if(b.itemId==GameIds.Dispenser)Block(vh,p,t*1.8f,t*1.8f,new Color(.43f,.35f,.76f));
                 else if(b.itemId==GameIds.SatelliteSubstation&&(Small||Scale<8))Pad(vh,p,Mathf.Max(4,t*2.6f),Mathf.Max(4,t*2.6f),1,new Color(.91f,.91f,1f),new Color(.48f,.49f,.99f));
@@ -141,12 +153,24 @@ namespace FactoryCompass {
             var map=Box(host,"Blueprint",x,y,w,h);
             var drawing=map.gameObject.AddComponent<PlanDrawing>();
             drawing.Configure(bp,w,h,small);
+            bool interactive=page==Page.Calc&&!small&&HasLayout&&bp==lineUi.Displayed.Pick.Layouts.Pages[0];
+            var byRecipe=new Dictionary<int,int>();
+            if(interactive){
+                var pick=lineUi.Displayed.Pick;
+                foreach(var p in pick.Units)if(p.Value.Count>0)byRecipe[p.Value[0].Recipe]=p.Key;
+                drawing.Trace=lineUi.FocusItem;
+                drawing.Rates=RouteLoads(pick);
+                drawing.FocusFraction=pick.IsFractionator&&drawing.Trace==GameIds.Deuterium;
+                if(drawing.Trace>0&&pick.Units.ContainsKey(drawing.Trace)&&pick.Units[drawing.Trace].Count>0)
+                    drawing.FocusRecipe=pick.Units[drawing.Trace][0].Recipe;
+            }
             float scale=drawing.Scale;
             if(scale<(small?4.3f:3.1f))return;
             var covered=new HashSet<int>(bp.buildings.Where(a=>a.itemId==GameIds.Dispenser&&a.inputObj!=null).Select(a=>a.inputObj.index));
             foreach(var b in bp.buildings){
                 int item=0;float size=0;
-                if(b.recipeId>0&&b.localOffset_z<.1f){
+                if(interactive&&b.itemId==GameIds.Fractionator){item=GameIds.Deuterium;size=scale*2.08f;}
+                else if(b.recipeId>0&&b.localOffset_z<.1f){
                     var f=LDB.recipes.Select(b.recipeId);if(f==null)continue;item=f.Results[0];size=scale*2.08f;
                 }else if(!small&&b.itemId==GameIds.SmallStorage&&b.localOffset_z<.1f&&!covered.Contains(b.index)){item=GameIds.SmallStorage;size=1.88f*scale;}
                 else if(!small&&b.itemId==GameIds.SatelliteSubstation&&scale>=8){item=GameIds.SatelliteSubstation;size=2.85f*scale;}
@@ -164,6 +188,13 @@ namespace FactoryCompass {
                     cy-=sign*Mathf.Cos(angle)*scale*1.08f;
                     size=bp.icon0==GameIds.AnalysisBase&&!small?scale*.97f:Mathf.Max(size,small?6:12);
                     cx=Mathf.Clamp(cx,size/2,w-size/2);cy=Mathf.Clamp(cy,size/2,h-size/2);
+                }
+                if(interactive&&(b.recipeId>0||b.itemId==GameIds.Fractionator)){
+                    if(byRecipe.ContainsKey(b.recipeId))item=byRecipe[b.recipeId];
+                    int product=item;
+                    var hit=Box(map,"Machine",cx-size/2,cy-size/2,size,size);
+                    Fill(hit,C(0x000000,0),true);ActionOn(hit,()=>FocusRoute(product));
+                    HintOn(hit,World.Name(b.itemId)+"    ·    "+World.Name(product)+"    ·    点击定位同类设备");
                 }
                 if(size>5)MapIcon(map,item,cx-size/2,cy-size/2,size);
                 if(!small&&b.recipeId>0&&scale>=10){

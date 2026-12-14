@@ -19,6 +19,8 @@ namespace FactoryCompass {
         string Unit { get { return lineUi.Seconds ? "/ 秒" : "/ 分"; } }
         void ToProduct(int id) {
             if(!planner.Recipes.ContainsKey(id)) { Alert("该物品按外接原料处理。"); return; }
+            if(desk.Return!=null)desk.Return(false);
+            ClearSupplyContext();
             if(id!=lineUi.Product){lineUi.Folded.Clear();Top("route");lineUi.Fractionate=false;lineUi.LoopRecipe=0;}
             ResetPlanTabs();RememberProduct(id);planner.Chain=true;lineUi.Product=id; Top("materials");Top("intakes");ResetLists(); Go(Page.Calc);
         }

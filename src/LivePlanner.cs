@@ -10,6 +10,7 @@ namespace FactoryCompass {
         int WorkWidth {get{return page==Page.Calc&&!lineUi.HideRoute?CalcW:BenchW;}}
 
         void Schedule(bool typing=false){
+            InvalidateComparison();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
             lock(lineUi.PendingLock)lineUi.PendingResult=null;
             lineUi.Displayed=null;lineUi.PreviewModel=null;lineUi.Invalid="";
@@ -17,7 +18,9 @@ namespace FactoryCompass {
             lineUi.Awaiting=true;Dirty();
         }
         void DropPreview(){
+            InvalidateComparison();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
+            desk.Loaded=false;
             lineUi.Awaiting=false;lineUi.PreviewModel=null;lineUi.Displayed=null;
             lock(lineUi.PendingLock)lineUi.PendingResult=null;
         }
@@ -68,6 +71,10 @@ namespace FactoryCompass {
         void LiveTick(){
             if(page!=Page.Calc)return;
             bool changed=lineUi.CalcLocation!=Location()||!Here(lineUi.CalcSession);
+            if(changed){
+                if(desk.Return!=null)desk.Return(false);
+                ClearSupplyContext();
+            }
             if(changed||Time.unscaledTime>=lineUi.NextPowerCheck){
                 lineUi.NextPowerCheck=Time.unscaledTime+1;
                 bool towers=World.Item(GameIds.TeslaTower),satellites=World.Item(GameIds.SatelliteSubstation);
@@ -112,6 +119,7 @@ namespace FactoryCompass {
                     Dirty();
                 }
             }
+            SupplyTick();
         }
         bool HasLayout {get{return lineUi.Displayed!=null&&lineUi.Displayed.Pick!=null&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
         PlanSpec PreviewSpec(){

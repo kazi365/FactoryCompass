@@ -55,6 +55,13 @@ class Check {
         Test(route.Select(q=>q.Item).SequenceEqual(new[]{1301,1101,1001,1104,1002,1302,1105,1003,1104}),"processor route follows both branches");
         Test(route[0].Depth==0&&route[1].Depth==1&&route[2].Depth==2&&route[0].Quantity==2&&route[2].Toggle==false,"recipe depth, quantity and raw leaf");
         Test(route.Last().Shared&&route.Last().Parent==1302&&route.Count(q=>q.Item==1002)==1,"shared copper inputs expanded once");
+        Test(route[0].Amount(0)==2&&route[0].Amount(1)==180&&route[0].Amount(2)==3,"route batch, minute and second");
+        Test(route.Where(q=>q.Item==1104).Select(q=>q.PerMinute).SequenceEqual(new[]{90d,180d})&&chip.Required(1104)==270&&chip.Required(1002)==270,"shared branch intake vs aggregate");
+        Test(chip.Required(9999)==0,"no demand for unrelated item");
+        tree.Get(1303).Productive=true;tree.Get(1301).Productive=true;tree.Spray=1;
+        var sprayed=tree.Calculate(1303,90);
+        Test(Math.Abs(tree.Route(sprayed,1303)[0].PerMinute-144)<1e-7&&Math.Abs(sprayed.Required(1101)-115.2)<1e-7,"spray bonus compounds across stages");
+        tree.Spray=0;
         var hidden=tree.Route(chip,1303,new HashSet<int>{1301});
         Test(hidden.Count==6&&!hidden.Any(q=>q.Item==1101)&&hidden.Any(q=>q.Item==1002)&&chip.Steps.ContainsKey(1301),"collapse changes display only");
         tree.External.Add(1301);

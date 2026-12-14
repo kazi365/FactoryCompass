@@ -40,12 +40,15 @@ namespace FactoryCompass {
         public FixtureUi lineUi=new FixtureUi();
         bool HasLayout{get{return lineUi.Displayed!=null;}}
         /*LOCAL*/
+        /*FEEDS*/
         /*THEORY*/
         public void Spray(double rate){
             int original=planner.Spray;
             var proto=new FixtureProto();
             /*USAGE*/
             var branch=planner.Route(data[0],lineUi.Product);
+            if(branch.Any(q=>Math.Abs(q.PerMinute-q.Quantity*(lineUi.Fractionate?rate:data[0].Cycles))>1e-6))
+                throw new Exception("loop gross consumption or net fractionation intake");
             if(branch.Any(q=>q.Toggle)||!lineUi.Fractionate&&branch.Count(q=>q.Return)!=1)
                 throw new Exception("forced feeds or internal return have incorrect controls");
             if(lineUi.Fractionate){
@@ -90,17 +93,59 @@ namespace FactoryCompass {
                 throw new Exception("nominal capacity mismatch");
             if(f.Id==58&&(PlantBalance.At(balance.Use,1114)!=180||balance.Free(1109)!=180))throw new Exception("cracking coproduct or net input");
             if(f.Id==121&&(PlantBalance.At(balance.Use,1120)!=180||PlantBalance.At(balance.Use,1006)!=180))throw new Exception("reforming inputs");
+            var stats=(FactoryProductionStat)FormatterServices.GetUninitializedObject(typeof(FactoryProductionStat));
+            var row=(ProductStat)FormatterServices.GetUninitializedObject(typeof(ProductStat));
+            row.itemId=product;row.total=new long[]{999,300,88,0,77,180,33,0};row.storageCount=1250;
+            stats.productPool=new[]{null,row,null};stats.productCursor=3;
+            var transport=fac.transport=(PlanetTransport)FormatterServices.GetUninitializedObject(typeof(PlanetTransport));
+            var station=(StationComponent)FormatterServices.GetUninitializedObject(typeof(StationComponent));
+            station.id=1;station.storage=new[]{
+                new StationStore{itemId=product,localLogic=ELogisticStorage.Supply,count=50},
+                new StationStore{itemId=product,localLogic=ELogisticStorage.Demand,count=1300}};
+            transport.stationPool=new[]{null,station,station};transport.stationCursor=3;
+            var snapshot=CollectFeeds(fac,balance,stats)[product];
+            if(snapshot.Nominal!=180||snapshot.NominalUse!=0||snapshot.Inventory!=1250||snapshot.Stock!=50
+                ||snapshot.Available!=120||snapshot.Gap(180)!=60)throw new Exception("planet supply snapshot mismatch");
+            if(CollectFeeds(fac,balance,null)[product].Available!=0)throw new Exception("inventory counted as rate");
             Console.WriteLine("ReadPlanet: make={0}, use={1}, free={2}, expected nominal net={3}",PlantBalance.At(balance.Make,product),PlantBalance.At(balance.Use,product),balance.Free(product),units*3600.0/f.Ticks*(f.Amount(product)-inflow));
         }
     }
 }
 public static partial class ChainTests {
+    static void CheckFeeds(Planner p, Stock stock){
+        var local=new Dictionary<int,LocalFeed>();
+        var feed=local[1301]=new LocalFeed{Measured=true,Made=300,Used=180,Stock=500,Nominal=500};
+        if(feed.Gap(180)!=60||!feed.Covers(120)||feed.Covers(121))throw new Exception("partial supply");
+        feed.Stock=0;
+        if(feed.Net!=120||feed.Available!=0)throw new Exception("no pickup stock");
+        feed.Stock=500;feed.Used=301;
+        if(feed.Available!=0||feed.Covers(1))throw new Exception("negative supply");
+        feed.Used=180;feed.Measured=false;
+        if(feed.Covers(120))throw new Exception("missing stats");
+        feed.Measured=true;
+        var plan=p.Calculate(2011,90);
+        local[1104]=new LocalFeed{Measured=true,Made=60,Stock=1};
+        local[1101]=new LocalFeed{Measured=true,Made=120,Stock=10};
+        if(!FeedComparison.Match(p,plan,2011,local).SetEquals(new[]{1301}))throw new Exception("redundant imports or shared quantity");
+        var ids=FeedComparison.Shortlist(p,plan,2011,local);
+        var run=new AutoPlan{Recipes=p,Stock=stock,Family=k=>k,Product=2011,PerMinute=90,Outside=new HashSet<int>{1120}};
+        var report=FeedComparison.Compare(run,ids,local,()=>false);
+        if(report.Tested!=6||report.Results.Count<2||!report.Results[0].Supplied||!report.Results.Any(q=>q.Imports.Count==2)
+           ||!report.Results.Any(q=>q.Imports.ContainsKey(1301)&&q.Imports[1301]==90)||report.Results.Any(q=>q.Output<89.99))
+            throw new Exception("external supply comparison: "+report.Tested+"/"+report.Results.Count+" "+
+                String.Join(" ",report.Results.Select(x=>String.Join(",",x.Imports.Select(k=>k.Key+"="+k.Value).ToArray())).ToArray()));
+        if(!run.Outside.SetEquals(new[]{1120})||FeedComparison.Compare(run,ids,local,()=>true).Tested!=0)throw new Exception("worker cancellation or mutation");
+        var small=stock.Fresh();small.Limit=2;run.Stock=small;
+        if(FeedComparison.Compare(run,ids,local,()=>false).Results.Count>0)throw new Exception("blueprint cap");
+        Console.WriteLine("Feed comparison: {0} alternatives, {1} feasible. Stock, deficit, shared demand, cap, cancellation OK",report.Tested,report.Results.Count);
+    }
     public static void Review(){
         var p=Warper();
         p.Add(new Formula{Id=58,Type=5,Ticks=240,Productive=false,In=new[]{1114,1120},Qty=new[]{1,2},Out=new[]{1120,1109},Yield=new[]{3,1}});
         p.Add(new Formula{Id=121,Type=5,Ticks=240,Productive=false,In=new[]{1114,1120,1006},Qty=new[]{2,1,1},Out=new[]{1114},Yield=new[]{3}});
         var t=new Tester{planner=p};
         var control=Inventory(p);control.Factory=control.Single=true;control.Mode=1;control.BeltTier=control.ArmTier=3;
+        CheckFeeds(p,control);
         var plain=GetOne(p,control,1114,180).Pick;
         Console.WriteLine("Control: regular refining");
         t.Line(plain,p.Recipes[1114].First(x=>x.Id==16),1114,90);

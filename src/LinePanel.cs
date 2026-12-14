@@ -27,6 +27,7 @@ namespace FactoryCompass {
                 ButtonAt(r,"生成蓝图 →",583,17,108,34,delegate{
                     if(!World.Known(f.Id)){Alert(name+" 尚未解锁");return;}
                     if(!World.Item(GameIds.Splitter)){Alert("自循环需要解锁四向分流器");return;}
+                    if(desk.Return!=null)desk.Return(false);ClearSupplyContext();
                     lineUi.Product=id;lineUi.Fractionate=false;lineUi.LoopRecipe=f.Id;lineUi.Tab=PlanTab.Preview;Schedule();
                 },ok?1:4,12);
                 Tile(r,6,69,670,1,LineC);
@@ -197,6 +198,7 @@ namespace FactoryCompass {
                 Label(a,GradeList(q,Stock.Belts)+" / "+GradeList(q,Stock.Arms),476,0,82,30,13,Blue);
                 Label(a,Num(Math.Round(q.Power,1))+" MW",581,0,106,30,13,Mute);
                 ActionOn(a,delegate{
+                    InvalidateComparison();lineUi.FocusItem=0;
                     lineUi.Displayed.Pick=q;lineUi.Displayed.Equipment=lineUi.Displayed.Settings[q];
                     lineUi.Displayed.Options=options.Where(x=>lineUi.Displayed.Settings[x].BeltTier==lineUi.Displayed.Equipment.BeltTier&&lineUi.Displayed.Settings[x].ArmTier==lineUi.Displayed.Equipment.ArmTier).Take(6).ToList();
                     lineUi.Tab=PlanTab.Preview;Dirty();

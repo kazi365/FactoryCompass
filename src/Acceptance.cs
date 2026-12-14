@@ -162,18 +162,6 @@ namespace FactoryCompass {
             }
             return count;
         }
-        void MatchSupplies(){
-            if(!World.Playing){Alert("进入存档后可参考本星供货");return;}
-            int added=0;
-            foreach(var id in SuppliesForLine()){
-                int entity;long stock;
-                if(id<=GameIds.LastRawResource||SupplySlots(id,out entity,out stock)==0||stock<=0)continue;
-                var report=Measure(GameMain.localPlanet.factory,id);
-                if(report.Make<report.Use)continue;
-                if(planner.External.Add(id))added++;
-            }
-            Schedule();Alert("已外接 "+added+" 种本地供应料。库存不保证持续吞吐。");
-        }
         void Gap(int id,double amount){
             ToProduct(id);lineUi.Seconds=false;
             rateField.text=Math.Min(10000,Math.Max(1,Math.Ceiling(amount))).ToString();

@@ -11,6 +11,7 @@ namespace FactoryCompass {
         readonly LineState lineUi = new LineState();
         sealed class LineState {
             internal bool HideRoute;
+            internal int RouteTab,RouteScale=1,FocusItem;
             internal readonly HashSet<int> Folded=new HashSet<int>();
             internal int Product = GameIds.YellowMatrix;
             internal bool Seconds;

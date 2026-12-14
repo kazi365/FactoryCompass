@@ -97,6 +97,7 @@ namespace FactoryCompass {
             }
         }
         void ResetControls(){
+            desk.Before=null;lineUi.RouteTab=0;lineUi.RouteScale=1;
             lineUi.Folded.Clear();Top("route");Defaults();lineUi.CoatFeed=false;lineUi.StationMode=lineUi.DockSide=lineUi.DockStack=lineUi.LoopRecipe=lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=0;
             lineUi.DockWarper=lineUi.Fractionate=false;
             ResetPlanTabs();
@@ -104,11 +105,8 @@ namespace FactoryCompass {
             lineUi.CalcBelt=lineUi.CalcArm=lineUi.CalcPriority=lineUi.CalcOutlet=lineUi.CalcGrid=lineUi.CalcRouting=0;
             Schedule();
         }
-        List<int> SuppliesForLine(){
-            var plan=SpecialTheoretical(1);
-            return planner.Route(plan,lineUi.Product).Where(edge=>edge.Toggle).Select(edge=>edge.Item).Distinct().ToList();
-        }
         void ResetFeedChoices(){
+            RememberFeeds();
             planner.External.RemoveWhere(k=>k>GameIds.LastRawResource);
             planner.External.UnionWith(new[]{GameIds.Hydrogen,GameIds.Deuterium,GameIds.Photon});
             lineUi.Folded.Clear();Top("route");Schedule();
@@ -120,20 +118,25 @@ namespace FactoryCompass {
             var rows=lineUi.Folded.Count==0?all:planner.Route(plan,lineUi.Product,lineUi.Folded);
             int external=all.Where(e=>e.External).Select(e=>e.Item).Distinct().Count();
             bool special=plan.Seed.Count>0||lineUi.Fractionate;
-            Title(tree,"合成路线",14,9,107,29,17);
-            if(!special)ButtonAt(tree,"默认原料",183,10,81,27,ResetFeedChoices,5,12);
-            string label=special?(lineUi.Fractionate?"每件净耗    ·    氢由外部供应":"每轮投入    ·    回流料在图内循环"):
-                "每轮投入    ·    点中间品切换外接";
-            Label(tree,label,14,38,250,25,12,Mute);
-            var target=Round(tree,11,70,254,35,Selected,6);
-            Icon(target,lineUi.Product,7,7,21);
-            Title(target,World.Name(lineUi.Product),34,1,163,32,14);
-            Right(target,"成品",194,0,48,34,12,Teal);
+            TabStrip(tree,6,4,264,34,new[]{"合成路线","外接推荐","本星产能"},lineUi.RouteTab,SupplyTab);
+            if(lineUi.RouteTab==1){Recommendations(tree,special);return;}
+            if(lineUi.RouteTab==2){LocalSupplies(tree);return;}
+            Options(tree,10,46,174,27,new[]{"每轮","每分","每秒"},lineUi.RouteScale,k=>{lineUi.RouteScale=k;Dirty();},12);
+            if(!special)ButtonAt(tree,"默认原料",186,46,80,27,ResetFeedChoices,5,12);
+            var target=Round(tree,11,80,254,34,Selected,6);
+            Icon(target,lineUi.Product,7,6,21);
+            Title(target,World.Name(lineUi.Product),34,1,139,32,14);
+            Line rootLine;
+            double batch=plan.Steps.TryGetValue(lineUi.Product,out rootLine)?
+                (plan.Seed.Count>0?rootLine.Rate/plan.Cycles:rootLine.Formula.Amount(lineUi.Product)*rootLine.Boost):0;
+            double output=lineUi.RouteScale==0?batch:plan.Required(lineUi.Product)/(lineUi.RouteScale==1?1:60);
+            Right(target,(lineUi.RouteScale==0?"×":"")+CompactRate(output),173,0,70,34,13,Teal);
+            ActionOn(target,()=>FocusRoute(lineUi.Product));HintOn(target,RouteHint(plan,lineUi.Product)+"    ·    点击定位设备");
             if(rows.Count==0)Center(tree,"当前配方没有可展开的原料",11,142,254,30,13,Mute);
-            Rows(tree,"route",10,110,257,440,rows.Count,31,(row,i)=>{
+            Rows(tree,"route",10,119,257,406,rows.Count,31,(row,i)=>{
                 var edge=rows[i];int id=edge.Item;
                 int width=(int)row.sizeDelta.x;
-                int shift=6+Math.Min(edge.Depth,5)*11;
+                int shift=4+Math.Min(edge.Depth,5)*8;
                 // Keep the parent branch visible between its siblings, including
                 // when the scroll view starts halfway through a subtree.
                 int level=edge.Depth;
@@ -141,12 +144,12 @@ namespace FactoryCompass {
                     var ancestor=rows[j];
                     if(ancestor.Depth>=level)continue;
                     level=ancestor.Depth;
-                    if(!ancestor.Last&&level<5)Tile(row,6+level*11,0,1,31,LineC);
+                    if(!ancestor.Last&&level<5)Tile(row,4+level*8,0,1,31,LineC);
                 }
                 Tile(row,shift,0,1,edge.Last?15:31,LineC);
                 Tile(row,shift,15,9,1,LineC);
                 int x=shift+10;
-                var leaf=Round(row,x,1,width-x-1,28,edge.External?C(0x155151):edge.Depth==0?Strip:RowTone(i),5);
+                var leaf=Round(row,x,1,width-x-1,28,lineUi.FocusItem==id?C(0x27597c):edge.External?C(0x155151):edge.Depth==0?Strip:RowTone(i),5);
                 int w=width-x-1;
                 bool closed=lineUi.Folded.Contains(id);
                 if(edge.Expandable)ButtonAt(leaf,closed?"+":"−",2,3,19,22,delegate{
@@ -154,28 +157,34 @@ namespace FactoryCompass {
                     Dirty();
                 },5,13);
                 int iconX=edge.Expandable?23:5;
-                Icon(leaf,id,iconX,5,18);
-                int nameX=iconX+21;
-                Label(leaf,World.Name(id),nameX,0,w-nameX-69,28,12,edge.External?Teal:Ice);
-                Right(leaf,"×"+edge.Quantity,w-69,0,31,28,12,Mute);
+                FocusButton(leaf,id,iconX,4,20);
+                int nameX=iconX+23;
+                Label(leaf,World.Name(id),nameX,0,w-nameX-82,28,12,edge.External?Teal:Ice);
+                string amount=(lineUi.RouteScale==0?"×":"")+CompactRate(edge.Amount(lineUi.RouteScale));
+                Right(leaf,amount,w-83,0,46,28,12,Ice);
                 string state=edge.Return?"回流":edge.External?"外接":edge.Shared?"共用":
                     edge.Expandable?"自制":edge.Byproduct?"副产":id<=GameIds.LastRawResource?"采集":"外供";
                 Right(leaf,state,w-38,0,32,28,12,edge.Return?Gold:edge.External?Teal:edge.Toggle?Blue:Mute);
-                string tip=World.Name(edge.Parent)+"  ←  "+World.Name(id)+" × "+edge.Quantity;
-                if(edge.Shared)tip+="    ·    同种材料共用一条产线";
+                string tip=World.Name(edge.Parent)+" 需 "+Num(edge.PerMinute)+"/分    ·    "+RouteHint(plan,id);
+                if(edge.Return)tip=World.Name(id)+" 每轮回流 "+edge.Quantity+" 件，内部循环 "+Num(edge.PerMinute)+"/分";
+                if(edge.Shared)tip+="    ·    共用产线";
                 if(edge.Toggle){
-                    tip+=edge.External?"    ·    点击改为自制":"    ·    点击改为外接";
+                    tip+=edge.External?"    ·    点击改自制":"    ·    点击外接";
                     ActionOn(leaf,delegate{
+                        RememberFeeds();
                         if(!planner.External.Remove(id))planner.External.Add(id);
                         lineUi.Folded.Remove(id);Schedule();
                     });
                 }
+                else ActionOn(leaf,()=>FocusRoute(id));
                 HintOn(leaf,tip);
             },false);
+            Label(tree,"点图标定位设备或物流，点名称切换外接",12,526,254,26,12,Mute);
             Tile(tree,12,555,252,1,LineC);
             if(special)Label(tree,"供料方式由当前循环配方决定",14,560,247,30,12,Mute);
             else{
-                Label(tree,"已外接 "+external+" 种材料",14,560,148,30,12,external>0?Teal:Mute);
+                Label(tree,"外接 "+external+" 种",14,560,79,30,12,external>0?Teal:Mute);
+                if(desk.Before!=null)ButtonAt(tree,"撤销外接",88,562,86,26,UndoFeeds,1,12);
                 if(all.Any(e=>e.Expandable)){
                     bool folded=all.Any(e=>e.Expandable&&lineUi.Folded.Contains(e.Item));
                     ButtonAt(tree,folded?"全部展开":"全部收起",179,562,84,26,delegate{
@@ -251,7 +260,12 @@ namespace FactoryCompass {
             ButtonAt(body,"‹  返回",21,13,79,33,Back,0,14);
             Options(body,354,13,404,33,new[]{"均衡","省地","保产量","省材料"},lineUi.CalcPriority,k=>{lineUi.CalcPriority=k;Schedule();},13);
             ButtonAt(body,"恢复默认",889,13,100,33,ResetControls,5,13);
-            Title(body,"产线规划",116,9,168,41,21);
+            if(desk.Return==null)Title(body,"产线规划",116,9,168,41,21);
+            else{
+                ButtonAt(body,"取消补产",108,13,96,33,()=>desk.Return(false),0,13);
+                bool canConnect=FeederReady();
+                ButtonAt(body,"外接并返回主线",210,13,135,33,canConnect?(Action)(()=>desk.Return(true)):null,canConnect?1:4,13);
+            }
             ButtonAt(body,lineUi.HideRoute?"展开路线":"收起路线",772,13,105,33,delegate{lineUi.HideRoute=!lineUi.HideRoute;Dirty();},lineUi.HideRoute?0:1,13);
             Tile(body,20,57,WorkWidth-40,1,LineC);
             double goal;
@@ -287,7 +301,13 @@ namespace FactoryCompass {
             else if(HasLayout)
                 status=World.Name(lineUi.Product)+"     预计 "+Num(Math.Round(lineUi.Displayed.Pick.Trial.Rate[lineUi.Product],2))+" 件 / 分";
             else status=lineUi.Invalid!=""?lineUi.Invalid:"等待有效的排布结果";
-            Label(body,status,358,617,391,43,13,loop?Blue:Mute);
+            if(desk.Return!=null){
+                status=desk.Split;
+                if(done&&!FeederReady())status="补产图需达到 "+Num(desk.Minimum)+" 件 / 分，并符合蓝图上限才能接回主线";
+            }
+            if(lineUi.FocusItem!=0&&lineUi.Tab==PlanTab.Preview)
+                ButtonAt(body,"定位  "+World.Name(lineUi.FocusItem)+"    ·    点击取消高亮",358,621,382,33,()=>FocusRoute(0),1,13);
+            else Label(body,status,358,617,391,43,13,loop?Blue:Mute);
             bool enabledActions=done&&!loop;
             ButtonAt(body,"保存蓝图",766,619,132,39,enabledActions?(Action)SaveLive:null,enabledActions?1:4,14);
             ButtonAt(body,HasLayout&&!done&&!loop?"优选中…":"查看施工图  →",908,619,183,39,enabledActions?(Action)(()=>UseLive(false)):null,enabledActions?2:4,14);
@@ -309,7 +329,7 @@ namespace FactoryCompass {
                     var f=planner.Get(lineUi.Product);
                     if(f!=null&&f.In.Any(k=>goods.Contains(k)&&!planner.External.Contains(k)))
                         ButtonAt(map,"接入现成的配方原料",251,199,232,38,delegate{
-                            foreach(int k in f.In)if(goods.Contains(k))planner.External.Add(k);
+                            RememberFeeds();foreach(int k in f.In)if(goods.Contains(k))planner.External.Add(k);
                             Schedule();
                         },1,14);
                     if(theoretical.Steps.ContainsKey(lineUi.Product))
@@ -334,6 +354,7 @@ namespace FactoryCompass {
                 int intakeWidth=row.Feeds.Any(id=>World.Name(id).Length>5)?202:147;
                 Rows(map,"intakes",10,76,intakeWidth,maxRows*25,row.Feeds.Length,25,(slot,n)=>{
                     int id=row.Feeds[n];int w=(int)slot.sizeDelta.x;
+                    if(lineUi.FocusItem==id)Round(slot,0,0,w,24,Selected,4);
                     Icon(slot,id,0,2,21);
                     Label(slot,World.Name(id),24,0,w-73,24,12,id==set.Drug?Gold:Ice);
                     Right(slot,Num(Math.Round(row.InputRates[id],1)),w-49,0,48,24,12,Blue);
@@ -348,6 +369,7 @@ namespace FactoryCompass {
                 int i=0;
                 foreach(var id in row.Feeds){
                     float x=87+78*i++;
+                    if(lineUi.FocusItem==id)Round(map,x,height-34,75,28,Selected,4);
                     Icon(map,id,x,height-32,24);Label(map,Num(Math.Round(row.InputRates[id],1)),x+26,height-35,51,31,12,Ice);
                 }
             }

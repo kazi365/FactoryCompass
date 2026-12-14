@@ -50,6 +50,7 @@ namespace FactoryCompass {
             if(page==Page.Calc && lineUi.Tab==PlanTab.Logistics && lineUi.Detail!=LogisticsDetail.None) {
                 lineUi.Detail=LogisticsDetail.None; Dirty(); return;
             }
+            if(page==Page.Calc&&desk.Return!=null){desk.Return(false);return;}
             var prior=page;if(page==Page.Calc)DropPreview();
             page=trail.Count>0?trail.Pop():Page.Home;
             if(page==Page.Calc&&(prior!=Page.Enlarge||!HasLayout))Schedule();
@@ -62,6 +63,7 @@ namespace FactoryCompass {
         }
         static bool IsWorkshop(Page p) {return p>=Page.Choose && p<=Page.Stages;}
         void StartHome() {
+            if(desk.Return!=null)desk.Return(false);
             if(mallUi.Transient) RestoreBasket();
             ResetPlanTabs();page=Page.Home; trail.Clear();if(quickFind!=null)quickFind.text="";
         }
