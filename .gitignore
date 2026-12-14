@@ -1,0 +1,14 @@
+build/
+loader/
+outputs/
+*.dll
+*.exe
+*.pdb
+*.log
+*.tmp
+*.pending
+*.b64
+index.tsv
+.vs/
+bin/
+obj/
