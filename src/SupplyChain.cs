@@ -1,0 +1,148 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace FactoryCompass {
+    // Material rates in items per minute. A recipe is expanded only after all its
+    // downstream customers have been visited. Rounding is for machines only.
+    public sealed class PlantBalance {
+        public readonly Dictionary<int,double> Make=new Dictionary<int,double>(), Use=new Dictionary<int,double>();
+        public readonly HashSet<int> Confirmed=new HashSet<int>();
+        public readonly Dictionary<int,int> Stores=new Dictionary<int,int>();
+        public static double At(Dictionary<int,double> items,int id){double v;return items.TryGetValue(id,out v)?v:0;}
+        public double Free(int id){return Math.Max(0,At(Make,id)-At(Use,id));}
+        public void Count(Formula f,double speed) {
+            if(f==null || f.Ticks<=0 || speed<=0)return;
+            double cycles=speed*3600/f.Ticks;
+            for(int n=0;n<f.In.Length;n++)Plan.Add(Use,f.In[n],cycles*f.Qty[n]);
+            for(int n=0;n<f.Out.Length;n++)Plan.Add(Make,f.Out[n],cycles*f.Yield[n]);
+        }
+    }
+    public sealed class Need {
+        public int Id,Level,MinCount,Kind;
+        public Formula Recipe;
+        public double Final,Input,Borrow,Reused,Rate,Capacity;
+        public double Gain=1,Speed=1,Draw=1;
+        public string Boundary="";
+        public List<Request> Machines=new List<Request>();
+        public bool IsFinal {get{return MinCount>0;}}
+        public double Import {get{return Recipe==null?Math.Max(0,Input-Reused):Borrow;}}
+        public double Load {get{return Capacity>0?Rate/Capacity:0;}}
+    }
+    public sealed class SupplyChain {
+        public readonly Dictionary<int,Need> Nodes=new Dictionary<int,Need>();
+        public readonly List<Need> Order=new List<Need>();
+        public readonly HashSet<int> ManualSupply=new HashSet<int>();
+        public readonly PlantBalance Planet;
+        public double Power;
+        public int Stages;
+        public readonly Planner Data;
+        readonly Stock stock;
+        readonly Func<int,int> category;
+        readonly ISet<int> buy;
+        readonly bool usePlanet;
+        readonly HashSet<int> path=new HashSet<int>();
+        readonly HashSet<int> requested;
+        public IEnumerable<Need> Active {get{return Order.Where(n=>n.Input+n.Final>1e-7);}}
+        public IEnumerable<Need> Steps {get{return Active.Where(n=>n.Rate>1e-7);}}
+        public SupplyChain(Planner p,Stock inventory,Func<int,int> kind,Dictionary<int,int> basket,double target,
+            ISet<int> external,PlantBalance planet,bool useExisting) {
+            if(basket.Count==0||basket.Any(k=>k.Value<=0)||!(target>0&&target<=10000))throw new InvalidOperationException("请先勾选建筑并检查补货目标。");
+            stock=inventory.Fresh();category=kind;buy=external;Data=p;Planet=planet;usePlanet=useExisting;
+            requested=new HashSet<int>(basket.Keys);
+            foreach(var kv in basket.OrderBy(v=>v.Key)) {
+                var n=Visit(kv.Key);
+                if(n.Recipe==null)throw new InvalidOperationException(stock.Name(kv.Key)+" 无法生产，"+n.Boundary);
+                double goal;
+                n.Final=stock.Rates.TryGetValue(kv.Key,out goal)?goal:kv.Value*target;
+                if(!(n.Final>0 && n.Final<=10000))throw new InvalidOperationException("每种成品的目标应在 0 到 10000 之间。");
+                n.MinCount=kv.Value;
+            }
+            Order.Reverse();
+            foreach(var n in Order) {
+                if(n.Recipe==null || n.Input+n.Final<1e-7)continue;
+                if(usePlanet && n.Input>0 && Planet.Free(n.Id)>0) {
+                    int count;bool present=Planet.Stores.TryGetValue(n.Id,out count)&&count>0;
+                    if(present||Planet.Confirmed.Contains(n.Id))n.Borrow=Math.Min(n.Input,Planet.Free(n.Id));
+                    else ManualSupply.Add(n.Id);
+                }
+                n.Rate=n.Final+n.Input-n.Borrow;
+                if(n.Rate<1e-7)continue;
+                var f=n.Recipe;
+                n.Gain=stock.Gain(f);n.Speed=stock.Speed(f);n.Draw=stock.Draw(f);
+                Stages=Math.Max(Stages,n.Level+1);
+                for(int j=0;j<f.In.Length;j++){
+                    var child=Nodes[f.In[j]];
+                    child.Input+=n.Rate*f.Qty[j]/(f.Amount(n.Id)*n.Gain);
+                    child.Level=Math.Max(child.Level,n.Level+1);
+                }
+            }
+            if(stock.Single){
+                foreach(var producer in Steps.Where(n=>n.Recipe.Out.Length==2)){
+                    int side=producer.Recipe.Out.First(id=>id!=producer.Id);
+                    Need sink;
+                    if(!Nodes.TryGetValue(side,out sink)||sink.Recipe!=null||sink.Input<=0)continue;
+                    double gross=producer.Rate*producer.Recipe.Amount(side)/producer.Recipe.Amount(producer.Id);
+                    sink.Reused+=Math.Min(gross,sink.Import);
+                }
+            }
+            int allocated=0;
+            // Reserve preferred equipment for final machines, then shared inputs.
+            foreach(var n in Steps.OrderByDescending(x=>x.IsFinal).ThenBy(x=>x.Level).ThenBy(x=>x.Id)){
+                var f=n.Recipe;
+                while(n.Capacity+1e-7<n.Rate || n.Machines.Count<n.MinCount){
+                    if(++allocated>400)throw new InvalidOperationException("整套超过 400 台。调低补货目标，或把部分中间品改成外接。");
+                    int selected;
+                    int machine=stock.MachineIds.TryGetValue(n.Id,out selected)&&stock.Tier==0&&Stock.Pools[n.Kind].Contains(selected)?
+                        stock.Take(new[]{selected}):stock.Take(Stock.Pools[n.Kind],1,true);
+                    var m=p.Machines[f.Type].FirstOrDefault(x=>x.Id==machine);
+                    if(m==null || m.Speed<=0)throw new InvalidOperationException("无法读取 "+stock.Name(machine)+" 的生产速度。");
+                    n.Capacity+=n.Gain*n.Speed*m.Speed*3600*f.Amount(n.Id)/f.Ticks;
+                    Power+=m.MW*n.Draw;
+                    n.Machines.Add(new Request(n.Id,f.Id,n.Kind,f.In,f.Qty,machine));
+                }
+            }
+        }
+        public static Plan LoopBalance(Planner planner,int recipe,int product,double rate){
+            Formula loop;
+            if(!planner.Loops.TryGetValue(recipe,out loop))throw new InvalidOperationException("找不到循环配方");
+            if(planner.Known!=null&&!planner.Known(recipe))throw new InvalidOperationException("循环配方尚未解锁");
+            return Planner.Balance(loop,product,rate);
+        }
+        Need Visit(int id) {
+            if(path.Contains(id)||path.Count>40)throw new InvalidOperationException("发现循环配方，请把 "+stock.Name(id)+" 改为外接。");
+            Need n;
+            if(Nodes.TryGetValue(id,out n))return n;
+            n=new Need{Id=id}; Nodes.Add(id,n);
+            int explicitRecipe;
+            if(stock.RecipeIds.TryGetValue(id,out explicitRecipe)&&Data.Loops.ContainsKey(explicitRecipe)&&
+                    (requested.Contains(id)||!buy.Contains(id)))
+                throw new InvalidOperationException("循环配方仅支持净产量试算，需要启动料与回流带。请将 "+stock.Name(id)+" 设为外接。");
+            List<Formula> options;
+            if(!requested.Contains(id)&&(buy.Contains(id)||stock.Feed==2))n.Boundary="指定外接";
+            else if(!requested.Contains(id)&&!stock.RecipeIds.ContainsKey(id)&&(id>=GameIds.Water&&id<=GameIds.LastRawResource || id==GameIds.Hydrogen || id==GameIds.Deuterium || id==GameIds.Photon))n.Boundary="采集或外供";
+            else if(!Data.Recipes.TryGetValue(id,out options))n.Boundary="外部供应";
+            else {
+                bool supported=false;
+                int pick;stock.RecipeIds.TryGetValue(id,out pick);
+                foreach(var f in options.OrderByDescending(a=>a.Id==pick).ThenBy(a=>a.Id)){
+                    if(pick>0&&f.Id!=pick)continue;
+                    int k=category(f.Type);
+                    if(k<0 || k>(stock.Factory?5:1) || (f.Out.Length!=1&&(!stock.Factory||f.Out.Length!=2)) || !f.Out.Contains(id) || f.In.Length<1 || f.In.Length>6 ||
+                        f.In.Contains(id)||f.In.Distinct().Count()!=f.In.Length)continue;
+                    supported=true;
+                    if(!stock.Unlocked(id) || (Data.Known!=null&&!Data.Known(f.Id)) || !Stock.Pools[k].Any(stock.Unlocked))continue;
+                    if(f.Out.Length>1&&Nodes.Values.Any(a=>a.Recipe!=null&&a.Recipe.Id==f.Id))continue;
+                    n.Kind=k;n.Recipe=f;break;
+                }
+                if(n.Recipe==null)n.Boundary=supported?"科技未解锁":"需专用产线";
+            }
+            if(n.Recipe!=null) {
+                path.Add(id);
+                foreach(int input in n.Recipe.In)Visit(input);
+                path.Remove(id);
+            }
+            Order.Add(n);return n;
+        }
+    }
+}

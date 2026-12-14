@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEngine.EventSystems;
+
+namespace FactoryCompass {
+    public sealed partial class Assistant {
+        const int W=904,H=588;
+        static Color C(int hex,float a=1f) { return new Color(((hex>>16)&255)/255f,((hex>>8)&255)/255f,(hex&255)/255f,a); }
+        static readonly Color Ink=C(0x081426),Side=C(0x0b192c),Panel=C(0x12263c),Strip=C(0x1c354d),LineC=C(0x27405a),
+            Teal=C(0x65ecd1),Ice=C(0xf0f7ff),Mute=C(0xb2c7da),Ghost=C(0x8ba7bf),Gold=C(0xffce82),Selected=C(0x14454c),Blue=C(0x94d5ff);
+        RectTransform root,window,body,toast;
+        Canvas canvas;
+        Font font;
+        bool createdFont;
+        int resX,resY;
+        InputField worldFilter,quickFind,bookSearch,productSearch,rateField,mallSearch,goalField;
+        Text foot;
+        Action<int> flip;
+        enum Page { Home, Choose, Basket, LayoutMap, Equipment, Bill, Feed, Planning, SuiteBill, Goals, EditTarget, ComparePlans, Trial, Optimise, Examples, Terrain, Ports, Stages, Monitor, Enlarge, Salvage,
+            Calc, Products, Machines, Library, Details }
+        enum MonitorTab { Diagnostics, Supply, Acceptance, Tech }
+        enum PlanTab { Preview, Logistics, Materials, Compare }
+        enum LogisticsDetail { None, Ports, Width, Height }
+        enum MaterialTab { Steps, Inputs, Spray, Loop }
+        Page page;
+        readonly Stack<Page> trail=new Stack<Page>();
+        void OpenTask(Page target) {
+            if(target==Page.Library){Top("book-folders");SelectGroup(catalog.DefaultGroup);}
+            if(target==Page.Choose) {
+                mallSearch.text="";mallUi.MallGroup=4;Top("choose");
+                if(!mallUi.StartedMall) {mallUi.StartedMall=true; PickSet(0);}
+            }
+            Go(target);
+        }
+        void Go(Page next) {
+            if(page==Page.Calc&&next!=Page.Calc&&next!=Page.Enlarge)DropPreview();
+            if(next==Page.Calc)Schedule();
+            if(page!=next) {
+                if(trail.Contains(next)) {
+                    do { page=trail.Pop(); } while(page!=next);
+                    RestoreIfLeavingWorkshop();
+                } else { trail.Push(page);page=next; }
+            }
+            notice="";Dirty();
+        }
+        void Back() {
+            if(page==Page.Home) {Hide();return;}
+            if(page==Page.Calc && lineUi.Tab==PlanTab.Logistics && lineUi.Detail!=LogisticsDetail.None) {
+                lineUi.Detail=LogisticsDetail.None; Dirty(); return;
+            }
+            var prior=page;if(page==Page.Calc)DropPreview();
+            page=trail.Count>0?trail.Pop():Page.Home;
+            if(page==Page.Calc&&(prior!=Page.Enlarge||!HasLayout))Schedule();
+            if(prior==Page.Equipment && page==Page.Goals)ComputePlan(true);
+            RestoreIfLeavingWorkshop();
+            notice="";Dirty();
+        }
+        void RestoreIfLeavingWorkshop(){
+            if(mallUi.Transient && !IsWorkshop(page)&&!System.Linq.Enumerable.Any(trail,IsWorkshop)) RestoreBasket();
+        }
+        static bool IsWorkshop(Page p) {return p>=Page.Choose && p<=Page.Stages;}
+        void StartHome() {
+            if(mallUi.Transient) RestoreBasket();
+            ResetPlanTabs();page=Page.Home; trail.Clear();if(quickFind!=null)quickFind.text="";
+        }
+        // Tabs replace the current panel without pushing another page on the Back stack.
+        void ResetPlanTabs() {
+            lineUi.Tab=PlanTab.Preview;
+            lineUi.Materials=MaterialTab.Steps;
+            lineUi.Detail=LogisticsDetail.None;
+        }
+        void TabStrip(Transform host,float x,float y,float width,float height,string[] captions,int selected,Action<int> change) {
+            float cell=width/captions.Length;
+            Tile(host,x,y+height-1,width,1,LineC);
+            for(int i=0;i<captions.Length;i++){
+                int index=i;
+                bool current=index==selected;
+                var tab=Round(host,x+i*cell+1,y,cell-2,height-2,current?Panel:Side,5);
+                Center(tab,captions[i],0,0,cell-2,height-3,14,current?Teal:Mute,current);
+                if(current)Round(tab,10,height-3,cell-22,3,Teal,1);
+                else ActionOn(tab,()=>change(index));
+            }
+        }
+        bool ViewingMonitor(MonitorTab tab){return page==Page.Monitor && diagnosticsUi.Tab==tab;}
+        void ShowMonitor(MonitorTab tab){
+            diagnosticsUi.Tab=tab;
+            Go(Page.Monitor);
+        }
+        void SwitchMonitor(int index){
+            switch((MonitorTab)index){
+                case MonitorTab.Diagnostics:
+                    if(diagnosticsUi.Scan==null)OpenScan();
+                    else {ReadScan();ShowMonitor(MonitorTab.Diagnostics);}
+                    break;
+                case MonitorTab.Supply: ReadWorlds();ShowMonitor(MonitorTab.Supply);break;
+                case MonitorTab.Acceptance: OpenMonitor();break;
+                case MonitorTab.Tech: ShowMonitor(MonitorTab.Tech);break;
+            }
+        }
+        void MonitorCenter(){
+            switch(diagnosticsUi.Tab){
+                case MonitorTab.Diagnostics: ScanView();break;
+                case MonitorTab.Supply: GalaxyPage();break;
+                case MonitorTab.Acceptance: MonitorPage();break;
+                case MonitorTab.Tech: TechPage();break;
+            }
+        }
+        static RectTransform Box(Transform host,string name,float x,float y,float w,float h) {
+            var go=new GameObject(name,typeof(RectTransform));
+            var t=(RectTransform)go.transform;
+            if(host!=null) t.SetParent(host,false);
+            t.anchorMin=t.anchorMax=t.pivot=new Vector2(0,1);
+            t.sizeDelta=new Vector2(w,h); t.anchoredPosition=new Vector2(x,-y); return t;
+        }
+        static Image Fill(RectTransform t,Color c,bool hit=false) {
+            var i=t.gameObject.AddComponent<Image>(); i.color=c; i.raycastTarget=hit; return i;
+        }
+        static RectTransform Tile(Transform host,float x,float y,float w,float h,Color c) {
+            var t=Box(host,"Surface",x,y,w,h); Fill(t,c); return t;
+        }
+        Text Label(Transform host,string s,float x,float y,float w,float h,int size,Color c,
+            TextAnchor align=TextAnchor.MiddleLeft,bool bold=false,bool wrap=false) {
+            var t=Box(host,"Text",x,y,w,h).gameObject.AddComponent<Text>();
+            size=TypeSize(size);
+            t.font=font; t.text=s??""; t.fontSize=size; t.color=c; t.alignment=align; t.raycastTarget=false;
+            t.fontStyle=bold ? FontStyle.Bold : FontStyle.Normal; t.supportRichText=false;
+            t.horizontalOverflow=HorizontalWrapMode.Wrap; t.verticalOverflow=VerticalWrapMode.Truncate;
+            t.resizeTextForBestFit=!wrap; t.resizeTextMinSize=Math.Min(size,11); t.resizeTextMaxSize=size;
+            t.lineSpacing=1.02f;
+            return t;
+        }
+        void Center(Transform host,string s,float x,float y,float w,float h,int size,Color c,bool bold=false) {
+            Label(host,s,x,y,w,h,size,c,TextAnchor.MiddleCenter,bold);
+        }
+        void Right(Transform host,string s,float x,float y,float w,float h,int size,Color c,bool bold=false) {
+            Label(host,s,x,y,w,h,size,c,TextAnchor.MiddleRight,bold);
+        }
+        Button ActionOn(RectTransform t,Action fn) {
+            var img=t.GetComponent<Image>(); img.raycastTarget=true;
+            var b=t.gameObject.AddComponent<Button>(); b.targetGraphic=img;
+            var nav=b.navigation; nav.mode=Navigation.Mode.None; b.navigation=nav;
+            var palette=b.colors; palette.highlightedColor=new Color(1.38f,1.39f,1.42f);
+            palette.pressedColor=new Color(.76f,.79f,.84f); palette.fadeDuration=.07f; b.colors=palette;
+            b.onClick.AddListener(delegate {
+                try { if(visible && fn!=null) fn(); }
+                catch(Exception e) { Alert("这一步没有完成  "+e.Message); Logger.LogWarning(e); }
+            });
+            return b;
+        }
+        RectTransform ButtonAt(Transform host,string s,float x,float y,float w,float h,Action fn,int kind=0,int size=15) {
+            Color bg=kind==1 ? Selected : kind==2 ? Teal : kind==3 ? Ink : kind==4 ? Side : kind==5 ? Panel : Strip;
+            var t=Round(host,x,y,w,h,bg,6);
+            if(fn!=null) ActionOn(t,fn);
+            Center(t,s,4,0,w-8,h,size,kind==2 ? Ink : kind==1 ? Teal : kind==4 ? Ghost : kind==5 ? Blue : Ice,kind==1||kind==2);
+            return t;
+        }
+        void Icon(Transform host,int id,float x,float y,float size) {
+            float fit=Math.Min(size,size>55?32:26);
+            MapIcon(host,id,x+(size-fit)/2,y+(size-fit)/2,fit);
+        }
+        void MapIcon(Transform host,int id,float x,float y,float size) {
+            var item=id>0 ? LDB.items.Select(id) : null;
+            if(item==null || item.iconSprite==null) { Center(host,"·",x,y,size,size,21,Mute); return; }
+            var img=Box(host,"Item",x,y,size,size).gameObject.AddComponent<Image>();
+            img.sprite=item.iconSprite; img.preserveAspect=true; img.raycastTarget=false;
+        }
+        InputField InputBox(float x,float y,float w,float h,string prompt,string initial,int length,Action<string> changed) {
+            var t=Border(window,x-1,y-1,w+2,h+2,Ink,C(0x41617b));
+            var im=t.GetComponent<Image>(); im.raycastTarget=true;
+
+            var a=Label(t,"",10,0,w-20,h,14,Ice);
+            var hint=Label(t,prompt,10,0,w-20,h,13,Ghost);
+            a.resizeTextForBestFit=false; a.horizontalOverflow=HorizontalWrapMode.Overflow;
+            var f=t.gameObject.AddComponent<InputField>();
+            var palette=f.colors;palette.selectedColor=palette.highlightedColor=new Color(1.75f,1.9f,1.95f);f.colors=palette;f.targetGraphic=im; f.textComponent=a; f.placeholder=hint; f.text=initial; f.characterLimit=length;
+            f.customCaretColor=true; f.caretColor=Teal; f.selectionColor=C(0x4ea9b0,.48f);
+            f.lineType=InputField.LineType.SingleLine;
+            var nav=f.navigation; nav.mode=Navigation.Mode.None; f.navigation=nav;
+            f.onValueChanged.AddListener(delegate(string v) { changed(v); });
+            return f;
+        }
+        void Pager(Transform host,int index,int count,float x,float y,float width,Action<int> change) {
+            if(count<=1)return;
+            flip=delegate(int direction) {int next=index+direction;if(next>=0 && next<count)change(next);};
+            ButtonAt(host,"‹",x,y,42,36,index==0?(Action)null:delegate{change(index-1);},index==0?4:0,24);
+            Center(host,(index+1)+"  /  "+count,x+42,y,width-84,36,15,Mute);
+            ButtonAt(host,"›",x+width-42,y,42,36,index+1==count?(Action)null:delegate{change(index+1);},index+1==count?4:0,24);
+        }
+        void Options(Transform host,float x,float y,float width,float height,string[] names,int current,Action<int> set,int size=16) {
+            float gap=4,step=(width+gap)/names.Length;
+            for(int i=0;i<names.Length;i++) {
+                int k=i;
+                ButtonAt(host,names[k],x+step*k,y,step-gap,height,delegate{set(k);},current==k?1:0,size);
+            }
+        }
+        void Build() {
+            font=Font.CreateDynamicFontFromOSFont(new[]{"Microsoft YaHei UI","Microsoft YaHei","SimHei","Arial"},18);
+            createdFont=font!=null;
+            if(font==null) font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            root=Box(transform,"Factory Compass",0,0,W,H); root.gameObject.SetActive(false);
+            canvas=root.gameObject.AddComponent<Canvas>(); canvas.renderMode=RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder=29500;
+            root.gameObject.AddComponent<GraphicRaycaster>();
+            var mask=Box(root,"Backdrop",0,0,0,0);
+            mask.anchorMin=Vector2.zero; mask.anchorMax=Vector2.one; mask.offsetMin=mask.offsetMax=Vector2.zero;
+            Fill(mask,C(0x020a19,.65f),true);
+            window=Box(root,"Industrial Assistant",0,0,W,H);
+            window.anchorMin=window.anchorMax=window.pivot=new Vector2(.5f,.5f);
+            worldFilter=InputBox(32,76,390,34,"搜索物品、编号或星球","",50,delegate(string text){Top("worlds");Dirty();});
+            quickFind=InputBox(20,67,777,35,"搜产品或蓝图，例如  涡轮  /  黄糖  /  建筑超市","",60,delegate(string text){Top("home-products");Top("home-books");Dirty();});
+            bookSearch=InputBox(194,69,457,33,"搜索所有蓝图，试试「黄糖」或「大塔」","",60,delegate(string t){Top("books");pick=null;Dirty();});
+            productSearch=InputBox(20,68,342,33,"搜产品名称、简称或编号","",60,delegate(string t){Top("products");Dirty();});
+            mallSearch=InputBox(20,68,279,33,"搜建筑名称、简称或编号","",55,delegate(string t){Top("choose");Dirty();});
+            goalField=InputBox(236,240,432,60,"输入数量或算式","",28,delegate(string t){});
+            rateField=InputBox(36,170,151,39,"如 60 × 3","90",60,delegate(string t){ResetLists();if(page==Page.Calc)Schedule(true);else Dirty();});
+            rateField.textComponent.fontSize=15;rateField.textComponent.fontStyle=FontStyle.Bold;
+            toast=Border(window,0,H+10,W,48,C(0x122b40),C(0x597185));
+            foot=Label(toast,"",16,0,W-32,46,16,Gold,TextAnchor.MiddleCenter);
+            Resize();
+        }
+        void Resize() {
+            resX=Screen.width;resY=Screen.height;
+            float fit=Mathf.Min(resX/(Broad?1148f:946f),resY/(Broad?749f:697f));
+            float target=Mathf.Max(1,Mathf.Min(resX/1410f,resY/910f));
+            canvas.scaleFactor=Mathf.Clamp(page==Page.Enlarge?Mathf.Min(resX/1150f,resY/696f):Mathf.Min(fit,target),.40f,2.7f);
+        }
+        void Footer() {
+            if(foot==null)return;
+            foot.text=notice;toast.parent.gameObject.SetActive(notice!="");
+        }
+        void Field(InputField f,bool on) {
+            var frame=f.transform.parent;
+            if(frame.gameObject.activeSelf!=on)frame.gameObject.SetActive(on);
+            if(on)frame.SetAsLastSibling();
+        }
+        void Redraw() {
+            dirty=false;flip=null;
+            if(body!=null) { body.gameObject.SetActive(false);Destroy(body.gameObject); }
+            bool wide=Broad;
+            int w=wide?BenchW:W,h=wide?BenchH:H;
+            Resize();
+            window.sizeDelta=new Vector2(w,h);
+            body=Box(window,"Panel",0,0,w,h);
+            Round(body,-7,3,w+14,h+10,C(0x020918,.35f),24);
+            Round(body,-1,-1,w+2,h+2,C(0x395672),19);
+            Round(body,0,0,w,h,Side,18,true);
+            if(page==Page.Home) Home();
+            else if(page==Page.Enlarge)LargeView();
+            else if(page==Page.Salvage)SalvageView();
+            else if(page==Page.Monitor)MonitorCenter();
+            else if(page==Page.Trial)TrialPage();
+            else if(page==Page.Optimise)OptimisePage();
+            else if(page==Page.Examples)ExamplesPage();
+            else if(page==Page.Terrain)TerrainPage();
+            else if(page==Page.Ports)PortsPage();
+            else if(IsWorkshop(page)) Mall();
+            else if(page>=Page.Library) Book();
+            else Calculator();
+            ButtonAt(body,"关闭   "+toggle.Value,w-110,13,90,33,Hide,0,13);
+            Field(worldFilter,ViewingMonitor(MonitorTab.Supply));
+            Field(quickFind,page==Page.Home);
+            Field(mallSearch,page==Page.Choose);
+            Field(bookSearch,page==Page.Library);
+            Field(productSearch,page==Page.Products);
+            Field(rateField,page==Page.Calc);
+            Field(goalField,page==Page.EditTarget);
+            ((RectTransform)toast.parent).anchoredPosition=new Vector2((w-W)*.5f,-h-9);
+            Footer();
+        }
+    }
+}

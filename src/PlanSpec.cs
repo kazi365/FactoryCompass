@@ -1,0 +1,105 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace FactoryCompass {
+    // Immutable text snapshots carry intent independently of the generated buildings.
+    // Only numbers and a layout key, never file paths, are accepted on import.
+    internal sealed class PlanSpec {
+        public bool Factory;
+        public int BeltTier,ArmTier,Outlet,Routing,Grid;
+        public int Spray,Grade=3,Variant,Height;
+        public int Dock,DockSide,DockStack,LoopRecipe,RowSpan,SiteWidth,SiteHeight;
+        public bool Cluster,Reverse,Narrow,SelfSpray,DockWarper,Fractionate;
+        public Dictionary<int,int> Trade=new Dictionary<int,int>();
+        public Dictionary<int,int> Machines=new Dictionary<int,int>(),Recipes=new Dictionary<int,int>();
+        public int Tier,Mode,Shape,Feed,Goal;
+        public bool External,UsePlanet,Refill;
+        public string Choice="";
+        public Dictionary<int,int> Orders=new Dictionary<int,int>(),Limits=new Dictionary<int,int>(),Rates=new Dictionary<int,int>();
+        public HashSet<int> Buy=new HashSet<int>(),Confirmed=new HashSet<int>();
+        static string Show(Dictionary<int,int> items){
+            return string.Join(",",items.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value).ToArray());
+        }
+        static string Show(IEnumerable<int> items){
+            return string.Join(",",items.OrderBy(p=>p).Select(p=>p.ToString()).ToArray());
+        }
+        public string Encode(){
+            bool v8=DockStack>1||DockWarper||Fractionate||LoopRecipe>0;
+            bool advanced=v8||Narrow||SelfSpray;
+            bool layout=advanced||Dock>0||RowSpan>0||Cluster||Reverse||SiteWidth>0||SiteHeight>0;
+            bool network=layout||Routing!=0||Grid!=0;
+            bool ports=network||Outlet!=0;
+            bool live=ports||BeltTier>0||ArmTier>0;
+            bool extra=live||Factory||Variant!=0||Height!=0||Spray!=0;
+            string raw=string.Join("|",new[]{v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
+                External?"1":"0",UsePlanet?"1":"0",Refill?"1":"0",Choice,Show(Orders),Show(Limits),Show(Rates),Show(Buy),Show(Confirmed)});
+            return !extra?raw:raw+"|"+(Factory?1:0)+"|"+Spray+"|"+Grade+"|"+Variant+"|"+Height+"|"+Show(Machines)+"|"+Show(Recipes)+(live?"|"+BeltTier+"|"+ArmTier:"")+(ports?"|"+Outlet:"")+(network?"|"+Routing+"|"+Grid:"")+(layout?"|"+Dock+"|"+RowSpan+"|"+SiteWidth+"|"+SiteHeight+"|"+(Cluster?1:0)+"|"+(Reverse?1:0)+"|"+Show(Trade.Where(k=>k.Value>0).ToDictionary(k=>k.Key,k=>k.Value))+"|"+DockSide:"")+(advanced?"|"+(Narrow?1:0)+"|"+(SelfSpray?1:0):"")+(v8?"|"+DockStack+"|"+(DockWarper?1:0)+"|"+(Fractionate?1:0)+"|"+LoopRecipe:"");
+        }
+        static int Number(string raw,int low,int high){
+            int n;
+            if(!int.TryParse(raw,out n)||n<low||n>high)throw new InvalidDataException("规划参数超出范围");
+            return n;
+        }
+        static Dictionary<int,int> Pairs(string raw,int cap) {
+            var result=new Dictionary<int,int>();
+            if(raw!="")foreach(var token in raw.Split(',')){
+                var pair=token.Split('=');
+                if(pair.Length!=2)throw new InvalidDataException("规划明细不完整");
+                result.Add(Number(pair[0],1,65535),Number(pair[1],1,cap));
+            }
+            return result;
+        }
+        static HashSet<int> Set(string raw){
+            return new HashSet<int>(raw.Split(new[]{','},StringSplitOptions.RemoveEmptyEntries).Select(t=>Number(t,1,65535)));
+        }
+        public static PlanSpec Parse(string raw){
+            if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
+            var t=raw.Split('|');
+            bool v8=(t.Length==40||t.Length==41)&&t[0]=="FC8";
+            bool advanced=v8||t.Length==37&&t[0]=="FC7";
+            bool layout=advanced||t.Length==35&&t[0]=="FC6";
+            bool network=layout||t.Length==27&&t[0]=="FC5";
+            bool ports=network||t.Length==25&&t[0]=="FC4";
+            bool live=ports||t.Length==24&&t[0]=="FC3";
+            bool extended=live||t.Length==22&&t[0]=="FC2";
+            if(!extended&&(t.Length!=15||t[0]!="FC1")||t[9].Length>500||t[9].Any(c=>"PJSDB0123456789".IndexOf(c)<0))
+                throw new InvalidDataException("无法识别这版规划配置");
+            var p=new PlanSpec{Tier=Number(t[1],0,4),Mode=Number(t[2],0,2),Shape=Number(t[3],0,3),Feed=Number(t[4],0,2),Goal=Number(t[5],0,2),
+                External=Number(t[6],0,1)==1,UsePlanet=Number(t[7],0,1)==1,Refill=Number(t[8],0,1)==1,Choice=t[9],
+                Orders=Pairs(t[10],160),Limits=Pairs(t[11],10000000),Rates=Pairs(t[12],10000),Buy=Set(t[13]),Confirmed=Set(t[14])};
+            if(extended){
+                p.Factory=Number(t[15],0,1)==1;p.Spray=Number(t[16],0,2);p.Grade=Number(t[17],1,3);
+                p.Variant=Number(t[18],0,39);p.Height=Number(t[19],0,64);
+                p.Machines=Pairs(t[20],65535);p.Recipes=Pairs(t[21],65535);
+                if(ports)p.Outlet=Number(t[24],network?0:1,3);
+                if(network){p.Routing=Number(t[25],0,3);p.Grid=Number(t[26],0,3);}
+                if(layout){
+                    p.Dock=Number(t[27],0,2);p.RowSpan=Number(t[28],0,400);p.SiteWidth=Number(t[29],0,400);p.SiteHeight=Number(t[30],0,400);
+                    p.Cluster=Number(t[31],0,1)!=0;p.Reverse=Number(t[32],0,1)!=0;p.Trade=Pairs(t[33],2);p.DockSide=Number(t[34],0,2);
+                }
+                if(advanced){p.Narrow=Number(t[35],0,1)!=0;p.SelfSpray=Number(t[36],0,1)!=0;}
+                if(v8){p.DockStack=Number(t[37],0,4);p.DockWarper=Number(t[38],0,1)!=0;p.Fractionate=Number(t[39],0,1)!=0;if(t.Length==41)p.LoopRecipe=Number(t[40],0,65535);}
+                if(live){p.BeltTier=Number(t[22],0,3);p.ArmTier=Number(t[23],0,4);}
+            }
+            if(p.Orders.Count==0||p.Orders.Values.Sum()>160||!p.Factory&&p.Orders.Any(k=>k.Key<GameIds.FirstBuilding||k.Key>=GameIds.EndFactoryBuildings)||
+                p.Limits.Keys.Concat(p.Rates.Keys).Any(k=>!p.Orders.ContainsKey(k)))throw new InvalidDataException("配置中的成品清单无效");
+            return p;
+        }
+        public static string Hash(string text){
+            using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-","").Substring(0,16);
+        }
+        public static void Save(string path,string text){
+            if(File.Exists(path)){
+                if(new FileInfo(path).Length>1048576||File.ReadAllText(path)!=text)throw new IOException("已有其他配置，保留原文件");
+                return;
+            }
+            string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{File.WriteAllText(temp,text);File.Move(temp,path);}
+            finally{if(File.Exists(temp))File.Delete(temp);}
+        }
+    }
+}

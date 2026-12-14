@@ -1,0 +1,857 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+
+namespace FactoryCompass
+{
+    public sealed partial class ChainSheets
+    {
+        public bool Single
+        {
+            get
+            {
+                return Layouts.Strips.Count == 1 && Layouts.Strips[0].Form == 7;
+            }
+        }
+
+        // On the standard grid the first two latitude transitions occur
+        // at offsets 81 and 131. Keep two cells of clearance at either edge.
+        public static string Latitude(int height)
+        {
+            double half = height * .5 + 2;
+            if (half > 80)
+                return "跨纬线风险高，建议拆分";
+            int latitude = (int)Math.Floor((80 - half) * .36);
+            return height <= 44 ? "中低纬可试放，中心约 38°" : "赤道带 · 中心 ±" + latitude + "°";
+        }
+
+        public int Paired, Linked, Docks;
+        public int Drug, Coaters;
+        public double Bottles, PlainBottles;
+        public bool Turned;
+        public readonly Dictionary<int, double> Reuse = new Dictionary<int, double>();
+        public readonly Dictionary<int, double> Surplus = new Dictionary<int, double>();
+        public readonly Dictionary<int, int> SideOutlets = new Dictionary<int, int>();
+        public readonly Dictionary<int, int> Discharge = new Dictionary<int, int>();
+        public static ChainSheets One(SupplyChain plan, Stock source)
+        {
+            if (source.Outlet != 3)
+                return AssembleOne(plan, source.Fresh());
+            // An optional merge must never prevent construction because it costs
+            // extra belts, poles, or exceeds the player's blueprint allowance.
+            try
+            {
+                var merged = AssembleOne(plan, source.Fresh());
+                if (merged.Pilers == 0 || merged.Missing == 0 && (source.Limit <= 0 || merged.Parts <= source.Limit))
+                    return merged;
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (InvalidDataException)
+            {
+            }
+
+            var plain = source.Fresh();
+            plain.Outlet = 0;
+            return AssembleOne(plan, plain);
+        }
+
+        static ChainSheets AssembleOne(SupplyChain plan, Stock inventory)
+        {
+            var set = new ChainSheets
+            {
+                Joined = true,
+                Variant = inventory.Variant
+            };
+            var whole = new Layout(inventory).FactoryLine(plan, set);
+            set.Append(whole, 0);
+            set.ReadUnits(plan);
+            set.Flights.Add("");
+            set.Missing = set.Layouts.Short = inventory.Miss;
+            set.Estimate(plan);
+            set.Audit(plan, inventory);
+            foreach (var stage in plan.Steps)
+            {
+                if (PlantBalance.At(set.Capacity, stage.Id) + 1e-6 < stage.Rate)
+                    throw new InvalidOperationException("工序产能不足，请换更快的设备");
+            }
+
+            return set;
+        }
+    }
+
+    internal sealed partial class Layout
+    {
+        sealed class Band
+        {
+            public Need N;
+            public int Y, Pitch, Top, Bottom, Width;
+            public List<Request> Jobs = new List<Request>();
+            public List<BlueprintBuilding> Units = new List<BlueprintBuilding>();
+            public List<Route> Positions = new List<Route>();
+        }
+
+        sealed class Route
+        {
+            public Band Row;
+            public double Rate;
+            public int Id, Dy, Dir, Port;
+            public bool Out, Spray, Extra, Shared;
+            public int Y
+            {
+                get
+                {
+                    return Row.Y + Dy;
+                }
+            }
+
+            public int Begin, End;
+            public Route Next, Twin;
+            public int Join;
+            public bool Cross;
+        }
+
+        // A single item follows one continuous directed path past producers and
+        // then consumers. Parallel paths have disjoint sets of machines.
+        sealed class Circuit
+        {
+            public int Id;
+            public double Rate;
+            public bool External, Finish, Byproduct, Trunk, Stacked;
+            public int X, Side;
+            public List<Route> Sources = new List<Route>(), Sinks = new List<Route>();
+            public List<Route> Segments;
+        }
+
+        readonly List<Band> rows = new List<Band>();
+        readonly List<Circuit> paths = new List<Circuit>();
+        readonly Dictionary<int, List<Route>> uses = new Dictionary<int, List<Route>>();
+        double bandwidth;
+        int rightEdge, margin, drugLeft, drugRight, coatCount;
+        double doseCount;
+        bool ink;
+        ChainSheets one;
+        static int Pitch(int kind)
+        {
+            return new[]
+            {
+                4,
+                4,
+                6,
+                8,
+                10,
+                8
+            }[kind];
+        }
+
+        static int PadY(int kind)
+        {
+            return kind == 2 || kind == 3 || kind == 4 ? 3 : 2;
+        }
+
+        static double UnitCapacity(SupplyChain plan, Need stage, Request machine)
+        {
+            return plan.Data.Machines[stage.Recipe.Type].First(m => m.Id == machine.FixedMachine).Speed * 3600 * stage.Speed * stage.Gain * stage.Recipe.Amount(stage.Id) / stage.Recipe.Ticks;
+        }
+
+        List<Circuit> LinesFor(int id)
+        {
+            return LinesFor(id, bandwidth);
+        }
+
+        List<Circuit> LinesFor(int id, double cap)
+        {
+            var lines = new List<Circuit>();
+            List<Route> input;
+            if (!uses.TryGetValue(id, out input))
+                return lines;
+            foreach (var consumer in input.OrderByDescending(x => x.Rate))
+            {
+                var line = lines.FirstOrDefault(v => v.Rate + consumer.Rate <= cap + 1e-6);
+                if (line == null)
+                {
+                    line = new Circuit
+                    {
+                        Id = id
+                    };
+                    lines.Add(line);
+                }
+
+                line.Sinks.Add(consumer);
+                line.Rate += consumer.Rate;
+            }
+
+            return lines;
+        }
+
+        void AddBand(Need stage, List<Request> jobs, Circuit path, double load)
+        {
+            var recipe = stage.Recipe;
+            int first = PadY(stage.Kind);
+            int pitch = Pitch(stage.Kind);
+            var band = new Band
+            {
+                N = stage,
+                Pitch = pitch,
+                Width = (jobs.Count - 1) * pitch,
+                Jobs = jobs,
+                Top = first,
+                Bottom = first
+            };
+            rows.Add(band);
+            int[] inputOrder = Enumerable.Range(0, recipe.In.Length).OrderByDescending(i => recipe.Qty[i]).ToArray();
+            bool sixInputs = inputOrder.Length == 6;
+            if (sixInputs)
+                band.Width = 0;
+            int bottom = stage.Kind == 3 ? 2 : first;
+            var output = new Route
+            {
+                Id = stage.Id,
+                Out = true,
+                Dy = sixInputs ? 0 : -bottom,
+                Row = band,
+                Rate = load
+            };
+            band.Positions.Add(output);
+            path.Sources.Add(output);
+            int side = recipe.Out.FirstOrDefault(x => x != stage.Id);
+            if (side > 0)
+            {
+                if (inputOrder.Length > 3)
+                    throw new InvalidOperationException(s.Name(stage.Id) + " 有副产物，请外接此项");
+                var sideRoute = new Route
+                {
+                    Id = side,
+                    Out = true,
+                    Extra = true,
+                    Port = 1,
+                    Dy = -bottom - 1,
+                    Row = band,
+                    Rate = load * recipe.Amount(side) / recipe.Amount(stage.Id)
+                };
+                band.Bottom = Math.Max(band.Bottom, bottom + 1);
+                band.Positions.Add(sideRoute);
+                var byproductLine = new Circuit
+                {
+                    Id = side,
+                    Byproduct = true,
+                    Finish = true,
+                    Rate = sideRoute.Rate
+                };
+                byproductLine.Sources.Add(sideRoute);
+                paths.Add(byproductLine);
+            }
+
+            for (int j = 0; j < inputOrder.Length; j++)
+            {
+                int index = inputOrder[j], id = recipe.In[index];
+                var inputRoute = new Route
+                {
+                    Id = id,
+                    Dy = j < 3 ? first + j : -(first + j - (sixInputs ? 3 : 2)),
+                    Row = band,
+                    Port = j < 3 ? j : j - (sixInputs ? 3 : 2),
+                    Rate = load * recipe.Qty[index] / (stage.Gain * recipe.Amount(stage.Id)),
+                    Spray = s.Spray == 2 || s.Spray == 1 && recipe.Productive
+                };
+                if (inputRoute.Spray)
+                {
+                    doseCount += inputRoute.Rate;
+                    coatCount++;
+                }
+
+                band.Top = Math.Max(band.Top, inputRoute.Dy);
+                band.Bottom = Math.Max(band.Bottom, -inputRoute.Dy);
+                band.Positions.Add(inputRoute);
+                if (!uses.ContainsKey(id))
+                    uses[id] = new List<Route>();
+                uses[id].Add(inputRoute);
+            }
+        }
+
+        void Expand(SupplyChain plan)
+        {
+            foreach (var stage in plan.Steps)
+            {
+                var lines = LinesFor(stage.Id);
+                if (stage.Borrow > 1e-7)
+                    throw new InvalidOperationException("一体图请在原料栏直接选择外接的中间品");
+                bool sixInputs = stage.Recipe.In.Length == 6;
+                int floors = stage.Kind == 2 ? Math.Min(15, Math.Max(1, s.LabDepth)) : 1;
+                if (sixInputs && !stage.IsFinal)
+                    throw new InvalidOperationException("请先外接 " + s.Name(stage.Id));
+                if (stage.IsFinal)
+                {
+                    double left = stage.Final;
+                    while (left > 1e-7)
+                    {
+                        double amount = Math.Min(left, bandwidth);
+                        if (sixInputs)
+                        {
+                            int skip = lines.Count * floors;
+                            var slice = stage.Machines.Skip(skip).Take(floors).ToList();
+                            if (slice.Count == 0)
+                                slice.Add(stage.Machines.Last());
+                            double allowed = slice.TakeWhile(t => t.FixedMachine == slice[0].FixedMachine).Sum(t => UnitCapacity(plan, stage, t));
+                            amount = Math.Min(amount, Math.Min(allowed, bandwidth * stage.Gain * stage.Recipe.Amount(stage.Id) / stage.Recipe.Qty.Max()));
+                        }
+
+                        lines.Add(new Circuit { Id = stage.Id, Finish = true, Rate = amount });
+                        left -= amount;
+                    }
+                }
+
+                if (lines.Count == 0)
+                    throw new InvalidOperationException(s.Name(stage.Id) + " 缺少下游工序");
+                int cursor = 0;
+                int maxWidth = new[]
+                {
+                    68,
+                    48,
+                    36,
+                    84,
+                    56,
+                    40
+                }[s.Variant % 6];
+                if (s.RowSpan >= 12)
+                    maxWidth = Math.Min(maxWidth, s.RowSpan);
+                if (s.SiteWidth > 0)
+                    maxWidth = Math.Min(maxWidth, Math.Max(4, s.SiteWidth - 7 - (s.Spray > 0 ? 12 : 0)));
+                int limit = sixInputs ? floors : Math.Max(1, maxWidth / Pitch(stage.Kind));
+                double ratio = Math.Max(1, stage.Recipe.Qty.Max() / (stage.Gain * stage.Recipe.Amount(stage.Id)));
+                foreach (var path in lines)
+                {
+                    paths.Add(path);
+                    double remain = path.Rate;
+                    while (remain > 1e-7)
+                    {
+                        var units = new List<Request>();
+                        double groupCapacity = 0;
+                        while (groupCapacity + 1e-6 < remain && units.Count < limit)
+                        {
+                            var job = stage.Machines[Math.Min(cursor, stage.Machines.Count - 1)];
+                            double capacity = UnitCapacity(plan, stage, job);
+                            if (sixInputs && units.Count > 0 && units[0].FixedMachine != job.FixedMachine)
+                                break;
+                            if (units.Count > 0 && Math.Min(remain, groupCapacity + capacity) * ratio > bandwidth + 1e-6)
+                                break;
+                            units.Add(job);
+                            groupCapacity += capacity;
+                            cursor++;
+                        }
+
+                        double amount = Math.Min(remain, Math.Min(groupCapacity, bandwidth / ratio));
+                        if (amount < 1e-7 || rows.Count > 160 || cursor > 480)
+                            throw new InvalidOperationException("一体图过大，请多选几种外接料");
+                        AddBand(stage, units, path, amount);
+                        remain -= amount;
+                    }
+                }
+            }
+
+            foreach (var stage in plan.Active.Where(m => m.Recipe == null))
+            {
+                double cap = stage.Reused <= 1e-7 && s.Dock > 0 && s.DockSide != 2 ? bandwidth * Math.Max(1, s.StationStack) : bandwidth;
+                var inputs = LinesFor(stage.Id, cap);
+                if (stage.Reused > 1e-7)
+                    ReuseSide(stage, inputs);
+                foreach (var circuit in inputs)
+                {
+                    circuit.External = true;
+                    paths.Add(circuit);
+                }
+            }
+        }
+
+        void ReuseSide(Need n, List<Circuit> inputs)
+        {
+            var sources = paths.Where(p => p.Byproduct && p.Id == n.Id).ToArray();
+            double supply = sources.Sum(p => p.Rate);
+            var sink = inputs.OrderByDescending(p => p.Rate).FirstOrDefault();
+            if (sink == null || supply > bandwidth + 1e-7 || sink.Rate + 1e-7 < n.Reused)
+                throw new InvalidOperationException(s.Name(n.Id) + " 回用跨多条满带，请升级传送带或外接精炼品");
+            inputs.Remove(sink);
+            foreach (var source in sources)
+            {
+                sink.Sources.AddRange(source.Sources);
+                paths.Remove(source);
+            }
+
+            double difference = supply - sink.Rate;
+            sink.Byproduct = true;
+            sink.Finish = difference > 1e-7;
+            sink.External = difference < -1e-7;
+            sink.Rate = Math.Abs(difference);
+            if (sink.External)
+            {
+                if (!s.Unlocked(Splitter))
+                    throw new InvalidOperationException("副产物优先补料需要四向分流器，可先外接精炼品");
+                sink.Trunk = true;
+            }
+
+            paths.Add(sink);
+            one.Reuse[n.Id] = n.Reused;
+        }
+
+        void Arrange()
+        {
+            var ordered = rows.OrderByDescending(r => r.N.Level)
+                .ThenBy(r => s.PreferHistory ? s.Pattern(r.N.Id) : 0)
+                .ThenBy(r => s.Variant % 2 == 1 ? -r.N.Id : r.N.Id).ToList();
+            if (s.Cluster)
+                PairRows(ordered);
+            // The priority merger on the west edge flows south. Move its
+            // producing rows ahead of their customers, before assigning Y.
+            foreach (var circuit in paths.Where(p => p.Trunk && p.Byproduct))
+            {
+                foreach (var source in circuit.Sources)
+                {
+                    ordered.Remove(source.Row);
+                    ordered.Insert(0, source.Row);
+                }
+            }
+
+            SelectTrunks();
+            var spacing = new HashSet<Band>();
+            foreach (var circuit in paths.Where(t => t.Trunk && (t.Sources.Count > 1 || t.Byproduct)))
+            {
+                var producer = circuit.Sources.OrderBy(r => ordered.IndexOf(r.Row)).Last();
+                var consumer = circuit.Sinks.OrderBy(r => ordered.IndexOf(r.Row)).First();
+                if (ordered.IndexOf(producer.Row) + 1 == ordered.IndexOf(consumer.Row) &&
+                    producer.Row.Bottom + producer.Dy + consumer.Row.Top - consumer.Dy < 2)
+                    spacing.Add(consumer.Row);
+            }
+
+            int y = 0;
+            rightEdge = ordered.Max(b => b.Width);
+            foreach (var row in ordered)
+            {
+                if (spacing.Contains(row))
+                    y -= 2;
+                y -= row.Top;
+                row.Y = y;
+                y -= row.Bottom + 1;
+                for (int i = 0; i < row.Jobs.Count; i++)
+                {
+                    bool stack = row.N.Recipe.In.Length == 6;
+                    var machine = Machine(row.Jobs[i], stack ? 0 : i * row.Pitch, row.Y);
+                    if (stack && i > 0)
+                    {
+                        OnTop(machine, parts[parts.Count - 2], 3);
+                        continue;
+                    }
+
+                    if (row.N.Kind == 5)
+                        machine.yaw = machine.yaw2 = 90;
+                    row.Units.Add(machine);
+                }
+            }
+
+            foreach (var link in joinsDirect)
+                LinkRows(link);
+            ink = coatCount > 0;
+            margin = ink ? 10 : 5;
+            drugLeft = -5;
+            drugRight = rightEdge + 5;
+            AllocateLanes(ordered);
+        }
+
+        BlueprintBuilding FeedCell(BlueprintBuilding prior, int x, int y, float z = 0)
+        {
+            var cell = Piece(s.Take(Stock.Belts), x, y, 0, z);
+            cell.inputToSlot = 1;
+            if (prior != null)
+            {
+                int dx = x - (int)prior.localOffset_x, dy = y - (int)prior.localOffset_y;
+                if (Math.Abs(dx) + Math.Abs(dy) != 1 || Math.Abs(z - prior.localOffset_z) > .51f)
+                    throw new InvalidDataException("传送带转弯不连续");
+                prior.outputObj = cell;
+                prior.tempOutputObjIdx = cell.index;
+                prior.outputToSlot = 1;
+                float yaw = dx > 0 ? 90 : dx < 0 ? 270 : dy > 0 ? 0 : 180;
+                prior.yaw = prior.yaw2 = cell.yaw = cell.yaw2 = yaw;
+            }
+
+            return cell;
+        }
+
+        static float Lift(int x, int turn, int dir)
+        {
+            int delta = (turn - x) * dir;
+            return delta <= 1 ? 0 : delta == 2 ? .5f : 1;
+        }
+
+        void RouteLine(Circuit path)
+        {
+            BlueprintBuilding last = null;
+            Route priorRoute = null;
+            foreach (var route in path.Segments)
+            {
+                if (priorRoute != null)
+                {
+                    int step = Math.Sign(route.Y - priorRoute.Y);
+                    if (step == 0)
+                        throw new InvalidDataException("进料带重叠");
+                    for (int i = priorRoute.Y + step; i != route.Y; i += step)
+                        last = FeedCell(last, priorRoute.Join, i);
+                }
+
+                var cells = new Dictionary<int, BlueprintBuilding>();
+                int reach = ink ? 7 : 2;
+                for (int x = route.Begin;; x += route.Dir)
+                {
+                    int outer = x < 0 ? -x : x - (ink ? rightEdge : route.Row.Width);
+                    float z = 0;
+                    if (outer > reach)
+                    {
+                        bool incoming = route.Dir == 1 ? x < 0 : x > 0;
+                        var bend = incoming ? priorRoute : route;
+                        if (incoming && priorRoute == null && path.External || !incoming && route.Next == null && path.Finish)
+                        {
+                            int end = incoming ? route.Begin : route.End;
+                            int dist = Math.Abs(end - x);
+                            if (Math.Abs(end - (incoming ? 0 : ink ? rightEdge : route.Row.Width)) >= margin + 3 && dist >= 2)
+                                z = Math.Min(outer == reach + 1 ? .5f : 1f, dist == 2 ? .5f : 1f);
+                        }
+                        else if (bend != null && bend.Cross)
+                            z = Math.Min(outer == reach + 1 ? .5f : 1f, Lift(x, bend.Join, bend.Dir));
+                    }
+
+                    var cell = FeedCell(last, x, route.Y, z);
+                    if (last == null && path.External)
+                        cell.parameters = new[]
+                        {
+                            path.Id,
+                            (int)Math.Ceiling(path.Rate - 1e-7)
+                        };
+                    last = cell;
+                    cells[x] = cell;
+                    if (x == route.End)
+                        break;
+                }
+
+                SprayAt(route);
+                Attach(route, cells);
+                priorRoute = route;
+            }
+
+            if (path.Finish)
+            {
+                if (!path.Byproduct)
+                    products.Add(new ExitLane { Tail = last, Item = path.Id, Rate = path.Rate });
+                else
+                {
+                    one.SideOutlets[last.index] = path.Id;
+                    last.parameters = new[]
+                    {
+                        path.Id,
+                        (int)Math.Ceiling(path.Rate - 1e-7)
+                    };
+                    double total = one.Surplus[path.Id];
+                    string destination = s.Dock > 0 && s.DockSide != 1 ? "请从塔取走" : "请接带取走";
+                    string scope = total > path.Rate + 1e-7 ? " 净余合计 " : " 净余 ";
+                    one.Constraints.Add(s.Name(path.Id) + scope + total.ToString("0.##") + "/分，" + destination);
+                }
+            }
+        }
+
+        End Position(Band band, BlueprintBuilding machine, int side, int port)
+        {
+            int kind = band.N.Kind;
+            if (kind == 3)
+            {
+                if (side == 0)
+                    return Socket(machine, port, (port - 1) * .796f, 1.67f);
+                return Socket(machine, 5, 0, -.716f);
+            }
+
+            if (kind == 4)
+                return side == 0 ? Socket(machine, port, -.796f * (port + 1), 1.83f) : Socket(machine, 7 + port, -1.59f + port * .796f, -1.83f);
+            if (kind == 5)
+                return side == 0 ? Socket(machine, 3 + port, (1 - port) * .796f, .875f) : Socket(machine, 1 + port, port * .796f, -.875f);
+            return new End(machine, side, new[] { 0, -1, 1 }[port]);
+        }
+
+        readonly HashSet<int> extraSockets = new HashSet<int>();
+        void Attach(Route route, Dictionary<int, BlueprintBuilding> cells)
+        {
+            if (route.Twin != null)
+                Attach(route.Twin, cells);
+            int side = route.Dy > 0 ? 0 : 2;
+            var owner = route.Row;
+            foreach (var machine in owner.Units)
+            {
+                if (route.Out && route.Dy == 0)
+                {
+                    var face = new End(machine, 1, 0);
+                    Arm(face, new End(cells[route.Begin], route.Begin), route.Id);
+                    continue;
+                }
+
+                var socket = Position(owner, machine, side, route.Port);
+                int column = (int)Math.Round(socket.X);
+                var target = new End(cells[column], socket.X);
+                if (route.Out)
+                    Arm(socket, target, route.Id);
+                else
+                    Arm(target, socket, route.Id);
+                if (owner.N.Kind > 2 || route.Twin != null || route.Shared)
+                    continue;
+                double demand = route.Rate / owner.Units.Count;
+                double supplied = ArmTransport.Rate(s, parts.Last());
+                // Reserve every regular socket even when its material is routed
+                // later. A second or third arm may be a different inventory tier.
+                for (int port = 0; port < 3 && demand > supplied + 1e-6; port++)
+                {
+                    if (owner.Positions.Any(q => q.Dy * route.Dy > 0 && q.Port == port))
+                        continue;
+                    var extra = Position(owner, machine, side, port);
+                    BlueprintBuilding cell;
+                    if (!cells.TryGetValue((int)Math.Round(extra.X), out cell))
+                        continue;
+                    if (!extraSockets.Add(machine.index * 16 + extra.Slot))
+                        continue;
+                    var beltEnd = new End(cell, extra.X);
+                    if (route.Out)
+                        Arm(extra, beltEnd, route.Id);
+                    else
+                        Arm(beltEnd, extra, route.Id);
+                    supplied += ArmTransport.Rate(s, parts.Last());
+                }
+            }
+        }
+
+        void Coating()
+        {
+            if (!ink)
+                return;
+            int drug = GameIds.Proliferator(s.Grade);
+            if (!s.Unlocked(drug) || !s.Unlocked(GameIds.SprayCoater))
+                throw new InvalidOperationException("喷涂机或增产剂尚未解锁");
+            one.Drug = drug;
+            one.Coaters = coatCount;
+            one.PlainBottles = doseCount / Math.Max(1, s.Doses);
+            // Game adds floor(doses*bonus+.1) uses per coated bottle.
+            // One of those charges is consumed upstream to coat the bottle.
+            int netDoses = s.Doses + (int)(s.Doses * s.Bonus + .1) - 1;
+            one.Bottles = s.SelfSpray ? doseCount / Math.Max(1, netDoses) : one.PlainBottles;
+            if (one.Bottles > bandwidth)
+                one.Constraints.Add("增产剂超过单带运力");
+            var needed = rows.SelectMany(b => b.Positions).Where(r => r.Spray).ToList();
+            int top = needed.Max(r => r.Y) + 3;
+            var link = (BlueprintBuilding)null;
+            int bottomRow = rows.Min(b => b.Y - b.Bottom) + 1;
+            int lastRow = needed.Where(r => r.Dir < 0).Select(r => r.Y).DefaultIfEmpty(top).Min() - 1;
+            bool left = needed.Any(r => r.Dir == 1), right = needed.Any(r => r.Dir < 0);
+            if (left)
+            {
+                int yEnd = right ? top : needed.Max(r => r.Y) + 1;
+                if (s.SelfSpray)
+                {
+                    link = SelfSprayLoop(drugLeft, bottomRow - 3, drug, true);
+                    for (int y = bottomRow - 3; y <= yEnd; y++)
+                        link = FeedCell(link, drugLeft, y, 1f);
+                }
+                else
+                {
+                    for (int y = bottomRow - 3; y <= yEnd; y++)
+                    {
+                        link = FeedCell(link, drugLeft, y, Math.Min(1f, (y - bottomRow + 3) * .5f));
+                        if (y == bottomRow - 3)
+                            link.parameters = new[]
+                            {
+                                drug,
+                                (int)Math.Ceiling(one.Bottles - 1e-7)
+                            };
+                    }
+                }
+            }
+
+            if (right)
+            {
+                if (left)
+                {
+                    for (int x = drugLeft + 1; x <= drugRight; x++)
+                        link = FeedCell(link, x, top, 1);
+                    for (int y = top - 1; y >= lastRow; y--)
+                        link = FeedCell(link, drugRight, y, 1);
+                }
+                else if (s.SelfSpray)
+                {
+                    link = SelfSprayLoop(drugRight, bottomRow - 3, drug, false);
+                    for (int y = bottomRow - 3; y <= top - 2; y++)
+                        link = FeedCell(link, drugRight, y, 1f);
+                }
+                else
+                    for (int y = bottomRow - 3; y <= top - 2; y++)
+                    {
+                        link = FeedCell(link, drugRight, y, Math.Min(1f, (y - bottomRow + 3) * .5f));
+                        if (y == bottomRow - 3)
+                            link.parameters = new[]
+                            {
+                                drug,
+                                (int)Math.Ceiling(one.Bottles - 1e-7)
+                            };
+                    }
+            }
+        }
+
+        // Physical self-spray loop at the base of the drug column: ground intake
+        // enters eastbound through a dedicated spray coater, loops south by 2 tiles,
+        // climbs to z=1 and feeds back through that coater's elevated drug port.
+        BlueprintBuilding SelfSprayLoop(int col, int y0, int drug, bool leftColumn)
+        {
+            int yIn = y0 - 2;
+            var link = FeedCell(null, col - 2, yIn, 0);
+            link.parameters = new[] { drug, (int)Math.Ceiling(one.Bottles - 1e-7) };
+            link = FeedCell(link, col - 1, yIn, 0);
+            if (!leftColumn)
+            {
+                var selfCoater = Piece(s.Take(new[] { GameIds.SprayCoater }), col - 1, yIn, 270);
+                selfCoater.inputFromSlot = selfCoater.outputFromSlot = 15;
+                selfCoater.inputToSlot = selfCoater.outputToSlot = 14;
+                one.Coaters++;
+            }
+
+            link = FeedCell(link, col, yIn, 0);
+            link = FeedCell(link, col + 1, yIn, 0);
+            if (leftColumn)
+            {
+                var selfCoater = Piece(s.Take(new[] { GameIds.SprayCoater }), col + 1, yIn, 90);
+                selfCoater.inputFromSlot = selfCoater.outputFromSlot = 15;
+                selfCoater.inputToSlot = selfCoater.outputToSlot = 14;
+                one.Coaters++;
+            }
+
+            link = FeedCell(link, col + 2, yIn, 0);
+            // Finish the straight section before the elbow. The coater occupies
+            // its neighbouring belt segment even when the grid cell is free.
+            int bend = col + (leftColumn ? 3 : 2);
+            if (leftColumn)
+                link = FeedCell(link, bend, yIn, 0);
+            link = FeedCell(link, bend, yIn - 1, 0);
+            link = FeedCell(link, bend, yIn - 2, 0);
+            if (leftColumn)
+                link = FeedCell(link, col + 2, yIn - 2, 0);
+            link = FeedCell(link, col + 1, yIn - 2, .5f);
+            link = FeedCell(link, col, yIn - 2, 1f);
+            link = FeedCell(link, col, yIn - 1, 1f);
+            link = FeedCell(link, col, yIn, 1f);
+            link = FeedCell(link, col, y0 - 1, 1f);
+            return link;
+        }
+
+        void OrientLine(BlueprintData blueprint)
+        {
+            if (s.Reverse)
+                ReverseLine(blueprint);
+            bool fitsAcross = (s.SiteWidth == 0 || blueprint.dragBoxSize_y <= s.SiteWidth) &&
+                (s.SiteHeight == 0 || blueprint.dragBoxSize_x <= s.SiteHeight);
+            bool tooTall = s.SiteHeight > 0 && blueprint.dragBoxSize_y > s.SiteHeight;
+            bool tooWide = s.SiteWidth > 0 && blueprint.dragBoxSize_x > s.SiteWidth;
+            bool preferTurn = s.Narrow && blueprint.dragBoxSize_y > blueprint.dragBoxSize_x;
+            if (fitsAcross && (preferTurn || tooTall || tooWide))
+            {
+                TurnLine(blueprint);
+                one.Turned = true;
+            }
+
+            if (s.Reverse || one.Turned)
+                Validate(blueprint);
+            if (s.Narrow && blueprint.dragBoxSize_y > 156)
+                throw new InvalidOperationException("窄带仍跨纬线，请选择更多外接料或提高设备等级");
+            if (s.SiteWidth > 0 && blueprint.dragBoxSize_x > s.SiteWidth || s.SiteHeight > 0 && blueprint.dragBoxSize_y > s.SiteHeight)
+                throw new InvalidOperationException("超出场地范围，放宽宽高或选择外接料");
+        }
+
+        void DescribeLine(BlueprintData blueprint, Need finalStage, List<Circuit> feeds)
+        {
+            string input = string.Join("、", feeds.GroupBy(c => c.Id).Select(g => s.Name(g.Key) + (g.Count() > 1 ? "×" + g.Count() : "")).ToArray());
+            string paint = ink ? (one.Turned ? (s.Reverse ? "右侧药带接 " : "左侧药带接 ") : s.Reverse ? "上方药带接 " : "下方药带接 ") + s.Name(one.Drug) + "，约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
+            blueprint.shortDesc = "一体 " + s.Name(finalStage.Id) + " " + finalStage.Final.ToString("0.##") + "/分";
+            string network = one.FeedSplitters == 0 ? "" : "线内分流器 ×" + one.FeedSplitters + "、集装机 ×" + one.FeedPilers + "。";
+            string inlet = one.Turned ? (s.Reverse ? "下方" : "上方") : s.Reverse ? "右侧" : "左侧";
+            string outlet = one.Turned ? (s.Reverse ? "上方" : "下方") : s.Reverse ? "左侧" : "右侧";
+            blueprint.desc = inlet + "按带头进料 " + input + "。" + outlet + one.OutfeedName + " "
+                + one.Discharge.Count + " 路，另接电网。" + network
+                + (one.Pilers + one.FeedPilers > 0 ? "集装需要连续供料。" : "") + paint;
+            if (one.Docks > 0)
+                blueprint.desc = (s.Dock == 1 ? "行星" : "星际") + "物流塔 × " + one.Docks
+                    + (s.DockSide == 1 ? "。塔进料、成品带直出。" : s.DockSide == 2 ? "。原料带直入、塔供成品。" : "。进料需求，成品供应。") + "接通电网、补运输工具并配置对端塔。"
+                    + network + (ink ? (s.DockSide == 2 ? paint : "含增产剂进料。") : "");
+            string detail = ChainSheets.Latitude(blueprint.dragBoxSize_y) + "。";
+            if (ink && s.SelfSpray)
+                detail += "内置药带自喷环 " + one.PlainBottles.ToString("0.##") + "→" + one.Bottles.ToString("0.##") + " 瓶/分。";
+            foreach (var reuse in one.Reuse)
+                detail += s.Name(reuse.Key) + " 图内回用 " + reuse.Value.ToString("0.##") + "/分。";
+            if (one.SideOutlets.Count > 0)
+                detail += s.Dock != 0 && s.DockSide != 1 ? "副产物余量由塔供应，请及时取走。" : "副产物余量请接带取走。";
+            else if (one.Reuse.Count > 0)
+                detail += "下游停机可能堵塞，注意旁路排空。";
+            blueprint.desc = detail + blueprint.desc;
+            if (blueprint.desc.Length > 185)
+                blueprint.desc = blueprint.desc.Substring(0, 184) + "…";
+        }
+
+        internal Draft FactoryLine(SupplyChain plan, ChainSheets set)
+        {
+            one = set;
+            var trial = s.Fresh();
+            int grade = trial.Take(Stock.Belts);
+            if (s.BeltTier == 0)
+                s.BeltTier = Array.IndexOf(Stock.Belts, grade) + 1;
+            bandwidth = grade == GameIds.BeltI ? 360 : grade == GameIds.BeltII ? 720 : 1800;
+            Expand(plan);
+            Arrange();
+            // A recipe can span several rows. Keep fractional per-port
+            // markers separate from the whole-factory total shown in the UI.
+            foreach (var outlet in paths.Where(p => p.Byproduct && p.Finish))
+                Plan.Add(one.Surplus, outlet.Id, outlet.Rate);
+            foreach (var path in paths)
+                if (path.Trunk)
+                    RouteTrunk(path);
+                else
+                    RouteLine(path);
+            if (one.FeedSplitters > 0)
+                ClearTaps();
+            one.Routing = s.Routing;
+            Outlets();
+            Coating();
+            Docks();
+            if (parts.Count > 12500)
+                throw new InvalidOperationException("图纸过大，建议多外接中间品");
+            if (!s.Narrow && s.SiteHeight == 0 && rows.Max(b => b.Y + b.Top) - rows.Min(b => b.Y - b.Bottom) > 155)
+                throw new InvalidOperationException("产线过宽，请选择更多外接材料或提升设备等级");
+            GridPower();
+            var finalStage = plan.Steps.First(n => n.IsFinal);
+            var jobs = rows.Where(r => r.N.IsFinal).SelectMany(b => b.Jobs).ToList();
+            var blueprint = Finish(jobs, false);
+            OrientLine(blueprint);
+            var record = new StripInfo
+            {
+                Orders = jobs,
+                Form = 7
+            };
+            var feeds = paths.Where(c => c.External).OrderByDescending(c => c.Segments[0].Y).ToList();
+            foreach (var feed in feeds)
+                Plan.Add(record.InputRates, feed.Id, feed.Rate);
+            if (ink)
+                Plan.Add(record.InputRates, one.Drug, one.Bottles);
+            record.Feeds = record.InputRates.Keys.ToArray();
+            DescribeLine(blueprint, finalStage, feeds);
+            var draft = new Draft
+            {
+                Bill = s.Used,
+                Short = s.Miss
+            };
+            draft.Pages.Add(blueprint);
+            draft.Strips.Add(record);
+            draft.Delivery.Add(false);
+            if (s.Limit > 0 && blueprint.buildings.Length > s.Limit)
+                set.Constraints.Add("超出蓝图上限 " + s.Limit + " 件，可多选外接料");
+            return draft;
+        }
+    }
+}

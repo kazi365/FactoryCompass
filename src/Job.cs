@@ -1,0 +1,166 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using BepInEx;
+using UnityEngine;
+
+namespace FactoryCompass {
+    public sealed partial class Assistant {
+        sealed class Job {
+            public string Spec,Key,World,Inventory;
+            public ChainSheets Pages;
+            public int Page;
+            public WeakReference Session;
+            public readonly HashSet<int> Done=new HashSet<int>();
+        }
+        Job job;
+        bool hasJob {get{return job!=null;}}
+        HashSet<int> marked {get{return job.Done;}}
+        string lastPlace="",savedRevision="";
+        WeakReference lastSession;
+        static WeakReference SessionRef(){return World.Playing?new WeakReference(GameMain.data):null;}
+        static bool Here(WeakReference wr){return World.Playing?wr!=null&&wr.Target==GameMain.data:wr==null;}
+        static string Location(){
+            if(!World.Playing||GameMain.data==null)return "menu";
+            var d=GameMain.data.gameDesc;
+            return d.creationTime.Ticks+"-"+d.galaxySeed+"-"+(GameMain.localPlanet==null?0:GameMain.localPlanet.id);
+        }
+        void CheckPlace(){
+            string place=Location();
+            if(place!=lastPlace||!Here(lastSession)){
+                mallUi.Confirmed.Clear();borrowLocal=false;local=null;
+                lastPlace=place;lastSession=SessionRef();
+            }
+        }
+        static string InventoryFor(ChainSheets set){
+            if(!World.Playing)return "menu";
+            var ids=set.Layouts.Bill.Keys.Concat(Stock.Belts).Concat(Stock.Arms).Concat(Stock.Pools.SelectMany(v=>v))
+                .Concat(new[]{GameIds.Dispenser,GameIds.LogisticsBot,GameIds.TeslaTower,GameIds.SmallStorage,GameIds.SatelliteSubstation,GameIds.Splitter,GameIds.Piler}).Distinct().OrderBy(q=>q);
+            var h=GameMain.history;
+            return World.Limit+"/"+h.dispenserUnlocked+"/"+h.logisticCourierSpeedModified+"/"+h.logisticCourierCarries+"/"+
+                string.Join(",",ids.Select(id=>id+"="+World.Have(id)+(World.Item(id)?"Y":"N")).ToArray())+
+                "/"+h.recipeUnlocked.Count;
+        }
+        PlanSpec CurrentSpec(){
+            var extra=sheets.Single?lineUi.LineSpec:new PlanSpec();
+            return new PlanSpec{SelfSpray=extra.SelfSpray,Narrow=extra.Narrow,Dock=extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
+                Tier=mallUi.MallTier,Mode=mallUi.MallMode,Shape=mallUi.MallShape,Feed=mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
+                BeltTier=lineUi.LineBelt,ArmTier=lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=lineUi.LockedUnits,Recipes=lineUi.LockedRecipes,
+                UsePlanet=borrowLocal&&canBorrow,Refill=mallUi.Refill,Choice=sheets.Key,Orders=mallUi.Basket,
+                Limits=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,true)),Rates=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,false)),
+                Buy=buy,Confirmed=mallUi.Confirmed};
+        }
+        static string Revision(ChainSheets set,string spec){
+            return PlanSpec.Hash(spec+"\n"+string.Join("\n",set.Layouts.Pages.Select(p=>
+                p.ToBase64String().Split('"')[1]+" "+p.desc).ToArray())+"\n"+string.Join("\n",set.Flights.ToArray()));
+        }
+        void BeginJob(){
+            if(sheets==null)return;
+            string spec=CurrentSpec().Encode(),key=Revision(sheets,spec);
+            bool keep=hasJob&&job.Key==key&&job.World==Location()&&Here(job.Session);
+            if(!keep){
+                job=new Job{Spec=spec,Pages=sheets,Key=key,World=Location(),Inventory=InventoryFor(sheets),Session=SessionRef()};
+                LoadProgress();
+            }
+            stagePage=job.Page;
+            SetBaseline();Go(Page.Stages);
+            if(savedRevision!=""&&savedRevision!=key)Alert("与保存时的配置或图纸有变化，已单独记录进度。");
+            else if(job.Done.Count>0)Alert("已完成 "+job.Done.Count+" / "+sheets.Layouts.Pages.Count+" 张。");
+            else if(sheets.Constraints.Count>0)Alert("有 "+sheets.Constraints.Count+" 项提醒，请先查看工序与检查。");
+        }
+        void ResumeJob(){
+            if(!hasJob)return;
+            if(job.World!=Location()||!Here(job.Session)){
+                RestoreIntent(PlanSpec.Parse(job.Spec),false);
+                Alert("存档或星球已变化，已按当前条件试算。确认目标后再看新图。");return;
+            }
+            sheets=job.Pages;stagePage=job.Page;
+            SetBaseline();Go(Page.Stages);
+            if(InventoryFor(sheets)!=job.Inventory)
+                Alert("科技或背包有变化，保留原图。可先看清单，或回建筑超市重新计算。");
+        }
+        string ProgressPath(){
+            return Path.Combine(Path.Combine(Paths.ConfigPath,"FactoryCompass"),PlanSpec.Hash(job.World+"|"+job.Key)+".progress");
+        }
+        void LoadProgress(){
+            if(!World.Playing)return;
+            try {
+                string path=ProgressPath();if(!File.Exists(path)||new FileInfo(path).Length>4096)return;
+                int max=job.Pages.Layouts.Pages.Count;
+                var values=File.ReadAllText(path).Split(',');
+                for(int i=0;i<values.Length;i++){
+                    int v;if(!int.TryParse(values[i],out v)||v<0||v>=max)continue;
+                    if(i==0)job.Page=v;else job.Done.Add(v);
+                }
+            }catch(Exception ex){Logger.LogWarning("Read progress: "+ex.Message);}
+        }
+        void SetPage(int index){
+            job.Page=stagePage=index;Dirty();
+            if(!World.Playing||job.World!=Location()||!Here(job.Session))return;
+            try{
+                string path=ProgressPath();Directory.CreateDirectory(Path.GetDirectoryName(path));
+                string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try{
+                    File.WriteAllText(temp,index+","+string.Join(",",marked.OrderBy(n=>n).Select(n=>n.ToString()).ToArray()));
+                    if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
+                }finally{if(File.Exists(temp))File.Delete(temp);}
+            }catch(Exception ex){Logger.LogWarning("Write progress: "+ex.Message);Alert("本次会话保留页码，未能写入施工记录。");}
+        }
+        void MarkPage(){
+            if(!World.Playing||job.World!=Location()||!Here(job.Session)){Alert("星球或存档已变化，请重新核对。");return;}
+            if(marked.Remove(stagePage)){SetPage(stagePage);return;}
+            marked.Add(stagePage);int n=sheets.Layouts.Pages.Count;
+            int next=stagePage;
+            for(int step=1;step<n;step++){int k=(stagePage+step)%n;if(!marked.Contains(k)){next=k;break;}}
+            SetPage(next);
+            Alert(marked.Count==n?"整套已标记完成，请核对进料和供电。":"已完成 "+marked.Count+" / "+n+" 张。");
+        }
+        const string SpecName="工厂配置.fcplan";
+        static string ConfigOf(Entry e){return Path.Combine(Path.GetDirectoryName(e.Full),SpecName);}
+        static bool HasSpec(Entry e){return e.Custom&&e.Rel.StartsWith("00 工业助手定制/规划 ")&&File.Exists(ConfigOf(e));}
+        void SaveSeries(){
+            if(!hasJob)return;
+            var stored=PlanSpec.Parse(job.Spec);
+            var pages=job.Pages.Layouts.Pages;
+            string folder="规划 "+SafeName(World.Name(stored.Orders.Keys.Min()))+(stored.Orders.Count>1?"等":"")+" "+job.Key;
+            string path=Path.Combine(Path.Combine(Path.Combine(GameConfig.blueprintFolder,"00 工业助手定制"),folder),SpecName);
+            int count=0;
+            try{
+                for(int i=0;i<pages.Count;i++)if(WritePage(pages[i],folder,(i+1).ToString("00")+" "))count++;
+                string indexPath=path+".pages";
+                bool legacy=File.Exists(indexPath)&&new FileInfo(indexPath).Length<=1048576&&File.ReadAllText(indexPath).StartsWith("1|");
+                PlanSpec.Save(indexPath,PageList(job.Pages,legacy));
+                PlanSpec.Save(path,job.Spec);
+            }finally{catalog.Scan();}
+            Alert("已存入「我的定制」，新增 "+count+" 张，保留 "+(pages.Count-count)+" 张。可从任一页整套选型。");
+        }
+        void LoadSeries(Entry e){
+            string path=ConfigOf(e);
+            if(!HasSpec(e)||new FileInfo(path).Length>32768)throw new InvalidDataException("未能读取整套配置");
+            var config=PlanSpec.Parse(File.ReadAllText(path));
+            if(!(config.Factory?config.Orders.Keys.All(planner.Recipes.ContainsKey):config.Orders.Keys.All(IsBuilding)))throw new InvalidDataException("部分建筑已不存在，原蓝图仍保留");
+            string name=Path.GetFileName(Path.GetDirectoryName(path));
+            string prior=name.Substring(name.LastIndexOf(' ')+1);
+            RestoreIntent(config,true);savedRevision=prior;
+            if(sheets!=null&&Revision(sheets,CurrentSpec().Encode())==prior)
+                Alert("已还原整套配置。点看布局可继续同一星球上的进度。");
+            else Alert("已按当前科技和背包重算整套，原图仍保留。手动供料需重新确认。");
+        }
+        void RestoreIntent(PlanSpec config,bool same){
+            StartTemporary();CheckPlace();lineUi.LineSpec=config;
+            foreach(var p in config.Orders)mallUi.Basket.Add(p.Key,p.Value);
+            lineUi.LineRouting=config.Routing;lineUi.LineGrid=Stock.AvailableGrid(config.Grid,World.Item(GameIds.TeslaTower),World.Item(GameIds.SatelliteSubstation));lineUi.LineOutlet=config.Outlet;lineUi.LineBelt=config.BeltTier;lineUi.LineArm=config.ArmTier;lineUi.FactoryMode=config.Factory;lineUi.LineSpray=config.Spray;lineUi.LineGrade=config.Grade;lineUi.LabCap=config.Height;
+            lineUi.PlanVariant=config.Variant;lineUi.LockedUnits=config.Machines;lineUi.LockedRecipes=config.Recipes;
+            mallUi.ShelfTargets=config.Limits;mallUi.RateTargets=config.Rates;
+            mallUi.MallTier=config.Tier;mallUi.MallMode=config.Mode;mallUi.MallShape=config.Shape;mallUi.MallFeed=config.Feed;goalIndex=config.Goal;
+            mallUi.ExternalSender=config.External;borrowLocal=config.UsePlanet;mallUi.Refill=config.Refill;
+            buy.Clear();buy.UnionWith(config.Buy);mallUi.Confirmed.Clear();
+            OpenPlanning();
+            if(same&&mallUi.Choices.Count>0){
+                var option=mallUi.Choices.FirstOrDefault(v=>v.Key==config.Choice);
+                if(option!=null&&option.Missing<=mallUi.Choices[0].Missing&&option.Constraints.Count<=mallUi.Choices[0].Constraints.Count)sheets=option;
+            }
+        }
+    }
+}
