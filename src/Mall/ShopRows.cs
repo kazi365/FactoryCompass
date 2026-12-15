@@ -402,21 +402,112 @@ namespace FactoryCompass {
             shopTop=6;
         }
         bool shortShop,westShop;
+        // Keep the board assembler on its own smelter. Split the remaining
+        // taps into two independent iron belts so one end cannot starve the other.
+        void Foundry(List<Request> orders,StripInfo info){
+            var ids=new[]{GameIds.SmallStorage,GameIds.ArcSmelter,GameIds.SorterI,GameIds.AssemblerI,GameIds.WindTurbine,GameIds.TeslaTower,Gear,GameIds.BeltI};
+            var steps=ids.Where(id=>id==Gear||orders.Any(o=>o.Product==id))
+                .Select(id=>id==Gear?s.Prep[5]:orders.Single(o=>o.Product==id)).ToList();
+            bool stone=steps.Any(t=>t.Input.Contains(Brick(s)));
+            bool coil=steps.Any(t=>t.Input.Contains(Coil));
+            bool maker=steps.Any(o=>o.Product==GameIds.AssemblerI);
+            int centre=maker?9:7;
+            int left=8-steps.FindIndex(o=>o.Product==GameIds.SorterI)*4;
+            var first=new Track(Iron,4);var last=new Track(Iron,4);var ore=new Track(IronOre,8);
+            var boards=new Track(Board,3);var copper=new Track(CopperOre,9);
+            var gears=new Track(Gear,-2);var coils=new Track(Coil,2);var bricks=new Track(Brick(s),-2);
+            BlueprintBuilding wheel=null,firstCustomer=null;
+            for(int i=0;i<steps.Count;i++){
+                var order=steps[i];
+                var m=Machine(order,left+i*4,0);
+                if(i==0)firstCustomer=m;
+                var iron=i<(steps.Count+1)/2?first:last;
+                iron.Load(m,0);
+                if(order.Product==Gear){wheel=m;continue;}
+                if(order.Product==GameIds.BeltI)
+                    Arm(new End(wheel,1,0),new End(m,3,0),Gear);
+                else if(order.Input.Contains(Gear))gears.Load(m,2,-1);
+                if(order.Input.Contains(Board))boards.Load(m,0,m.localOffset_x==8&&!maker?1:-1);
+                if(order.Input.Contains(Coil))coils.Load(m,0,m.localOffset_x<centre+8?-1:1);
+                if(order.Input.Contains(Brick(s)))bricks.Load(m,2,1);
+                Output(m,order,2,4);
+            }
+            if(maker)last.Load(wheel,0,-1);
+            if(gears.To.Count>0){gears.Supply(wheel,2,1);Wire(gears,(int)wheel.localOffset_x,gears.To.Min(t=>t.X));}
+            if(stone){
+                var kiln=Machine(s.Prep[4],left-4,0);
+                var stoneLine=new Track(Stone,2);stoneLine.Load(kiln,0);
+                Intake(stoneLine,left-4,false);
+                Arm(new End(kiln,1,0),new End(firstCustomer,3,0),Brick(s));
+                if(bricks.To.Count>1){
+                    bricks.To.RemoveAt(0);bricks.Supply(kiln,2);
+                    Wire(bricks,left-5,bricks.To.Max(t=>t.X));
+                }
+            }
+            var chip=Machine(s.Prep[50],centre,6);var cu=Machine(s.Prep[3],centre+4,6);
+            copper.Load(cu,0);copper.Load(cu,0,-1);Intake(copper,centre+3,false);
+            Arm(new End(cu,3,0),new End(chip,1,0),Copper);
+            Branch(boards,chip);
+            if(coil){
+                var wind=Machine(s.Prep[6],centre+8,6);var magnet=Machine(s.Prep[2],centre+12,6);
+                ore.Load(magnet,0);
+                Arm(new End(cu,1,0),new End(wind,3,0),Copper);
+                Arm(new End(magnet,3,0),new End(wind,1,0),Magnet);
+                Branch(coils,wind);
+            }
+            // Furnace and assembler centres need four cells for native sorter
+            // clearance. A single Mk.I arm at this span moves only 45/min.
+            var dedicated=Machine(s.Prep[1],centre-4,6);ore.Load(dedicated,0);
+            Arm(new End(dedicated,1,0),new End(chip,3,0),Iron);
+            Arm(new End(dedicated,1,1),new End(chip,3,-1),Iron);
+            int x1=Math.Min(centre-7,left+2);
+            int x2=Math.Max(centre+(coil?15:7),last.To.Max(t=>t.X)-(last.To.Count>2?3:-1));
+            foreach(var lane in new[]{first,last}){
+                // Two span-three Mk.I sorters (30/min each) per arc smelter.
+                // Five iron + one magnet at most use 340 of 360 ore/min.
+                int count=Math.Min(2,(lane.To.Count+1)/2);
+                for(int i=0;i<count;i++){
+                    var a=Machine(s.Prep[1],lane==first?x1-3*i:x2+3*i,6);
+                    ore.Load(a,0,i==count-1?(lane==first?1:-1):0);lane.Supply(a,2,i>0?-1:0);
+                }
+                // Connect(false) trims both ends to the assigned ports.
+                Wire(lane,lane==first?x1:x2,lane==first?lane.To.Max(t=>t.X):lane.To.Min(t=>t.X));
+            }
+            Intake(ore,ore.To.Min(t=>t.X),false);
+            info.Feeds=stone?new[]{CopperOre,IronOre,Stone}:new[]{CopperOre,IronOre};
+        }
         // One Mk.I assembler alone can drain eight gears per cycle. Give
         // belts their own wheel and iron run; reserve two other wheels for
         // the assembler. All five smelters share the same ore intake.
         Draft FastStarter(SupplyChain plan,ChainSheets sheets){
             if(s.Mode==2||s.Dock!=0||s.Spray!=0||!ShopPlanner.IsOre(plan))return null;
             var finals=plan.Steps.Where(n=>n.IsFinal).OrderBy(n=>n.Id).ToArray();
-            if(finals.Length!=3||!finals.Select(n=>n.Id).SequenceEqual(new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI})||
-                finals.Any(n=>n.Machines.Count!=1)||!finals.Select(n=>n.Recipe.Id).SequenceEqual(new[]{84,85,45}))return null;
-            if(!plan.Steps.Select(n=>n.Recipe.Id).OrderBy(id=>id).SequenceEqual(new[]{1,3,5,45,50,84,85})||
-                new[]{1,3,5,50}.Any(i=>!s.Prep.ContainsKey(i))||
-                plan.Steps.Any(n=>n.Machines.Count>(n.Id==Iron?5:n.Id==Gear?3:1)))return null;
+            bool trio=finals.Select(n=>n.Id).SequenceEqual(new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI});
+            if(!trio&&s.Limits.Count==0)return null;
+            var products=new[]{GameIds.BeltI,GameIds.SorterI,GameIds.SmallStorage,GameIds.TeslaTower,
+                GameIds.WindTurbine,GameIds.ArcSmelter,GameIds.AssemblerI};
+            var recipes=new[]{84,85,86,8,7,56,45};
+            if(!finals.Any(n=>n.Id==GameIds.BeltI)||!finals.Any(n=>n.Id==GameIds.SorterI))return null;
+            foreach(var n in finals){
+                int k=Array.IndexOf(products,n.Id);
+                if(k<0||n.Machines.Count!=1||n.Recipe.Id!=recipes[k])return null;
+            }
+            var prep=new List<int>{1,3,5,50};
+            if(finals.Any(n=>n.Recipe.In.Contains(Brick(s))))prep.Add(4);
+            if(finals.Any(n=>n.Recipe.In.Contains(Coil)))prep.AddRange(new[]{2,6});
+            if(!plan.Steps.Where(n=>!n.IsFinal).Select(n=>n.Recipe.Id).OrderBy(id=>id).SequenceEqual(prep.OrderBy(id=>id))||
+                prep.Any(i=>!s.Prep.ContainsKey(i))||
+                plan.Steps.Any(n=>n.Machines.Count>(n.Id==Iron?5:n.Id==Gear&&trio?3:1)))return null;
+            foreach(var n in plan.Steps.Where(n=>!n.IsFinal)){
+                var part=s.Prep[n.Recipe.Id];
+                if(part.Product!=n.Id||part.Recipe!=n.Recipe.Id||part.Kind!=n.Kind||
+                    !part.Input.SequenceEqual(n.Recipe.In)||!part.Qty.SequenceEqual(n.Recipe.Qty))return null;
+            }
             var orders=finals.Select(n=>n.Machines.Single()).ToList();
+            if(!CanSmelt(orders,s)||orders.Any(o=>!o.Input.Contains(Iron)))return null;
             var demand=new ShopDemand(plan,s.Limits);
             var row=new StripInfo{Form=demand.Batch?8:9,Orders=orders,Ore=true};
-            PriorityRow(orders,row);
+            if(trio)PriorityRow(orders,row);else Foundry(orders,row);
             shortLinks=shortShop=true;
             if(!Connect(false))throw new InvalidOperationException("开局超市分路失败");
             foreach(int id in row.Feeds){

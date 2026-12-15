@@ -39,6 +39,7 @@ function Get-FactorySources {
         (Get-Content -LiteralPath $byName.Assistant -Raw) -match 'AssemblyVersion\("0\.3\.0\.0"\)' -and
         !($v031 | Where-Object { $byName.ContainsKey($_) })
     if (!$previous) { $units += $v031 }
+    if ($root -eq $current -or $byName.ContainsKey('StarterMatrix')) { $units += 'StarterMatrix' }
     if (!$legacy) {
         $required = $units + @(
             'Assistant','Industry','PanelState','PlanSpec','Profile','Updater',

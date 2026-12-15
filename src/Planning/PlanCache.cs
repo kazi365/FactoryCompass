@@ -253,7 +253,7 @@ namespace FactoryCompass {
         }
 
         Front MeasuredFront(List<Option> verified,Dictionary<OptimizeWeights,Option> floors,int previous){
-            var stable=Available(verified);
+            var stable=MeasuredChoices(verified);
             foreach(var option in verified.Skip(previous)){
                 var r=option.Result;
                 if(r.Pick.Bottles<=0||r.NoSprayRaw>0)continue;

@@ -116,6 +116,9 @@ namespace FactoryCompass {
             bool local=full.Active.Any(n=>Component(n.Id)&&!keep.Contains(n.Id)&&Covered(n));
             if(!tower&&!delivery&&stock.ShopBoundary!=2&&external.Count==0){
                 var ore=TryLayout(external);
+                // A fully served starter batch may take just over one minute
+                // to start the last shelf. Keep the single ore page if it fits.
+                if(Fits(ore)&&!local&&ServedStarter(ore))return ore;
                 if(ore!=null&&(stock.ShopBoundary==1||Fits(ore)&&!local&&
                     (stock.Limits.Count==0?ore.Service==null||ore.Service.Fulfilment>=.999:ore.Layout.Balanced&&Prompt(ore))))return Accelerate(ore);
             }
@@ -215,6 +218,10 @@ namespace FactoryCompass {
             }catch(InvalidOperationException ex){if(error=="")error=ex.Message;}
             catch(System.IO.InvalidDataException ex){if(error=="")error=ex.Message;}
             return null;
+        }
+        internal static bool ServedStarter(ShopPlan p){
+            return p.Layout.Balanced&&p.Layout.Shelf.Count>0&&p.External.Count==0&&p.Service!=null&&
+                p.Service.Fulfilment>=.999999&&p.Service.First.Count==p.Layout.Shelf.Count;
         }
         internal static bool Prompt(ShopPlan p){
             return p.Service!=null&&p.Service.Fulfilment>=.999999&&

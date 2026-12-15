@@ -179,7 +179,8 @@ namespace FactoryCompass {
                         if(fits)break;
                     }catch(InvalidOperationException ex){issue=ex.Message;break;}
                 }
-                if(chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit)&&ShopPlanner.Prompt(chosen))break;
+                if(chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit)&&
+                    (ShopPlanner.Prompt(chosen)||ShopPlanner.ServedStarter(chosen)))break;
             }
             if(chosen==null)throw new InvalidOperationException(issue==""?"无法生成完整的一体超市":issue);
             if(stop())throw new OperationCanceledException();

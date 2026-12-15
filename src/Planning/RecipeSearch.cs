@@ -303,7 +303,7 @@ namespace FactoryCompass {
                     publish(root,new AutoPlan.Result{Complete=true,Problem=AutoPlan.MainProblem(failures,"现有供料无法满足目标，请核对原料来源。")});
                     return;
                 }
-                var stable=Available(eligible);
+                var stable=MeasuredChoices(eligible);
                 if(verified!=null)verified.AddRange(stable);
                 var best=AutoPlan.Recommend(stable.Select(x=>x.Result.Pick),root.Stock.Limit,root.Stock.Weights);
                 var chosen=eligible.First(x=>x.Result.Pick==best);

@@ -10,9 +10,51 @@ public static partial class ChainTests {
         return string.Join("\n",pick.Layouts.Pages.Select(b=>b.ToBase64String().Split('"')[1]).ToArray());
     }
 
+    static void StarterPageChecks(Stock basic){
+        // Synthetic tradeoff: the low-power recipe needs parallel copies,
+        // the faster recipe fits a single page at the same input rate.
+        var p=new Planner{Known=id=>true};
+        p.Machines[1]=new List<Machine>{new Machine(2302,1,.01)};
+        p.Machines[0]=new List<Machine>{new Machine(2303,.75,.27)};
+        Recipe(p,1,1,1301,720,1,1001,1);
+        Recipe(p,0,50,1301,60,1,1001,1);
+        var s=basic.Fresh();
+        s.InGame=true;s.Limit=60;s.BeltTier=1;s.ArmTier=1;s.Grid=1;s.Bag=id=>1000;
+        s.Unlocked=id=>id==1001||id==1301||id==2001||id==2011||id==2201||id==2302||id==2303;
+        var pool=new RecipeSearch.Cache();
+        Func<OptimizeWeights,RecipeSearch> search=w=>{
+            var stock=s.Fresh();stock.Weights=w;
+            var model=new AutoPlan{Recipes=p,Product=1301,PerMinute=60,Stock=stock,
+                Family=i=>i,Outside=new HashSet<int>()};
+            return new RecipeSearch(model,new Dictionary<int,LocalFeed>(),new HashSet<int>(),pool);
+        };
+        Func<RecipeSearch,ChainSheets> solve=probe=>{
+            AutoPlan.Result r=null;
+            probe.Run(()=>false,(m,x)=>r=x);
+            A(r!=null&&r.Complete&&AutoPlan.Verified(r.Pick),"starter routes "+(r==null?"missing":r.Problem));
+            return r.Pick;
+        };
+        var power=new OptimizeWeights(0,0,1,0);
+        var first=solve(search(OptimizeWeights.Balanced));
+        A(first.Single&&first.Layouts.Pages[0].buildings.Any(b=>b.recipeId==50),"starter single route");
+        var axis=solve(search(power));
+        var warm=search(power);
+        var selected=solve(warm);
+        A(warm.CacheHit&&axis.Single&&PagePayload(first)==PagePayload(axis)&&
+            PagePayload(axis)==PagePayload(selected),"starter single route after weight switch");
+        var locked=s.Unlocked;
+        s.Unlocked=id=>id==2002||locked(id);
+        A(solve(search(power)).BeltCopies,"green belt unlock restores the power preference");
+        s.Unlocked=locked;
+        p.Recipes[1301].Single(f=>f.Id==50).Qty[0]=2;
+        pool.Clear();
+        A(solve(search(power)).BeltCopies,"cannot double an unverified inlet to save a page");
+    }
+
     public static void CacheChecks(string file){
         Stock basic;
         var p=Vanilla(file,out basic);p.Preference=RoutePreference.Standard;
+        StarterPageChecks(basic);
         int[] items=File.ReadLines(file).Where(x=>x.StartsWith("I|")).Select(x=>int.Parse(x.Split('|')[1])).OrderBy(i=>i).ToArray();
         var local=new Dictionary<int,LocalFeed>();
         var inside=new HashSet<int>();

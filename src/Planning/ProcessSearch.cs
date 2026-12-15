@@ -181,6 +181,27 @@ namespace FactoryCompass {
             if(group.Any(x=>x.Gap<1e-7))group=group.Where(x=>x.Gap<1e-7).ToList();
             return group;
         }
+        // Page count and real inlet demand are only known after simulation.
+        // Keep this out of the estimate-only equipment search.
+        List<Option> MeasuredChoices(List<Option> options){
+            var group=Available(options);
+            var s=root.Stock;
+            if(group.Count<2||!ChainSheets.MayRepeat(s)||s.BeltTier>1||
+                !s.Unlocked(GameIds.BeltI)||s.Unlocked(GameIds.BeltII)||s.Unlocked(GameIds.BeltIII))return group;
+            var copies=group.Select(o=>o.Result.Pick).Where(q=>q.BeltCopies).ToList();
+            if(copies.Count==0)return group;
+            // Saving a page must never require more missing parts or assume
+            // that a new or larger external feed can be supplied.
+            var singles=group.Where(o=>{
+                var q=o.Result.Pick;
+                return q.Single&&AutoPlan.Verified(q)&&Buildable(q,s)&&
+                    PlantBalance.At(q.Trial.Rate,root.Product)>=root.PerMinute*FlowResult.Target&&
+                    copies.All(other=>q.Missing<=other.Missing&&q.Constraints.Count<=other.Constraints.Count&&
+                        q.NetInlets.All(feed=>feed.Value<=PlantBalance.At(other.NetInlets,feed.Key)+1e-7||
+                            Covers(feed.Key,feed.Value)));
+            }).ToList();
+            return singles.Count>0?singles:group;
+        }
         List<Option> Frontier(Func<bool> stop){
             var all=new List<Option>();
             var feasible=Available(options);

@@ -84,7 +84,7 @@ namespace FactoryCompass
             return AssembleOne(plan, plain);
         }
 
-        static ChainSheets AssembleOne(SupplyChain plan, Stock inventory)
+        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false)
         {
             var set = new ChainSheets(inventory.Facilities)
             {
@@ -92,7 +92,8 @@ namespace FactoryCompass
                 Joined = true,
                 Variant = inventory.Variant
             };
-            var whole = new Layout(inventory).FactoryLine(plan, set);
+            var layout = new Layout(inventory);
+            var whole = compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set);
             set.Append(whole, 0);
             set.ReadUnits(plan);
             if (set.Flights.Count == 0) set.Flights.Add("");
@@ -963,6 +964,12 @@ namespace FactoryCompass
             GridPower();
             var finalStage = plan.Steps.First(n => n.IsFinal);
             var jobs = rows.Where(r => r.N.IsFinal).SelectMany(b => b.Jobs).ToList();
+            return FinishLine(jobs, finalStage, paths.Where(c => c.External)
+                .OrderByDescending(c => c.Segments[0].Y).ToList());
+        }
+
+        Draft FinishLine(List<Request> jobs, Need finalStage, List<Circuit> feeds)
+        {
             var blueprint = Finish(jobs, false);
             OrientLine(blueprint);
             var record = new StripInfo
@@ -970,7 +977,6 @@ namespace FactoryCompass
                 Orders = jobs,
                 Form = 7
             };
-            var feeds = paths.Where(c => c.External).OrderByDescending(c => c.Segments[0].Y).ToList();
             foreach (var feed in feeds)
                 Plan.Add(record.InputRates, feed.Id, feed.Rate);
             if (ink)
@@ -986,7 +992,7 @@ namespace FactoryCompass
             draft.Strips.Add(record);
             draft.Delivery.Add(false);
             if (s.Limit > 0 && blueprint.buildings.Length > s.Limit)
-                set.Constraints.Add("超出蓝图上限 " + s.Limit + " 件，可多选外接料");
+                one.Constraints.Add("超出蓝图上限 " + s.Limit + " 件，可多选外接料");
             return draft;
         }
     }

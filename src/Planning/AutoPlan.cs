@@ -349,6 +349,20 @@ namespace FactoryCompass
         // Exhaust the original single-page template before opening tower pages.
         internal Result SolveOne(int size, Func<bool> stop)
         {
+            if(Product==GameIds.BlueMatrix && (Stock.Limit>0&&Stock.Limit<=300 || ChainSheets.MayRepeat(Stock))
+                && Layout.CanPackBlue(Chain,Stock)){
+                try{
+                    var stock=Stock.Fresh();
+                    var packed=ChainSheets.AssembleOne(Chain,stock,true);
+                    if(stop())throw new OperationCanceledException();
+                    if(ChainSheets.FitsPage(packed.Layouts.Pages[0],Stock)&&packed.TransportBound>=.999999){
+                        packed.Trial=packed.Forecast(Chain,stock,stop);
+                        if(Verified(packed))
+                            return new Result{Pick=packed,Equipment=Stock.Fresh(),Complete=true,Tested=1,Forecasts=1};
+                    }
+                }catch(InvalidOperationException ex){if(Trace!=null)Trace("Blue "+ex.Message);}
+                catch(System.IO.InvalidDataException ex){if(Trace!=null)Trace("Blue "+ex.Message);}
+            }
             var first = SearchSingle(size, stop, false);
             TraceChoice("SolveOne", first);
             if (stop()) throw new OperationCanceledException();
