@@ -11,7 +11,7 @@ namespace FactoryCompass {
             lineUi.LockedUnits=new Dictionary<int,int>();lineUi.LockedRecipes=new Dictionary<int,int>();
         }
         static int StorageDepth(){return World.Playing?Math.Max(1,GameMain.history.storageLevel):2;}
-        static int LabDepth(){return World.Playing?Math.Max(1,GameMain.history.labLevel):3;}
+        static int LabDepth(){return World.Playing?Math.Min(LayoutLimits.LabLevels,Math.Max(1,GameMain.history.labLevel)):3;}
         void ConfigureFactory(Stock s){
             s.BeltTier=lineUi.LineBelt;s.ArmTier=lineUi.LineArm;s.Grid=Stock.AvailableGrid(lineUi.LineGrid,s.Unlocked(GameIds.TeslaTower),s.Unlocked(GameIds.SatelliteSubstation));s.Routing=lineUi.LineRouting;s.Outlet=lineUi.LineOutlet;
             s.Factory=lineUi.FactoryMode;s.Single=lineUi.FactoryMode&&!mallUi.Refill;s.Grade=lineUi.LineGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.LineGrade)).HpMax;s.Spray=lineUi.LineSpray;s.RecipeIds=lineUi.LockedRecipes;s.MachineIds=lineUi.LockedUnits;
@@ -27,7 +27,7 @@ namespace FactoryCompass {
             }
             s.LabDepth=lineUi.LabCap>0?Math.Min(lineUi.LabCap,LabDepth()):LabDepth();s.BoxDepth=StorageDepth();
             s.Variant=lineUi.PlanVariant;s.Pattern=PatternRank;
-            if(s.Variant>=10)s.LabDepth=1;
+            if(!s.Single&&s.Variant>=10)s.LabDepth=1;
             int point=LDB.items.Select(GameIds.Proliferator(lineUi.LineGrade)).Ability;
             s.Bonus=Cargo.incTableMilli[point];s.Acc=Cargo.accTableMilli[point];s.Power=Cargo.powerTableRatio[point];
         }
@@ -38,7 +38,7 @@ namespace FactoryCompass {
             Label(row,canBorrow?"本星已有产能  "+Num(make)+" / 分":"进入存档后可按现有设备补缺",15,2,391,39,16,Blue);
             Label(row,lineUi.LineSpray==0?"设备随科技与库存选型，手选机型优先":World.Name(GameIds.Proliferator(lineUi.LineGrade))+" · "+sprayNames[lineUi.LineSpray]+"，按图中药带或物流塔供药",15,37,490,38,15,lineUi.LineSpray==0?Mute:Gold);
             bool labs=chain!=null&&chain.Steps.Any(n=>n.Kind==2);
-            if(labs)ButtonAt(row,lineUi.LabCap==1?"研究站平铺":"研究站叠 "+LabDepth()+" 层",504,17,158,47,delegate{lineUi.LabCap=lineUi.LabCap==1?0:1;ComputePlan();},1,15);
+            if(labs)ButtonAt(row,lineUi.LabCap==1?"研究站平铺":"研究站最多 "+LabDepth()+" 层",504,17,158,47,delegate{lineUi.LabCap=lineUi.LabCap==1?0:1;ComputePlan();},1,15);
             if(canBorrow&&!mallUi.Refill)ButtonAt(row,lineUi.ExpandedTarget>0?"恢复原目标":"只补缺口",677,17,145,47,delegate{
                 if(lineUi.ExpandedTarget>0){mallUi.RateTargets[id]=lineUi.ExpandedTarget;lineUi.ExpandedTarget=0;ComputePlan(true);return;}
                 var balance=ReadPlanet();

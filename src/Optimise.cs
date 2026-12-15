@@ -21,6 +21,8 @@ namespace FactoryCompass {
         }
         ShopSearch shopSearch;
         sealed class GoalSearch {
+            internal AutoPlan Factory;
+            internal AutoPlan.Result Replanned;
             internal ChainSheets Source,Result;
             internal SupplyChain Chain;
             internal Stock Stock;
@@ -28,13 +30,17 @@ namespace FactoryCompass {
             internal volatile bool Stopped,Done;
 
             internal void Run(object state){
-                try{Result=AutoPlan.BestGoal(Chain,Stock,Source,()=>Stopped);}
+                try{
+                    if(Factory==null)Result=AutoPlan.BestGoal(Chain,Stock,Source,()=>Stopped);
+                    else Factory.Run(()=>Stopped,r=>{if(r.Complete)Replanned=r;});
+                }
                 catch(OperationCanceledException){}
                 catch(Exception ex){Error=ex;}
                 finally{Done=true;}
             }
         }
         GoalSearch goalSearch;
+        bool ReplanningFactory {get{return goalSearch!=null&&goalSearch.Factory!=null;}}
         string goalFailure="";
 
         void CancelGoalSearch(){
@@ -63,6 +69,19 @@ namespace FactoryCompass {
             if(ViewingMonitor(MonitorTab.Acceptance)&&Time.unscaledTime>diagnosticsUi.NextSample)RefreshMonitor();
             if(goalSearch!=null&&(page!=Page.Goals||goalSearch.Source!=sheets||goalSearch.Chain!=chain))
                 CancelGoalSearch();
+            if(ReplanningFactory){
+                if(!goalSearch.Done)return;
+                var work=goalSearch;goalSearch=null;
+                var plan=work.Replanned;
+                if(plan!=null&&plan.Pick!=null){
+                    chain=work.Factory.Chain;sheets=plan.Pick;
+                    lineUi.ActiveStock=plan.Equipment;
+                    mallUi.Choices.Add(sheets);
+                }else{
+                    planIssue=plan!=null?plan.Problem:work.Error!=null?work.Error.Message:"规划已取消";
+                }
+                Dirty();return;
+            }
             if(page!=Page.Goals||sheets==null||sheets.Trial!=null||chain==null||goalFailure!="")return;
             if(goalSearch==null){
                 goalSearch=new GoalSearch{Source=sheets,Chain=chain,Stock=lineUi.ActiveStock};

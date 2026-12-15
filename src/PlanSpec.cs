@@ -85,7 +85,7 @@ namespace FactoryCompass {
             bool ports=network||t.Length==25&&t[0]=="FC4";
             bool live=ports||t.Length==24&&t[0]=="FC3";
             bool extended=live||t.Length==22&&t[0]=="FC2";
-            if(!extended&&(t.Length!=15||t[0]!="FC1")||t[9].Length>500||t[9].Any(c=>"PJSDB0123456789".IndexOf(c)<0))
+            if(!extended&&(t.Length!=15||t[0]!="FC1")||t[9].Length>LayoutLimits.Pages+2||t[9].Any(c=>"PJSDB0123456789".IndexOf(c)<0))
                 throw new InvalidDataException("无法识别这版规划配置");
             var p=new PlanSpec{Tier=Number(t[1],0,4),Mode=Number(t[2],0,2),Shape=Number(t[3],0,3),Feed=Number(t[4],0,2),Goal=Number(t[5],0,2),
                 External=Number(t[6],0,1)==1,UsePlanet=Number(t[7],0,1)==1,Refill=Number(t[8],0,1)==1,Choice=t[9],

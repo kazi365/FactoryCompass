@@ -86,7 +86,7 @@ namespace FactoryCompass {
             foreach(var m in chain.Data.Machines[f.Type]){
                 if(m.Speed<=0||pinned!=0&&m.Id!=pinned||!pool.Contains(m.Id)||!s.Unlocked(m.Id))continue;
                 int count=Math.Max(1,(int)Math.Ceiling(work/m.Speed-1e-9));
-                int floor=n.Kind==2&&f.In.Length==6?Math.Max(1,s.LabDepth):1;
+                int floor=n.Kind==2?ArmTransport.LabHeight(s,n,m):1;
                 int bases=(count+floor-1)/floor,run=Math.Max(1,width/pitch),rows=(bases+run-1)/run;
                 int coats=s.Applies(f)?rows*f.In.Length:0;
                 choices.Add(new Plant{Id=m.Id,MW=m.MW*n.Draw*count,

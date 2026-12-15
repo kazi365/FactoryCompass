@@ -46,6 +46,16 @@ namespace FactoryCompass {
             s.Stack=i=>stacks.ContainsKey(i)?stacks[i]:1;
             s.Bag=i=>counts.ContainsKey(i)?counts[i]:0;
         }
+        Planner FreezePlanner(Stock s){
+            var known=planner.KnownRecipes(World.Known);
+            if(World.Known(115))known.Add(115);
+            var copy=new Planner{Recipes=planner.Recipes,Machines=planner.Machines,Known=known.Contains,
+                Tier=planner.Tier,Preference=planner.Preference,CanBuild=s.Unlocked,
+                ByType=new Dictionary<int,int>(planner.ByType),ByProduct=new Dictionary<int,int>(planner.ByProduct),
+                Choices=new Dictionary<int,int>(planner.Choices)};
+            foreach(var loop in planner.Loops)copy.Loops.Add(loop.Key,loop.Value);
+            return copy;
+        }
         AutoPlan Capture(double rate){
             var s=Snapshot(1,0);s.Factory=true;s.Single=true;s.Grade=lineUi.CalcGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.CalcGrade)).HpMax;s.ExternalSender=false;
             s.Grid=lineUi.CalcGrid;s.Routing=lineUi.CalcRouting;s.Outlet=lineUi.CalcOutlet;s.BeltTier=lineUi.CalcBelt;s.ArmTier=lineUi.CalcArm;s.Spray=planner.Spray;
@@ -66,13 +76,7 @@ namespace FactoryCompass {
                     if(machine!=null)s.MachineIds[id]=machine.Id;
                 }
             }
-            var known=planner.KnownRecipes(World.Known);
-            if(World.Known(115))known.Add(115);
-            var copy=new Planner{Recipes=planner.Recipes,Machines=planner.Machines,Known=known.Contains,
-                Tier=planner.Tier,Preference=planner.Preference,CanBuild=s.Unlocked,
-                ByType=new Dictionary<int,int>(planner.ByType),ByProduct=new Dictionary<int,int>(planner.ByProduct),
-                Choices=new Dictionary<int,int>(planner.Choices)};
-            foreach(var loop in planner.Loops)copy.Loops.Add(loop.Key,loop.Value);
+            var copy=FreezePlanner(s);
             var outside=new HashSet<int>(planner.External.Where(i=>i>GameIds.LastRawResource&&i!=lineUi.Product));
             ConfigureLine(s);
             if(manualLoop==115&&lineUi.Product==GameIds.Deuterium)s.Fractionate=true;
@@ -91,7 +95,7 @@ namespace FactoryCompass {
             if(changed||Time.unscaledTime>=lineUi.NextPowerCheck){
                 lineUi.NextPowerCheck=Time.unscaledTime+1;
                 bool towers=World.Item(GameIds.TeslaTower),satellites=World.Item(GameIds.SatelliteSubstation);
-                int tech=(towers?1:0)+(satellites?2:0);
+                int tech=(towers?1:0)+(satellites?2:0)+4*LabDepth();
                 int available=Stock.AvailableGrid(lineUi.CalcGrid,towers,satellites);
                 if(available!=lineUi.CalcGrid){
                     string name=World.Name(lineUi.CalcGrid==1?GameIds.TeslaTower:GameIds.SatelliteSubstation);
@@ -147,7 +151,7 @@ namespace FactoryCompass {
                 Rates=new Dictionary<int,double>{{lineUi.Product,model.PerMinute}},
                 AirBridge=s.AirBridge,SprayRecipes=s.SprayRecipes,KeepOrder=s.KeepOrder,KeepLanes=s.KeepLanes,MixedBelts=s.MixedBelts,Limits=new Dictionary<int,int>{{lineUi.Product,StackFor(lineUi.Product)}},
                 SelfSpray=s.SelfSpray,Narrow=s.Narrow,Dock=s.Dock,DockSide=s.DockSide,DockStack=s.StationStack,DockWarper=s.DockWarper,Fractionate=s.Fractionate,LoopRecipe=s.LoopRecipe,Trade=s.Trade,Cluster=s.Cluster,Reverse=s.Reverse,RowSpan=s.RowSpan,SiteWidth=s.SiteWidth,SiteHeight=s.SiteHeight,
-                Choice=chosen.Key,Mode=s.Mode,Feed=s.Feed,Variant=chosen.Variant,Height=chosen.Variant>=10?1:0,
+                Choice=chosen.Key,Mode=s.Mode,Feed=s.Feed,Variant=chosen.Variant,Height=s.LabDepth==1&&LabDepth()>1?1:0,
                 Machines=s.MachineIds,Recipes=s.RecipeIds,Buy=model.Outside,
                 BeltTier=s.BeltTier,ArmTier=s.ArmTier,Outlet=s.Outlet,Routing=chosen.Routing,Grid=s.Grid,Spray=s.Spray,Grade=lineUi.CalcGrade};
         }

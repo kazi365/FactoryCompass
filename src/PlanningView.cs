@@ -104,12 +104,20 @@ namespace FactoryCompass {
                     PlanShop(s,trio);
                     Dirty();return;
                 }
-                if(s.Single&&mallUi.Basket.Count==1&&lineUi.LineSpec.Choice!=null&&
-                    lineUi.LineSpec.Choice.Length>3&&lineUi.LineSpec.Choice.Skip(2).All(c=>c=='7')){
-                    chain=new SupplyChain(planner,s,ProductionKind,mallUi.Basket,targets[goalIndex],buy,local,false,true);
-                    Stock chosen;
-                    sheets=ChainSheets.Modules(chain,s,()=>false,out chosen);
-                    lineUi.ActiveStock=chosen;mallUi.Choices.Add(sheets);Dirty();return;
+                // An edited single-page goal may need multiple pages, and
+                // a smaller saved tower plan may now fit on one. Run the
+                // same capacity checks as the live planner off the UI thread.
+                if(s.Single&&mallUi.Basket.Count==1&&mallUi.Basket.Values.First()==1&&!(borrowLocal&&canBorrow)){
+                    int id=mallUi.Basket.Keys.First();
+                    var order=new Dictionary<int,int>(ranks);
+                    s.Pattern=item=>order.ContainsKey(item)?order[item]:10000+item;
+                    s.MachineIds=new Dictionary<int,int>(s.MachineIds);
+                    s.RecipeIds=new Dictionary<int,int>(s.RecipeIds);
+                    var factoryPlan=new AutoPlan{Recipes=FreezePlanner(s),Family=ProductionKind,Product=id,
+                        PerMinute=s.Rates[id],Outside=new HashSet<int>(buy),Stock=s};
+                    goalSearch=new GoalSearch{Factory=factoryPlan};
+                    System.Threading.ThreadPool.QueueUserWorkItem(goalSearch.Run);
+                    Dirty();return;
                 }
                 chain=new SupplyChain(planner,s,ProductionKind,mallUi.Basket,mallUi.Refill?2:targets[goalIndex],buy,local,borrowLocal&&canBorrow);
                 if(chain.Active.Any(n=>n.Borrow>0&&mallUi.Confirmed.Contains(n.Id)&&(!local.Stores.ContainsKey(n.Id)||local.Stores[n.Id]<=0))){
@@ -219,20 +227,20 @@ namespace FactoryCompass {
             if(sheets.IntegratedMall&&(current.Form==8||current.Form==9)){ShopInlets(current);return;}
             Section("本页接线表","第 "+(stagePage+1)+" / "+sheets.Level.Count+" 张");
             var rows=sheets.Layouts.Strips;var row=rows[stagePage];
-            Label(body,sheets.Modular?"按本页需求核对物流塔，来自其他页的物料由同星物流运输。":sheets.Bots?"依次核对需求箱、供货箱和配送范围":"按带头图标接料，同种材料的分支按每分钟流量分配",34,71,830,33,13,Blue);
+            Label(body,sheets.BeltCopies?"每张都是完整产线。下表为本页每分钟的外接需求。":sheets.Modular?"按本页需求核对物流塔，来自其他页的物料由同星物流运输。":sheets.Bots?"依次核对需求箱、供货箱和配送范围":"按带头图标接料，同种材料的分支按每分钟流量分配",34,71,830,33,13,Blue);
             Rows(body,"ports",32,116,840,330,row.Feeds.Length,33,(host,n)=>{
                 int id=row.Feeds[n];
                 var line=Round(host,0,0,host.sizeDelta.x,30,RowTone(n),5);
                 Icon(line,id,7,4,22);Label(line,World.Name(id),38,0,188,30,13,Ice);
                 double rate;bool found=row.InputRates.TryGetValue(id,out rate);
                 Label(line,found?Num(rate)+" / 分":"旧图未记用量",244,0,176,30,13,Teal);
-                var suppliers=Enumerable.Range(0,rows.Count).Where(i=>i!=stagePage&&(sheets.Modular?sheets.Layouts.Pages[i].buildings.Any(b=>Stock.Belts.Contains(b.itemId)&&b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)&&b.parameters[0]==id):rows[i].Orders.Any(q=>q.Product==id))).ToList();
+                var suppliers=sheets.BeltCopies?new List<int>():Enumerable.Range(0,rows.Count).Where(i=>i!=stagePage&&(sheets.Modular?sheets.Layouts.Pages[i].buildings.Any(b=>Stock.Belts.Contains(b.itemId)&&b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)&&b.parameters[0]==id):rows[i].Orders.Any(q=>q.Product==id))).ToList();
                 string via=suppliers.Count==0?"外部输入":"来自第 "+string.Join("、",suppliers.Take(5).Select(i=>(i+1).ToString()).ToArray())+(suppliers.Count>5?" 等":"")+" 张";
                 Label(line,via,429,0,229,30,13,Mute);
                 double all=rows.Sum(r=>PlantBalance.At(r.InputRates,id));
                 Right(line,found&&all>rate+.001?"本页用 "+(100*rate/all).ToString("0.#")+"%":"",659,0,151,30,13,Gold);
             });
-            Label(body,sheets.Modular?"还需接通各页电网、配置对端物流塔和运输机，并持续消耗塔中的副产物。":"按目标平均分配。先让各支路都有料，预留缓冲和回堵空间。外借余量也要接到相应入口。",34,451,832,36,15,Mute);
+            Label(body,sheets.BeltCopies?"各张图分别供电、进料和出货，按页数平均分配总进料。":sheets.Modular?"还需接通各页电网、配置对端物流塔和运输机，并持续消耗塔中的副产物。":"按目标平均分配。先让各支路都有料，预留缓冲和回堵空间。外借余量也要接到相应入口。",34,451,832,36,15,Mute);
             Rule();Pager(body,stagePage,rows.Count,345,522,212,i=>SetPage(i));
             ButtonAt(body,"返回建造",662,516,210,52,Back,2,17);
         }
@@ -270,6 +278,7 @@ namespace FactoryCompass {
                 sheets.Bots?"给需求箱配好配送运输机。通电后从两侧成品箱取货。":
                 (row.Form==5?"左上接铁矿，左下接铜矿。":sheets.StonePorts>1?"旧图石矿需接 "+sheets.StonePorts+" 处。":"")+"接通电网后从成品箱取货。"):sheets.Bots?"运输机建议    "+sheets.Flights[stagePage]:
                 row.Form==5?"左侧上方接铁矿，下方接铜矿。从右侧的两个箱子取货。":
+                sheets.BeltCopies?"本页独立生产 "+goods+"。请分别给各页接电、供料和取货，全部建成后达到总目标。":
                 sheets.Modular?"本页塔供应 "+goods+"。接通电网并给同星对端配好运输机，副产物需持续取走。":
                 sheets.Single?sheets.ConnectionHint:
                 sheets.Joined?"从左侧接入原矿，通电后从下方取货。":

@@ -54,7 +54,7 @@ namespace FactoryCompass {
                 if(k!=0&&!World.Item(k==1?GameIds.PLS:GameIds.ILS)){Alert("该物流站尚未解锁");return;}
                 lineUi.Detail=LogisticsDetail.None;lineUi.StationMode=k;Schedule();
             });
-            if(ready&&lineUi.Displayed.Pick.Modular)Label(host,"超限拆页，各页均为塔进塔出",314,13,280,32,13,Blue);
+            if(ready&&lineUi.Displayed.Pick.Modular)Label(host,lineUi.Displayed.Pick.BeltCopies?"并行拆页，每页独立接带":"超限拆页，各页均为塔进塔出",314,13,280,32,13,Blue);
             else if(lineUi.StationMode==0)Label(host,"使用传送带接入原料",314,13,163,32,13,Mute);
             else if(lineUi.DockSide!=1)Label(host,"同料满带可自动集装进塔",314,13,276,32,13,Mute);
             if(lineUi.StationMode==0){

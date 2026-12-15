@@ -103,8 +103,6 @@ namespace FactoryCompass
             int perLoop = 1;
             while (perLoop < maxPerLoop && loops * output(perLoop) + 1e-6 < targetRate)
                 perLoop++;
-            if (loops * perLoop > 400)
-                throw new InvalidOperationException("分馏塔超过 400 台，请升级传送带、开启集装或增产剂");
             if (loops > 10)
                 throw new InvalidOperationException("分馏循环排数过多，请升级传送带或开启增产/集装");
 

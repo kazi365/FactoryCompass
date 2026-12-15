@@ -53,7 +53,7 @@ namespace FactoryCompass {
                     mallUi.EditingGoal=id;goalField.text=RateInput.Show(n,false);Go(Page.EditTarget);
                 },1,15);
             });
-            bool pending=shopSearch!=null||sheets!=null&&sheets.Trial==null&&chain!=null&&goalFailure=="";
+            bool pending=shopSearch!=null||ReplanningFactory||sheets!=null&&sheets.Trial==null&&chain!=null&&goalFailure=="";
             if(sheets!=null){
                 var bar=Round(body,32,MallGoals?455:425,840,61,Selected,9);
                 var bp=sheets.Layouts.Pages[0];
@@ -66,7 +66,7 @@ namespace FactoryCompass {
                 int limit=MallGoals?lineUi.ActiveStock.Limit:0;
                 GoalMetric(bar,634,184,sheets.Modular?sheets.Level.Count+" 张 · 单页最多":"建造用料",(sheets.Modular?sheets.LargestPage:sheets.Parts)+(limit>0?" / "+limit:"")+" 件");
                 GoalStatus(inputs,pending);
-            }else if(shopSearch==null)Center(body,planIssue,33,424,838,56,16,Gold);
+            }else if(!pending)Center(body,planIssue,33,424,838,56,16,Gold);
             int actionY=MallGoals?557:515;
             if(MallGoals)Tile(body,32,536,840,1,LineC);else Rule();
             if(pending)Right(body,"正在计算…",652,actionY,218,52,15,Blue);

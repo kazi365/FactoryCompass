@@ -109,6 +109,7 @@ namespace FactoryCompass
         {
             public Need N;
             public int Y, Pitch, Top, Bottom, Width;
+            public int Layers = 1;
             public List<Request> Jobs = new List<Request>();
             public List<BlueprintBuilding> Units = new List<BlueprintBuilding>();
             public List<Route> Positions = new List<Route>();
@@ -207,7 +208,7 @@ namespace FactoryCompass
             return lines;
         }
 
-        void AddBand(Need stage, List<Request> jobs, Circuit path, double load)
+        void AddBand(Need stage, List<Request> jobs, Circuit path, double load, int layers)
         {
             var recipe = stage.Recipe;
             int first = PadY(stage.Kind);
@@ -216,7 +217,8 @@ namespace FactoryCompass
             {
                 N = stage,
                 Pitch = pitch,
-                Width = (jobs.Count - 1) * pitch,
+                Layers = layers,
+                Width = (jobs.Count - 1) / layers * pitch,
                 Jobs = jobs,
                 Top = first,
                 Bottom = first
@@ -224,8 +226,6 @@ namespace FactoryCompass
             rows.Add(band);
             int[] inputOrder = Enumerable.Range(0, recipe.In.Length).OrderByDescending(i => recipe.Qty[i]).ToArray();
             bool sixInputs = inputOrder.Length == 6;
-            if (sixInputs)
-                band.Width = 0;
             int bottom = stage.Kind == 3 ? 2 : first;
             var output = new Route
             {
@@ -306,7 +306,11 @@ namespace FactoryCompass
                 if (stage.Borrow > 1e-7)
                     throw new InvalidOperationException("一体图请在原料栏直接选择外接的中间品");
                 bool sixInputs = stage.Recipe.In.Length == 6;
-                int floors = stage.Kind == 2 ? Math.Min(15, Math.Max(1, s.LabDepth)) : 1;
+                var heights = new Dictionary<int, int>();
+                if (stage.Kind == 2)
+                    foreach (var lab in plan.Data.Machines[stage.Recipe.Type])
+                        heights[lab.Id] = ArmTransport.LabHeight(s, stage, lab);
+                int nextLab = 0;
                 if (sixInputs && !stage.IsFinal)
                     throw new InvalidOperationException("请先外接 " + s.Name(stage.Id));
                 if (stage.IsFinal)
@@ -330,12 +334,17 @@ namespace FactoryCompass
                         double amount = Math.Min(left, exitRate);
                         if (sixInputs)
                         {
-                            int skip = lines.Count * floors;
-                            var slice = stage.Machines.Skip(skip).Take(floors).ToList();
-                            if (slice.Count == 0)
-                                slice.Add(stage.Machines.Last());
-                            double allowed = slice.TakeWhile(t => t.FixedMachine == slice[0].FixedMachine).Sum(t => UnitCapacity(plan, stage, t));
-                            amount = Math.Min(amount, Math.Min(allowed, bandwidth * stage.Gain * stage.Recipe.Amount(stage.Id) / stage.Recipe.Qty.Max()));
+                            // The lateral outlet serves one column per circuit.
+                            var job = stage.Machines[Math.Min(nextLab, stage.Machines.Count - 1)];
+                            int levels = stage.Kind == 2 ? heights[job.FixedMachine] : 1;
+                            double perLab = UnitCapacity(plan, stage, job);
+                            amount = Math.Min(amount, bandwidth * stage.Gain * stage.Recipe.Amount(stage.Id) / stage.Recipe.Qty.Max());
+                            int count = 1;
+                            while (count < levels && count * perLab + 1e-6 < amount &&
+                                stage.Machines[Math.Min(nextLab + count, stage.Machines.Count - 1)].FixedMachine == job.FixedMachine)
+                                count++;
+                            amount = Math.Min(amount, count * perLab);
+                            nextLab += count;
                         }
 
                         lines.Add(new Circuit { Id = stage.Id, Finish = true, Rate = amount });
@@ -360,7 +369,7 @@ namespace FactoryCompass
                     maxWidth = Math.Min(maxWidth, s.RowSpan);
                 if (s.SiteWidth > 0)
                     maxWidth = Math.Min(maxWidth, Math.Max(4, s.SiteWidth - 7 - (s.Spray > 0 ? 12 : 0)));
-                int limit = sixInputs ? floors : Math.Max(1, maxWidth / Pitch(stage.Kind));
+                int columns = sixInputs ? 1 : Math.Max(1, maxWidth / Pitch(stage.Kind));
                 double ratio = Math.Max(1, stage.Recipe.Qty.Max() / (stage.Gain * stage.Recipe.Amount(stage.Id)));
                 foreach (var path in lines)
                 {
@@ -370,13 +379,16 @@ namespace FactoryCompass
                     {
                         int requested = s.IntegratedMall && path.Finish && path==lines.Last()
                             ? Math.Max(0,stage.MinCount-storedMachines) : 0;
+                        int model = stage.Machines[Math.Min(cursor, stage.Machines.Count - 1)].FixedMachine;
+                        int layers = stage.Kind == 2 ? heights[model] : 1;
+                        int limit = columns * layers;
                         var units = new List<Request>();
                         double groupCapacity = 0;
                         while ((groupCapacity + 1e-6 < remain || units.Count<requested) && units.Count < limit)
                         {
                             var job = stage.Machines[Math.Min(cursor, stage.Machines.Count - 1)];
                             double capacity = UnitCapacity(plan, stage, job);
-                            if (sixInputs && units.Count > 0 && units[0].FixedMachine != job.FixedMachine)
+                            if (stage.Kind == 2 && model != job.FixedMachine)
                                 break;
                             if (units.Count > 0 && Math.Min(remain, groupCapacity + capacity) * ratio > bandwidth + 1e-6)
                                 break;
@@ -390,9 +402,9 @@ namespace FactoryCompass
                             if(requested>units.Count)amount=Math.Min(amount,remain*units.Count/requested);
                             storedMachines+=units.Count;
                         }
-                        if (amount < 1e-7 || rows.Count > 160 || cursor > 480)
+                        if (amount < 1e-7 || rows.Count > 160 || cursor > LayoutLimits.PageParts)
                             throw new InvalidOperationException("一体图过大，请多选几种外接料");
-                        AddBand(stage, units, path, amount);
+                        AddBand(stage, units, path, amount, layers);
                         path.Peak += groupCapacity;
                         remain -= amount;
                     }
@@ -487,9 +499,8 @@ namespace FactoryCompass
                 y -= row.Bottom + 1;
                 for (int i = 0; i < row.Jobs.Count; i++)
                 {
-                    bool stack = row.N.Recipe.In.Length == 6;
-                    var machine = Machine(row.Jobs[i], stack ? 0 : i * row.Pitch, row.Y);
-                    if (stack && i > 0)
+                    var machine = Machine(row.Jobs[i], i / row.Layers * row.Pitch, row.Y);
+                    if (i % row.Layers != 0)
                     {
                         OnTop(machine, parts[parts.Count - 2], 3);
                         continue;
@@ -661,8 +672,9 @@ namespace FactoryCompass
                 Attach(route.Twin, cells);
             int side = route.Dy > 0 ? 0 : 2;
             var owner = route.Row;
-            foreach (var machine in owner.Units)
+            for (int i = 0; i < owner.Units.Count; i++)
             {
+                var machine = owner.Units[i];
                 if (route.Out && route.Dy == 0)
                 {
                     var face = new End(machine, 1, 0);
@@ -679,7 +691,14 @@ namespace FactoryCompass
                     Arm(target, socket, route.Id);
                 if (route.Twin != null || route.Shared)
                     continue;
+                // The last base may carry fewer labs. A simple mean would
+                // undersupply the taller columns earlier on the same belt.
                 double demand = route.Rate / owner.Units.Count;
+                if (owner.Layers > 1)
+                {
+                    int levels = Math.Min(owner.Layers, owner.Jobs.Count - i * owner.Layers);
+                    demand = route.Rate * levels / owner.Jobs.Count;
+                }
                 double supplied = ArmTransport.Rate(s, parts.Last());
                 // Reserve every regular socket even when its material is routed
                 // later. A second or third arm may be a different inventory tier.
@@ -928,7 +947,7 @@ namespace FactoryCompass
             Coating();
             Docks();
             StretchLines();
-            if (parts.Count > 12500)
+            if (parts.Count > LayoutLimits.PageParts)
                 throw new InvalidOperationException(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品");
             GridPower();
             var finalStage = plan.Steps.First(n => n.IsFinal);

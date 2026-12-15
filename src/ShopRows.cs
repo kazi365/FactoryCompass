@@ -556,7 +556,7 @@ namespace FactoryCompass {
             if(s.Dock>0)ShopStations(heads,sheets);
             else if(s.Mode==2)ShopDepots(heads,lanes);
             else shortShop=true;
-            if(parts.Count>12500||cells.Max(c=>c.X)>950)
+            if(parts.Count>LayoutLimits.PageParts||cells.Max(c=>c.X)>950)
                 throw new InvalidOperationException("一体超市过大，请减少建筑种类或调低目标。");
             GridPower();
             var bp=Finish(orders,s.Mode==2);

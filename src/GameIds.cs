@@ -1,4 +1,12 @@
 namespace FactoryCompass {
+    internal static class LayoutLimits {
+        // Count buildings on individual blueprints separately from the
+        // number of pages in a saved, tower-connected production plan.
+        internal const int PageParts = 12500;
+        internal const int Pages = 2048;
+        internal const int LabLevels = 15;
+    }
+
     // LDB item identifiers. Recipe IDs, technology IDs and model indices use
     // separate namespaces and must never be substituted for item identifiers.
     internal static class GameIds {

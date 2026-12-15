@@ -375,7 +375,7 @@ namespace FactoryCompass {
             var bp=layout.Pages[pageIndex];var row=layout.Strips[pageIndex];
             int product=set.Modular?bp.icon0:lineUi.Product;
             Icon(map,product,12,5,30);Title(map,World.Name(product),50,4,149,34,14);
-            Label(map,(set.Modular?"塔模块   ":"一体图     ")+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格     "+bp.buildings.Length+" 件",206,5,253,32,13,Mute);
+            Label(map,(set.BeltCopies?"并行线   ":set.Modular?"塔模块   ":"一体图     ")+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格     "+bp.buildings.Length+" 件",206,5,253,32,13,Mute);
             if(set.Modular){
                 Pager(map,pageIndex,layout.Pages.Count,487,4,234,k=>{modulePage=k;Dirty();});
             }else{
@@ -402,7 +402,7 @@ namespace FactoryCompass {
             }else PaintPlan(map,bp,11,46,714,h,false);
             Tile(map,12,height-38,711,1,LineC);
             string grid="卫星配电站 × "+set.BillCount(GameIds.SatelliteSubstation)+"    电塔 × "+set.BillCount(GameIds.TeslaTower);
-            if(set.Modular)Label(map,"全套 "+set.Layouts.Pages.Count+" 张    ·    物流塔 × "+set.Docks+"    ·    "+grid,16,height-35,515,31,12,Mute);
+            if(set.Modular)Label(map,"全套 "+set.Layouts.Pages.Count+" 张    ·    "+(set.BeltCopies?"每张独立进出料":"物流塔 × "+set.Docks)+"    ·    "+grid,16,height-35,515,31,12,Mute);
             else if(list)Label(map,"线内   分流器 × "+set.FeedSplitters+"    集装机 × "+set.FeedPilers+"       "+grid,16,height-35,515,31,12,Mute);
             else{
                 Label(map,"进料 / 分",15,height-35,72,31,12,Mute);
@@ -413,7 +413,14 @@ namespace FactoryCompass {
                     Icon(map,id,x,height-32,24);Label(map,Num(Math.Round(row.InputRates[id],1)),x+26,height-35,51,31,12,Ice);
                 }
             }
-            Right(map,!list?grid:set.Inlet+"进料  ·  "+set.Outlet+"出货",539,height-35,181,31,12,set.Drug>0?Gold:Teal);
+            var labs=bp.buildings.Where(b=>b.itemId==GameIds.MatrixLab||b.itemId==GameIds.SelfEvolutionLab).ToArray();
+            string detail=!list?grid:set.Inlet+"进料  ·  "+set.Outlet+"出货";
+            if(labs.Length>0){
+                int bases=labs.Count(b=>b.localOffset_z==0);
+                int levels=1+(int)(labs.Max(b=>b.localOffset_z)/3);
+                detail="研究站 "+labs.Length+" 台"+(levels==1?" · 平铺":" / "+bases+" 组 · 最高 "+levels+" 层");
+            }
+            Right(map,detail,524,height-35,196,31,12,set.Drug>0?Gold:Teal);
         }
         void Metric(float left,string title,string value,Color color){
             Label(body,title,left,509,134,23,12,Mute);
@@ -452,7 +459,7 @@ namespace FactoryCompass {
             string tip=limited?"本档上限 "+World.Limit+" 件，可多选外接料":
                 rate<=0?"模拟结束时还未出货，可外接中间品":
                 slow?ShortStep(r):
-                r.Constraints.Count>0?r.Constraints[0]:r.Modular?"最大 "+r.LargestPage+" 件 / 张，按同星塔间足额供货估算":r.Reuse.Count>0?"回用 "+RatesText(r.Reuse)+"/分，留意下游堵塞":r.FeedPilers>0?"同料满带集装合流，分给下游工序":r.Pilers>0?"集装需连续进料，未提高单机产量":r.Splitters>0?"两路合计，单路堵塞时另一侧可接走":r.Drug>0?World.Name(r.Drug)+" · "+sprayNames[planner.Spray]:r.Docks>0?"塔内供需已设，需对端供货和运输工具":r.FeedSplitters>0&&total>=60?"多级分流可能等料，建成后请验收":r.Linked>0?"机间直连 "+r.Linked+" 处":r.Paired>0?"双排共用进料带":"带头标记为每分钟需求";
+                r.Constraints.Count>0?r.Constraints[0]:r.BeltCopies?"各页单独供料，全部建成后达到总目标":r.Modular?"最大 "+r.LargestPage+" 件 / 张，按同星塔间足额供货估算":r.Reuse.Count>0?"回用 "+RatesText(r.Reuse)+"/分，留意下游堵塞":r.FeedPilers>0?"同料满带集装合流，分给下游工序":r.Pilers>0?"集装需连续进料，未提高单机产量":r.Splitters>0?"两路合计，单路堵塞时另一侧可接走":r.Drug>0?World.Name(r.Drug)+" · "+sprayNames[planner.Spray]:r.Docks>0?"塔内供需已设，需对端供货和运输工具":r.FeedSplitters>0&&total>=60?"多级分流可能等料，建成后请验收":r.Linked>0?"机间直连 "+r.Linked+" 处":r.Paired>0?"双排共用进料带":"带头标记为每分钟需求";
             Right(body,tip,766,563,322,39,12,limited||slow||r.Constraints.Count>0?Gold:Blue);
         }
     }

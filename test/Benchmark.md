@@ -84,7 +84,7 @@ pwsh -NoProfile -File test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Case
 
 ```powershell
 New-Item -ItemType Directory -Path $results -Force
-pwsh -NoProfile -File test/OptimizationChecks.ps1 -GameRoot $game -Fixture $fixture
+pwsh -NoProfile -File test/OptimizationChecks.ps1 -GameRoot $game -Fixture $fixture -ScaleBlueprints "$results\scale"
 pwsh -NoProfile -File test/GeometryChecks.ps1 -GameRoot $game -Fixture $fixture -Blueprints "$results\examples"
 foreach ($name in 'Balanced','Compact','Economy','Resources','Manual') {
     $argsForMode = if ($name -eq 'Manual') { @('-Preset','Balanced') } else { @('-Preset',$name,'-AutoSpray') }
@@ -103,3 +103,17 @@ foreach ($name in 'Balanced','Compact','Economy','Resources','Manual') {
 - `waiting` 是第 60 秒以后设备的输入不足次数，`steadyWaiting` 仅计末段采样窗口。等待期间仍输出达标的方案可以保留。连续生产必须有完整测量结果，产量达标且两种阻塞均为零。出图假定入料和取料畅通，塔间运力充足。分馏属于期望流量模型。实际运行必须另测。
 - `outside` 按 1 减去所有页的 `blockW × blockH` 之和除以总面积。单页单机的边界仍按 3 × 3 计算。请保留原口径。`LayoutChecks` 单独要求 8 例全部不拆页，本版会对其中 6 例拆页，2 例禁塔时拒绝，无法通过这项旧约束。
 - 原生槽位核实、隔离沙盒和原生预检见 [NativePreflight.md](NativePreflight.md)。请勿把测试插件装入日常游戏或发行包。
+
+### 大规模产线与研究站
+
+`OptimizationChecks.ps1` 默认运行 `ScaleTests.cs`。可选参数 `-ScaleBlueprints` 将各页蓝图导出到指定目录，供原生预检。建议使用空目录。
+
+| 条件 | 本次结果 |
+| --- | --- |
+| 外接蓝糖原料，600 / 分，普通研究站，三级分拣器 | 30 台，15 层时 2 组，3 层时 10 组，平铺时 30 组 |
+| 上例改为一级分拣器 | 8 组，最高 4 层 |
+| 外接绿糖原料，2,005 / 分，禁塔，15 层 | 单张 401 台、27 组，共 1,104 件。单页限 900 件时分 2 张，限 300 件时分 4 张 |
+| 蓝糖全链，7,200 / 分，禁塔，3 层，单张 300 件 | 60 张独立并行，每张 120 / 分，合计 1,020 台生产设备 |
+| 白糖 900 / 分，外接氢、重氢、临界光子，单张 300 件 | 428 张物流塔模块，6,372 台生产设备 |
+
+每页均执行蓝图往返、叠放连接、供电及运输检查。相同并行副本复用单页稳态结果，按实际页数合计物料、产能与件数。各页设备向上取整，拆页后总台数可能高于单张方案。对照用例还会破坏垂直接口并设置无法容纳最小产线的件数上限，以确认拒绝无效蓝图。分页配置覆盖大于 400 张、2,048 张边界和超限拒绝。

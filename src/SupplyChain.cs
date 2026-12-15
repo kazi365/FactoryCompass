@@ -38,6 +38,10 @@ namespace FactoryCompass {
         public double Import {get{return Recipe==null?Math.Max(0,Input-Reused):Borrow;}}
         public double Load {get{return Capacity>0?Rate/Capacity:0;}}
     }
+    internal sealed class MachineBudgetExceeded : InvalidOperationException {
+        internal MachineBudgetExceeded(int limit)
+            :base("仅生产设备就超过 "+limit+" 件，请拆分目标或外接中间品。") {}
+    }
     public sealed class SupplyChain {
         public readonly Dictionary<int,Need> Nodes=new Dictionary<int,Need>();
         public readonly List<Need> Order=new List<Need>();
@@ -102,6 +106,10 @@ namespace FactoryCompass {
             // Price the graph before allocating machines. A verified supply
             // point may remove a branch that alone exceeds the machine cap.
             if(demandOnly)return;
+            // A machine, including every upper lab, consumes at least one
+            // blueprint part. Larger factory graphs can still be partitioned
+            // from the demand-only pass without allocating every machine.
+            int budget=stock.Single&&stock.Limit>0?Math.Min(LayoutLimits.PageParts,stock.Limit):LayoutLimits.PageParts;
             int allocated=0;
             // Reserve preferred equipment for final machines, then shared inputs.
             foreach(var n in Steps.OrderByDescending(x=>x.IsFinal).ThenBy(x=>x.Level).ThenBy(x=>x.Id)){
@@ -110,7 +118,7 @@ namespace FactoryCompass {
                 if(stock.IntegratedMall&&!n.IsFinal&&stock.ShopParallel>1)
                     minimum=Math.Min(stock.ShopParallel,Steps.Count(step=>step.Recipe.In.Contains(n.Id)));
                 while(n.Capacity+1e-7<n.Rate || n.Machines.Count<minimum){
-                    if(++allocated>400)throw new InvalidOperationException("整套超过 400 台。调低补货目标，或把部分中间品改成外接。");
+                    if(++allocated>budget)throw new MachineBudgetExceeded(budget);
                     int selected;
                     int machine=stock.MachineIds.TryGetValue(n.Id,out selected)&&stock.Tier==0&&Stock.Pools[n.Kind].Contains(selected)?
                         stock.Take(new[]{selected}):stock.Take(Stock.Pools[n.Kind],1,true);

@@ -24,7 +24,7 @@ namespace FactoryCompass {
                 if(oil)m.yaw=m.yaw2=90;
                 if(lab){
                     var prior=m;
-                    for(int floor=1;floor<s.LabDepth&&k<order.Count&&order[k].FixedMachine==m.itemId;floor++){
+                    for(int floor=1;floor<Math.Min(LayoutLimits.LabLevels,s.LabDepth)&&k<order.Count&&order[k].FixedMachine==m.itemId;floor++){
                         var top=Machine(order[k++],x,0);OnTop(top,prior,3);prior=top;
                     }
                 }
@@ -63,7 +63,7 @@ namespace FactoryCompass {
         internal static Draft Process(List<Request> all,Stock source,bool bots,int extra){
             var d=new Draft();var used=source.Fresh();
             for(int next=0;next<all.Count;){
-                int count=Math.Min(all.Count-next,all[0].Kind==2?8*source.LabDepth:6);
+                int count=Math.Min(all.Count-next,all[0].Kind==2?8*Math.Max(1,Math.Min(LayoutLimits.LabLevels,source.LabDepth)):6);
                 for(;;){
                     var trial=source.Fresh();trial.Used=new Dictionary<int,int>(used.Used);
                     var info=new StripInfo{Orders=all.GetRange(next,count),Delivery=bots,Form=6};

@@ -6,13 +6,19 @@ using System.Linq;
 namespace FactoryCompass {
     public sealed partial class ChainSheets {
         internal bool Modular {get{return Layouts.Strips.Count>1&&Layouts.Strips.All(row=>row.Form==7);}}
+        internal bool BeltCopies {get{return Modular&&!TowerIn&&!TowerOut;}}
         internal int ModuleTrials,ModuleCandidates;
         internal int LargestPage {get{return Layouts.Pages.Max(bp=>bp.buildings.Length);}}
         internal readonly Dictionary<int,double> ExternalRates=new Dictionary<int,double>();
         internal Dictionary<int,double> NetInlets {get{return Modular?ExternalRates:Layouts.Strips.Single().InputRates;}}
+        static bool CanPartition(Stock s){
+            return s.Factory&&s.Single&&!s.IntegratedMall&&!s.Fractionate&&s.LoopRecipe==0;
+        }
         internal static bool MaySplit(Stock s){
-            return s.Factory&&s.Single&&!s.IntegratedMall&&!s.Fractionate&&s.LoopRecipe==0&&
-                (s.Dock!=2&&s.Unlocked(GameIds.PLS)||s.Dock!=1&&s.Unlocked(GameIds.ILS));
+            return CanPartition(s)&&(s.Dock!=2&&s.Unlocked(GameIds.PLS)||s.Dock!=1&&s.Unlocked(GameIds.ILS));
+        }
+        internal static bool MayRepeat(Stock s){
+            return CanPartition(s)&&s.Dock==0&&!s.Unlocked(GameIds.PLS)&&!s.Unlocked(GameIds.ILS);
         }
         internal static bool FitsPage(BlueprintData bp,Stock s){
             return (s.Limit<=0||bp.buildings.Length<=s.Limit)&&bp.dragBoxSize_y<=156&&
@@ -40,9 +46,11 @@ namespace FactoryCompass {
         }
 
         static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
-            ChainSheets set,Func<bool> stop,ref int over,ref string failure,out bool minimal){
-            minimal=false;
+            ChainSheets set,Func<bool> stop,ref int over,ref string failure,out int fewerAt){
+            fewerAt=-1;
+            bool belts=s.Dock==0;
             var local=s.Fresh();
+            if(belts)local.Bag=id=>s.Bag(id)/banks;
             local.Feed=0;
             local.RecipeIds=group.ToDictionary(n=>n.Id,n=>n.Recipe.Id);
             var balance=group.ToDictionary(n=>n.Id,n=>n.Rate/banks);
@@ -57,7 +65,7 @@ namespace FactoryCompass {
                 }
             }
             local.Rates=balance.Where(p=>p.Value>1e-7).ToDictionary(p=>p.Key,p=>p.Value);
-            if(group.Length>1){
+            if(!belts&&group.Length>1){
                 int slots=s.Dock==1||s.DockWarper?4:5;
                 if(external.Count>slots||local.Rates.Count>slots)return null;
             }
@@ -66,25 +74,38 @@ namespace FactoryCompass {
                 sub=new SupplyChain(plan.Data,local,k=>group.First(n=>n.Recipe.Type==k).Kind,
                     local.Rates.Keys.ToDictionary(id=>id,id=>1),local.Rates.Values.First(),external,new PlantBalance(),false);
             }catch(InvalidOperationException ex){
-                if(group.Length==1&&!ex.Message.Contains("400 台"))throw;
+                if((belts||group.Length==1)&&!(ex is MachineBudgetExceeded))throw;
                 failure=ex.Message;return null;
             }
-            minimal=sub.Steps.Sum(n=>n.Machines.Count)<=1;
+            // The next number of parallel copies at which a stage can
+            // drop a machine. Skipping that boundary may miss the only
+            // balanced row, especially with a small blueprint allowance.
+            fewerAt=0;
+            foreach(var stage in sub.Steps){
+                int count=stage.Machines.Count;
+                if(count<=1)continue;
+                double smaller=stage.Capacity*(count-1)/count;
+                int next=Math.Max(banks+1,(int)Math.Ceiling(stage.Rate*banks/smaller-1e-7));
+                if(fewerAt==0||next<fewerAt)fewerAt=next;
+            }
             if(group.Any(n=>!sub.Nodes.ContainsKey(n.Id)||Math.Abs(sub.Nodes[n.Id].Rate*banks-n.Rate)>1e-5))return null;
             ModulePage best=null;
             local.MixedBelts=s.BeltTier==0;
             var arms=ModuleTiers(local,Stock.Arms,s.ArmTier);
+            var shapes=belts&&!local.Cluster&&local.RowPolicy!=1?
+                new[]{0,-1,3,2,1,4,5,6,7,8,9,10,11}:new[]{0,-1,3,2,1,4,5};
             foreach(int belt in ModuleTiers(local,Stock.Belts,s.BeltTier))
             foreach(int arm in arms){
                 var probe=local.Fresh();probe.BeltTier=belt;probe.ArmTier=arm;
                 bool retrySerial=false;
-                foreach(int v in new[]{0,-1,3,2,1,4,5}){
+                foreach(int v in shapes){
                     if(stop())throw new OperationCanceledException();
                     // Retry a starved branch with a continuous feed before
                     // changing the row length or opening another tower page.
                     if(v<0&&!retrySerial)continue;
                     probe.Routing=v<0?1:local.Routing;
-                    probe.Variant=Math.Max(0,v);
+                    probe.Cluster=local.Cluster||v>=6;
+                    probe.Variant=Math.Max(0,v)%6;
                     probe.ShortDock=v<=0||v==3;
                     try{
                         var page=One(sub,probe);
@@ -93,8 +114,10 @@ namespace FactoryCompass {
                         if(!FitsPage(bp,probe)){
                             over=Math.Min(over,page.Parts);failure="单张超出件数或场地限制";continue;
                         }
-                        if(!page.TowerIn||!page.TowerOut||page.Docks<2)throw new InvalidDataException("模块缺少进出塔");
-                        if(group.Length>1&&page.Docks!=2)continue;
+                        if(!belts){
+                            if(!page.TowerIn||!page.TowerOut||page.Docks<2)throw new InvalidDataException("模块缺少进出塔");
+                            if(group.Length>1&&page.Docks!=2)continue;
+                        }
                         int missing=s.InGame?page.Layouts.Bill.Sum(p=>Math.Max(0,p.Value*banks-s.Bag(p.Key))):0;
                         if(best!=null&&best.Pick.Trial.Fulfilment>=.999999&&missing>=best.Missing)continue;
                         set.ModuleTrials++;
@@ -108,8 +131,8 @@ namespace FactoryCompass {
                             if(diff< -1e-6||diff<=1e-6&&missing>=best.Missing)continue;
                         }
                         // A failed round trip rejects this candidate only.
-                        page.Layouts.Pages[0]=RoundTripModule(bp);
-                        if(!ModuleOutputs(bp).SetEquals(local.Rates.Keys.Concat(page.Surplus.Keys)))
+                        page.Layouts.Pages[0]=RoundTripModule(bp,belts);
+                        if(!belts&&!ModuleOutputs(bp).SetEquals(local.Rates.Keys.Concat(page.Surplus.Keys)))
                             throw new InvalidDataException("塔模块出料与配方不符");
                         best=new ModulePage{Pick=page,Exports=local.Rates,Group=group,Missing=missing};
                         if(full&&missing==0)return best;
@@ -125,47 +148,54 @@ namespace FactoryCompass {
         // then need fewer dedicated export belts. Reverse the finished pages
         // for construction so suppliers still precede their consumers.
         internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen){
-            if(!MaySplit(original))throw new InvalidOperationException("拆页需要解锁物流塔");
+            // With no station technology, only independent copies of the
+            // entire chain are valid. Never leave an intermediate to a
+            // nonexistent tower or assume links between the copies.
+            bool belts=MayRepeat(original);
+            if(!belts&&!MaySplit(original))throw new InvalidOperationException("当前方案无法拆页");
             var s=original.Fresh();
-            if(s.Dock==0)s.Dock=s.Unlocked(GameIds.PLS)?1:2;
+            if(belts)s.AirBridge=false;
+            else if(s.Dock==0)s.Dock=s.Unlocked(GameIds.PLS)?1:2;
             s.DockSide=0;
             // Network boundaries are local even on an ILS. Preserve the
             // requested trade direction for outside goods and final products.
             s.Trade=new Dictionary<int,int>(original.Trade);
             foreach(var n in plan.Steps.Where(n=>!n.IsFinal))s.Trade[n.Id]=1;
             foreach(var n in plan.Active.Where(n=>n.Reused>0))s.Trade[n.Id]=1;
-            var set=new ChainSheets{TowerIn=true,TowerOut=true,Routing=s.Routing,Trial=new FlowResult{Seconds=0}};
+            var set=new ChainSheets{TowerIn=!belts,TowerOut=!belts,Routing=s.Routing,Trial=new FlowResult{Seconds=0}};
             chosen=s;
             var final=plan.Steps.Single(n=>n.IsFinal);
             var totals=new Dictionary<int,double>();
-            int pageLimit=s.Limit>0?Math.Min(s.Limit,12500):12500;
+            int pageLimit=s.Limit>0?Math.Min(s.Limit,LayoutLimits.PageParts):LayoutLimits.PageParts;
             s.Bag=id=>Math.Max(0,original.Bag(id)-set.BillCount(id));
             s.Limit=pageLimit;
             var steps=plan.Steps.ToArray();
             for(int cursor=0;cursor<steps.Length;){
                 var n=steps[cursor];
-                int banks=Math.Max(1,(int)Math.Ceiling(n.Rate/10000));
-                int span=0;
-                while(span<5&&cursor+span<steps.Length&&span+1<steps.Length){
+                int banks=belts?2:Math.Max(1,(int)Math.Ceiling(n.Rate/10000));
+                int span=belts?steps.Length:0;
+                while(!belts&&span<5&&cursor+span<steps.Length&&span+1<steps.Length){
                     var next=steps[cursor+span];
                     if(next.Rate>10000||next.Machines.Count>6||next.Machines.Count==0&&next.Rate>360)break;
                     span++;
                 }
                 while(true){
                     if(stop())throw new OperationCanceledException();
-                    if(set.Level.Count+banks>400)throw new InvalidOperationException("模块超过 400 张，请降低目标或外接中间品");
+                    if(banks>LayoutLimits.Pages-set.Level.Count)throw new InvalidOperationException("模块超过 "+LayoutLimits.Pages+" 张，请降低目标或外接中间品");
                     string failure="";
-                    int over=int.MaxValue;bool minimal=false;
+                    int over=int.MaxValue,fewerAt=-1;
                     ModulePage selection=null;
-                    for(int size=Math.Max(1,span);size>=1;size--){
+                    for(int size=Math.Max(1,span);size>=(belts?steps.Length:1);size--){
                         over=int.MaxValue;
-                        selection=TryModule(plan,s,steps.Skip(cursor).Take(size).ToArray(),banks,set,stop,ref over,ref failure,out minimal);
+                        selection=TryModule(plan,s,steps.Skip(cursor).Take(size).ToArray(),banks,set,stop,ref over,ref failure,out fewerAt);
                         if(selection!=null)break;
                     }
                     if(selection==null){
-                        if(minimal)throw new InvalidOperationException(s.Name(n.Id)+" 的最小塔模块仍无法放置。"+failure);
-                        banks=over==int.MaxValue?banks*2:Math.Max(banks+1,(int)Math.Ceiling(banks*(double)over/pageLimit));
-                        span=1;continue;
+                        if(fewerAt==0)throw new InvalidOperationException(s.Name(n.Id)+(belts?" 每道工序只放一台仍无法达标，请外接中间品或解锁物流塔。":" 的最小塔模块仍无法放置。")+failure);
+                        if(belts&&fewerAt>0&&(over==int.MaxValue||over<=pageLimit*1.5))banks=fewerAt;
+                        else banks=over==int.MaxValue?banks*2:Math.Max(banks+1,(int)Math.Ceiling(banks*(double)over/pageLimit));
+                        if(!belts)span=1;
+                        continue;
                     }
                     var best=selection.Pick;
                     var exports=selection.Exports;
@@ -188,9 +218,10 @@ namespace FactoryCompass {
                     string title=string.Join("、",exports.Select(p=>s.Name(p.Key)+" "+p.Value.ToString("0.##")).ToArray())+" / 分";
                     for(int k=0;k<banks;k++){
                         if(stop())throw new OperationCanceledException();
-                        var copy=RoundTripModule(paper);
+                        var copy=RoundTripModule(paper,belts);
                         copy.shortDesc=title+(banks>1?" "+(banks-k)+"/"+banks:"");
-                        copy.desc=Layout.TowerHint(copy)+"需求塔接入 "+string.Join("、",record.Feeds.Select(s.Name).ToArray())+"。供应塔输出 "+title+
+                        if(belts)copy.desc="并行产线，每张都要单独供料和取货。本页目标 "+title+"。"+paper.desc;
+                        else copy.desc=Layout.TowerHint(copy)+"需求塔接入 "+string.Join("、",record.Feeds.Select(s.Name).ToArray())+"。供应塔输出 "+title+
                             (best.Surplus.Count==0?"。":"，另有 "+string.Join("、",best.Surplus.Keys.Select(s.Name).ToArray())+"，需持续取走。")+
                             "同星接通电网，配置供需对端并补充运输机。";
                         if(copy.desc.Length>185)copy.desc=copy.desc.Substring(0,184)+"…";
@@ -216,6 +247,8 @@ namespace FactoryCompass {
                     set.Trial.Nodes+=best.Trial.Nodes*banks;
                     set.Trial.Seconds=Math.Max(set.Trial.Seconds,best.Trial.Seconds);
                     set.Power+=best.Power*banks;set.Docks+=best.Docks*banks;
+                    set.Linked+=best.Linked*banks;set.Paired+=best.Paired*banks;
+                    set.Splitters+=best.Splitters*banks;set.Pilers+=best.Pilers*banks;
                     set.FeedSplitters+=best.FeedSplitters*banks;set.FeedPilers+=best.FeedPilers*banks;
                     set.Coaters+=best.Coaters*banks;
                     set.Bottles+=best.Bottles*banks;set.PlainBottles+=best.PlainBottles*banks;
@@ -231,7 +264,7 @@ namespace FactoryCompass {
             set.Layouts.Delivery.Reverse();set.Flights.Reverse();
             for(int i=0;i<set.Layouts.Pages.Count;i++){
                 var bp=set.Layouts.Pages[i];
-                bp.shortDesc="模块 "+(i+1).ToString("00")+" "+bp.shortDesc;
+                bp.shortDesc=(belts?"并行 ":"模块 ")+(i+1).ToString("00")+" "+bp.shortDesc;
             }
             // Balance all station transfers exactly once. Operating all stages
             // at a common load is feasible under the ideal local-transfer
@@ -268,7 +301,7 @@ namespace FactoryCompass {
             if(fraction<.999999)set.Trial.Worst=bottleneck.Id;
             set.Missing=set.Layouts.Short=original.InGame?set.Layouts.Bill.Sum(p=>Math.Max(0,p.Value-original.Bag(p.Key))):0;
             s.Bag=original.Bag;s.Limit=original.Limit;
-            set.EstimateSite(0,0);
+            set.EstimateSite(belts?set.Layouts.Strips.Sum(r=>r.Feeds.Length):0,0);
             return set;
         }
 
@@ -280,11 +313,12 @@ namespace FactoryCompass {
                 .Select(b=>b.parameters[0]));
         }
 
-        static BlueprintData RoundTripModule(BlueprintData bp){
+        static BlueprintData RoundTripModule(BlueprintData bp,bool belts){
             var copy=new BlueprintData();
             if(copy.FromBase64String(bp.ToBase64String())!=BlueprintDataIOError.OK||copy.buildings.Length!=bp.buildings.Length)
-                throw new InvalidDataException("塔模块往返检查失败");
-            Layout.Validate(copy);Layout.ValidatePowerClearance(copy);ValidateModule(copy);
+                throw new InvalidDataException("分页往返检查失败");
+            Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
+            if(!belts)ValidateModule(copy);
             return copy;
         }
 

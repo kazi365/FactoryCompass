@@ -147,8 +147,9 @@ namespace FactoryCompass
             int maxPerRow = Math.Max(1, Math.Min(maxByBelt, Math.Max(1, maxWidth / pitch)));
 
             totalUnits = Math.Max(1, (int)Math.Ceiling(targetRate / targetUnitRate - 1e-7));
-            if (totalUnits > 400)
-                throw new InvalidOperationException("自循环设备超过 400 台，请降低目标或开启增产加速");
+            int pageLimit = s.Limit > 0 ? Math.Min(s.Limit, LayoutLimits.PageParts) : LayoutLimits.PageParts;
+            if (totalUnits > pageLimit)
+                throw new MachineBudgetExceeded(pageLimit);
             int numRows = Math.Max(1, (int)Math.Ceiling(totalUnits / (double)maxPerRow));
             totalOutput = totalUnits * targetUnitRate;
 
@@ -377,7 +378,7 @@ namespace FactoryCompass
             }
 
             Docks();
-            if (parts.Count > 12500)
+            if (parts.Count > LayoutLimits.PageParts)
                 throw new InvalidOperationException("图纸过大，请调低目标产量");
             GridPower();
 

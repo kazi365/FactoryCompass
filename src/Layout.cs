@@ -150,6 +150,21 @@ namespace FactoryCompass {
                 buildings=parts.ToArray()};
             Validate(data); return data;
         }
+        static bool IsLab(BlueprintBuilding b) {
+            return b.itemId==GameIds.MatrixLab||b.itemId==GameIds.SelfEvolutionLab;
+        }
+        static void CheckLab(BlueprintData data,BlueprintBuilding lab) {
+            var below=lab.inputObj;
+            if(lab.localOffset_z==0) {
+                if(below!=null)throw new InvalidDataException("底层研究站堆叠连接无效");
+                return;
+            }
+            if(below==null||below.index<0||below.index>=data.buildings.Length||data.buildings[below.index]!=below||
+               below.itemId!=lab.itemId||below.recipeId!=lab.recipeId||lab.localOffset_z>3*(LayoutLimits.LabLevels-1)||
+               lab.localOffset_z!=below.localOffset_z+3||lab.localOffset_x!=below.localOffset_x||lab.localOffset_y!=below.localOffset_y||
+               lab.inputFromSlot!=15||lab.inputToSlot!=14)
+                throw new InvalidDataException("研究站堆叠层高、配方或接口无效");
+        }
         public static void Validate(BlueprintData data) {
             if(!data.isValid || data.buildings.Length==0 || data.areas[0].width<=0) throw new InvalidDataException("空白图纸");
             ValidateExits(data);
@@ -165,6 +180,8 @@ namespace FactoryCompass {
                     space.Check(b);
                 } else if(Stock.Arms.Contains((int)b.itemId)) {
                     if(b.inputObj==null || b.outputObj==null || b.inputObj==b.outputObj) throw new InvalidDataException("分拣器连接不完整");
+                    if(IsLab(b.inputObj)&&b.inputObj.localOffset_z>0||IsLab(b.outputObj)&&b.outputObj.localOffset_z>0)
+                        throw new InvalidDataException("分拣器只能连接底层研究站");
                     CheckSorter(b);
                     if(Stock.Belts.Contains(b.inputObj.itemId)) tapsIn.Add(b.inputObj.index);
                     if(Stock.Belts.Contains(b.outputObj.itemId)) tapsOut.Add(b.outputObj.index);
@@ -177,7 +194,8 @@ namespace FactoryCompass {
                         throw new InvalidDataException("喷涂机下方缺少传送带");
                 } else {
                     space.Body(b);
-                    if(b.itemId==GameIds.Dispenser) {
+                    if(IsLab(b))CheckLab(data,b);
+                    else if(b.itemId==GameIds.Dispenser) {
                         if(b.inputObj==null||b.inputObj.itemId!=GameIds.SmallStorage||b.inputObj.parameters==null||
                             b.inputObj.parameters.Length<=10||b.inputObj.parameters[10]!=b.filterId||
                             b.localOffset_x!=b.inputObj.localOffset_x||b.localOffset_y!=b.inputObj.localOffset_y)

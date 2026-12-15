@@ -84,7 +84,7 @@ namespace FactoryCompass
                 .ThenBy(q=>q.Parts).ThenBy(q=>q.Area).ThenBy(q=>q.FeedSplitters).ThenBy(q=>q.Power).ToList();
         }
 
-        void Publish(Result result,Action<Result> output) {
+        void Publish(Result result,Action<Result> output,Func<bool> canceled) {
             var q=result.Pick;
             if(q!=null&&Stock.Single){
                 double outputRate;
@@ -96,6 +96,7 @@ namespace FactoryCompass
                     return;
                 }
                 foreach(var page in q.Layouts.Pages){
+                    if(canceled())return;
                     Layout.Validate(page);Layout.ValidatePowerClearance(page);
                     var copy=new BlueprintData();
                     if(copy.FromBase64String(page.ToBase64String())!=BlueprintDataIOError.OK||
@@ -564,7 +565,7 @@ namespace FactoryCompass
 
         internal void Run(Func<bool> canceled, Action<Result> receive)
         {
-            Action<Result> output=r=>Publish(r,receive);
+            Action<Result> output=r=>Publish(r,receive,canceled);
             try
             {
                 if (Stock.Single && Stock.Fractionate && Product == GameIds.Deuterium)
@@ -601,17 +602,19 @@ namespace FactoryCompass
                 var order=new Dictionary<int,int>{{Product,1}};
                 if(Stock.Single){
                     Result regular=null;
+                    bool canPage=ChainSheets.MaySplit(Stock)||ChainSheets.MayRepeat(Stock);
+                    Chain=null;
                     try {
                         Chain=new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false);
                         regular=SolveOne(Chain.Steps.Sum(n=>n.Machines.Count),canceled);
                     }catch(InvalidOperationException ex){
-                        if(!ChainSheets.MaySplit(Stock)||Chain==null&&!ex.Message.Contains("400 台"))throw;
+                        if(!canPage||Chain==null&&!(ex is MachineBudgetExceeded))throw;
                     }
                     if(canceled())return;
                     if(regular!=null&&regular.Pick.TransportBound>=.999999&&Safe(regular.Pick.Trial)&&ChainSheets.FitsPage(regular.Pick.Layouts.Pages[0],Stock)){
                         output(regular);return;
                     }
-                    if(!ChainSheets.MaySplit(Stock)){
+                    if(!canPage){
                         if(regular!=null){output(regular);return;}
                         throw new InvalidOperationException("拆页需要解锁物流塔");
                     }

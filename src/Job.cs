@@ -100,7 +100,7 @@ namespace FactoryCompass {
         void LoadProgress(){
             if(!World.Playing)return;
             try {
-                string path=ProgressPath();if(!File.Exists(path)||new FileInfo(path).Length>4096)return;
+                string path=ProgressPath();if(!File.Exists(path)||new FileInfo(path).Length>6L*(LayoutLimits.Pages+1))return;
                 int max=job.Pages.Layouts.Pages.Count;
                 var values=File.ReadAllText(path).Split(',');
                 for(int i=0;i<values.Length;i++){
@@ -162,7 +162,8 @@ namespace FactoryCompass {
                 if(sheets!=null)Alert("已按当前条件生成一体超市，原图仍保留。");
                 return;
             }
-            if(sheets!=null&&Revision(sheets,CurrentSpec().Encode())==prior)
+            if(ReplanningFactory)Alert("正在按当前科技和背包重算整套，原图仍保留。");
+            else if(sheets!=null&&Revision(sheets,CurrentSpec().Encode())==prior)
                 Alert("已还原整套配置。点看布局可继续同一星球上的进度。");
             else Alert("已按当前科技和背包重算整套，原图仍保留。手动供料需重新确认。");
         }
