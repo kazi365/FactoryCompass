@@ -66,6 +66,11 @@ namespace FactoryCompass {
         SupplyChain full;
         ShopPlan best,compact;
         string error="";
+        internal const int TowerLimit=3;
+        internal const string GroupAdvice="请把共用零件的建筑分到同一组，分组生成超市。";
+        internal static int FeedLimit(Stock s){
+            return TowerLimit*(s.Dock==2&&!s.DockWarper?5:4);
+        }
 
         internal ShopPlanner(Planner recipes,Stock snapshot,Func<int,int> family,
             Dictionary<int,int> selection,double rate,HashSet<int> outside,HashSet<int> inside,
@@ -134,12 +139,15 @@ namespace FactoryCompass {
                 var demand=Graph(edge,true);
                 var feeds=demand.Active.Where(n=>n.Import>1e-7).ToArray();
                 if(feeds.Any(n=>!Component(n.Id))||demand.Steps.Any(n=>n.Kind!=0))continue;
-                if(tower&&feeds.Length>(stock.Dock==1?8:10))continue;
+                if(tower){
+                    int count=feeds.Count(n=>stock.Dock!=2||!stock.DockWarper||n.Id!=GameIds.SpaceWarper);
+                    if(count>FeedLimit(stock))continue;
+                }
                 if(!known.Add(string.Join(",",feeds.Select(n=>n.Id))))continue;
                 TryLayout(edge);
             }
             if(best==null)throw new InvalidOperationException(error!=""?error:
-                tower?"两座物流塔的货槽不足":"这组配方无法统一为纯原矿或零件入口，请调整建筑或恢复自动。");
+                tower?"三塔最多接入 "+FeedLimit(stock)+" 种零件。"+GroupAdvice:"这组配方无法统一为纯原矿或零件入口，请调整建筑或恢复自动。");
             return Accelerate(best);
         }
         void PackPairs(ShopPlan option,int parallel){
@@ -229,6 +237,16 @@ namespace FactoryCompass {
         bool Better(ShopPlan a,ShopPlan b){
             if(Fits(a)!=Fits(b))return Fits(a);
             if(!Fits(a))return a.Layout.Parts<b.Layout.Parts;
+            // A third tower is useful for more inputs or a materially faster
+            // refill. Avoid spending a whole tower on one rounding interval.
+            if(a.Layout.Docks!=b.Layout.Docks&&Math.Max(a.Layout.Docks,b.Layout.Docks)==TowerLimit&&
+                Prompt(a)&&Prompt(b)&&Math.Abs(a.Service.Seconds-b.Service.Seconds)<=30&&
+                Math.Abs(a.Service.First.Values.DefaultIfEmpty(0).Max()-b.Service.First.Values.DefaultIfEmpty(0).Max())<10){
+                var smaller=a.Layout.Docks<b.Layout.Docks?a:b;
+                var larger=smaller==a?b:a;
+                if(smaller.Layout.Area<=larger.Layout.Area&&smaller.Layout.Parts<=larger.Layout.Parts)
+                    return smaller==a;
+            }
             int service=CompareService(a,b);
             if(service!=0)return service<0;
             int localA=a.External.Count-a.Required,localB=b.External.Count-b.Required;

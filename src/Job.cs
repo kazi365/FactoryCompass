@@ -44,9 +44,13 @@ namespace FactoryCompass {
         }
         PlanSpec CurrentSpec(){
             var extra=(sheets.Single||sheets.Modular)&&!sheets.IntegratedMall?lineUi.LineSpec:new PlanSpec();
-            return new PlanSpec{SelfSpray=extra.SelfSpray,Narrow=extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
+            var selected=new Dictionary<int,int>(lineUi.LockedRecipes);
+            if(sheets.Modular)
+                foreach(var part in sheets.Units)selected[part.Key]=part.Value.First().Recipe;
+            return new PlanSpec{SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
                 Tier=mallUi.MallTier,Mode=sheets.IntegratedMall&&shopMode==3?2:mallUi.MallMode,Shape=mallUi.MallShape,Feed=sheets.IntegratedMall?Math.Min(2,shopMode):mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
-                BeltTier=lineUi.LineBelt,ArmTier=lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single||sheets.Modular?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=lineUi.LockedUnits,Recipes=lineUi.LockedRecipes,
+                BeltTier=lineUi.LineBelt,ArmTier=lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single||sheets.Modular?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=lineUi.LockedUnits,
+                Recipes=selected,
                 UsePlanet=borrowLocal&&canBorrow,Refill=mallUi.Refill,Choice=sheets.Key,Orders=mallUi.Basket,
                 Limits=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,true)),Rates=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,false)),
                 Buy=buy,Confirmed=mallUi.Confirmed};

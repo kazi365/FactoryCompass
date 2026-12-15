@@ -300,7 +300,12 @@ public static partial class ChainTests {
         A(!q.Single&&q.Joined&&q.IntegratedMall,"dedicated shared bus");
         A(strip.Ore?feeds.All(ShopPlanner.Raw):!feeds.Any(ShopPlanner.Raw)&&plan.Chain.Steps.All(n=>n.Kind==0),"mixed shop boundary");
         A(!q.Bots||heads.Count==0,"no exposed dispenser input belts");
-        A(!q.TowerIn||q.Docks>=1&&q.Docks<=2&&heads.All(h=>h.inputObj!=null&&Layout.Tower(h.inputObj.itemId)),"station inputs not connected");
+        if(q.TowerIn){
+            int slots=plan.Stock.Dock==1||plan.Stock.DockWarper?4:5;
+            A(q.Docks==(feeds.Length+slots-1)/slots&&q.Docks<=3&&
+                bp.buildings.Count(b=>Layout.Tower(b.itemId))==q.Docks&&
+                heads.All(h=>h.inputObj!=null&&Layout.Tower(h.inputObj.itemId)),"station inputs not connected");
+        }
         var arms=bp.buildings.Where(b=>Stock.Arms.Contains(b.itemId)).ToList();
         foreach(var n in plan.Chain.Steps.Where(n=>n.IsFinal)){
             A(arms.Any(b=>b.filterId==n.Id&&b.inputObj.recipeId==n.Recipe.Id&&b.outputObj.itemId==2101&&b.outputObj.parameters[10]==n.Id),"missing filtered output");
@@ -394,8 +399,11 @@ public static partial class ChainTests {
                 A(depots.Select(b=>b.localOffset_x).Distinct().Count()==2,"two staggered demand box rows");
             }else{
                 var towers=page.Where(b=>Layout.Tower(b.itemId)).ToList();
-                A(towers.Count==2&&towers[0].localOffset_x==towers[1].localOffset_x&&
-                    Math.Abs(towers[0].localOffset_y-towers[1].localOffset_y)==(mode==2?13:25),"compact tower bank");
+                int expected=mode==2?3:2,pitch=mode==2?12:25;
+                A(towers.Count==expected&&towers.All(x=>x.localOffset_x==towers[0].localOffset_x)&&
+                    towers.Select((x,i)=>x.localOffset_y-i*pitch).Distinct().Count()==1,"compact tower bank");
+                if(mode==2)A(sample.Layout.Parts<=185&&sample.Layout.Area<=520&&sample.Service.First.Values.Max()<=30,
+                    "third PLS saves belts and reaches all five bins early");
             }
             var early=t.Fresh();early.Limit=300;
             var budget=new ShopPlanner(p,early,k=>k,orders,1,want,keep,stock).Choose();

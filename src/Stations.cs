@@ -5,6 +5,24 @@ using System.IO;
 namespace FactoryCompass {
     internal sealed partial class Layout {
         internal static bool Tower(int id){return id==GameIds.PLS||id==GameIds.ILS;}
+        internal const string EquatorAdvice="多塔紧凑排布建议赤道带铺设";
+        static int TowerPitch(bool interstellar,bool wide){
+            return interstellar?(wide?28:24):(wide?18:12);
+        }
+        internal static bool CompactTowers(BlueprintData bp){
+            var towers=bp.buildings.Where(b=>Tower(b.itemId)).ToArray();
+            for(int i=0;i<towers.Length;i++)
+                for(int j=0;j<i;j++){
+                    var t=towers[i];var other=towers[j];
+                    int gap=TowerPitch(t.itemId==GameIds.ILS||other.itemId==GameIds.ILS,true);
+                    double dx=t.localOffset_x-other.localOffset_x,dy=t.localOffset_y-other.localOffset_y;
+                    if(dx*dx+dy*dy<gap*gap-.01)return true;
+                }
+            return false;
+        }
+        internal static string TowerHint(BlueprintData bp){
+            return CompactTowers(bp)?EquatorAdvice+"。":"";
+        }
         sealed class TowerLane {
             public BlueprintBuilding End,Station;
             public int Material,Order,Origin,Slot,Target,Face;
@@ -48,9 +66,7 @@ namespace FactoryCompass {
                     double dx=b.localOffset_x-tower.localOffset_x,dy=b.localOffset_y-tower.localOffset_y;
                     bool feed=b.inputObj==tower;
                     if(!feed&&b.outputObj!=tower){
-                        // Verified in-game minimum near the equator. Shop
-                        // placement keeps one more grid cell as margin.
-                        int gap=tower.itemId==GameIds.ILS||b.itemId==GameIds.ILS?24:12;
+                        int gap=TowerPitch(tower.itemId==GameIds.ILS||b.itemId==GameIds.ILS,false);
                         if(Tower(b.itemId)&&dx*dx+dy*dy<gap*gap-.01||
                            !Stock.Arms.Contains(b.itemId)&&Math.Abs(dx)<1.99&&Math.Abs(dy)<1.99)
                             throw new InvalidDataException("物流塔间距不足或塔身与建筑相撞");
@@ -115,14 +131,19 @@ namespace FactoryCompass {
                 int need=inPacks.Count+outPacks.Count;
                 if(s.Left(tower)<need)one.Constraints.Insert(0,s.Name(tower)+" 需 "+need+" 座，库存不足，可改用纯带");
             }
+            // Small module pages can turn just beyond the two-cell port stub.
+            // Keep the full approach for the collider's extended body.
+            shortDock=s.ShortDock&&!parts.Any(p=>p.itemId==GameIds.ParticleCollider);
             if(s.DockSide==0){
                 int w=DockMargin(inputs.Length),e=DockMargin(outputs.Length);
-                east=Math.Max(east,west+(s.Dock==2?28:18)-w-e);
+                east=Math.Max(east,west+TowerPitch(s.Dock==2,true)-w-e);
             }
             if(s.DockSide!=2)Mount(inputs,inPacks,west,-1);
             if(s.DockSide!=1)Mount(outputs,outPacks,east,1);
         }
+        bool shortDock;
         int DockMargin(int lanes){
+            if(shortDock)return lanes+3;
             // The collider's outer body reaches the port stub even at a
             // seven-cell centre distance. Keep the full routing corridor.
             bool straight=lanes==1&&!s.IntegratedMall&&s.StationStack>1&&!one.SpecialLine&&
@@ -132,22 +153,28 @@ namespace FactoryCompass {
         void Mount(TowerLane[] lanes,List<List<TowerLane>> packs,int edge,int side){
             // West bank feeds the plant. East bank exports. Up to 3 facing ports
             // plus up to 3 north/south wrap ports per tower keep strictly monotonic Y.
-            int pitch=s.Dock==1?18:28,last=-999;
+            bool wide=s.Narrow||s.SiteWidth>0||s.SiteHeight>0;
+            int pitch=TowerPitch(s.Dock==2,wide),last=-999;
             bool feed=side<0;
             // One straight connection needs no wrapping corridor. The
             // station still owns its fractional port stub and one full cell.
             int x=edge+side*DockMargin(lanes.Length);
             bool shop=feed&&s.IntegratedMall;
-            if(shop)pitch=s.Dock==1?13:25;
+            // Preserve the original spare cell for two-shop banks.
+            if(shop&&!wide&&packs.Count==2)pitch++;
+            int bank=0;
             int orderIndex=0;
             foreach(var pack in packs){
                 int y=Math.Max(last+pitch,pack[pack.Count/2].Target);
-                bool paired=shop&&packs.Count==2;
-                if(paired)y=(int)Math.Floor((shopTop-pitch)*.5)+(orderIndex==0?0:pitch);
+                bool centered=shop&&packs.Count>1;
+                if(centered)y=(int)Math.Floor((shopTop-pitch*(packs.Count-1))*.5)+bank*pitch;
                 last=y;
                 var t=TowerAt(x,y);int[] a=t.parameters;
                 var goods=pack.Select(p=>p.Material).Distinct().ToList();
-                int southCount=paired?(orderIndex==0?0:Math.Max(0,pack.Count-3)):pack.Count>=5?1:0;
+                int southCount=pack.Count>=5?1:0;
+                if(centered&&bank==0)southCount=0;
+                if(centered&&bank==packs.Count-1)southCount=Math.Max(0,pack.Count-3);
+                bank++;
                 bool hasRemote=false;
                 for(int j=0;j<pack.Count;j++){
                     var p=pack[j];int ix=goods.IndexOf(p.Material);
@@ -191,7 +218,7 @@ namespace FactoryCompass {
             }
             foreach(var l in lanes){
                 int originY=l.Origin;
-                int bend=shop?x+2+turns[l.Order]:x-side*(5+(l.Target>originY?lanes.Length-1-l.Order:l.Order));
+                int bend=shop?x+2+turns[l.Order]:x-side*((shortDock?3:5)+(l.Target>originY?lanes.Length-1-l.Order:l.Order));
                 var t=l.Station;
                 int ty=(int)Math.Round(t.localOffset_y);
                 double ex,ey;

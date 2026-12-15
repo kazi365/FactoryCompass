@@ -88,12 +88,23 @@ namespace FactoryCompass {
                         set.Units[GameIds.Deuterium]=Enumerable.Repeat(req,fracs).ToList();
                     }
                 }else{
+                    var exports=modules?ChainSheets.ModuleOutputs(bp):null;
                     foreach(var b in FinalMachines(bp)){
                         var f=LDB.recipes.Select(b.recipeId);
                         if(f==null||f.Results.Length<1||f.Results.Length>2)throw new InvalidDataException("配方有变化，请整套选型");
                         if(set.IntegratedMall){
                             int product=f.Results.FirstOrDefault(p.Orders.ContainsKey);
                             if(product>0)info.Orders.Add(new Request(product,f.ID,ProductionKind((int)f.Type),f.Items,f.ItemCounts,b.itemId));
+                            continue;
+                        }
+                        if(modules){
+                            int product=f.Results.FirstOrDefault(id=>p.Recipes.ContainsKey(id)&&p.Recipes[id]==f.ID);
+                            if(product==0)product=f.Results.Contains(bp.icon0)?bp.icon0:f.Results[0];
+                            var request=new Request(product,f.ID,ProductionKind((int)f.Type),f.Items,f.ItemCounts,b.itemId);
+                            List<Request> units;
+                            if(!set.Units.TryGetValue(product,out units))set.Units[product]=units=new List<Request>();
+                            units.Add(request);
+                            if(exports.Contains(product))info.Orders.Add(request);
                             continue;
                         }
                         if(info.Form==7&&!f.Results.Contains(bp.icon0))continue;
@@ -115,9 +126,6 @@ namespace FactoryCompass {
                     if(modules){
                         ChainSheets.ValidateModule(bp);
                         set.TowerIn=set.TowerOut=true;
-                        List<Request> units;
-                        if(!set.Units.TryGetValue(bp.icon0,out units))set.Units[bp.icon0]=units=new List<Request>();
-                        units.AddRange(info.Orders);
                     }else set.RestorePorts(bp);
                     if(set.IntegratedMall)set.Discharge.Clear();
                 }

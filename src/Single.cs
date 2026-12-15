@@ -47,7 +47,8 @@ namespace FactoryCompass
         public readonly Dictionary<int, int> Discharge = new Dictionary<int, int>();
         public static ChainSheets One(SupplyChain plan, Stock source)
         {
-            bool stackToTower=source.Dock>0&&source.DockSide!=1&&source.StationStack>=2&&source.Outlet==0;
+            bool stackToTower=source.Dock>0&&source.DockSide!=1&&source.Outlet==0&&
+                source.Unlocked(GameIds.Piler)&&source.Unlocked(GameIds.Splitter);
             if (source.Outlet != 3&&!stackToTower)
                 return AssembleOne(plan, source.Fresh());
             // An optional merge must never prevent construction because it costs
@@ -240,8 +241,8 @@ namespace FactoryCompass
             {
                 if (inputOrder.Length > 3)
                     throw new InvalidOperationException(s.Name(stage.Id) + " 有副产物，请外接此项");
-                // A chemical plant has only one south-facing socket in this
-                // layout. Use an unused north socket for the second output.
+                // Keep the established chemical byproduct route on the north
+                // face. Attach reserves that port before placing extra arms.
                 bool north = stage.Kind == 3;
                 if (north && inputOrder.Length >= 3)
                     throw new InvalidOperationException(s.Name(stage.Id) + " 没有空余的副产物端口");
@@ -603,17 +604,29 @@ namespace FactoryCompass
         End Position(Band band, BlueprintBuilding machine, int side, int port)
         {
             int kind = band.N.Kind;
+            // Port order follows the physical socket transforms. South ports
+            // are not consecutively numbered, including on the rotated refinery.
             if (kind == 3)
             {
                 if (side == 0)
-                    return Socket(machine, port, (port - 1) * .796f, 1.67f);
-                return Socket(machine, 5, 0, -.716f);
+                    return Socket(machine, port == 3 ? 7 : port, (port - 1) * .796f, 1.67f);
+                int shift = port == 2 ? -1 : port == 3 ? 2 : port;
+                return Socket(machine, 5 - shift, shift * .796f, -.716f);
             }
-
             if (kind == 4)
-                return side == 0 ? Socket(machine, port, -.796f * (port + 1), 1.83f) : Socket(machine, 7 + port, -1.59f + port * .796f, -1.83f);
+            {
+                if (side == 0)
+                    return Socket(machine, port, -.796f * (port + 1), 1.83f);
+                int shift = port == 2 ? -1 : port;
+                return Socket(machine, 7 + shift, -1.59f + shift * .796f, -1.83f);
+            }
             if (kind == 5)
-                return side == 0 ? Socket(machine, 3 + port, (1 - port) * .796f, .875f) : Socket(machine, 1 + port, port * .796f, -.875f);
+            {
+                if (side == 0)
+                    return Socket(machine, 3 + port, (1 - port) * .796f, .875f);
+                int shift = port == 2 ? -1 : port;
+                return Socket(machine, 1 + shift, shift * .796f, -.875f);
+            }
             return new End(machine, side, new[] { 0, -1, 1 }[port]);
         }
 
@@ -640,19 +653,23 @@ namespace FactoryCompass
                     Arm(socket, target, route.Id);
                 else
                     Arm(target, socket, route.Id);
-                if (owner.N.Kind > 2 || route.Twin != null || route.Shared)
+                if (route.Twin != null || route.Shared)
                     continue;
                 double demand = route.Rate / owner.Units.Count;
                 double supplied = ArmTransport.Rate(s, parts.Last());
                 // Reserve every regular socket even when its material is routed
                 // later. A second or third arm may be a different inventory tier.
-                for (int port = 0; port < 3 && demand > supplied + 1e-6; port++)
+                int count = owner.N.Kind == 3 ? 4 : 3;
+                for (int port = 0; port < count && demand > supplied + 1e-6; port++)
                 {
                     if (owner.Positions.Any(q => q.Dy * route.Dy > 0 && q.Port == port))
                         continue;
                     var extra = Position(owner, machine, side, port);
                     BlueprintBuilding cell;
                     if (!cells.TryGetValue((int)Math.Round(extra.X), out cell))
+                        continue;
+                    double span = Math.Abs(cell.localOffset_y - extra.Y);
+                    if (span < .9 || span > 3.48 || Math.Abs(cell.localOffset_x - extra.X) > .501)
                         continue;
                     if (!extraSockets.Add(machine.index * 16 + extra.Slot))
                         continue;
@@ -662,6 +679,8 @@ namespace FactoryCompass
                     else
                         Arm(beltEnd, extra, route.Id);
                     supplied += ArmTransport.Rate(s, parts.Last());
+                    if (owner.N.Kind >= 3)
+                        break;
                 }
             }
         }
@@ -827,7 +846,7 @@ namespace FactoryCompass
                     + (s.DockSide == 1 ? "。塔进料、成品带直出。" : s.DockSide == 2 ? "。原料带直入、塔供成品。" : "。进料需求，成品供应。") + "接通电网、补运输工具并配置对端塔。"
                     + (one.TowerOut&&one.Pilers>0?"成品集装 "+one.RawOutlets+" 路合为 "+one.Discharge.Count+" 个入塔口。":"")
                     + network + (ink ? (s.DockSide == 2 ? paint : "含增产剂进料。") : "");
-            string detail = ChainSheets.Latitude(blueprint.dragBoxSize_y) + "。";
+            string detail = ChainSheets.Latitude(blueprint.dragBoxSize_y) + "。" + TowerHint(blueprint);
             if (ink && s.SelfSpray)
                 detail += "内置药带自喷环 " + one.PlainBottles.ToString("0.##") + "→" + one.Bottles.ToString("0.##") + " 瓶/分。";
             foreach (var reuse in one.Reuse)

@@ -5,7 +5,190 @@ using System.Collections.Generic;
 using FactoryCompass;
 
 public static partial class ChainTests {
+    static void ReceiverEdges(){
+        var p=Warper();var s=Inventory(p);
+        s.Factory=s.Single=true;s.Mode=1;s.Tier=3;s.Dock=1;s.StationStack=1;s.BeltTier=3;
+        foreach(int lanes in new[]{2,4}){
+            int goal=1800*lanes;
+            var pick=GetOne(p,s,1101,goal).Pick;
+            var bp=RoundTrip(pick.Layouts.Pages.Single());
+            Layout.Validate(bp);GridCheck(bp);TransportGraph(bp,pick);
+            int west=bp.buildings.Count(b=>b.inputObj!=null&&Layout.Tower(b.inputObj.itemId));
+            int east=bp.buildings.Count(b=>b.outputObj!=null&&Layout.Tower(b.outputObj.itemId));
+            A(west==lanes&&east==1&&pick.Pilers==2*(lanes-1),"tower output research only applies to departures");
+            A(Math.Abs(pick.Trial.Rate[1101]-goal)<1e-4,"merged inlet accepts full throughput");
+            Console.WriteLine("StationStack=1 iron {0}/min west={1}, east={2}, pilers={3}, area={4}, trial={5:F2}",goal,west,east,pick.Pilers,pick.Area,pick.Trial.Rate[1101]);
+        }
+        var low=s.Fresh();low.InGame=true;low.Bag=id=>id==GameIds.Piler?4:5000;
+        A(GetOne(p,low,1101,7200).Pick.Discharge.Count==2,"four pilers support two pairs only");
+        low.Bag=id=>id==GameIds.Splitter?2:5000;
+        A(GetOne(p,low,1101,7200).Pick.Discharge.Count==2,"reserve third splitter for 4:1");
+        low.Bag=id=>id==GameIds.Splitter?3:id==GameIds.Piler?6:5000;
+        A(GetOne(p,low,1101,7200).Pick.Discharge.Count==1,"exact 4:1 stock");
+        var locked=s.Fresh();locked.Unlocked=id=>id!=GameIds.Splitter;
+        A(GetOne(p,locked,1101,3600).Pick.Pilers==0,"locked junction fallback");
+    }
+    static void ModuleEdges(){
+        var p=Warper();var s=Inventory(p);
+        s.Factory=s.Single=s.InGame=true;s.Mode=1;s.Tier=3;s.Limit=300;
+        s.Bag=id=>Stock.Arms.Contains(id)?(id==2012?1000:0):Stock.Belts.Contains(id)?(id==2002?3000:0):1000;
+        var a=GetOne(p,s,1203,120).Pick;
+        A(a.Modular&&a.Layouts.Pages.Count<6&&a.Docks==2*a.Layouts.Pages.Count&&a.LargestPage<=300,"pack small stages under page limit");
+        A(a.Missing==0&&a.BillCount(2012)>0&&a.BillCount(2002)>0,"stocked grades before fastest tiers");
+        A(Math.Abs(a.Trial.Rate[1203]-120)<1e-5&&a.NetInlets.Count==2,"packed output and imports");
+        var graph=Build(p,s,Basket(1203),120);
+        foreach(var n in graph.Active)A(Math.Abs(n.Import-PlantBalance.At(a.NetInlets,n.Id))<1e-5,"net material conservation");
+        foreach(var page in a.Layouts.Pages){
+            var bp=RoundTrip(page);
+            Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);ChainSheets.ValidateModule(bp);
+            A(bp.buildings.Count(x=>Layout.Tower(x.itemId))==2,"one demand and one supply tower");
+        }
+        Console.WriteLine("motor 120/min, cap 300, MkII stock, {0} pages {1} towers {2} missing",a.Layouts.Pages.Count,a.Docks,a.Missing);
+        var scarce=s.Fresh();
+        int belts=a.BillCount(2002);
+        scarce.Bag=id=>id==2002?belts-1:id==2003?100: s.Bag(id);
+        var b=GetOne(p,scarce,1203,120).Pick;
+        A(b.BillCount(2003)>0&&b.Trial.Fulfilment>=.999999,"reserve stock across pages and upgrade");
+        var pinned=s.Fresh();pinned.BeltTier=3;pinned.ArmTier=3;
+        var c=GetOne(p,pinned,1203,120).Pick;
+        A(c.BillCount(2002)==0&&c.BillCount(2012)==0&&c.Missing>0,"explicit grade locks");
+        var mid=s.Fresh();mid.Limit=600;mid.InGame=false;mid.Dock=1;mid.StationStack=4;
+        var line=GetOne(p,mid,1210,30).Pick;
+        A(line.Modular&&line.LargestPage<=600&&line.Layouts.Pages.Count<=6&&line.Docks<=12,"multi-stage 600-piece warper");
+        A(Math.Abs(line.Trial.Rate[1210]-30)<1e-5,"partial exports retain their internal consumers");
+        var available=new HashSet<int>(line.NetInlets.Keys);
+        bool multi=false;
+        for(int i=0;i<line.Layouts.Pages.Count;i++){
+            var bp=RoundTrip(line.Layouts.Pages[i]);var row=line.Layouts.Strips[i];
+            var outputs=ChainSheets.ModuleOutputs(bp);
+            A(row.Feeds.All(available.Contains)&&row.Orders.All(o=>outputs.Contains(o.Product)),"topological page handoff");
+            A(bp.shortDesc.StartsWith("模块 "+(i+1).ToString("00")),"page numbering after packing");
+            available.UnionWith(outputs);
+            if(outputs.Count>1)multi=true;
+        }
+        A(multi&&available.Contains(1210),"shared intermediates exported on packed pages");
+        var oil=Inventory(p);oil.Factory=oil.Single=true;oil.Mode=1;oil.Feed=2;oil.Dock=1;
+        var refining=Build(p,oil,Basket(1114),2880);
+        Stock chosen;
+        var bank=ChainSheets.Modules(refining,oil,()=>false,out chosen);
+        A(bank.Trial.Fulfilment>=.999999&&bank.Layouts.Pages.Count==1,"recover starved feed without an extra tower page");
+        Console.WriteLine("warper 30/min cap 600: {0} pages {1} towers, largest {2}",line.Layouts.Pages.Count,line.Docks,line.LargestPage);
+    }
+
+    static void SpecialSockets(){
+        var p=Warper();var s=Inventory(p);
+        s.Factory=s.Single=true;s.Mode=1;s.Tier=2;s.Feed=2;s.BeltTier=3;s.ArmTier=1;
+        // Exercise the last free south port while the byproduct owns the other one.
+        p.Add(new Formula{Id=888,Type=4,Ticks=90,In=new[]{1212,1108},Qty=new[]{3,1},Out=new[]{1198,1199},Yield=new[]{3,1}});
+        p.Add(new Formula{Id=889,Type=5,Ticks=90,In=new[]{1007},Qty=new[]{3},Out=new[]{1196,1197},Yield=new[]{3,1}});
+        // Three chemical inputs leave just port 7 for a second long-span arm.
+        p.Add(new Formula{Id=890,Type=3,Ticks=240,In=new[]{1007,1008,1000},Qty=new[]{3,2,1},Out=new[]{1195},Yield=new[]{1}});
+        foreach(int id in new[]{1123,1198,1196,1195}){
+            int target=id==1123?80:id==1195?30:120;
+            var graph=Build(p,s,Basket(id),target);var a=ChainSheets.One(graph,s);
+            var trial=a.Forecast(graph,s,()=>false);
+            var bp=RoundTrip(a.Layouts.Pages.Single());
+            Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);TransportGraph(bp,a);
+            var machine=bp.buildings.Single(x=>x.recipeId==p.Get(id).Id);
+            var arms=bp.buildings.Where(x=>Stock.Arms.Contains(x.itemId)).ToList();
+            var slots=arms.Select(x=>x.inputObj==machine?x.inputFromSlot:x.outputToSlot).OrderBy(x=>x).ToArray();
+            var expected=id==1123?new[]{0,1,2,5}:id==1198?new[]{0,1,2,6,7,8}:id==1195?new[]{0,1,2,5,7}:new[]{0,1,2,3,4};
+            A(arms.All(x=>x.inputObj!=null&&x.outputObj!=null)&&slots.SequenceEqual(expected),"special sockets "+id);
+            A(Math.Abs(trial.Rate[id]-target)<1e-5,"special low tier arm rate "+id);
+            Console.WriteLine("machine {0} arms {1} rate {2:F2}",machine.itemId,arms.Count,trial.Rate[id]);
+        }
+    }
+
+    static void SearchEdges(){
+        var p=Warper();
+        var ordinary=new Formula{Type=0,Ticks=120};
+        var chem=new Formula{Type=3,Ticks=120};
+        p.ByProduct[2201]=2304;p.ByProduct[2203]=2305;p.ByProduct[1123]=2317;
+        double slow=RecipeSearch.MachineWork(p,ordinary,2201,60);
+        double fast=RecipeSearch.MachineWork(p,ordinary,2203,60);
+        double quantum=RecipeSearch.MachineWork(p,chem,1123,60);
+        A(quantum==3600&&fast==4800&&slow==7200,"rank same recipe ticks by 2x, 1.5x, 1x machine speeds");
+        var s=Inventory(p);s.Factory=s.Single=true;s.Mode=1;s.Tier=3;
+        var single=GetOne(p,s,1203,120).Pick;
+        s.Limit=300;
+        var split=GetOne(p,s,1203,120).Pick;
+        var choices=new[]{single,split};
+        A(RecipeSearch.Shortlist(choices,s).Single()==split,"cap applies per page");
+        s.Limit=0;
+        var bp=single.Layouts.Pages[0];bp.dragBoxSize_y=156;
+        A(RecipeSearch.Shortlist(choices,s).Single()==single,"safe single wins");
+        bp.dragBoxSize_y=157;
+        A(RecipeSearch.Shortlist(choices,s).Single()==split,"high latitude risk loses to buildable modules");
+        bp.dragBoxSize_y=156;single.Trial.Fulfilment=.9;
+        A(RecipeSearch.Shortlist(choices,s).Single()==split,"underperforming single");
+    }
+
+    static void ShopEdges(){
+        var p=Warper();
+        foreach(int count in new[]{8,10,12,15,16}){
+            var s=Inventory(p);s.Single=s.Factory=s.IntegratedMall=true;s.Tier=2;s.Mode=1;s.Limit=900;
+            var orders=new Dictionary<int,int>();var external=new HashSet<int>();
+            for(int j=0;j<count;j+=3){
+                int[] ids=Enumerable.Range(7800+count*20+j,Math.Min(3,count-j)).ToArray();
+                int product=8500+count*20+j;orders[product]=1;external.UnionWith(ids);
+                p.Add(new Formula{Id=product,Type=0,Ticks=120,In=ids,Qty=ids.Select(id=>1).ToArray(),Out=new[]{product},Yield=new[]{1}});
+            }
+            Func<ShopPlan> build=()=>new ShopPlanner(p,s,k=>k,orders,6,external,new HashSet<int>(),new Dictionary<int,LocalFeed>()).Choose();
+            Action reject=()=>{
+                bool failed=false;
+                try{build();}catch(InvalidOperationException ex){failed=ex.Message.Contains("分组");}
+                A(failed,"tower slot or budget limit gives grouping advice");
+            };
+            s.Dock=count==8||count==12?1:2;
+            if(count>15){reject();continue;}
+            foreach(int mode in new[]{0,1,2}){
+                s.Narrow=mode==1;s.SiteWidth=mode==2?200:0;
+                var r=build();var q=r.Layout;
+                var bp=RoundTrip(q.Layouts.Pages.Single());
+                Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);TransportGraph(bp,q);
+                var ys=bp.buildings.Where(x=>Layout.Tower(x.itemId)).Select(x=>x.localOffset_y).OrderBy(y=>y).ToArray();
+                int pitch=s.Dock==1?(mode==0?12:18):(mode==0?24:28);
+                int towers=count<=10?2:3;
+                if(towers==2&&mode==0)pitch++;
+                A(ys.Length==towers&&ys.Select((y,i)=>y-pitch*i).Distinct().Count()==1,"tower bank spacing");
+                A(bp.desc.Contains(Layout.EquatorAdvice)==(mode==0),"compact tower latitude warning");
+                A(r.Service.Fulfilment>=.999999&&q.Layouts.Strips.Single().Feeds.Length==count,"all shop inputs reach their consumers");
+                Console.WriteLine("shop {0} inputs, pitch={1} tiles, {2} parts",count,pitch,q.Parts);
+            }
+            if(count<=10)continue;
+            s.SiteWidth=0;s.Narrow=false;s.Limit=100;reject();
+            if(count==15){s.Limit=900;s.DockWarper=true;reject();}
+        }
+    }
+
+    static void FractionEdges(){
+        var p=Warper();var s=Inventory(p);s.Factory=s.Single=s.Fractionate=true;s.Mode=1;s.BeltTier=3;
+        A(ChainSheets.StackUse(1,24,.01)==1&&ChainSheets.StackUse(4,0,.01)==1,"single cargo or freshly repacked");
+        A(ChainSheets.StackUse(4,20,.01)<ChainSheets.StackUse(4,6,.01)&&
+            ChainSheets.StackUse(4,6,.01)<1,"progressive stack decay");
+        var longRing=ChainSheets.FractionateOne(s,1400);
+        s.Variant=3;
+        var shortRings=ChainSheets.FractionateOne(s,1400);
+        int n=longRing.Units[1121].Count;
+        A(n==22&&shortRings.Units[1121].Count==n,"compare same number of fractionators");
+        double actual=longRing.Trial.Rate[1121],repacked=shortRings.Trial.Rate[1121];
+        double ideal=7200*(1-Math.Pow(.99,n));
+        A(actual<ideal&&actual>=1400&&Math.Abs(actual-longRing.Capacity[1121])<1e-5,"derated long ring sizes correctly");
+        A(repacked>actual&&Math.Abs(repacked-2*7200*ChainSheets.FractionYield(4,n/2,.01))<1e-5,
+            "each piler bank resets its own segment");
+        s.Variant=0;
+        var boundary=ChainSheets.FractionateOne(s,1420);
+        A(boundary.Units[1121].Count>n&&boundary.Trial.Rate[1121]>=1420,"add capacity near crossover");
+        Console.WriteLine("22 fractionators, ideal {0:F2}, one ring {1:F2}, two short rings {2:F2}",ideal,actual,repacked);
+    }
+
     public static void UpgradeTests(){
+        FractionEdges();
+        ShopEdges();
+        SearchEdges();
+        SpecialSockets();
+        ModuleEdges();
+        ReceiverEdges();
         var p=Warper();
         var s=Inventory(p);s.Factory=s.Single=true;s.Mode=1;s.Tier=3;
         p.Add(new Formula{Id=9,Type=1,Ticks=240,In=new[]{1006},Qty=new[]{4},Out=new[]{1104,1109},Yield=new[]{1,1}});
@@ -85,6 +268,6 @@ public static partial class ChainTests {
             q.Discharge.Clear();
             Eq(0,q.Forecast(null,loop).Rate[product]);
         }
-        Console.WriteLine("0.2.0 recipe parity, surplus, Top-K, locked equipment, stacking, modules, slow and blocked loops OK");
+        Console.WriteLine("0.2.1 recipe parity, surplus, Top-K, locked equipment, stacking, modules, slow and blocked loops OK");
     }
 }

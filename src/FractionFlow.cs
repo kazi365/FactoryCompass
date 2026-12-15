@@ -5,11 +5,28 @@ using System.IO;
 
 namespace FactoryCompass {
     public sealed partial class ChainSheets {
+        // Conservative occupancy allowance, not a second hydrogen sink.
+        // A layer is vacant with probability v after k un-repacked towers.
+        // Estimate stranded space by matching holes in two successive cargo
+        // slots (v^2). Two entirely empty slots can be refilled normally.
+        // This is a planning estimate, not a change to the conversion recipe.
+        internal static double StackUse(int layers,int sincePiler,double probability){
+            if(layers<=1||sincePiler<=0)return 1;
+            double v=1-Math.Pow(1-probability,sincePiler);
+            return 1-v*v+Math.Pow(v,2*layers);
+        }
+        internal static double FractionYield(int layers,int count,double probability){
+            double left=1;
+            for(int i=0;i<count;i++)left*=1-probability*StackUse(layers,i,probability);
+            return 1-left;
+        }
+
         // One fluid packet per second. Hydrogen already between machines is
         // neither available to the next tower nor lost to the outside world.
         sealed class Pass {
             readonly double[] flight;
             int cursor;
+            internal double Utilization=1;
             internal Pass(double seconds){flight=new double[Math.Max(1,(int)Math.Ceiling(seconds))];}
             internal double Shift(double value){
                 double old=flight[cursor];flight[cursor]=value;
@@ -30,8 +47,9 @@ namespace FactoryCompass {
                 Returning-=Math.Min(Returning,feed);
                 foreach(var hop in Hops){
                     double available=hop.Shift(feed);
-                    double converted=Math.Min(available*Probability,Math.Max(0,Outlet*2-Pending));
-                    if(converted+1e-8<available*Probability)result.Blocked++;
+                    double potential=available*hop.Utilization*Probability;
+                    double converted=Math.Min(potential,Math.Max(0,Outlet*2-Pending));
+                    if(converted+1e-8<potential)result.Blocked++;
                     Pending+=converted;
                     feed=available-converted;
                 }
@@ -60,6 +78,7 @@ namespace FactoryCompass {
                 ring.Delay=Math.Max(1,(int)Math.Ceiling(delay));
                 var next=starts[split].Single(b=>b.inputFromSlot==1);
                 int layers=1;
+                var resets=new HashSet<int>();
                 double transit=0,collection=0;
                 while(next!=split){
                     if(next==null||!visited.Add(next))throw new InvalidDataException("分馏回流未闭合");
@@ -69,6 +88,7 @@ namespace FactoryCompass {
                         if(next.outputObj==split&&next.outputToSlot!=0)throw new InvalidDataException("回氢端口无优先权");
                         next=next.outputObj;
                     }else if(next.itemId==GameIds.Piler){
+                        resets.Add(ring.Hops.Count);
                         layers=Math.Min(4,2*layers);
                         next=starts[next].Single();
                     }else if(next.itemId==GameIds.Fractionator){
@@ -91,6 +111,13 @@ namespace FactoryCompass {
                         collection=Math.Max(collection,travel);
                         next=starts[next].Single(b=>b.inputFromSlot==2);
                     }else throw new InvalidDataException("分馏环存在未知端口");
+                }
+                // The priority split is not a piler. Continue the last
+                // un-repacked segment across it until we encounter a reset.
+                int depth=resets.Count==0?0:ring.Hops.Count-resets.Max();
+                for(int i=0;i<ring.Hops.Count;i++){
+                    if(resets.Contains(i))depth=0;
+                    ring.Hops[i].Utilization=StackUse(layers,depth++,ring.Probability);
                 }
                 ring.Throughput*=layers;
                 ring.Return=new Pass(transit);ring.Collector=new Pass(collection);

@@ -570,7 +570,8 @@ namespace FactoryCompass {
             var lanes=heads.Select(b=>new TowerLane{End=b,Material=b.parameters[0],Target=(int)b.localOffset_y})
                 .OrderBy(p=>p.Target).ToArray();
             var packs=PackTowers(lanes);
-            if(packs.Count>2)throw new InvalidOperationException("超市需要超过两座物流塔，请减少进料种类");
+            if(packs.Count>ShopPlanner.TowerLimit)
+                throw new InvalidOperationException("进料超过三塔货槽上限。"+ShopPlanner.GroupAdvice);
             one=sheets;
             Mount(lanes,packs,-3,-1);
             sheets.TowerIn=true;

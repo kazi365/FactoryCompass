@@ -96,17 +96,19 @@ namespace FactoryCompass
             int maxPerLoop = Math.Max(2, Math.Min(24, maxCols * 2));
             if (s.Variant >= 3)
                 maxPerLoop = Math.Max(2, Math.Min(maxPerLoop, 12));
-            double maxPerOval = Math.Min(bandwidth, loopFlow * (1.0 - Math.Pow(1.0 - prob, maxPerLoop)));
+            // Match the stepped ring's occupancy allowance when sizing a row.
+            Func<int,double> output=count=>Math.Min(bandwidth,loopFlow*ChainSheets.FractionYield(loopStack,count,prob));
+            double maxPerOval = output(maxPerLoop);
             int loops = Math.Max(1, (int)Math.Ceiling(targetRate / Math.Max(1e-6, maxPerOval) - 1e-7));
             int perLoop = 1;
-            while (perLoop < maxPerLoop && loops * Math.Min(bandwidth, loopFlow * (1.0 - Math.Pow(1.0 - prob, perLoop))) + 1e-6 < targetRate)
+            while (perLoop < maxPerLoop && loops * output(perLoop) + 1e-6 < targetRate)
                 perLoop++;
             if (loops * perLoop > 400)
                 throw new InvalidOperationException("分馏塔超过 400 台，请升级传送带、开启集装或增产剂");
             if (loops > 10)
                 throw new InvalidOperationException("分馏循环排数过多，请升级传送带或开启增产/集装");
 
-            double perOvalOut = Math.Min(bandwidth, loopFlow * (1.0 - Math.Pow(1.0 - prob, perLoop)));
+            double perOvalOut = output(perLoop);
             totalOutput = loops * perOvalOut;
             totalUnits = loops * perLoop;
 
@@ -293,7 +295,7 @@ namespace FactoryCompass
             string dockInfo = (one.Docks > 0 ? (s.Dock == 1 ? "行星" : "星际") + "物流塔 ×" + one.Docks + "。" : "")
                 + one.Inlet + "进氢、" + one.Outlet + "出重氢。";
             string sprayInfo = useSpray ? one.DrugInlet + "进药，" + (s.SelfSpray ? "内置自喷环，" : "") + s.Name(one.Drug) + "约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
-            bp.desc = ChainSheets.Latitude(bp.dragBoxSize_y) + "。分馏塔 ×" + totalUnits + "（" + loops + " 组循环，" + loopStack + " 叠）。" + dockInfo + sprayInfo + "优先回流防卡死，接电通氢即可运行。";
+            bp.desc = ChainSheets.Latitude(bp.dragBoxSize_y) + "。" + TowerHint(bp) + "分馏塔 ×" + totalUnits + "（" + loops + " 组循环，" + loopStack + " 叠）。" + dockInfo + sprayInfo + "优先回流防卡死，接电通氢即可运行。";
             if (bp.desc.Length > 185)
                 bp.desc = bp.desc.Substring(0, 184) + "…";
 

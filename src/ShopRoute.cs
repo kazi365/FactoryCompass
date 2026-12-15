@@ -13,6 +13,7 @@ namespace FactoryCompass {
         // Automatic is the default. One compact selector also allows a
         // deliberate all-ore layout or a specific available logistics bank.
         int shopMode;
+        bool wideShopTowers;
         static readonly string[] ShopLabels={"自动","纯原矿","零件总线","配送箱","行星物流塔","星际物流塔"};
         static int ShopDevice(int mode){
             return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;
@@ -29,6 +30,10 @@ namespace FactoryCompass {
                         shopMode=k;buy.Clear();shopSelf.Clear();shopFolded.Clear();ComputePlan(true);
                     },shopMode==k));
                 }
+                if(shopMode>=4||actual>=4||wideShopTowers)
+                    entries.Add(new MenuEntry("保守塔距（18 / 28 格）",delegate{
+                        wideShopTowers=!wideShopTowers;ComputePlan(true);
+                    },wideShopTowers));
                 return entries;
             });
         }
@@ -43,7 +48,7 @@ namespace FactoryCompass {
             yield return 0;
         }
         void ResetShopRoute(){
-            shopMode=0;
+            shopMode=0;wideShopTowers=false;
             shopTab=0;shopSelf.Clear();shopFolded.Clear();shopResult=null;
             Top("shop-tree");Top("shop-feed");
         }
@@ -117,6 +122,8 @@ namespace FactoryCompass {
             string note=sheets.TowerIn?"物流塔 × "+sheets.Docks+"，每种零件一个需求槽":
                 sheets.Bots?"同星配送，每种零件一个需求箱":
                 shopResult.External.Count>0?"零件总线 · 每种一个带头，无需熔炉":"纯原矿 · 图内集中熔炼、加工零件";
+            if(sheets.TowerIn&&sheets.Docks>1)
+                note="物流塔 × "+sheets.Docks+" · "+(Layout.CompactTowers(sheets.Layouts.Pages[0])?Layout.EquatorAdvice:"已用保守塔距");
             Label(tree,note,13,487,293,26,12,Blue);
             string help=assumed>0?"请确认 "+assumed+" 种零件有外部供应":"悬停查看本支用量和全部工序合计";
             Label(tree,help,13,510,293,26,12,assumed>0?Gold:Mute);

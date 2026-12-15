@@ -54,6 +54,7 @@ namespace FactoryCompass {
                 buy.Clear();borrowLocal=false;mallUi.Confirmed.Clear();
                 ResetShopRoute();
                 if(restored!=null&&restored.Choice.Length==3&&"89".Contains(restored.Choice[2])){
+                    wideShopTowers=restored.Narrow;
                     shopMode=restored.Dock>0?restored.Dock+3:restored.Mode==2?3:restored.Feed;
                     buy.UnionWith(restored.Buy);
                 }
@@ -74,6 +75,7 @@ namespace FactoryCompass {
                 s.Shape=mallUi.MallShape;s.Feed=mallUi.MallFeed;
                 if(!lineUi.FactoryMode){
                     s.IntegratedMall=s.Factory=s.Single=true;
+                    s.Narrow=wideShopTowers;
                     s.Mode=1;s.Shape=s.Feed=0;
                 }
                 if(s.Spray>0&&!World.Item(GameIds.Proliferator(lineUi.LineGrade)))throw new InvalidOperationException("这一级增产剂还未解锁，请返回计算器更换等级。");

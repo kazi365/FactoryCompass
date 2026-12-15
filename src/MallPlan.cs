@@ -23,7 +23,7 @@ namespace FactoryCompass {
         public bool Bidirectional;
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
-        internal bool MixedBelts;
+        internal bool MixedBelts,ShortDock;
         public int RefRun,RefPitch,RefCount;
         public double RefBelts,RefForks,RefPiles,RefDirect,RefArea;
         public Dictionary<int,int> Trade=new Dictionary<int,int>();

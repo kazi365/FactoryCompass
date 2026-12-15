@@ -321,7 +321,9 @@ namespace FactoryCompass {
             Tile(body,355,608,736,1,LineC);
             string status;
             if(lineUi.Tab==PlanTab.Preview)
-                status=done?ChainSheets.Latitude(lineUi.Displayed.Pick.Layouts.Pages.Max(b=>b.dragBoxSize_y))+"    ·    "+(World.Playing?(lineUi.Displayed.Pick.Missing>0?"背包还缺 "+lineUi.Displayed.Pick.Missing+" 件":"建造用料已备齐"):"主菜单预览"):"按目标自动计算占地、进料和设备";
+                status=done?(lineUi.Displayed.Pick.Layouts.Pages.All(b=>b.dragBoxSize_y<=156)&&
+                    lineUi.Displayed.Pick.Layouts.Pages.Any(b=>b.desc!=null&&b.desc.Contains(Layout.EquatorAdvice))?
+                    Layout.EquatorAdvice:ChainSheets.Latitude(lineUi.Displayed.Pick.Layouts.Pages.Max(b=>b.dragBoxSize_y)))+"    ·    "+(World.Playing?(lineUi.Displayed.Pick.Missing>0?"背包还缺 "+lineUi.Displayed.Pick.Missing+" 件":"建造用料已备齐"):"主菜单预览"):"按目标自动计算占地、进料和设备";
             else if(HasLayout)
                 status=World.Name(lineUi.Product)+"     满载预估 "+Num(Math.Round(lineUi.Displayed.Pick.Trial.Rate[lineUi.Product],2))+" 件 / 分";
             else status=lineUi.Invalid!=""?lineUi.Invalid:"等待有效的排布结果";

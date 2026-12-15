@@ -69,6 +69,10 @@ namespace FactoryCompass {
                 }
             }
         }
+        internal static double MachineWork(Planner planner,Formula f,int product,double cycles){
+            var m=planner.GetMachine(f.Type,product);
+            return m==null||!(m.Speed>0)?double.PositiveInfinity:cycles*f.Ticks/m.Speed;
+        }
         void AddRegular(AutoPlan model,SupplyChain plan,int cost,HashSet<int> automatic){
             var feeds=Inputs(plan);
             automatic.IntersectWith(feeds.Keys);
@@ -84,7 +88,7 @@ namespace FactoryCompass {
             model.Outside.IntersectWith(plan.Active.Where(n=>n.Recipe==null).Select(n=>n.Id));
             var o=new Option{Model=model,DefaultCost=cost,Feeds=feeds,Auto=automatic,
                 Rare=plan.Steps.Count(n=>Planner.RareInput(n.Recipe)),
-                Work=plan.Steps.Sum(n=>n.Rate*n.Recipe.Ticks/(n.Gain*n.Speed*n.Recipe.Amount(n.Id)))};
+                Work=plan.Steps.Sum(n=>MachineWork(plan.Data,n.Recipe,n.Id,n.Rate/(n.Gain*n.Speed*n.Recipe.Amount(n.Id))))};
             Assess(o);options.Add(o);
         }
         SupplyChain Explore(Dictionary<int,int> recipes,int cost,Func<bool> stop){
@@ -134,7 +138,7 @@ namespace FactoryCompass {
                 if(net.Supply.Keys.Any(inside.Contains))continue;
                 var loop=Fork(root.Stock.RecipeIds,new HashSet<int>());
                 loop.Stock.LoopRecipe=formula.Id;loop.Stock.RecipeIds.Remove(p);
-                var o=new Option{Model=loop,Feeds=net.Supply,DefaultCost=1,Work=net.Cycles*formula.Ticks};
+                var o=new Option{Model=loop,Feeds=net.Supply,DefaultCost=1,Work=MachineWork(root.Recipes,formula,p,net.Cycles/root.Stock.Speed(formula))};
                 Assess(o);options.Add(o);
             }
         }
@@ -178,6 +182,22 @@ namespace FactoryCompass {
             return all.OrderBy(x=>x.Uncertain).ThenBy(x=>x.Unknown)
                 .ThenBy(x=>Math.Round(x.Gap,5)).ThenBy(x=>x.Work).ThenBy(x=>x.DefaultCost);
         }
+        static bool Buildable(ChainSheets q,Stock stock){
+            return q.Layouts.Pages.All(bp=>ChainSheets.FitsPage(bp,stock));
+        }
+        // A single blueprint earns priority only if it is safe to paste
+        // and reaches the target. A multi-page set is judged page by page.
+        internal static List<ChainSheets> Shortlist(IEnumerable<ChainSheets> picks,Stock stock){
+            var all=picks.ToList();
+            var valid=all.Where(q=>Buildable(q,stock)).ToList();
+            if(valid.Count>0)all=valid;
+            else if(stock.Limit>0&&all.Any(q=>q.LargestPage<=stock.Limit))
+                all.RemoveAll(q=>q.LargestPage>stock.Limit);
+            double rate=all.Max(q=>Math.Min(1,q.Trial.Fulfilment));
+            all.RemoveAll(q=>q.Trial.Fulfilment+1e-6<rate);
+            if(valid.Any(q=>q.Single&&q.Trial.Fulfilment>=.999999))all.RemoveAll(q=>q.Modular);
+            return all;
+        }
         internal void Run(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             try{
                 Generate(stop);
@@ -190,12 +210,12 @@ namespace FactoryCompass {
                 var ordered=Sort(options).ToList();
                 // The default source remains a fallback when stock-aware
                 // shortcuts fail their full belt, power or site checks.
-                var candidates=ordered.Take(3).Concat(new[]{original}).Distinct().ToList();
+                var candidates=ordered.Take(5).Concat(new[]{original}).Distinct().ToList();
                 string problem="";int tested=0,forecasts=0;
                 foreach(var o in candidates){
                     if(stop())return;
                     if(root.Recipes.Preference==RoutePreference.Standard&&o.Unknown>0&&eligible.Any(x=>x.Unknown==0&&x.Result.Pick.Trial.Fulfilment>=.999999&&
-                        (root.Stock.Limit<=0||x.Result.Pick.LargestPage<=root.Stock.Limit)))continue;
+                        Buildable(x.Result.Pick,root.Stock)))continue;
                     o.Model.Run(stop,r=>{
                         if(r.Complete)o.Result=r;
                     });
@@ -218,10 +238,8 @@ namespace FactoryCompass {
                     return;
                 }
                 int limit=root.Stock.Limit;
-                if(limit>0&&eligible.Any(x=>x.Result.Pick.LargestPage<=limit))eligible.RemoveAll(x=>x.Result.Pick.LargestPage>limit);
-                double rate=eligible.Max(x=>Math.Min(1,x.Result.Pick.Trial.Fulfilment));
-                eligible.RemoveAll(x=>x.Result.Pick.Trial.Fulfilment+1e-6<rate);
-                if(eligible.Any(o=>!o.Result.Pick.Modular))eligible.RemoveAll(o=>o.Result.Pick.Modular);
+                var preferred=Shortlist(eligible.Select(o=>o.Result.Pick),root.Stock);
+                eligible.RemoveAll(o=>!preferred.Contains(o.Result.Pick));
                 var lead=Sort(eligible).First();
                 var stable=eligible.Where(o=>o.Unknown==lead.Unknown&&o.Uncertain==lead.Uncertain&&o.Gap<=lead.Gap+1e-6);
                 if(root.Recipes.Preference==RoutePreference.Rare)stable=stable.Where(x=>x.Rare==lead.Rare);

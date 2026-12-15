@@ -68,13 +68,16 @@ namespace FactoryCompass {
             bp.shortDesc="一体超市 "+name;
             string supply=string.Join("、",draft.Strips[0].Feeds.Select(s.Name).ToArray());
             string mode=shop.TowerIn?(s.Dock==1?"行星塔":"星际塔"):shop.Bots?"配送箱":"传送带";
-            string description=(ore?"纯原矿":"零件总线")+" · "+mode+"    "+supply+"。"+
+            string description=Layout.TowerHint(bp)+(ore?"纯原矿":"零件总线")+" · "+mode+"    "+supply+"。"+
                 (shop.TowerIn?"设置对端供应并补充运输机。":shop.Bots?"设置供货箱并补充配送运输机。":"按带头图标接入。")+
                 "接通电网，从两侧成品箱取货。";
             if(!shop.Bots&&!shop.TowerIn)description+=draft.Strips[0].Form==8?"带头标本批用量。":"带头标每分钟用量。";
             bp.desc=description.Length>186?description.Substring(0,185)+"…":description;
-            if(source.Limit>0&&shop.Parts>source.Limit)
-                shop.Constraints.Insert(0,"整图 "+shop.Parts+" 件，当前蓝图上限 "+source.Limit+" 件");
+            if(source.Limit>0&&shop.Parts>source.Limit){
+                string message="整图 "+shop.Parts+" 件，当前蓝图上限 "+source.Limit+" 件。"+ShopPlanner.GroupAdvice;
+                if(shop.Docks>=ShopPlanner.TowerLimit)throw new InvalidOperationException(message);
+                shop.Constraints.Insert(0,message);
+            }
             return shop;
         }
         static ChainSheets Compact(SupplyChain plan,Stock source,bool bots) {

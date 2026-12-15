@@ -106,7 +106,7 @@ namespace FactoryCompass {
                         s.Unlocked(Piler)&&s.Unlocked(Splitter)&&(!s.InGame||s.Left(Piler)>=2&&s.Left(Splitter)>=1);
                     if((s.Outlet==2||auto)&&pair){
                         bool dock=s.Dock!=0&&s.DockSide!=1;
-                        bool four=dock&&s.StationStack==4&&i+3<lanes.Length&&
+                        bool four=dock&&i+3<lanes.Length&&s.Unlocked(Piler)&&s.Unlocked(Splitter)&&
                             lanes.Skip(i).Take(4).All(t=>t.Rate>=bandwidth-.001)&&
                             (!s.InGame||s.Left(Piler)>=6&&s.Left(Splitter)>=3);
                         var merged=Merge(lane,lanes[++i],dock);

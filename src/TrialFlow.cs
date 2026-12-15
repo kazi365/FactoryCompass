@@ -273,9 +273,9 @@ namespace FactoryCompass
                 }
 
                 // Port belts point at the device, not at a belt on the far side.
-                // Keep each input's own speed. Only the last shared lane, downstream
-                // of TWO pilers, can carry two cargo units per slot in this estimate.
-                // Propagate station output stacking through downstream splitters.
+                // Only a belt leaving a station inherits its configured stack.
+                // Piler and merge capacity on the receiving side follows the
+                // actual belt graph below, even without station stack research.
                 var devices = parts.Where(x => x.itemId == GameIds.Splitter || x.itemId == GameIds.Piler).OrderByDescending(x => x.itemId).ToArray();
                 var inPorts=parts.Where(x=>x.outputObj!=null&&lines.ContainsKey(x.index)).ToLookup(x=>x.outputObj);
                 var outPorts=parts.Where(x=>x.inputObj!=null&&lines.ContainsKey(x.index)).ToLookup(x=>x.inputObj);
