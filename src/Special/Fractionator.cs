@@ -18,7 +18,7 @@ namespace FactoryCompass
         internal static ChainSheets BuildFractionateOne(Stock source, double targetRate)
         {
             var s = source.Fresh();
-            var set = new ChainSheets { Joined = true, Variant = s.Variant, IsFractionator = true };
+            var set = new ChainSheets(s.Facilities) { Joined = true, Variant = s.Variant, IsFractionator = true };
             double actualRate;
             int count;
             var whole = new Layout(s).FractionatorLine(set, targetRate, out actualRate, out count);

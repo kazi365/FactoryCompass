@@ -8,12 +8,12 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
-[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.3.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.3.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.3.1")]
 
 namespace FactoryCompass {
-    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.3.0")]
+    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.3.1")]
     [BepInProcess("DSPGAME.exe")]
     public sealed partial class Assistant:BaseUnityPlugin {
         ConfigEntry<KeyCode> toggle;
@@ -54,6 +54,7 @@ namespace FactoryCompass {
                     if(visible) Hide(); else if(!World.Playing || !VFInput.inFullscreenGUI) { bool resume=hasJob&&page==Page.Stages;StartHome();Show();if(resume)ResumeJob(); }
                     return;
                 }
+                CheckPlanSession();
                 PollLine();
                 if(historyPending&&lineUi.LikeHistory&&visible&&page==Page.Calc&&Time.frameCount%2==0)ReadHistory();
                 if(!visible) { if(diagnosticsUi.Scan!=null)diagnosticsUi.Scan=null;return; }

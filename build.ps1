@@ -50,7 +50,9 @@ if ($Thunderstore) {
     $extraArgs += '/define:THUNDERSTORE_BUILD'
 }
 
-& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /noconfig /nostdlib+ /codepage:65001 /target:library /optimize+ /warn:4 "/out:$Destination" @extraArgs @refs @src
+# Fail on compiler warnings from project sources. Keep the game's
+# Newtonsoft.Json (netstandard 2.0 -> 2.1) reference warning visible.
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /noconfig /nostdlib+ /codepage:65001 /target:library /optimize+ /warn:4 /warnaserror+ /warnaserror-:1701 "/out:$Destination" @extraArgs @refs @src
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)" }
 
 if ($Install) {

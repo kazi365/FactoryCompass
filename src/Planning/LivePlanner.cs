@@ -29,7 +29,7 @@ namespace FactoryCompass {
             return RateInput.Try(rateField.text,lineUi.Seconds,out value);
         }
         // Freeze game objects into plain numeric values before dispatching the search.
-        static void FreezeStock(Stock s){
+        static int[] FreezeStock(Stock s){
             var ids=new HashSet<int>();var names=new Dictionary<int,string>();var models=new Dictionary<int,int>();
             var stacks=new Dictionary<int,int>();var counts=new Dictionary<int,int>();
             foreach(var item in LDB.items.dataArray){
@@ -38,13 +38,16 @@ namespace FactoryCompass {
                 if(World.Item(id))ids.Add(id);
                 names[id]=item.name;models[id]=item.ModelIndex;stacks[id]=Math.Max(1,item.StackSize);
             }
-            foreach(int id in Stock.Pools.SelectMany(v=>v).Concat(Stock.Arms).Concat(Stock.Belts).Concat(new[]{GameIds.SmallStorage,GameIds.Dispenser,GameIds.LogisticsBot,GameIds.TeslaTower,GameIds.SatelliteSubstation,GameIds.SprayCoater,GameIds.Fractionator,GameIds.AnalysisBase,GameIds.Splitter,GameIds.Piler,GameIds.PLS,GameIds.ILS}))
-                counts[id]=World.Have(id);
+            // The complete inventory participates in invalidation, even if
+            // a previously unused tier or external feed changes in the hand.
+            int[] all=names.Keys.OrderBy(i=>i).ToArray();
+            foreach(int id in all)counts[id]=World.Have(id);
             s.Unlocked=ids.Contains;
             s.Name=i=>names.ContainsKey(i)?names[i]:"#"+i;
             s.Model=i=>models.ContainsKey(i)?models[i]:0;
             s.Stack=i=>stacks.ContainsKey(i)?stacks[i]:1;
             s.Bag=i=>counts.ContainsKey(i)?counts[i]:0;
+            return all;
         }
         Planner FreezePlanner(Stock s){
             var known=planner.KnownRecipes(World.Known);
@@ -65,7 +68,9 @@ namespace FactoryCompass {
             s.AirBridge=allowCouriers.Value&&s.CanDeliver;
             s.CourierMaxAngle=World.Playing?GameMain.history.dispenserDeliveryMaxAngle:0;
             s.AutoSpray=autoSpray.Value&&s.Spray==1;
-            FreezeStock(s);
+            var allItems=FreezeStock(s);
+            string technology=World.Playing?string.Join(",",GameMain.history.techStates.OrderBy(t=>t.Key)
+                .Select(t=>t.Key+"="+t.Value.curLevel+(t.Value.unlocked?"+":"-")).ToArray()):"";
             if(s.Spray>0&&!s.Unlocked(GameIds.Proliferator(lineUi.CalcGrade)))throw new InvalidOperationException("该等级增产剂尚未解锁，请切换等级");
             foreach(int id in planner.Recipes.Keys){
                 var f=planner.Get(id);if(f==null)continue;
@@ -83,7 +88,7 @@ namespace FactoryCompass {
             else if(manualLoop>0&&planner.Loops.ContainsKey(manualLoop)&&planner.Loops[manualLoop].Out.Contains(lineUi.Product))
                 s.LoopRecipe=manualLoop;
             return new AutoPlan{Product=lineUi.Product,PerMinute=rate,Outside=outside,
-                Family=ProductionKind,Stock=s,Recipes=copy};
+                Family=ProductionKind,Stock=s,Recipes=copy,ItemIds=allItems,Technology=technology};
         }
         void LiveTick(){
             if(page!=Page.Calc)return;
@@ -120,8 +125,9 @@ namespace FactoryCompass {
                     int id=lineUi.CurrentDesign;
                     ReadSupply();
                     var model=Capture(requested);
-                    var search=new RecipeSearch(model,desk.Local,desk.Inside);
+                    var search=new RecipeSearch(model,desk.Local,desk.Inside,planCache);
                     lineUi.PreviewModel=model;
+                    if(search.TryCached(ShowCandidate))return;
                     ThreadPool.QueueUserWorkItem(delegate(object state){
                         search.Run(()=>Thread.VolatileRead(ref lineUi.CurrentDesign)!=id,(chosen,result)=>{
                             if(!result.Complete)return;
@@ -135,14 +141,17 @@ namespace FactoryCompass {
             }
             lock(lineUi.PendingLock){
                 if(lineUi.PendingResult!=null&&lineUi.PendingDesign==lineUi.CurrentDesign){
-                    lineUi.PreviewModel=lineUi.PendingModel;lineUi.PendingModel=null;
-                    lineUi.Displayed=lineUi.PendingResult;lineUi.Invalid=lineUi.Displayed.Problem;lineUi.PendingResult=null;
-                    var chosen=lineUi.Displayed.Pick;
-                    lineUi.LoopRecipe=chosen==null?0:chosen.LoopRecipe;
-                    lineUi.Fractionate=chosen!=null&&chosen.IsFractionator;
-                    Dirty();
+                    ShowCandidate(lineUi.PendingModel,lineUi.PendingResult);
+                    lineUi.PendingModel=null;lineUi.PendingResult=null;
                 }
             }
+        }
+        void ShowCandidate(AutoPlan model,AutoPlan.Result result){
+            lineUi.PreviewModel=model;lineUi.Displayed=result;lineUi.Invalid=result.Problem;
+            var chosen=result.Pick;
+            lineUi.LoopRecipe=chosen==null?0:chosen.LoopRecipe;
+            lineUi.Fractionate=chosen!=null&&chosen.IsFractionator;
+            Dirty();
         }
         bool HasLayout {get{return lineUi.Displayed!=null&&AutoPlan.Verified(lineUi.Displayed.Pick)&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
         PlanSpec PreviewSpec(){
@@ -160,6 +169,7 @@ namespace FactoryCompass {
             var old=job;
             try{
                 var set=lineUi.Displayed.Pick;var spec=PreviewSpec().Encode();
+                planCache.Detach(set);
                 job=new Job{Spec=spec,Pages=set,Key=Revision(set,spec)};
                 SaveSeries();
             }finally{job=old;}
@@ -169,6 +179,7 @@ namespace FactoryCompass {
             var spec=PreviewSpec();var model=lineUi.PreviewModel;
             CancelGoalSearch();
             var best=lineUi.Displayed.Pick;
+            planCache.Detach(best);
             StartTemporary();CheckPlace();lineUi.LineSpec=spec;lineUi.FactoryMode=true;mallUi.Refill=false;
             mallUi.Basket[lineUi.Product]=1;mallUi.RateTargets[lineUi.Product]=model.PerMinute;
             lineUi.LockedUnits=spec.Machines;lineUi.LockedRecipes=spec.Recipes;

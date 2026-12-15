@@ -257,6 +257,7 @@ namespace FactoryCompass {
                     choices.Add(new MenuEntry("验收",OpenMonitor));
                 }
                 choices.Add(new MenuEntry(mall?"进料明细":"接线表",delegate{Top("ports");Go(Page.Ports);}));
+                choices.Add(new MenuEntry("功耗与配船",delegate{Top("facility");Go(Page.Facilities);}));
                 if(trail.Count>0&&trail.Peek()!=Page.Goals)
                     choices.Add(new MenuEntry("调整目标",delegate{StartHome();RestoreIntent(PlanSpec.Parse(job.Spec),true);}));
                 if(mall){

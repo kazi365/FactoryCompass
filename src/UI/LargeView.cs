@@ -45,6 +45,7 @@ namespace FactoryCompass {
                 lineUi.UndoLine.Clear();lineUi.RedoLine.Clear();lineUi.PickedIndex=-1;lineUi.MaterialTrace=0;
                 lineUi.Editing=CanEdit?bp:null;lineUi.HeatMap=lineUi.GridMap=false;lineUi.WholeTrack=true;
             }
+            if(CanEdit)planCache.Detach(lineUi.Displayed.Pick);
             if(CanEdit&&lineUi.Displayed.Pick.Trial.Load.Count==0)lineUi.Displayed.Pick.Inspect(lineUi.PreviewModel.Chain,lineUi.Displayed.Equipment);
             Go(Page.Enlarge);
         }

@@ -68,6 +68,24 @@ namespace FactoryCompass {
                 if(text.IndexOf(token,StringComparison.OrdinalIgnoreCase)<0) return false;
             return true;
         }
+        internal static FacilityProfile ReadFacilities(){
+            var power=new Dictionary<int,double>();
+            int local=50,stellar=100,ships=10;
+            foreach(int id in Stock.Arms.Concat(new[]{GameIds.SprayCoater,GameIds.Piler,GameIds.Dispenser,GameIds.PLS,GameIds.ILS})){
+                var item=LDB.items.Select(id);
+                if(item==null||item.prefabDesc==null)continue;
+                var d=item.prefabDesc;
+                power[id]=Math.Max(d.idleEnergyPerTick,d.workEnergyPerTick)*60.0/1000000;
+                if(id==GameIds.PLS)local=d.stationMaxDroneCount;
+                if(id==GameIds.ILS){stellar=d.stationMaxDroneCount;ships=d.stationMaxShipCount;}
+            }
+            if(!Playing)return new FacilityProfile(warpDrive:true,ratings:power,
+                localBays:local,stellarBays:stellar,shipBays:ships);
+            var h=GameMain.history;
+            return new FacilityProfile(h.logisticDroneSpeedModified,h.logisticDroneCarries,
+                h.logisticShipSailSpeedModified,h.logisticShipWarpSpeedModified,h.logisticShipCarries,
+                h.logisticShipWarpDrive,power,local,stellar,ships);
+        }
         public static Planner CreatePlanner() {
             Planner c=new Planner { Known=Known, CanBuild=delegate(int i){return Playing ? Item(i) : false;}, Tier=4 };
             c.Bonus=Cargo.incTableMilli[4]; c.Acc=Cargo.accTableMilli[4]; c.Power=Cargo.powerTableRatio[4];

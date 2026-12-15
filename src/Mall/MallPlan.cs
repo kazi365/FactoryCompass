@@ -31,7 +31,7 @@ namespace FactoryCompass {
         public Dictionary<int,int> Trade=new Dictionary<int,int>();
         public int Variant,LabDepth=1,BoxDepth=1,Spray;
         internal OptimizeWeights Weights=OptimizeWeights.Balanced;
-        internal bool AutoSpray;
+        internal bool AutoSpray=false;
         // null means the manual all-productive setting. An explicit set
         // travels with the chosen recipes when a page is split or replayed.
         internal HashSet<int> SprayRecipes;
@@ -50,7 +50,8 @@ namespace FactoryCompass {
         public Func<int,int> Stack=id=>100;
         public int Startup(bool send){return Math.Min(10,Math.Max(1,(int)Math.Ceiling((send?3:4)*48.0/(Math.Max(.1,CourierSpeed)*Math.Max(1,Carry)))));}
         public double CourierSpeed=6;
-        internal double CourierMaxAngle;
+        internal double CourierMaxAngle=0;
+        internal FacilityProfile Facilities=FacilityProfile.Preview;
         public int Carry=8;
         public int Shape; // automatic, one row, facing rows, expandable
         public int Feed; // 0 auto, 1 ore processing, 2 direct components
@@ -60,7 +61,7 @@ namespace FactoryCompass {
         internal const int ParallelDepot=-1,StraightShop=-2;
         internal int ShopPattern; // 0 clustered, 1..4 facing pairs
         internal int ShopParallel; // spare parallel workshops for shared intermediates
-        internal int ShopBoundary; // 0 automatic, 1 ores, 2 components
+        internal int ShopBoundary=0; // 0 automatic, 1 ores, 2 components
         public int Grid; // 0 automatic, 1 towers only, 2 prefer satellites, 3 satellites only
         public static int AvailableGrid(int requested,bool towers,bool satellites){
             if(requested==1&&towers)return requested;

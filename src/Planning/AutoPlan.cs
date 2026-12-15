@@ -6,13 +6,106 @@ namespace FactoryCompass
 {
     // Rates are items/min. Stock only proves there is a possible pickup point.
     internal sealed class LocalFeed {
-        internal double Nominal,NominalUse,Made,Used;
-        internal long Inventory,Stock;
-        internal bool Measured;
+        internal double Nominal=0,NominalUse=0,Made=0,Used=0;
+        internal long Inventory=0,Stock=0;
+        internal bool Measured=false;
         internal double Net {get{return Measured?Math.Max(0,Made-Used):0;}}
         internal double Available {get{return Stock>0?Net:0;}}
         internal double Gap(double need){return Math.Max(0,need-Available);}
         internal bool Covers(double need){return need>0&&Available>0&&Gap(need)<1e-7;}
+    }
+
+    // The key describes a requested probe. Inventory and the pass (original
+    // geometry or optimized) are constant for the lifetime of one search.
+    // Apply those overrides only after deduplication to keep the probe order.
+    internal struct SearchOption : IEquatable<SearchOption>
+    {
+        internal readonly int BeltTier, ArmTier, Shape, Routing, RowSpan;
+        internal readonly bool Cluster, PreferHistory, KeepOrder, KeepLanes, MixedBelts, AirBridge;
+
+        internal SearchOption(int belt, int arm, int shape, int routing,
+            bool cluster = false, bool preferHistory = false, int rowSpan = 0,
+            bool keepOrder = false, bool keepLanes = false, bool mixedBelts = true, bool airBridge = false)
+        {
+            BeltTier = belt;
+            ArmTier = arm;
+            Shape = shape;
+            Routing = routing;
+            Cluster = cluster;
+            PreferHistory = preferHistory;
+            RowSpan = rowSpan;
+            KeepOrder = keepOrder;
+            KeepLanes = keepLanes;
+            MixedBelts = mixedBelts;
+            AirBridge = airBridge;
+        }
+
+        internal SearchOption WithRouting(int routing)
+        {
+            return new SearchOption(BeltTier, ArmTier, Shape, routing, Cluster, PreferHistory,
+                RowSpan, KeepOrder, KeepLanes, MixedBelts, AirBridge);
+        }
+
+        internal SearchOption WithOriginalLanes()
+        {
+            return new SearchOption(BeltTier, ArmTier, Shape, Routing, Cluster, PreferHistory,
+                RowSpan, KeepOrder, true, MixedBelts, AirBridge);
+        }
+
+        internal static SearchOption UniformRows(int belt, int arm, int shape, int routing, bool cluster = false)
+        {
+            return new SearchOption(belt, arm, shape, routing, cluster: cluster, keepOrder: true, mixedBelts: false);
+        }
+
+        internal Stock Apply(Stock stock, bool original)
+        {
+            var state = stock.Fresh();
+            state.BeltTier = BeltTier;
+            state.ArmTier = ArmTier;
+            state.Variant = Shape;
+            state.Routing = Routing;
+            state.Cluster = stock.Cluster || Cluster;
+            state.PreferHistory = PreferHistory;
+            state.KeepOrder = original || KeepOrder;
+            state.KeepLanes = original || KeepLanes;
+            state.MixedBelts = stock.BeltTier == 0 && MixedBelts;
+            state.AirBridge = stock.AirBridge && AirBridge;
+            if (state.RowPolicy == 0)
+            {
+                if (state.RowSpan == 0) state.RowSpan = RowSpan;
+                if (PreferHistory && state.RefRun >= 3 && state.RefPitch >= 3)
+                    state.RowSpan = Math.Min(88, Math.Max(16, state.RefPitch * state.RefRun));
+            }
+            return state;
+        }
+
+        public bool Equals(SearchOption other)
+        {
+            return BeltTier == other.BeltTier && ArmTier == other.ArmTier &&
+                Shape == other.Shape && Routing == other.Routing && RowSpan == other.RowSpan &&
+                Cluster == other.Cluster && PreferHistory == other.PreferHistory &&
+                KeepOrder == other.KeepOrder && KeepLanes == other.KeepLanes &&
+                MixedBelts == other.MixedBelts && AirBridge == other.AirBridge;
+        }
+
+        public override bool Equals(object obj) { return obj is SearchOption && Equals((SearchOption)obj); }
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                int hash = BeltTier;
+                hash = hash * 31 + ArmTier;
+                hash = hash * 31 + Shape;
+                hash = hash * 31 + Routing;
+                hash = hash * 31 + RowSpan;
+                hash = hash * 31 + Cluster.GetHashCode();
+                hash = hash * 31 + PreferHistory.GetHashCode();
+                hash = hash * 31 + KeepOrder.GetHashCode();
+                hash = hash * 31 + KeepLanes.GetHashCode();
+                hash = hash * 31 + MixedBelts.GetHashCode();
+                return hash * 31 + AirBridge.GetHashCode();
+            }
+        }
     }
 
     // Everything reachable here is a snapshot. No player, inventory or Unity callbacks.
@@ -43,10 +136,58 @@ namespace FactoryCompass
             return LayoutProblem;
         }
 
+        // Keep a repeated, actionable failure instead of whichever template
+        // happened to run last. Ties keep the original probe order.
+        internal static string MainProblem(IEnumerable<string> failures, string fallback)
+        {
+            return failures.Where(message => !string.IsNullOrEmpty(message))
+                .GroupBy(message => message)
+                .OrderBy(group => group.Key == LayoutProblem)
+                .ThenByDescending(group => group.Count())
+                .Select(group => group.Key).FirstOrDefault() ?? fallback;
+        }
+
+        // Explain the actual veto on the selected candidate. Inventory and
+        // optional layout advice are not evidence of a throughput failure.
+        internal string Rejection(ChainSheets q)
+        {
+            foreach (var page in q.Layouts.Pages)
+            {
+                if (ChainSheets.FitsPage(page, Stock)) continue;
+                string site = ChainSheets.SiteProblem(page, Stock);
+                if (site != null) return site;
+                if (page.dragBoxSize_y > 156)
+                    return "蓝图高度 " + page.dragBoxSize_y + " 格超过纬线限制 156 格，请缩短产线或外接中间品。";
+                return "单张蓝图需 " + page.buildings.Length + " 件，超过上限 " + Stock.Limit + " 件，请拆页或外接中间品。";
+            }
+
+            var trial = q.Trial;
+            if (trial != null && trial.SteadySideBlocked > 0)
+                return "副产物出口堵塞，请增加出料运力或持续消耗副产物。";
+            if (q.TransportBound < .999999)
+                return (q.TransferProblem ?? "运输能力不足") + "，请升级分拣器或传送带。";
+            if (trial == null || trial.Seconds <= 0)
+                return "尚未完成稳态产量验证，无法生成蓝图。";
+            if (trial.FatalBlocked > 0)
+                return "出料受阻，无法稳定达产，请增加出料运力或降低目标。";
+            var shortage = trial.Lost.Where(pair => pair.Value > 0)
+                .OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key).FirstOrDefault();
+            if (trial.SteadyWaiting > 0 && shortage.Key > 0 && Stock.Name != null)
+                return "产线等待 " + Stock.Name(shortage.Key) + " 进料，请检查供料和分拣运力。";
+            double rate;
+            if (trial.Rate.TryGetValue(Product, out rate) && rate < PerMinute * FlowResult.Target)
+                return "稳态产量 " + rate.ToString("G6") + " 件/分，低于目标 " + PerMinute.ToString("G6") +
+                    " 件/分，请提高供料运力或降低目标。";
+            return "稳态产量未达标，请检查各工序的供料和出料能力。";
+        }
+
         internal Stock Stock;
         internal Planner Recipes;
         internal SupplyChain Chain;
         internal int Product;
+        internal ProbeBank Probes;
+        internal int[] ItemIds=null;
+        internal string Technology=null;
         internal double PerMinute;
         internal HashSet<int> Outside;
         internal Func<int, int> Family;
@@ -60,6 +201,8 @@ namespace FactoryCompass
             // spray buttons are equivalent for this process.
             internal int[] FractionatorCounts;
             internal int Tested,Forecasts;
+            internal double NoSprayRaw=0;
+            internal string SplitReason="";
             internal string Problem = "";
         }
 
@@ -111,17 +254,20 @@ namespace FactoryCompass
                     q.Layouts.Pages.Any(bp=>!ChainSheets.FitsPage(bp,Stock))){
                     TraceChoice("Publish veto",result);
                     if(result.Complete)output(new Result{Complete=true,Tested=result.Tested,Forecasts=result.Forecasts,
-                        Problem="未找到符合场地、产量与出料要求的方案，请调整供料或设备。"});
+                        Problem=Rejection(q)});
                     return;
                 }
-                foreach(var page in q.Layouts.Pages){
-                    if(canceled())return;
-                    Layout.Validate(page);Layout.ValidatePowerClearance(page);
-                    var copy=new BlueprintData();
-                    if(copy.FromBase64String(page.ToBase64String())!=BlueprintDataIOError.OK||
-                        copy.buildings.Length!=page.buildings.Length)
-                        throw new System.IO.InvalidDataException("蓝图序列化往返失败");
-                    Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
+                if(Probes==null||!Probes.Checked.Contains(q.Layouts)){
+                    foreach(var page in q.Layouts.Pages){
+                        if(canceled())return;
+                        Layout.Validate(page);Layout.ValidatePowerClearance(page);
+                        var copy=new BlueprintData();
+                        if(copy.FromBase64String(page.ToBase64String())!=BlueprintDataIOError.OK||
+                            copy.buildings.Length!=page.buildings.Length)
+                            throw new System.IO.InvalidDataException("蓝图序列化往返失败");
+                        Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
+                    }
+                    if(Probes!=null)Probes.Checked.Add(q.Layouts);
                 }
                 q.Raw=RawValuation.Total(Recipes,q.NetInlets);
             }
@@ -223,32 +369,26 @@ namespace FactoryCompass
 
         Result SearchSingle(int size, Func<bool> stop, bool original)
         {
-            // Banks of 12 preserve the same six shapes and their paired versions.
-            const int plainRows = 36, plainLanes = 48;
             var candidates = new List<ChainSheets>();
             var settings = new Dictionary<ChainSheets, Stock>();
-            var seen = new HashSet<int>();
-            string reason = "";
-            Action<int, int, int, int> probe = (belt, arm, variant, routing) =>
+            var seen = new HashSet<SearchOption>();
+            var failures = new List<string>();
+            var shared=Probes==null?null:original?Probes.Original:Probes.Normal;
+            var samples=new Dictionary<ChainSheets,ProbeBank.Probe>();
+            Action<SearchOption> probe = option =>
             {
-                if (stop() || !seen.Add(routing * 10000 + belt * 1000 + arm * 100 + variant))
+                if (stop() || !seen.Add(option))
                     return;
-                var state = Stock.Fresh();
-                state.AirBridge=Stock.AirBridge&&variant>=60;
-                if(state.AirBridge)variant-=60;
-                state.Routing = routing;
-                state.Cluster = variant % 12 >= 6 || Stock.Cluster;
-                state.Variant = variant % 6;
-                state.PreferHistory = variant >= 12 && variant < 24;
-                state.KeepOrder = original || variant >= plainRows;
-                state.KeepLanes = original || variant >= plainLanes;
-                if (variant >= 24 && variant < plainRows && Stock.RowPolicy==0 && Stock.RowSpan==0)
-                    state.RowSpan = variant%6==0 ? 24 : variant%6==1 ? 32 : 20;
-                state.MixedBelts = Stock.BeltTier==0 && variant<plainRows;
-                if (state.PreferHistory && state.RefRun >= 3 && state.RefPitch >= 3 && state.RowPolicy == 0)
-                    state.RowSpan = Math.Min(88, Math.Max(16, state.RefPitch * state.RefRun));
-                state.ArmTier = arm;
-                state.BeltTier = belt;
+                ProbeBank.Probe saved;
+                if(shared!=null&&shared.TryGetValue(option,out saved)){
+                    if(saved.Error!=null){failures.Add(saved.Error);return;}
+                    var copy=saved.Layout.RankingCopy();
+                    var settingsCopy=saved.Settings.Fresh();
+                    settingsCopy.Weights=Stock.Weights;
+                    settings[copy]=settingsCopy;samples[copy]=saved;candidates.Add(copy);
+                    return;
+                }
+                var state = option.Apply(Stock, original);
                 try
                 {
                     var result = ChainSheets.One(Chain, state);
@@ -259,27 +399,32 @@ namespace FactoryCompass
                     result.Raw = RawValuation.Total(Recipes,result.NetInlets);
                     settings[result] = state;
                     candidates.Add(result);
+                    if(shared!=null&&Probes.Parts+result.Parts<=32000){
+                        Probes.Parts+=result.Parts;
+                        shared[option]=samples[result]=new ProbeBank.Probe{Layout=result.RankingCopy(),Settings=state};
+                    }
                 }
                 catch (InvalidOperationException ex)
                 {
-                    reason = DescribeFailure(ex);
+                    failures.Add(DescribeFailure(ex));
+                    if(shared!=null)shared[option]=new ProbeBank.Probe{Error=failures.Last()};
                 }
                 catch (System.IO.InvalidDataException ex)
                 {
-                    reason = DescribeFailure(ex);
+                    failures.Add(DescribeFailure(ex));
+                    if(shared!=null)shared[option]=new ProbeBank.Probe{Error=failures.Last()};
                 }
             };
-            Action<int, int, int> check = (belt, arm, variant) =>
+            Action<SearchOption> check = option =>
             {
                 int before = candidates.Count;
-                probe(belt, arm, variant, Stock.Routing);
-                if (Stock.Routing == 0 &&
-                    before == candidates.Count &&
-                    !stop() &&
-                    !candidates.Any(q => q.Variant == variant &&
-                    settings[q].BeltTier == belt &&
-                    settings[q].ArmTier == arm))
-                    probe(belt, arm, variant, 1);
+                probe(option);
+                // A plain shape is not a substitute for a clustered attempt
+                // when deciding whether to retry it with serial routing.
+                if (option.Routing == 0 && before == candidates.Count && !stop() &&
+                    (option.Cluster || !candidates.Any(q => q.Variant == option.Shape &&
+                        settings[q].BeltTier == option.BeltTier && settings[q].ArmTier == option.ArmTier)))
+                    probe(option.WithRouting(1));
             };
             var beltTiers = Tiers(Stock.Belts, Stock.BeltTier).Reverse().ToList();
             var arms = Tiers(Stock.Arms, Stock.ArmTier).ToList();
@@ -294,9 +439,9 @@ namespace FactoryCompass
                 if (stop())
                     throw new OperationCanceledException();
                 int arm = arms[0];
-                check(beltTier, arm, 0);
+                check(new SearchOption(beltTier, arm, 0, Stock.Routing));
                 if (arms.Count > 1)
-                    check(beltTier, arms.Last(), 0);
+                    check(new SearchOption(beltTier, arms.Last(), 0, Stock.Routing));
             }
 
             if (stop())
@@ -306,11 +451,11 @@ namespace FactoryCompass
                 foreach (int beltTier in beltTiers)
                     for (int shapeIndex = 1; shapeIndex <= 5 && !stop() && candidates.Count == 0; shapeIndex++)
                     {
-                        check(beltTier, arms[0], shapeIndex);
+                        check(new SearchOption(beltTier, arms[0], shapeIndex, Stock.Routing));
                         if (arms.Count > 1 && candidates.Count == 0)
-                            check(beltTier, arms.Last(), shapeIndex);
+                            check(new SearchOption(beltTier, arms.Last(), shapeIndex, Stock.Routing));
                         if (candidates.Count == 0 && Stock.RowPolicy == 0)
-                            probe(beltTier, arms[0], 6 + shapeIndex, Stock.Routing);
+                            probe(new SearchOption(beltTier, arms[0], shapeIndex, Stock.Routing, cluster: true));
                     }
 
                 if (stop())
@@ -318,29 +463,33 @@ namespace FactoryCompass
             }
 
             if (candidates.Count == 0)
-                return new Result { Problem = reason == "" ? "当前原料和设备无法组成一张图" : reason };
+                return new Result { Problem = MainProblem(failures, "当前原料和设备无法组成一张图") };
             var lead = settings[BestSingle(candidates)];
-            foreach (int a in arms) check(lead.BeltTier,a,lead.Variant+(lead.Cluster?6:0));
+            foreach (int arm in arms)
+                check(new SearchOption(lead.BeltTier, arm, lead.Variant, Stock.Routing, cluster: lead.Cluster));
             if(stop())throw new OperationCanceledException();
             var first = BestSingle(candidates);
             lead=settings[first];
             int rounds=size<=110?6:size<=220?4:3;
-            for(int v=1;v<rounds&&!stop();v++)check(lead.BeltTier,lead.ArmTier,v);
+            for (int shape = 1; shape < rounds && !stop(); shape++)
+                check(new SearchOption(lead.BeltTier, lead.ArmTier, shape, Stock.Routing));
             if(Stock.RowPolicy==0 && Stock.RowSpan==0 && size>=4 && first.FeedPilers==0 && Stock.Routing==0) {
-                // Short banks and their paired versions use the same checked
-                // template. They are useful where long rows hit a site edge.
-                foreach(int v in new[]{24,25,26,30})probe(lead.BeltTier,lead.ArmTier,v,Stock.Routing);
+                // Shorter rows may fit where a long run hits a site edge.
+                probe(new SearchOption(lead.BeltTier, lead.ArmTier, 0, Stock.Routing, rowSpan: 24));
+                probe(new SearchOption(lead.BeltTier, lead.ArmTier, 1, Stock.Routing, rowSpan: 32));
+                probe(new SearchOption(lead.BeltTier, lead.ArmTier, 2, Stock.Routing, rowSpan: 20));
+                probe(new SearchOption(lead.BeltTier, lead.ArmTier, 0, Stock.Routing, cluster: true, rowSpan: 24));
             }
             if(!Stock.Cluster && Stock.RowPolicy!=1 && first.FeedPilers==0 && Stock.Routing==0){
                 foreach(int v in new[]{0,1,2}.Take(size>150?1:3))
-                    probe(lead.BeltTier,lead.ArmTier,v+6,Stock.Routing);
+                    probe(new SearchOption(lead.BeltTier, lead.ArmTier, v, Stock.Routing, cluster: true));
             }
             if(stop())throw new OperationCanceledException();
             first=BestSingle(candidates);lead=settings[first];
             if(Stock.Routing==0&&candidates.Any(c=>c.FeedSplitters>0)){
                 foreach(int v in Enumerable.Range(0,first.FeedPilers>0?6:3).Concat(new[]{first.Variant,5}).Distinct()){
-                    probe(lead.BeltTier,lead.ArmTier,v,1);
-                    if(first.FeedPilers>0)probe(lead.BeltTier,lead.ArmTier,v,2);
+                    probe(new SearchOption(lead.BeltTier, lead.ArmTier, v, 1));
+                    if(first.FeedPilers>0)probe(new SearchOption(lead.BeltTier, lead.ArmTier, v, 2));
                 }
                 // A stacked lead skips the direct-link probes above. When an
                 // unstacked routing now leads, try them once: gears at 720/min
@@ -348,24 +497,35 @@ namespace FactoryCompass
                 first=BestSingle(candidates);lead=settings[first];
                 if(!Stock.Cluster&&Stock.RowPolicy!=1&&first.FeedPilers==0&&!lead.Cluster)
                     foreach(int v in new[]{0,1,2}.Take(size>150?1:3))
-                        probe(lead.BeltTier,lead.ArmTier,v+6,lead.Routing);
+                        probe(new SearchOption(lead.BeltTier, lead.ArmTier, v, lead.Routing, cluster: true));
             }
             if(Stock.AirBridge&&!original&&Stock.Dock==0&&Stock.CanDeliver){
-                probe(lead.BeltTier,lead.ArmTier,60+lead.Variant,lead.Routing);
-                probe(lead.BeltTier,lead.ArmTier,60+((lead.Variant+1)%6),lead.Routing);
+                probe(new SearchOption(lead.BeltTier, lead.ArmTier, lead.Variant, lead.Routing, airBridge: true));
+                int nextShape = lead.Variant == 5 ? 0 : lead.Variant + 1;
+                probe(new SearchOption(lead.BeltTier, lead.ArmTier, nextShape, lead.Routing, airBridge: true));
             }
             if(Stock.PreferHistory&&Stock.RefCount>0){
-                probe(lead.BeltTier,lead.ArmTier,12+first.Variant,Stock.Routing);
-                if(Stock.RowPolicy==0)probe(lead.BeltTier,lead.ArmTier,18+first.Variant,Stock.Routing);
+                probe(new SearchOption(lead.BeltTier, lead.ArmTier, first.Variant, Stock.Routing, preferHistory: true));
+                if (Stock.RowPolicy == 0)
+                    probe(new SearchOption(lead.BeltTier, lead.ArmTier, first.Variant, Stock.Routing,
+                        cluster: true, preferHistory: true));
             }
             if(stop())throw new OperationCanceledException();
             int k=size>140?4:size>60?5:6;
             var ranked=Shortlist(PreferFitting(candidates),Stock.Limit,Stock.Narrow);
             var full=new List<ChainSheets>();
+            int forecasts=0;
             Action<ChainSheets> simulate=q=>{
                 if(stop())throw new OperationCanceledException();
                 if(full.Contains(q))return;
-                q.Trial=q.Forecast(Chain,settings[q],stop,false,0,true);
+                ProbeBank.Probe saved;
+                samples.TryGetValue(q,out saved);
+                if(saved!=null&&saved.Sample!=null)q.Trial=saved.Sample;
+                else{
+                    q.Trial=q.Forecast(Chain,settings[q],stop,false,0,true);
+                    forecasts++;
+                    if(saved!=null)saved.Sample=q.Trial;
+                }
                 if(stop())throw new OperationCanceledException();
                 full.Add(q);
             };
@@ -390,28 +550,32 @@ namespace FactoryCompass
                 int fast=beltTiers.Max();
                 // Retry distinct turn orders on uniform belts. A slower arm
                 // can share an intake more fairly than a saturated first tap.
-                var alternatives=new List<int[]>();
-                foreach(int v in new[]{2,5,0,1,3,4}){
-                    if(v==3)alternatives.Add(new[]{fast,arms[0],v,Stock.Routing});
-                    alternatives.Add(new[]{fast,arms[0],v,direct});
+                var alternatives = new List<SearchOption>();
+                foreach (int shape in new[] { 2, 5, 0, 1, 3, 4 })
+                {
+                    if (shape == 3)
+                        alternatives.Add(SearchOption.UniformRows(fast, arms[0], shape, Stock.Routing));
+                    alternatives.Add(SearchOption.UniformRows(fast, arms[0], shape, direct));
                 }
-                foreach(int b in beltTiers){
-                    if(arms.Contains(2))alternatives.Add(new[]{b,2,2,direct});
-                    if(Stock.RowPolicy==0)alternatives.Add(new[]{b,arms[0],10,direct});
-                    alternatives.Add(new[]{b,arms.Max(),best.Variant,Stock.Routing});
+                foreach (int belt in beltTiers)
+                {
+                    if (arms.Contains(2)) alternatives.Add(SearchOption.UniformRows(belt, 2, 2, direct));
+                    if (Stock.RowPolicy == 0)
+                        alternatives.Add(SearchOption.UniformRows(belt, arms[0], 4, direct, cluster: true));
+                    alternatives.Add(SearchOption.UniformRows(belt, arms.Max(), best.Variant, Stock.Routing));
                 }
                 // First try the shorter corridors. Only replay templates that
                 // actually moved a lane (or failed geometry) if still starved.
                 // Only shorten the retry list for an irreversible failure.
                 if(best.Trial.HasFatalStop&&ChainSheets.MaySplit(Stock))
-                    alternatives=alternatives.Take(2).Concat(alternatives.Where(opt=>opt[1]==arms.Max()).Take(2)).ToList();
+                    alternatives=alternatives.Take(2).Concat(alternatives.Where(opt=>opt.ArmTier==arms.Max()).Take(2)).ToList();
                 // The uniform retry bank disables mixed belts. In the
                 // original geometry, first measure the short serial rows
                 // with the original grades, even when they were screened
                 // out of the first shortlist. Transit times affect sharing.
                 if(original && Stock.BeltTier==0){
                     foreach(int shape in new[]{2,5}){
-                        probe(fast,arms[0],shape,direct);
+                        probe(new SearchOption(fast, arms[0], shape, direct));
                         var mixed=candidates.FirstOrDefault(q=>{
                             var st=settings[q];
                             return st.MixedBelts && st.Variant==shape && st.Cluster==Stock.Cluster &&
@@ -422,25 +586,25 @@ namespace FactoryCompass
                         if(Safe(mixed.Trial)){best=mixed;break;}
                     }
                 }
-                var retry = new List<int[]>();
-                foreach (int bank in new[] { plainRows, plainLanes })
+                var retry = new List<SearchOption>();
+                foreach (bool keepLanes in new[] { false, true })
                 {
                     if (Safe(best.Trial)&&best.TransportBound>=.999999) break;
-                    if (bank == plainLanes && (original || retry.Count == 0))
+                    if (keepLanes && (original || retry.Count == 0))
                         break;
                     // Spend at most one more shortlist on old lanes. Try a
                     // different sorter speed before repeating every turn order.
-                    var attempts = bank == plainRows ? alternatives : retry
-                        .OrderByDescending(o => o[0] == fast && o[1] != arms[0] && o[3] == direct)
+                    var attempts = !keepLanes ? alternatives : retry
+                        .OrderByDescending(o => o.BeltTier == fast && o.ArmTier != arms[0] && o.Routing == direct)
                         .Take(k).ToList();
                     foreach (var opt in attempts)
                     {
                         if (stop()) throw new OperationCanceledException();
                         int previous = candidates.Count;
-                        probe(opt[0], opt[1], bank + opt[2], opt[3]);
+                        probe(opt);
                         var q = previous == candidates.Count ? null : candidates.Last();
-                        if (!original && bank == plainRows && (q == null || q.Repacked || q.Trial.Seconds==0&&best.Trial.HasFatalStop))
-                            retry.Add(opt);
+                        if (!original && !keepLanes && (q == null || q.Repacked || q.Trial.Seconds==0&&best.Trial.HasFatalStop))
+                            retry.Add(opt.WithOriginalLanes());
                         if (q == null) continue;
                         simulate(q);
                         if (Safe(q.Trial) && q.TransportBound>=.999999 && ChainSheets.FitsPage(q.Layouts.Pages[0], Stock))
@@ -456,7 +620,6 @@ namespace FactoryCompass
                     (Stock.Limit<=0||c.Parts<=Stock.Limit||best.Parts>Stock.Limit));
                 best=close.OrderBy(HistoryDistance).ThenByDescending(c=>settings[c].PreferHistory).FirstOrDefault()??best;
             }
-            int forecasts=full.Count;
             // The raw single-page result is also used in diagnostics.
             // Re-measure the best rejected line for a meaningful explanation.
             if(!stop()&&best.Trial.HasFatalStop&&!ChainSheets.MaySplit(Stock)){
@@ -517,8 +680,8 @@ namespace FactoryCompass
         {
             var candidates = new List<ChainSheets>();
             var settings = new Dictionary<ChainSheets, Stock>();
-            var seen = new HashSet<int>();
-            string reason = "";
+            var seen = new HashSet<SearchOption>();
+            var failures = new List<string>();
             var belts = Tiers(Stock.Belts, Stock.BeltTier).Reverse().ToList();
             if (Stock.InGame)
             {
@@ -530,7 +693,7 @@ namespace FactoryCompass
             {
                 for (int v = 0; v < 6 && !stop(); v++)
                 {
-                    if (!seen.Add(b * 100 + v))
+                    if (!seen.Add(new SearchOption(b, Stock.ArmTier, v, Stock.Routing)))
                         continue;
                     var state = Stock.Fresh();
                     state.BeltTier = b;
@@ -542,15 +705,15 @@ namespace FactoryCompass
                             return;
                         RegisterLoop(result,state,candidates,settings,stop,send);
                     }
-                    catch (InvalidOperationException ex) { reason = DescribeFailure(ex); }
-                    catch (System.IO.InvalidDataException ex) { reason = DescribeFailure(ex); }
+                    catch (InvalidOperationException ex) { failures.Add(DescribeFailure(ex)); }
+                    catch (System.IO.InvalidDataException ex) { failures.Add(DescribeFailure(ex)); }
                 }
             }
 
             if (stop())
                 return;
             if (candidates.Count == 0)
-                throw new InvalidOperationException(reason == "" ? "当前设备和科技无法生成分馏蓝图" : reason);
+                throw new InvalidOperationException(MainProblem(failures, "当前设备和科技无法生成分馏蓝图"));
             FinishLoops(candidates,settings,stop,send);
         }
 
@@ -559,8 +722,8 @@ namespace FactoryCompass
             var formula = Recipes.Loops[Stock.LoopRecipe];
             var candidates = new List<ChainSheets>();
             var settings = new Dictionary<ChainSheets, Stock>();
-            var seen = new HashSet<int>();
-            string reason = "";
+            var seen = new HashSet<SearchOption>();
+            var failures = new List<string>();
             var belts = Tiers(Stock.Belts, Stock.BeltTier).Reverse().ToList();
             var arms = Tiers(Stock.Arms, Stock.ArmTier).ToList();
             if (Stock.InGame)
@@ -575,7 +738,7 @@ namespace FactoryCompass
                 {
                     for (int v = 0; v < 6 && !stop(); v++)
                     {
-                        if (!seen.Add(b * 1000 + a * 100 + v))
+                        if (!seen.Add(new SearchOption(b, a, v, Stock.Routing)))
                             continue;
                         var state = Stock.Fresh();
                         state.BeltTier = b;
@@ -588,8 +751,8 @@ namespace FactoryCompass
                                 return;
                             RegisterLoop(result,state,candidates,settings,stop,send);
                         }
-                        catch (InvalidOperationException ex) { reason = DescribeFailure(ex); }
-                        catch (System.IO.InvalidDataException ex) { reason = DescribeFailure(ex); }
+                        catch (InvalidOperationException ex) { failures.Add(DescribeFailure(ex)); }
+                        catch (System.IO.InvalidDataException ex) { failures.Add(DescribeFailure(ex)); }
                     }
                 }
             }
@@ -597,7 +760,7 @@ namespace FactoryCompass
             if (stop())
                 return;
             if (candidates.Count == 0)
-                throw new InvalidOperationException(reason == "" ? "当前设备和科技无法生成自循环蓝图" : reason);
+                throw new InvalidOperationException(MainProblem(failures, "当前设备和科技无法生成自循环蓝图"));
             FinishLoops(candidates,settings,stop,send);
         }
 
@@ -640,6 +803,7 @@ namespace FactoryCompass
                 var order=new Dictionary<int,int>{{Product,1}};
                 if(Stock.Single){
                     Result regular=null;
+                    string splitReason="单页未通过校验";
                     bool canPage=ChainSheets.MaySplit(Stock)||ChainSheets.MayRepeat(Stock);
                     Chain=null;
                     try {
@@ -647,10 +811,18 @@ namespace FactoryCompass
                         regular=SolveOne(Chain.Steps.Sum(n=>n.Machines.Count),canceled);
                     }catch(InvalidOperationException ex){
                         if(!canPage||Chain==null&&!(ex is MachineBudgetExceeded))throw;
+                        if(ex is MachineBudgetExceeded)splitReason="设备件数超限";
                     }
                     if(canceled())return;
                     if(regular!=null&&Verified(regular.Pick)&&ChainSheets.FitsPage(regular.Pick.Layouts.Pages[0],Stock)){
                         output(regular);return;
+                    }
+                    if(regular!=null&&regular.Pick!=null){
+                        var page=regular.Pick.Layouts.Pages[0];
+                        if(ChainSheets.SiteProblem(page,Stock)!=null)splitReason="场地宽高受限";
+                        else if(Stock.Limit>0&&page.buildings.Length>Stock.Limit)splitReason="单页件数超限";
+                        else if(page.dragBoxSize_y>156)splitReason="单页高度超限";
+                        else if(regular.Pick.TransportBound<.999999)splitReason="单页运力不足";
                     }
                     if(!canPage){
                         if(regular!=null){output(regular);return;}
@@ -659,8 +831,19 @@ namespace FactoryCompass
                     if(Chain==null)Chain=new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false,true);
                     Stock chosen;
                     if(Trace!=null)Trace("Split");
-                    var group=ChainSheets.Modules(Chain,Stock,canceled,out chosen);
-                    if(!canceled())output(new Result{Pick=group,Equipment=chosen,Complete=true,
+                    ChainSheets group;
+                    try {
+                        if(Probes!=null&&Probes.Module!=null){
+                            group=Probes.Module;chosen=Probes.ModuleStock.Fresh();chosen.Weights=Stock.Weights;
+                        }else{
+                            group=ChainSheets.Modules(Chain,Stock,canceled,out chosen);
+                            if(Probes!=null){Probes.Module=group;Probes.ModuleStock=chosen;}
+                        }
+                    } catch (InvalidOperationException ex) {
+                        if (regular == null) throw;
+                        throw new InvalidOperationException("单页方案：" + (regular.Pick==null?regular.Problem:Rejection(regular.Pick)) + " 拆页方案：" + ex.Message, ex);
+                    }
+                    if(!canceled())output(new Result{Pick=group,Equipment=chosen,Complete=true,SplitReason=splitReason,
                         Tested=group.ModuleCandidates+(regular==null?0:regular.Tested),Forecasts=group.ModuleTrials+(regular==null?0:regular.Forecasts)});
                     return;
                 }
@@ -668,7 +851,7 @@ namespace FactoryCompass
                 int size=Chain.Steps.Sum(n=>n.Machines.Count);
 
                 var versions = new List<ChainSheets>();
-                string error = "";
+                var failures = new List<string>();
                 int[] tests = size > 160 ? new[]
                 {
                     0,
@@ -740,10 +923,10 @@ namespace FactoryCompass
                     15
                 };
                 var stockFor = new Dictionary<ChainSheets, Stock>();
-                var attempts = new HashSet<int>();
+                var attempts = new HashSet<SearchOption>();
                 Action<int, int, int> evaluate = (b, a, v) =>
                 {
-                    if (canceled() || !attempts.Add(b * 1000 + a * 100 + v))
+                    if (canceled() || !attempts.Add(new SearchOption(b, a, v, Stock.Routing)))
                         return;
                     var s = Stock.Fresh();
                     s.BeltTier = b;
@@ -766,11 +949,11 @@ namespace FactoryCompass
                     }
                     catch (InvalidOperationException ex)
                     {
-                        error = DescribeFailure(ex);
+                        failures.Add(DescribeFailure(ex));
                     }
                     catch (System.IO.InvalidDataException ex)
                     {
-                        error = DescribeFailure(ex);
+                        failures.Add(DescribeFailure(ex));
                     }
                 };
                 evaluate(Stock.BeltTier, Stock.ArmTier, 0);
@@ -807,7 +990,7 @@ namespace FactoryCompass
                 if (canceled())
                     return;
                 if (versions.Count == 0)
-                    throw new InvalidOperationException(error != "" ? error : "当前设备组合无法排布");
+                    throw new InvalidOperationException(MainProblem(failures, "当前设备组合无法排布"));
                 var finalists=Shortlist(versions,Stock.Limit,false).Take(size>100?5:8).ToList();
                 foreach(var q in finalists)q.Trial=q.Forecast(Chain,stockFor[q],canceled);
                 var best = Recommend(finalists, Stock.Limit, Stock.Weights);

@@ -69,7 +69,7 @@ namespace FactoryCompass {
         public Formula Formula;
         public double Rate,Equivalent,Factor,Boost;
         public double Count { get { return Math.Max(1.0,Math.Ceiling(Equivalent-1e-8)); } }
-        internal double? InstalledMW;
+        internal double? InstalledMW=null;
         public double MW { get { return InstalledMW??Count*Machine.MW*Factor; } }
     }
     public sealed class Plan {
@@ -77,7 +77,7 @@ namespace FactoryCompass {
         public Dictionary<int,double> Supply=new Dictionary<int,double>(), Extra=new Dictionary<int,double>();
         public List<int> Order=new List<int>();
         public bool Loop;
-        internal bool FromLayout;
+        internal bool FromLayout=false;
         public double Cycles;
         public readonly Dictionary<int,double> Seed=new Dictionary<int,double>();
         public double Machines { get { return Steps.Values.Sum(x=>x.Count); } }
@@ -105,7 +105,7 @@ namespace FactoryCompass {
             }
             return doses;
         }
-        internal double CourierMW;
+        internal double CourierMW=0;
         public double MW { get { return CourierMW+Steps.Values.Sum(x=>x.MW); } }
         internal static void Add(Dictionary<int,double> table,int id,double n) {
             double v; table.TryGetValue(id,out v); table[id]=v+n;

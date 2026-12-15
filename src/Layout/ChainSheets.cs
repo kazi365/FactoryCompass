@@ -46,7 +46,7 @@ namespace FactoryCompass {
             // Size the entire requested bundle before enforcing the paste cap.
             s.Limit=-1;
             var finals=plan.Steps.Where(n=>n.IsFinal).OrderBy(n=>n.Id).ToList();
-            var shop=new ChainSheets{Joined=true,IntegratedMall=true,Bots=s.Mode==2};
+            var shop=new ChainSheets(s.Facilities){Joined=true,IntegratedMall=true,Bots=s.Mode==2};
             var bus=new Layout(s).ShopBus(plan,shop);
             shop.Append(bus,0);
             shop.ReadUnits(plan);
@@ -89,7 +89,7 @@ namespace FactoryCompass {
                 var line=Draft.Solve(jobs,s);
                 if(line.Pages.Count!=1)return null;
                 if(source.Balanced && line.Pages[0].buildings.Count(b=>b.recipeId==5)!=3)return null;
-                var candidate=new ChainSheets{Joined=true,Bots=bots,Balanced=source.Balanced};
+                var candidate=new ChainSheets(s.Facilities){Joined=true,Bots=bots,Balanced=source.Balanced};
                 candidate.Append(line,0);
                 candidate.ReadUnits(plan);
                 if(plan.Steps.Any(n=>PlantBalance.At(candidate.Capacity,n.Id)+1e-7<n.Rate))return null;
@@ -97,7 +97,7 @@ namespace FactoryCompass {
             }catch(InvalidOperationException){return null;}
         }
         static ChainSheets Stages(SupplyChain plan,Stock source,bool bots) {
-            var result=new ChainSheets{Bots=bots};
+            var result=new ChainSheets(source.Facilities){Bots=bots};
             foreach(var g in plan.Steps.GroupBy(n=>n.Level).OrderByDescending(g=>g.Key)) {
                 var tasks=g.OrderBy(n=>n.Id).SelectMany(n=>n.Machines).ToList();
                 var s=source.Fresh();s.Mode=bots?2:1;s.Feed=2;s.Compact=true;

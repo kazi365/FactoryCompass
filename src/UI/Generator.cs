@@ -99,6 +99,7 @@ namespace FactoryCompass {
                 CanDeliver=!World.Playing || GameMain.history.dispenserUnlocked,
                 CourierSpeed=World.Playing?GameMain.history.logisticCourierSpeedModified:6,
                 Carry=World.Playing?GameMain.history.logisticCourierCarries:8,
+                Facilities=World.ReadFacilities(),
                 Limit=World.Playing?World.Limit:0,Version=GameConfig.gameVersion.ToFullString(),
                 Unlocked=delegate(int id){bool v;if(!known.TryGetValue(id,out v))known[id]=v=LDB.items.Select(id)!=null && World.Item(id);return v;},
                 Bag=delegate(int id){int n;if(!bag.TryGetValue(id,out n))bag[id]=n=World.Have(id);return n;},

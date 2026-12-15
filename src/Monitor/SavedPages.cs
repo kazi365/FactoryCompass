@@ -39,7 +39,7 @@ namespace FactoryCompass {
             bool modules=belts||header[0]=="4";
             if(header.Length!=(modules?4:3)||!modules&&header[0]!="1"&&header[0]!="2"&&header[0]!="3"||!int.TryParse(header[1],out bots)||bots<0||bots>100000)
                 throw new InvalidDataException("配送记录无效");
-            var set=new ChainSheets{Variant=p.Variant,Bots=p.Choice[1]=='D',Balanced=p.Choice[0]=='P',Joined=p.Choice[0]!='S',Couriers=bots};
+            var set=new ChainSheets(World.ReadFacilities()){Variant=p.Variant,Bots=p.Choice[1]=='D',Balanced=p.Choice[0]=='P',Joined=p.Choice[0]!='S',Couriers=bots};
             set.Dispatch.UnionWith(ReadIds(header[2]));
             if(modules){
                 if(!p.Factory||rows.Length<3||p.Choice.Skip(2).Any(c=>c!='7'))throw new InvalidDataException("产线分页记录无效");

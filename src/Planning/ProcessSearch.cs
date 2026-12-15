@@ -154,8 +154,13 @@ namespace FactoryCompass {
             }
         }
 
+        // A preset has an independently measured incumbent. Expanding the
+        // front must not regress any of its four dimensions.
+        static bool NoWorse(Objective a,Objective b){
+            return a.Area<=b.Area&&a.Parts<=b.Parts&&a.Power<=b.Power&&a.Raw<=b.Raw;
+        }
         static bool Dominates(Objective a,Objective b){
-            return a.Area<=b.Area&&a.Parts<=b.Parts&&a.Power<=b.Power&&a.Raw<=b.Raw&&
+            return NoWorse(a,b)&&
                 (a.Area<b.Area||a.Parts<b.Parts||a.Power<b.Power||a.Raw<b.Raw);
         }
         // Eligibility is evaluated before any soft score. The standard

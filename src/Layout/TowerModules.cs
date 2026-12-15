@@ -162,7 +162,7 @@ namespace FactoryCompass {
             s.Trade=new Dictionary<int,int>(original.Trade);
             foreach(var n in plan.Steps.Where(n=>!n.IsFinal))s.Trade[n.Id]=1;
             foreach(var n in plan.Active.Where(n=>n.Reused>0))s.Trade[n.Id]=1;
-            var set=new ChainSheets{TowerIn=!belts,TowerOut=!belts,Routing=s.Routing,Trial=new FlowResult{Seconds=0}};
+            var set=new ChainSheets(s.Facilities){TowerIn=!belts,TowerOut=!belts,Routing=s.Routing,Trial=new FlowResult{Seconds=0}};
             chosen=s;
             var final=plan.Steps.Single(n=>n.IsFinal);
             var totals=new Dictionary<int,double>();

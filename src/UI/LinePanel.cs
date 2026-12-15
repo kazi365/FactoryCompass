@@ -45,6 +45,10 @@ namespace FactoryCompass {
             Label(host,info,314,140,397,32,13,Mute);
         }
         void LogisticsPanel(RectTransform host,int h,bool ready){
+            if(ready&&lineUi.Detail==LogisticsDetail.Facilities){
+                FacilityPanel(host,h,lineUi.Displayed.Pick,delegate{lineUi.Detail=LogisticsDetail.None;Dirty();});
+                return;
+            }
             if(lineUi.StationMode!=0&&lineUi.Detail==LogisticsDetail.Ports){
                 StationTrades(host,h);
                 return;
@@ -54,7 +58,7 @@ namespace FactoryCompass {
                 if(k!=0&&!World.Item(k==1?GameIds.PLS:GameIds.ILS)){Alert("该物流站尚未解锁");return;}
                 lineUi.Detail=LogisticsDetail.None;lineUi.StationMode=k;Schedule();
             });
-            if(ready&&lineUi.Displayed.Pick.Modular)Label(host,lineUi.Displayed.Pick.BeltCopies?"并行拆页，每页独立接带":"超限拆页，各页均为塔进塔出",314,13,280,32,13,Blue);
+            if(ready&&lineUi.Displayed.Pick.Modular)Label(host,SplitSummary(lineUi.Displayed),314,13,280,32,13,Blue);
             else if(lineUi.StationMode==0)Label(host,"使用传送带接入原料",314,13,163,32,13,Mute);
             else if(lineUi.DockSide!=1)Label(host,"同料满带可自动集装进塔",314,13,276,32,13,Mute);
             if(lineUi.StationMode==0){
@@ -91,8 +95,53 @@ namespace FactoryCompass {
                 st==null||st.RefCount==0?"本地未找到同产品样本，使用通用排布。":
                 "参考 "+st.RefCount+" 张    平均排长 "+st.RefRun+" 台    间距 "+st.RefPitch+" 格    单机占地 "+Num(Math.Round(st.RefArea,1))+" 格";
             Label(host,sample,203,380,504,39,13,lineUi.LikeHistory?Blue:Mute);
+            if(ready){
+                var q=lineUi.Displayed.Pick;
+                int alerts=q.Facilities.Warnings;
+                ButtonAt(host,alerts>0?"配船与功耗 · "+alerts+" 塔提醒":"配船与功耗  ›",16,434,163,32,delegate{
+                    lineUi.Detail=LogisticsDetail.Facilities;Top("facility");Dirty();
+                },alerts>0?1:0,13);
+                Label(host,FacilityPower(q),187,428,384,44,12,Blue);
+            }
             bool tune=ready&&!lineUi.Displayed.Pick.IsFractionator&&lineUi.Displayed.Pick.LoopRecipe==0;
             if(tune)ButtonAt(host,"高级调整  ›",577,434,130,32,()=>UseLive(true),0,13);
+        }
+        static string FacilityPower(ChainSheets q){
+            if(q.Power<=0)return "辅助/物流 "+Num(q.AuxiliaryMW)+" MW（未记录设备功率）";
+            return "设备 "+Num(q.Power)+" MW + 辅助/物流 "+Num(q.AuxiliaryMW)+" MW（估算总计 "+Num(q.TotalMW)+" MW）";
+        }
+        void FacilityPanel(RectTransform host,int h,ChainSheets set,Action close){
+            var f=set.Facilities;var p=f.Profile;
+            ButtonAt(host,"‹  返回",16,12,90,30,close,0,13);
+            Label(host,FacilityPower(set),120,10,592,34,15,Ice);
+            Label(host,"分拣 "+Num(f.SorterMW)+"   喷涂 "+Num(f.CoaterMW)+"   集装 "+Num(f.PilerMW)+
+                "   配送 "+Num(f.DispenserMW)+"   物流塔 "+Num(f.TowerMW)+" MW",16,49,696,25,13,Blue);
+            Label(host,set.CourierMW>0?"设备含配送飞行 "+Num(set.CourierMW)+" MW，配送仅计剩余充电额度。物流塔按充电上限估算。":"全套蓝图按设备满载、配送器与物流塔同时以设定上限充电估算。实际用电随负载变化。",16,75,700,25,12,Mute);
+            Tile(host,16,106,700,1,LineC);
+            if(f.Towers.Count==0){
+                Center(host,"本方案没有物流塔，无需配置塔内运输机或运输船。",16,183,700,42,14,Mute);
+                return;
+            }
+            Label(host,(World.Playing?"存档科技":"主菜单假设已解锁曲速")+"   运输机 "+Num(p.DroneSpeed)+" m/s · "+p.DroneCarry+
+                " 件    运输船 "+Num(p.ShipSpeed)+" m/s · "+p.ShipCarry+" 件    "+
+                (p.WarpDrive?"曲速 "+Num(p.WarpSpeed)+" m/s":"曲速未解锁"),16,113,700,26,13,Ice);
+            Label(host,"每塔最低建议    本地单程约 314 米    跨星系按 5 / 10 光年试算    翘曲器按满载往返 2 个",16,142,700,26,12,Mute);
+            Rows(host,"facility",16,175,702,h-225,f.Towers.Count,63,(row,i)=>{
+                var t=f.Towers[i];
+                var card=Round(row,0,0,row.sizeDelta.x,60,RowTone(i),5);
+                string name="第 "+t.Page+" 页 · "+(t.Item==GameIds.PLS?"行星塔":"星际塔")+" "+t.Number;
+                Label(card,name,9,1,177,29,13,Ice);
+                Label(card,t.Local<=0?"本地 —":t.NoDrone?"运输机参数不足":"运输机 ≥ "+t.Drones+" 架",189,1,148,29,13,Teal);
+                string ships=t.Remote<=0?"星际 —":t.NoWarp?"曲速不可用，跨星系运输未计":
+                    "运输船 ≥ "+t.Ships5+" / "+t.Ships10+" 艘    翘曲器 "+Num(t.WarperRate)+" 个/分";
+                Label(card,ships,340,1,339,29,13,t.NoWarp?Gold:Teal);
+                string note="本地 "+Num(t.Local)+" / 分   星际 "+Num(t.Remote)+" / 分";
+                if(t.Busy.Count>0)note+="    带口超过 90%（"+string.Join("、",t.Busy.ToArray())+"）";
+                if(t.MissingWarper)note+="    未预留翘曲器槽";
+                if(t.OverBays)note+="    超出泊位";
+                Label(card,note,9,29,672,27,12,t.Warning?Gold:Mute);
+            });
+            Label(host,"按本塔独立派遣、满载往返估算。双模式分别按全量计算。若超出泊位，请分塔或由对端分担。",16,h-42,697,31,12,Mute);
         }
         void StationTrades(RectTransform host,int h){
             ButtonAt(host,"‹  返回布局",15,12,110,32,delegate{lineUi.Detail=LogisticsDetail.None;Dirty();},0,13);

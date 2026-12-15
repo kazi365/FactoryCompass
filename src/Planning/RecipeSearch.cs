@@ -15,7 +15,7 @@ namespace FactoryCompass {
         readonly Dictionary<int,double> baseline=new Dictionary<int,double>();
         internal double ProcessMs;
         internal int CandidateCount;
-        sealed class Option {
+        internal sealed class Option {
             internal AutoPlan Model;
             internal AutoPlan.Result Result;
             internal SupplyChain Demand;
@@ -33,7 +33,8 @@ namespace FactoryCompass {
                 return o;
             }
         }
-        internal RecipeSearch(AutoPlan model,Dictionary<int,LocalFeed> supplies,HashSet<int> forcedInside){
+        internal RecipeSearch(AutoPlan model,Dictionary<int,LocalFeed> supplies,HashSet<int> forcedInside,Cache pool=null){
+            cache=pool;epoch=pool==null?0:pool.Generation;
             root=model;local=supplies;inside=new HashSet<int>(forcedInside);
             order=new Dictionary<int,int>{{model.Product,1}};
         }
@@ -244,13 +245,17 @@ namespace FactoryCompass {
             if(all.Any(q=>q.Single&&AutoPlan.Verified(q)))all.RemoveAll(q=>q.Modular);
             return all;
         }
-        internal void Run(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
+        void RunDirection(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish,List<Option> verified){
             try{
                 var timer=System.Diagnostics.Stopwatch.StartNew();
                 Generate(stop);
                 if(stop())return;
                 if(options.Count==0){
-                    root.Run(stop,result=>publish(root,result));return;
+                    root.Run(stop,result=>{
+                        if(verified!=null&&result.Complete&&AutoPlan.Verified(result.Pick)&&Buildable(result.Pick,root.Stock))
+                            verified.Add(new Option{Model=root,Result=result});
+                        publish(root,result);
+                    });return;
                 }
                 var eligible=new List<Option>();
                 var candidates=Frontier(stop);
@@ -259,25 +264,32 @@ namespace FactoryCompass {
                 // A tentative cut or a denser process may fail at the belt
                 // level. Retry the original source only when needed.
                 if(!candidates.Contains(options[0]))candidates.Add(options[0]);
-                string problem="";int tested=0,forecasts=0;
+                var failures=new List<string>();int tested=0,forecasts=0;
                 for(int i=0;i<candidates.Count;i++){
                     if(stop())return;
                     if(i>=CandidateCount&&eligible.Count>0)break;
                     var o=candidates[i];
                     o.Model.Trace=root.Trace;
-                    o.Model.Run(stop,r=>{
-                        if(r.Complete)o.Result=r;
-                    });
+                    if(probes!=null)o.Model.Probes=Bank(o.Model);
+                    try{
+                        o.Model.Run(stop,r=>{
+                            if(r.Complete)o.Result=r;
+                        });
+                    }finally{o.Model.Probes=null;}
                     if(stop())return;
                     if(o.Result!=null){tested+=o.Result.Tested;forecasts+=o.Result.Forecasts;}
                     if(o.Result==null||o.Result.Pick==null||!string.IsNullOrEmpty(o.Result.Problem)){
-                        if(o.Result!=null&&problem=="")problem=o.Result.Problem;
+                        if(o.Result!=null)failures.Add(o.Result.Problem);
                         continue;
                     }
                     var pick=o.Result.Pick;
                     if(!AutoPlan.Verified(pick)||!Buildable(pick,root.Stock))continue;
                     var actual=pick.NetInlets;
-                    if(o.Auto.Any(id=>!actual.ContainsKey(id)||!Covers(id,actual[id])))continue;
+                    int shortFeed=o.Auto.OrderBy(id=>id).FirstOrDefault(id=>!actual.ContainsKey(id)||!Covers(id,actual[id]));
+                    if(shortFeed>0){
+                        failures.Add(root.Stock.Name(shortFeed)+" 的本地供料不足，请改用外接或提高产能。");
+                        continue;
+                    }
                     o.Feeds=new Dictionary<int,double>(actual);
                     if(pick.Drug>0&&o.Feeds.ContainsKey(pick.Drug)){
                         o.Feeds[pick.Drug]-=pick.Bottles;
@@ -288,10 +300,11 @@ namespace FactoryCompass {
                 }
                 if(stop())return;
                 if(eligible.Count==0){
-                    publish(root,new AutoPlan.Result{Complete=true,Problem=problem!=""?problem:"现有供料无法满足目标，请核对原料来源。"});
+                    publish(root,new AutoPlan.Result{Complete=true,Problem=AutoPlan.MainProblem(failures,"现有供料无法满足目标，请核对原料来源。")});
                     return;
                 }
                 var stable=Available(eligible);
+                if(verified!=null)verified.AddRange(stable);
                 var best=AutoPlan.Recommend(stable.Select(x=>x.Result.Pick),root.Stock.Limit,root.Stock.Weights);
                 var chosen=eligible.First(x=>x.Result.Pick==best);
                 chosen.Result.Tested=tested;chosen.Result.Forecasts=forecasts;

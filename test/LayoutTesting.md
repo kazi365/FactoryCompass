@@ -1,89 +1,72 @@
-# 布局测试方案
+# 布局回归与原生预检
 
-评估一体产线的占地、带量、达标率和规划耗时。全部离线运行，不启动游戏。基准口径见 [Benchmark.md](Benchmark.md)。
+v0.3.1 以 v0.3.0 为对照，分别检查固定布局、规划结果和游戏内放置条件。三类检查使用不同样本，各自报告通过数。五组全量测试的配置、快照和对比方法见 [Benchmark.md](Benchmark.md)。
 
-## 运行环境
+| 检查 | v0.3.0 基线 | v0.3.1 实测 | 判定范围 |
+| --- | --- | --- | --- |
+| 五组全量基准 | 各 168/168 | 各 168/168 | 同模式、同场景比较产量及布局成本 |
+| `LayoutChecks` | 8/8 | 8/8 | 场地、科技、限件、吞吐约束下的无塔单页 |
+| `StableLayouts` | 8 张及回退通过 | 指纹一致 | 固定蓝图时间后比较布局、模拟输出和原走带 |
+| 隔离沙盒原生预检 | 20/20 | 22/22 | 指定页面和位置的粘贴预览，`built=0` |
 
-- **PowerShell 7**：可用官方免安装 zip，解压即用。Windows PowerShell 5.1 能编译，但运行布局测试会报 `Method not found: String.Split(Char, StringSplitOptions)`。这是游戏 DLL 内部的调用，.NET Framework 没有这个重载。
-- **游戏托管库**。用 `-GameRoot` 指向已有的游戏根目录，脚本只读取 `DSPGAME_Data\Managed` 中的引用。
-- **配方快照**：按 Benchmark.md 用 `ExportVanilla.cs` 在隔离副本里导出 `vanilla.tsv`。快照只用于本机，不提交。
+## 离线复现
 
-## 步骤
-
-以项目根目录为工作目录。`outputs/` 已被 .gitignore 忽略。
-
-1. 改算法前留基线。也可以用 `-Source` 指向旧版源码补跑。
+在 Windows x64、PowerShell 7 下从项目根目录执行。`$game` 指向提供 `DSPGAME_Data\Managed` 的游戏目录，`$fixture` 指向本地 `vanilla.tsv`。已取得快照后，下列命令只读取游戏托管库。每次使用新目录，防止旧页面混入本轮统计。
 
 ```powershell
+$dir = Join-Path $PWD "outputs/layout-$(Get-Date -Format yyyyMMdd-HHmmss)"
+New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
 pwsh -NoProfile -File test/verify.ps1 -GameRoot $game
-pwsh -NoProfile -File test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Csv outputs/before.csv -Blueprints outputs/bp-before
+if ($LASTEXITCODE) { throw 'layout verification failed' }
+pwsh -NoProfile -File test/Benchmark.ps1 -GameRoot $game -Fixture $fixture `
+    -LayoutChecks -Csv "$dir/layout.csv" -Blueprints "$dir/layout"
+if ($LASTEXITCODE -or @(Import-Csv "$dir/layout.csv" | Where-Object met -eq 1).Count -ne 8) {
+    throw 'expected eight passing single pages'
+}
+pwsh -NoProfile -File test/GeometryChecks.ps1 -GameRoot $game -Fixture $fixture -Blueprints "$dir/geometry"
+if ($LASTEXITCODE) { throw 'geometry checks failed' }
+pwsh -NoProfile -File test/LayoutStats.ps1 -GameRoot $game -Folder "$dir/layout" -Csv "$dir/stats.csv"
+if ($LASTEXITCODE) { throw 'layout statistics failed' }
 ```
 
-2. 改动后重跑回归和基准，再对比。
+### 单页回退和逐项检查
 
-```powershell
-pwsh -NoProfile -File test/verify.ps1 -GameRoot $game
-pwsh -NoProfile -File test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Csv outputs/after.csv -Blueprints outputs/bp-after
-python test/CompareBenchmark.py outputs/before.csv outputs/after.csv --out outputs/comparison
-```
+[Benchmark.cs](Benchmark.cs) 中的 `LayoutCases` 固定目标均为 6 件/分。每项应在指定场地内生成一张不含物流塔的蓝图，通过序列化往返、供电与运输检查并稳定达产。以下尺寸、件数与模拟产量在 **v0.3.0 与 v0.3.1** 两轮独立测试中相同。它们便于定位布局变化，脚本的硬性条件为尺寸、页数、件数上限、无塔与达标。
 
-3. 统计两组蓝图的占地。
+| 场景 | 例数 | 两版宽×高 | 件数 | 产量/分 |
+| --- | ---: | ---: | ---: | ---: |
+| 2311，80×100，分别允许和禁用物流塔 | 2 | 37×92 | 979 | 6 |
+| 2311，79×97，分别允许和禁用物流塔 | 2 | 37×92 | 979 | 6 |
+| 2311，宽 80 格且上限 2,535 件 | 1 | 37×92 | 979 | 6 |
+| 2103，131×153 | 1 | 63×125 | 2,317 | 6 |
+| 1610，连续生产 | 1 | 55×119 | 2,037 | 6.29167 |
+| 2014，连续生产 | 1 | 27×99 | 891 | 6.26634 |
 
-```powershell
-pwsh -NoProfile -File test/LayoutStats.ps1 -GameRoot $game -Folder outputs/bp-before -Csv outputs/stats-before.csv
-pwsh -NoProfile -File test/LayoutStats.ps1 -GameRoot $game -Folder outputs/bp-after -Csv outputs/stats-after.csv
-```
+出现差异时，查看 `-LayoutChecks` 输出中 `SolveOne`、`KeepOrder+KeepLanes`、`Split` 和 `Publish` 的记录。先确认 `FitsPage`、运输上界和实际产量，再查稳态堵塞分类。例如 2311 的 37×92 方案在 v0.3.0 有 1,011 次正常背压，稳态产量仍为 6 件/分，致命堵塞和副产物堵塞均为零。只看总堵塞数会误判这张图。
 
-4. 比较耗时。单次计时波动约 ±10%，因此新旧源码交替各跑三轮，取 `ms` 合计的中位数。
+v0.3.1 的单页搜索用 [SearchOption](../src/Planning/AutoPlan.cs) 分别记录形状、聚类、历史偏好、排长、原排位、原走带、混合带速、配送及运输档位。每轮按完整选项去重。初筛候选按规模选取 4～6 张实测。欠产时尝试统一带速和原排位，必要时再尝试原走带。原模板仍不满足要求时，按科技条件尝试塔模块或独立并行页。[SearchOptionTests.cs](SearchOptionTests.cs) 在固定设备与配方下检查选项去重、候选数、仿真次数、入选布局和失败提示。
 
-## 占地统计口径
+### 固定布局和几何
 
-- `outside` 估算机器区以外的面积占比。生产设备中心点的包围盒宽高各加 3 格，不等于真实碰撞体积。机器计数包含没有 recipeId 的分馏塔。
-- `raised`：架空的传送带（z > 0），主要来自走带交叉。
-- `cellsPerMachine`：页面面积除以生产设备数。
-- 汇总行只统计含生产设备的页。
+`verify.ps1` 会运行 [NetworkTests.cs](NetworkTests.cs) 的 `StableLayouts`。对 8 张图统一时间戳，执行蓝图往返、供电与连通性检查，再组合蓝图编码、模拟速率及稳态副产物堵塞计数计算 SHA-256。两版指纹均为 `2D2B82034404CCF1AF3131980791D3FB748E524318DD1B2CCC50E020F145AC79`。另有原排位与原走带、无喷涂子集和未启用自产增产剂子集的独立断言。指纹变化时应先定位具体页面与模拟差异。
 
-## 单页与欠产回退
+[GeometryChecks.ps1](GeometryChecks.ps1) 导出 4 张几何样图、2 张集装干线与立体走廊共存样图、6 张集装样图。重点检查 39/40 型分流器的槽位和高度、坡度、1.5 格直带间距，以及分支与其他带层的净空。共存用例分别为 2030 每分钟 240 件和 2302 每分钟 300 件。
 
-常规搜索保留换排、侧边竖带重排和直连补试。每侧按实际出入口计算外沿，普通带加 4 格、干线加 5 格，东侧同时保留设备和喷涂空间。外沿相同时按端点数加权比较横向带长。
+### 占地与带量
 
-- 没有单页候选或选中图不满足件数、场地、纬线限制时，再试一次原排位与原竖带。此轮沿用正常混合带、背包和档位设置，仍不合适才进入原有拆塔或提示流程。
-- 单页欠产时先补试原排位。若仍未达标，只对发生竖带移动或几何生成失败的候选补试原走带，每次单页搜索最多追加 4～6 个候选。两轮均运行完整模拟。
-- 验证步骤见 [逐项检查](Benchmark.md#单页回退和逐项检查)。同一快照三路线各为 147/151 个产物和 17/17 个压力场景达标。常规原版集占地 752,005 格，总件数 250,723，传送带 215,027。相对 0.2.1 和下方原分支，均未丢失达标项。
+对每个全量基准的蓝图目录单独运行 [LayoutStats.ps1](LayoutStats.ps1)。脚本读取目录下所有 `*.txt`，清单、日志与基准 CSV 应存放在其他目录。
 
-## 2026-12 布局改进（原分支 8d89b40，回退修复前）
+- `area` 为各页蓝图外接矩形面积之和。`raised` 统计高度 `localOffset_z > 0.1` 的传送带段。
+- 生产设备包含有配方的建筑及分馏塔。设备中心点包围框宽高各加 3 格，分别得到 `blockW` 和 `blockH`。单台设备也按 3×3 计算。
+- 机器区外面积占比 `outside = 1 − Σ(blockW × blockH) / Σarea`。按所有生产页汇总后计算，直接平均各页百分比会偏向小图。该值描述布局空隙、供电和运输等外围占地，不能用于判断建筑碰撞。
+- `cellsPerMachine` 为每台设备分摊的格数。汇总只包含有生产设备的页面。
 
-基线为 0.2.1。使用同一份快照（`0.10.35.0`，SHA-256 `bc020116ccf10796e261e8c1f597e33e484db2997a1f4217d4e435ac0fd34ccd`），全解锁。
+## 隔离沙盒原生预检
 
-### 改动
+按 [NativePreflight.md](NativePreflight.md) 建立独立运行目录，使用单独的 `Documents`、`Configs`、日志和插件目录。通过目录联接只读复用游戏资源。测试插件仅装入沙盒，使用新建空厂。运行前不要加载玩家存档。
 
-1. **排行顺序**（`PairRows.cs` 的 `ImproveOrder`）：用相邻交换缩短每条带的竖向跨度。约束是同一物料的所有生产排都在其所有消费排上方。约束必须按物料而不是按单条带，否则 `SelectTrunks` 合并出的集装干线会断。兜底搜索（变体号 ≥ 36）保留原排序（`Stock.KeepOrder`），因为原排序有时装填更快。
-2. **侧边竖带**（`Trunks.cs` 的 `Repack`）：每侧竖带按区间下端重新排列（左边缘算法），只在该侧不变宽时采用。
-3. **补测直连**（`AutoPlan.cs`）：首选方案带集装时，原先会跳过直连探测。现在试完各走带方式后，如果最优方案不集装，再试一次直连。
+v0.3.1 在上述 20 张基础上增加 `OptimizationChecks.ps1 -ScaleBlueprints` 输出的双星际塔铁块线 `ils-1101-360.txt` 和 15 层电磁矩阵线 `matrix-6001-600-001.txt`。此轮 22/22 张 `accepted=1`、`condition` 均为空，`built=0`。采用独立文档和存档目录，资源及 Managed 目录经目录联接读取，未复制游戏目录。预检覆盖指定落点的原生粘贴判定，不能据此推断实际通电产量。
 
-### 结果
+v0.3.0 使用上述 8 张单页和 12 张几何样图进行预检。**20/20 页首次通过**，每页 `accepted=1` 且 `condition` 为空。复测时为两个目录分别生成清单，逐项核对 `native.csv` 与清单，并确认日志有正确的隔离路径、`NATIVE DONE`、`END` 和 `built=0`。缺页或中途退出不能计为通过。
 
-| 范围 | 达标 | area | parts | belts |
-|---|---|---|---|---|
-| 原版 151 | 146 → 146 | 797,137 → 747,006（−6.3%） | 267,278 → 248,997（−6.8%） | 230,463 → 213,280（−7.5%） |
-| 压力 17 | 17 → 17 | 86,785 → 85,653（−1.3%） | 31,966 → 31,398（−1.8%） | 26,836 → 26,269（−2.1%） |
-
-- **占地统计**（原脚本漏计两张分馏页，下列为当时数据）机器区外面积 61.2% → 59.8%，架空带 56,410 → 45,936（−18.6%），每台设备 86.5 → 83.8 格。
-- **规划耗时**：交替三轮中位数 12.99 s → 13.64 s（+5%）。
-- **单项**：
-  - 120/分电动机，设备档 3 且未要求物流塔时，一体图 306 → 281 件，300 件上限下不再拆成两页。预选物流塔的 cap300 用例仍为两页。
-  - 一级带 720/分齿轮在自动模式下改为直连，324 → 167 件。
-- **达标变化**：
-  - base-1610 在窗口内为 4.67/分，延长到 3,600 秒后末三分钟为 4.15/分，目标 6/分。
-  - base-2014 新达标。
-- **最大面积增幅**为 base-1304 的 101%。原版选用光栅石配方 29，分支中常规配方 28 补试后已达标，配方搜索跳过了需要额外原料的路线。
-
-### 测试调整
-
-- `UpgradeTests`：三处 300 件上限改为 250 或 200。一体图现在已能放进 300 件，原上限测不到拆页。
-- `NetworkTests` 的 `StableLayouts`：更新两个指纹。更新前确认 8 张图都通过往返、放置、供电和连通校验，件数最多多 1 件。
-- `NetworkTests` 的 10/分翘曲器：去掉"必须使用分流器"，保留 1666 件上限。不用分流器的方案更省（1321 对 1447 件）。
-
-### 尚未验证
-
-游戏内原生放置预检和实际建造抽测。
+预检检查指定位置的原生粘贴条件，未建造生产线。产量与堵塞由离线仿真给出。真实地形、供电、持续供货、取料和跨塔运输仍需在实际工厂验收。

@@ -349,6 +349,7 @@ namespace FactoryCompass {
             if(HasLayout){
                 DrawLine(map,height);
                 Summary(goal);
+                if(editingWeights)WeightOverlay(map,height);
             }else {
                 string message=!valid?(goal>10000?"每分钟超过 10,000 件，请分批规划":"输入大于零的目标或算式"):lineUi.Invalid!=""?lineUi.Invalid:"正在安排生产线…";
                 Icon(map,lineUi.Product,340,42,57);
@@ -451,15 +452,17 @@ namespace FactoryCompass {
             Metric(358,r.SpecialLine||rate>lineUi.PreviewModel.PerMinute+.01?"满载预估 / 分":"预计出货 / 分",Num(Math.Round(rate,2)),slow?Gold:Teal);
             Metric(507,"占地",Num(r.Area)+" 格",Ice);
             Metric(655,"建造用料",Num(r.Parts)+" 件",Ice);
-            Metric(803,"设备功率",Num(r.Power)+" MW",Ice);
+            Metric(803,"估算总功率",Num(r.TotalMW)+" MW",Ice);
             Metric(951,"折算原矿 / 分",Num(r.Raw),Teal);
             string note=Comparison(r,goal);
-            Label(body,note,358,563,399,39,12,Mute);
+            Label(body,FacilityPower(r),358,559,404,22,12,Blue);
+            Label(body,note,358,581,404,24,12,Mute);
             bool limited=World.Playing&&!World.Fits(r.LargestPage);
+            string reason=SelectionReason(r,goal);
             string tip=limited?"本档上限 "+World.Limit+" 件，可多选外接料":
                 rate<=0?"模拟结束时还未出货，可外接中间品":
                 slow?ShortStep(r):
-                r.Constraints.Count>0?r.Constraints[0]:r.BeltCopies?"各页单独供料，全部建成后达到总目标":r.Modular?"最大 "+r.LargestPage+" 件 / 张，按同星塔间足额供货估算":r.Reuse.Count>0?"回用 "+RatesText(r.Reuse)+"/分，留意下游堵塞":r.FeedPilers>0?"同料满带集装合流，分给下游工序":r.Pilers>0?"集装需连续进料，未提高单机产量":r.Splitters>0?"两路合计，单路堵塞时另一侧可接走":r.Drug>0?World.Name(r.Drug)+" · "+sprayNames[planner.Spray]:r.Docks>0?"塔内供需已设，需对端供货和运输工具":r.FeedSplitters>0&&total>=60?"多级分流可能等料，建成后请验收":r.Linked>0?"机间直连 "+r.Linked+" 处":r.Paired>0?"双排共用进料带":"带头标记为每分钟需求";
+                r.Constraints.Count>0?r.Constraints[0]:reason!=""?reason:r.BeltCopies?"各页单独供料，全部建成后达到总目标":r.Modular?"最大 "+r.LargestPage+" 件 / 张，按同星塔间足额供货估算":r.Reuse.Count>0?"回用 "+RatesText(r.Reuse)+"/分，留意下游堵塞":r.FeedPilers>0?"同料满带集装合流，分给下游工序":r.Pilers>0?"集装需连续进料，未提高单机产量":r.Splitters>0?"两路合计，单路堵塞时另一侧可接走":r.Drug>0?World.Name(r.Drug)+" · "+sprayNames[planner.Spray]:r.Docks>0?"塔内供需已设，需对端供货和运输工具":r.FeedSplitters>0&&total>=60?"多级分流可能等料，建成后请验收":r.Linked>0?"机间直连 "+r.Linked+" 处":r.Paired>0?"双排共用进料带":"带头标记为每分钟需求";
             Right(body,tip,766,563,322,39,12,limited||slow||r.Constraints.Count>0?Gold:Blue);
         }
     }

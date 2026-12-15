@@ -47,6 +47,21 @@ def regressions(stages):
                 yield key, field
                 break
 
+def cost_regressions(before, after):
+    """Each successful preset/case has its own v0.3.0 quality floor."""
+    for key, old in before.items():
+        new = after[key]
+        if old.get("preset") != new.get("preset"):
+            raise ValueError(f"Different presets for {key}")
+        if old["met"] != "1" or new["met"] != "1":
+            continue
+        for field in ("area", "parts", "MW", "raw", "pages", "belts", "towers", "largest"):
+            a, b = float(old[field]), float(new[field])
+            if not (math.isfinite(a) and math.isfinite(b) and min(a, b) >= 0):
+                raise ValueError(f"Invalid {key} {field}")
+            if b > a + 1e-9:
+                yield key, field
+
 def total(rows, field):
     n = sum(float(row[field]) for row in rows)
     return int(n) if int(n) == n else round(n, 5)
@@ -61,6 +76,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("runs", nargs="+", type=Path, help="Baseline, optional intermediate CSVs, final CSV")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--check-costs", action="store_true",
+                    help="Also reject per-case layout cost increases vs the first CSV (v0.3.0+)")
     ap.add_argument("--report-only", action="store_true",
                     help="Write historical comparisons without failing on a lost validation or target")
     args = ap.parse_args()
@@ -125,8 +142,12 @@ def main():
     lost = list(regressions(stages))
     for key, field in lost:
         print(f"Regression {key} ({b[key]['name']}): {field} 1 -> 0")
+    if args.check_costs:
+        for key, field in cost_regressions(a, b):
+            print(f"Regression {key} ({b[key]['name']}): {field} {a[key][field]} -> {b[key][field]}")
+            lost.append((key, field))
     if lost and not args.report_only:
-        raise SystemExit(f"{len(lost)} scenario(s) regressed. See {args.out}")
+        raise SystemExit(f"{len({key for key, _ in lost})} scenario(s) regressed. See {args.out}")
 
 if __name__ == "__main__":
     main()

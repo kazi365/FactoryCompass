@@ -21,7 +21,7 @@ function Get-FactorySources {
         $byName[$key] = $file.FullName
     }
 
-    # Only external, flat snapshots predating the new planner may omit
+    # Only known older external snapshots may omit
     # newer units. A damaged current checkout must never become a baseline.
     $legacy = $AllowMissing -and $root -ne $current -and $files.Count -gt 0 -and
         !$byName.ContainsKey('Objectives') -and !$byName.ContainsKey('Geometry') -and
@@ -34,6 +34,11 @@ function Get-FactorySources {
         'ArmTransport','FlowAudit','Fractionator','SelfLoop','FractionFlow','TowerModules',
         'Objectives','StretchLines','PackedTrunk','ProcessSearch','Geometry','CourierLinks'
     )
+    $v031 = 'FacilityEstimates','PlanKey','PlanCache'
+    $previous = $AllowMissing -and $root -ne $current -and $byName.ContainsKey('Assistant') -and
+        (Get-Content -LiteralPath $byName.Assistant -Raw) -match 'AssemblyVersion\("0\.3\.0\.0"\)' -and
+        !($v031 | Where-Object { $byName.ContainsKey($_) })
+    if (!$previous) { $units += $v031 }
     if (!$legacy) {
         $required = $units + @(
             'Assistant','Industry','PanelState','PlanSpec','Profile','Updater',

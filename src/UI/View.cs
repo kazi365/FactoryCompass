@@ -19,10 +19,10 @@ namespace FactoryCompass {
         Text foot;
         Action<int> flip;
         enum Page { Home, Choose, LayoutMap, Equipment, Bill, Feed, SuiteBill, Goals, EditTarget, Terrain, Ports, Stages, Monitor, Enlarge, Salvage,
-            Calc, Products, Library, Details }
+            Calc, Products, Library, Details, Facilities }
         enum MonitorTab { Diagnostics, Supply, Acceptance, Tech }
         enum PlanTab { Preview, Logistics }
-        enum LogisticsDetail { None, Ports, Width, Height }
+        enum LogisticsDetail { None, Ports, Width, Height, Facilities }
         Page page;
         readonly Stack<Page> trail=new Stack<Page>();
         void OpenTask(Page target) {
@@ -61,7 +61,7 @@ namespace FactoryCompass {
         void RestoreIfLeavingWorkshop(){
             if(mallUi.Transient && !IsWorkshop(page)&&!System.Linq.Enumerable.Any(trail,IsWorkshop)) RestoreBasket();
         }
-        static bool IsWorkshop(Page p) {return p>=Page.Choose && p<=Page.Stages;}
+        static bool IsWorkshop(Page p) {return p>=Page.Choose && p<=Page.Stages||p==Page.Facilities;}
         void StartHome() {
             if(desk.Return!=null)desk.Return(false);
             if(mallUi.Transient) RestoreBasket();
@@ -255,6 +255,10 @@ namespace FactoryCompass {
             else if(page==Page.Monitor)MonitorCenter();
             else if(page==Page.Terrain)TerrainPage();
             else if(page==Page.Ports)PortsPage();
+            else if(page==Page.Facilities){
+                Section("功耗与配船");
+                FacilityPanel(Border(body,83,74,737,496,Ink,LineC,10),496,sheets,Back);
+            }
             else if(IsWorkshop(page)) Mall();
             else if(page>=Page.Library) Book();
             else Calculator();

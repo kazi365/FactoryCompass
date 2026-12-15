@@ -13,7 +13,7 @@ $null=[Reflection.Assembly]::LoadFrom("$mg\Assembly-CSharp.dll")
 . (Join-Path $PSScriptRoot 'ResolveSources.ps1')
 $sources = Get-FactorySources
 $units = $sources.Units
-$tests='MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark','OptimizationTests','ScaleTests' |
+$tests='MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark','OptimizationTests','ScaleTests','SearchOptionTests','FacilityTests','CacheTests' |
     ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
 $file=Join-Path $PSScriptRoot "OptimizationTests-$PID.dll"
 try {
@@ -21,8 +21,11 @@ try {
     if($LASTEXITCODE){throw 'compile optimization tests'}
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
     $fixtureFile=(Resolve-Path -LiteralPath $Fixture).Path
-    [ChainTests]::OptimizationChecks($fixtureFile)
+    [ChainTests]::SearchOptionChecks()
     if($ScaleBlueprints){$ScaleBlueprints=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ScaleBlueprints)}
+    [ChainTests]::FacilityChecks($fixtureFile,$ScaleBlueprints)
+    [ChainTests]::CacheChecks($fixtureFile)
+    [ChainTests]::OptimizationChecks($fixtureFile)
     [ChainTests]::ScaleChecks($fixtureFile,$ScaleBlueprints)
 } finally {
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}

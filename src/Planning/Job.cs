@@ -26,7 +26,19 @@ namespace FactoryCompass {
             var d=GameMain.data.gameDesc;
             return d.creationTime.Ticks+"-"+d.galaxySeed+"-"+(GameMain.localPlanet==null?0:GameMain.localPlanet.id);
         }
+        readonly RecipeSearch.Cache planCache=new RecipeSearch.Cache();
+        WeakReference cacheSession;
+        int cachePlanet;
+        void CheckPlanSession(){
+            int planet=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.id:0;
+            if(Here(cacheSession)&&cachePlanet==planet)return;
+            cacheSession=SessionRef();cachePlanet=planet;
+            planCache.Clear();
+            System.Threading.Interlocked.Increment(ref lineUi.CurrentDesign);
+            referenceMetrics=null;
+        }
         void CheckPlace(){
+            CheckPlanSession();
             string place=Location();
             if(place!=lastPlace||!Here(lastSession)){
                 mallUi.Confirmed.Clear();borrowLocal=false;local=null;

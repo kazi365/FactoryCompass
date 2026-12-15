@@ -51,7 +51,7 @@ namespace FactoryCompass {
             },1,16);
             if(sheets!=null){
                 int steps=chain!=null?chain.Steps.Count():1;
-                Label(body,steps+" 道工序    ·    生产设备功率 "+Num(Math.Round(sheets.Power,2))+" MW",37,323,813,38,15,Blue);
+                Label(body,steps+" 道工序    ·    "+FacilityPower(sheets),37,323,813,38,15,Blue);
                 Label(body,"修改目标后会自动重新计算。",37,366,813,35,14,Mute);
             }
         }

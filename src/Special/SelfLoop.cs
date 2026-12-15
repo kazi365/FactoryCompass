@@ -23,7 +23,7 @@ namespace FactoryCompass
         internal static ChainSheets BuildLoopOne(Planner recipes, Stock source, Formula formula, int product, double targetRate, Func<int, int> family)
         {
             var s = source.Fresh();
-            var set = new ChainSheets { Joined = true, Variant = s.Variant, LoopRecipe = formula.Id };
+            var set = new ChainSheets(s.Facilities) { Joined = true, Variant = s.Variant, LoopRecipe = formula.Id };
             double actualRate, unitMw;
             int count, machineId;
             var whole = new Layout(s).SelfLoopLine(recipes, set, formula, product, targetRate, family, out actualRate, out count, out machineId, out unitMw);

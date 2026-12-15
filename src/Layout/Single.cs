@@ -7,6 +7,16 @@ namespace FactoryCompass
 {
     public sealed partial class ChainSheets
     {
+        internal static string SiteProblem(BlueprintData page, Stock stock)
+        {
+            bool wide = stock.SiteWidth > 0 && page.dragBoxSize_x > stock.SiteWidth;
+            bool tall = stock.SiteHeight > 0 && page.dragBoxSize_y > stock.SiteHeight;
+            if (!wide && !tall) return null;
+            string width = wide ? "宽 " + page.dragBoxSize_x + " 格（限 " + stock.SiteWidth + " 格）" : "";
+            string height = tall ? "高 " + page.dragBoxSize_y + " 格（限 " + stock.SiteHeight + " 格）" : "";
+            return "超出场地范围，蓝图" + width + (wide && tall ? "、" : "") + height + "，请放宽场地或外接中间品。";
+        }
+
         public bool Single
         {
             get
@@ -76,7 +86,7 @@ namespace FactoryCompass
 
         static ChainSheets AssembleOne(SupplyChain plan, Stock inventory)
         {
-            var set = new ChainSheets
+            var set = new ChainSheets(inventory.Facilities)
             {
                 IntegratedMall = inventory.IntegratedMall,
                 Joined = true,
@@ -872,8 +882,9 @@ namespace FactoryCompass
                 Validate(blueprint);
             if (s.Narrow && blueprint.dragBoxSize_y > 156)
                 throw new InvalidOperationException("窄带仍跨纬线，请选择更多外接料或提高设备等级");
-            if (s.SiteWidth > 0 && blueprint.dragBoxSize_x > s.SiteWidth || s.SiteHeight > 0 && blueprint.dragBoxSize_y > s.SiteHeight)
-                throw new InvalidOperationException("超出场地范围，放宽宽高或选择外接料");
+            string siteProblem = ChainSheets.SiteProblem(blueprint, s);
+            if (siteProblem != null)
+                throw new InvalidOperationException(siteProblem);
         }
 
         void DescribeLine(BlueprintData blueprint, Need finalStage, List<Circuit> feeds)
