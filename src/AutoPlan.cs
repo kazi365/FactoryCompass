@@ -15,76 +15,6 @@ namespace FactoryCompass
         internal bool Covers(double need){return need>0&&Available>0&&Gap(need)<1e-7;}
     }
 
-    internal sealed class FeedOption {
-        internal readonly Dictionary<int,double> Imports=new Dictionary<int,double>();
-        internal int Machines,Parts,Area,Missing,Warnings;
-        internal double MW,Output;
-        internal bool Supplied;
-    }
-
-    // Use exactly the preview solver, including the chosen site, equipment,
-    // logistics and spray. No blueprints need to survive the comparison.
-    internal sealed class FeedComparison {
-        internal readonly List<FeedOption> Results=new List<FeedOption>();
-        internal int Tested;
-        internal string Error="";
-        internal static HashSet<int> Match(Planner planner,Plan plan,int product,Dictionary<int,LocalFeed> local){
-            var matches=new HashSet<int>(planner.Route(plan,product)
-                .Where(e=>e.Toggle&&!e.External&&plan.Steps.ContainsKey(e.Item)&&
-                    local.ContainsKey(e.Item)&&local[e.Item].Covers(plan.Required(e.Item))).Select(e=>e.Item));
-            // An upstream source hidden by a downstream import must stay untouched.
-            matches.IntersectWith(planner.Route(plan,product,matches).Select(e=>e.Item).ToArray());
-            return matches;
-        }
-        internal static int[] Shortlist(Planner planner,Plan plan,int product,Dictionary<int,LocalFeed> local){
-            return planner.Route(plan,product)
-                .Where(e=>e.Toggle&&!e.External&&plan.Steps.ContainsKey(e.Item))
-                .GroupBy(e=>e.Item)
-                .OrderByDescending(g=>local.ContainsKey(g.Key)&&local[g.Key].Covers(plan.Required(g.Key)))
-                .ThenBy(g=>g.Min(e=>e.Depth)).ThenByDescending(g=>plan.Steps[g.Key].Count)
-                .ThenByDescending(g=>plan.Steps[g.Key].MW).Select(g=>g.Key).Take(6).ToArray();
-        }
-        internal static FeedComparison Compare(AutoPlan model,int[] ids,Dictionary<int,LocalFeed> local,Func<bool> stop){
-            var report=new FeedComparison();
-            var groups=ids.Select(id=>new[]{id}).ToList();
-            // At most six singles and three pairs. Skip redundant pairs where
-            // one import cuts off the only path to the other.
-            for(int i=0;i<Math.Min(3,ids.Length);i++)
-                for(int j=i+1;j<Math.Min(3,ids.Length);j++)groups.Add(new[]{ids[i],ids[j]});
-            foreach(var group in groups){
-                if(stop())break;
-                var alt=new AutoPlan{Stock=model.Stock.Fresh(),Product=model.Product,PerMinute=model.PerMinute,
-                    Recipes=model.Recipes,Priority=model.Priority,Family=model.Family,Outside=new HashSet<int>(model.Outside)};
-                alt.Outside.UnionWith(group);
-                AutoPlan.Result final=null;
-                alt.Run(stop,r=>{if(r.Complete)final=r;});
-                if(stop())break;
-                report.Tested++;
-                if(final==null||final.Pick==null||!String.IsNullOrEmpty(final.Problem))continue;
-                var bp=final.Pick;
-                double output;
-                if(bp.Trial==null||!bp.Trial.Rate.TryGetValue(model.Product,out output)||output+.01<model.PerMinute||
-                    model.Stock.Limit>0&&bp.Parts>model.Stock.Limit)continue;
-                var option=new FeedOption{Machines=bp.Units.Values.Sum(q=>q.Count),Parts=bp.Parts,MW=bp.Power,
-                    Area=bp.Area,Missing=bp.Missing,Warnings=bp.Constraints.Count,Output=output};
-                foreach(int id in group){
-                    double need=bp.Layouts.Strips.Sum(row=>PlantBalance.At(row.InputRates,id));
-                    if(need>1e-7)option.Imports.Add(id,need);
-                }
-                if(option.Imports.Count!=group.Length)continue;
-                option.Supplied=option.Imports.All(p=>local.ContainsKey(p.Key)&&local[p.Key].Covers(p.Value));
-                report.Results.Add(option);
-            }
-            var ranking=report.Results.OrderByDescending(q=>q.Supplied).ThenBy(q=>q.Warnings);
-            if(model.Priority==1)ranking=ranking.ThenBy(q=>q.Area);
-            if(model.Priority==2)ranking=ranking.ThenByDescending(q=>q.Output);
-            if(model.Priority==3)ranking=ranking.ThenBy(q=>q.Parts);
-            var sorted=ranking.ThenBy(q=>q.Missing).ThenBy(q=>q.Parts).ThenBy(q=>q.Machines).ThenBy(q=>q.MW).ToList();
-            report.Results.Clear();report.Results.AddRange(sorted);
-            return report;
-        }
-    }
-
     // Everything reachable here is a snapshot. No player, inventory or Unity callbacks.
     internal sealed class AutoPlan
     {
@@ -103,47 +33,76 @@ namespace FactoryCompass
         internal Stock Stock;
         internal Planner Recipes;
         internal SupplyChain Chain;
-        internal int Product, Priority, PerMinute;
+        internal int Product, PerMinute;
         internal HashSet<int> Outside;
         internal Func<int, int> Family;
         internal sealed class Result
         {
             internal ChainSheets Pick;
+            internal HashSet<int> AutomaticFeeds=new HashSet<int>();
             internal Stock Equipment;
-            internal List<ChainSheets> Options;
-            internal Dictionary<ChainSheets, Stock> Settings;
             internal bool Complete;
             // Off and sprayed fractionation use different probabilities. Both
             // spray buttons are equivalent for this process.
             internal int[] FractionatorCounts;
-            internal int Tested;
+            internal int Tested,Forecasts;
             internal string Problem = "";
         }
 
-        internal static ChainSheets Recommend(IEnumerable<ChainSheets> all, int priority)
+        // Never trade away a reachable production target for a smaller footprint.
+        // Compare relative area and item costs so a grid cell is not treated
+        // as a building. A candidate that meets the target gets no extra
+        // credit for unused output capacity.
+        internal static ChainSheets Recommend(IEnumerable<ChainSheets> all, int limit=0)
         {
-            var plans = all.ToList();
-            var baseSet = plans.Any(q => q.Missing == 0) ? plans.Where(q => q.Missing == 0).ToList() : plans;
-            if (priority == 2)
-                baseSet = plans;
-            double bestRate = baseSet.Max(q => q.Trial.Fulfilment);
-            double minimumRate = bestRate >= .999999 || priority == 2 ? bestRate - 1e-6 : bestRate - .003;
-            var eligible = baseSet.Where(q => q.Trial.Fulfilment >= minimumRate - 1e-8);
-            if (priority == 3)
-                return eligible.OrderBy(q => q.Parts).ThenBy(q => q.Area).First();
-            if (priority == 1)
-                return eligible.OrderBy(q => q.Area).ThenBy(q => q.Parts).ThenBy(q => q.Missing).First();
-            if (priority == 2)
-                return eligible.OrderBy(q => q.Constraints.Count)
-                    .ThenBy(q => q.FeedSplitters)
-                    .ThenBy(q => q.Missing)
-                    .ThenBy(q => q.Layouts.Pages.Count)
-                    .ThenBy(q => q.Parts).First();
-            return eligible.OrderBy(q => q.Missing).ThenBy(q => q.Constraints.Count)
-                .ThenBy(q => q.Layouts.Pages.Count)
-                .ThenByDescending(q => q.Bots)
-                .ThenBy(q => q.ServiceArea + q.Installed)
-                .ThenBy(q => q.Parts).First();
+            var plans=all.ToList();
+            if(limit>0 && plans.Any(q=>q.Modular?q.LargestPage<=limit:q.Parts<=limit))
+                plans.RemoveAll(q=>q.Modular?q.LargestPage>limit:q.Parts>limit);
+            double rate=Math.Min(1,plans.Max(q=>q.Trial.Fulfilment));
+            plans.RemoveAll(q=>q.Trial.Fulfilment+1e-6<rate);
+            int missing=plans.Min(q=>q.Missing);
+            plans.RemoveAll(q=>q.Missing>missing);
+            int warnings=plans.Min(q=>q.Constraints.Count);
+            plans.RemoveAll(q=>q.Constraints.Count>warnings);
+            double area=Math.Max(1,plans.Min(q=>q.Area));
+            double parts=Math.Max(1,plans.Min(q=>q.Parts));
+            return plans.OrderBy(q=>q.Layouts.Pages.Count)
+                .ThenBy(q=>q.Area/area + q.Parts/parts)
+                .ThenBy(q=>q.Units.Values.Sum(units=>units.Count))
+                .ThenBy(q=>q.Parts).ThenBy(q=>q.Area)
+                .ThenBy(q=>q.FeedSplitters).ThenBy(q=>q.Power).First();
+        }
+
+        // Recheck a saved goal or an integrated shop without publishing
+        // intermediate layouts. The simulation uses only the frozen stock.
+        internal static ChainSheets BestGoal(SupplyChain plan,Stock stock,ChainSheets initial,Func<bool> stop)
+        {
+            if(stop())throw new OperationCanceledException();
+            var first=initial.Evaluated(plan,stock,stop);
+            var choices=new List<ChainSheets>{first};
+            Action<Func<ChainSheets>> consider=build=>{
+                if(stop())throw new OperationCanceledException();
+                try{
+                    var candidate=build();
+                    if(candidate==null||stop())return;
+                    if(stock.Limit>0&&candidate.Parts>Math.Max(first.Parts,stock.Limit))return;
+                    choices.Add(candidate.Evaluated(plan,stock,stop));
+                }catch(InvalidOperationException){}
+                catch(System.IO.InvalidDataException){}
+            };
+            if(first.Single&&!first.IntegratedMall){
+                // Longer networks cost more to simulate. Bound the search
+                // by machine count, and check cancellation between variants.
+                int size=first.Units.Values.Sum(group=>group.Count);
+                int count=size<=80?6:size<=160?3:2;
+                for(int variant=0;variant<count;variant++){
+                    if(first.Single&&first.Variant==variant)continue;
+                    var attempt=stock.Fresh();attempt.Variant=variant;
+                    consider(()=>ChainSheets.One(plan,attempt));
+                }
+            }
+            if(stop())throw new OperationCanceledException();
+            return Recommend(choices,stock.Limit);
         }
 
         // Start with the inventory-aware mix. Probe the remaining unlocked transport
@@ -158,8 +117,6 @@ namespace FactoryCompass
                 if (!Stock.Unlocked(pool[k]))
                     continue;
                 if (!Stock.InGame && k == 0)
-                    continue;
-                if (Stock.InGame && Stock.Bag(pool[k]) == 0 && Priority != 2)
                     continue;
                 yield return k + 1;
             }
@@ -176,15 +133,15 @@ namespace FactoryCompass
 
             if (Stock.Narrow)
             {
-                var reference = Recommend(candidates, Priority);
+                var reference = Recommend(candidates);
                 var valid = candidates.Where(q => q.Missing <= reference.Missing &&
                     q.Trial.Fulfilment + 1e-6 >= reference.Trial.Fulfilment &&
                     q.Constraints.Count <= reference.Constraints.Count);
                 int height = valid.Min(q => q.Layouts.Pages[0].dragBoxSize_y);
-                return Recommend(valid.Where(q => q.Layouts.Pages[0].dragBoxSize_y == height), Priority);
+                return Recommend(valid.Where(q => q.Layouts.Pages[0].dragBoxSize_y == height));
             }
 
-            return Recommend(candidates, Priority);
+            return Recommend(candidates);
         }
 
         double HistoryDistance(ChainSheets layout)
@@ -211,7 +168,10 @@ namespace FactoryCompass
                 state.Routing = routing;
                 state.Cluster = variant % 12 >= 6 || Stock.Cluster;
                 state.Variant = variant % 6;
-                state.PreferHistory = variant >= 12;
+                state.PreferHistory = variant >= 12 && variant < 24;
+                if (variant >= 24 && variant < 36 && Stock.RowPolicy==0 && Stock.RowSpan==0)
+                    state.RowSpan = variant%6==0 ? 24 : variant%6==1 ? 32 : 20;
+                state.MixedBelts = Stock.BeltTier==0 && variant<36;
                 if (state.PreferHistory && state.RefRun >= 3 && state.RefPitch >= 3 && state.RowPolicy == 0)
                     state.RowSpan = Math.Min(88, Math.Max(16, state.RefPitch * state.RefRun));
                 state.ArmTier = arm;
@@ -221,13 +181,10 @@ namespace FactoryCompass
                     var result = ChainSheets.One(Chain, state);
                     if (stop())
                         return;
-                    result.Trial = result.Forecast(Chain, state, stop);
-                    if (stop())
-                        return;
+                    // Shortlist only. Never publish an analytical estimate.
+                    result.Trial = Screen(Chain,result);
                     settings[result] = state;
                     candidates.Add(result);
-                    if (candidates.Count == 1)
-                        send(new Result { Pick = result, Equipment = state, Tested = 1 });
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -289,134 +246,148 @@ namespace FactoryCompass
             if (candidates.Count == 0)
                 throw new InvalidOperationException(reason == "" ? "当前原料和设备无法组成一张图" : reason);
             var lead = settings[BestSingle(candidates)];
-            foreach (int armTier in arms)
-                check(lead.BeltTier, armTier, 0);
-            if (stop())
-                return;
-            lead = settings[BestSingle(candidates)];
-            int rounds = size <= 110 ? 6 : size <= 220 ? 4 : 2;
-            for (int shapeIndex = 1; shapeIndex < rounds && !stop(); shapeIndex++)
-                check(lead.BeltTier, lead.ArmTier, shapeIndex);
-            if (stop())
-                return;
-            // Test less costly transport using the leading shape as well.
-            var best = BestSingle(candidates);
-            int shape = best.Variant;
-            // A large chain can fit ONLY the folded layout. Its transport choices
-            // are independent of what fitted on the default layout.
-            if (shape != 0)
-                foreach (int armTier in arms)
-                    check(settings[best].BeltTier, armTier, shape);
-            if (BestSingle(candidates).Trial.Fulfilment < .999999)
-            {
-                foreach (int beltTier in beltTiers)
-                {
-                    foreach (int shapeIndex in candidates.Where(q => settings[q].BeltTier == beltTier).Select(q => q.Variant).Distinct().ToArray())
-                        foreach (int armTier in arms)
-                        {
-                            if (stop())
-                                return;
-                            check(beltTier, armTier, shapeIndex);
-                        }
-
-                    if (BestSingle(candidates).Trial.Fulfilment >= .999999)
-                        break;
+            foreach (int a in arms) check(lead.BeltTier,a,lead.Variant+(lead.Cluster?6:0));
+            if(stop())return;
+            var first = BestSingle(candidates);
+            lead=settings[first];
+            int rounds=size<=110?6:size<=220?4:3;
+            for(int v=1;v<rounds&&!stop();v++)check(lead.BeltTier,lead.ArmTier,v);
+            if(Stock.RowPolicy==0 && Stock.RowSpan==0 && size>=4 && first.FeedPilers==0 && Stock.Routing==0) {
+                // Short banks and their paired versions use the same checked
+                // template. They are useful where long rows hit a site edge.
+                foreach(int v in new[]{24,25,26,30})probe(lead.BeltTier,lead.ArmTier,v,Stock.Routing);
+            }
+            if(!Stock.Cluster && Stock.RowPolicy!=1 && first.FeedPilers==0 && Stock.Routing==0 && first.Discharge.Count==1){
+                foreach(int v in new[]{0,1,2}.Take(size>150?1:3))
+                    probe(lead.BeltTier,lead.ArmTier,v+6,Stock.Routing);
+            }
+            if(stop())return;
+            first=BestSingle(candidates);lead=settings[first];
+            if(Stock.Routing==0&&candidates.Any(c=>c.FeedSplitters>0)){
+                foreach(int v in Enumerable.Range(0,first.FeedPilers>0?6:3).Concat(new[]{first.Variant,5}).Distinct()){
+                    probe(lead.BeltTier,lead.ArmTier,v,1);
+                    if(first.FeedPilers>0)probe(lead.BeltTier,lead.ArmTier,v,2);
                 }
             }
-
-            if (stop())
-                return;
-            best = BestSingle(candidates);
-            if (Stock.Routing == 0 && candidates.Any(q => q.FeedSplitters > 0))
-            {
-                // Measure the serial alternative with the same equipment. Stacking
-                // has a real setup cost and is optional even on saturated paths.
-                var leadStock = settings[best];
-                for (int shapeIndex = 0; shapeIndex < rounds && !stop(); shapeIndex++)
-                {
-                    probe(leadStock.BeltTier, leadStock.ArmTier, shapeIndex, 1);
-                    if (candidates.Any(q => q.Variant == shapeIndex && q.FeedPilers > 0))
-                        probe(leadStock.BeltTier, leadStock.ArmTier, shapeIndex, 2);
-                }
-
-                if (stop())
-                    return;
-                best = BestSingle(candidates);
+            if(Stock.PreferHistory&&Stock.RefCount>0){
+                probe(lead.BeltTier,lead.ArmTier,12+first.Variant,Stock.Routing);
+                if(Stock.RowPolicy==0)probe(lead.BeltTier,lead.ArmTier,18+first.Variant,Stock.Routing);
             }
-
-            // Equal steady-state rates can hide starvation when a heavily
-            // loaded multi-stage line shares splitters between unequal consumers.
-            if (Stock.Routing == 0 && Priority == 0 && best.FeedSplitters > 0 && best.FeedPilers == 0 && size >= 60)
-            {
-                var simple = candidates.Where(q => q.FeedSplitters == 0 &&
-                    q.Missing <= best.Missing &&
-                    q.Trial.Fulfilment >= best.Trial.Fulfilment - 1e-6 &&
-                    q.Constraints.Count <= best.Constraints.Count &&
-                    q.Parts <= best.Parts * 1.2).ToList();
-                if (simple.Count > 0)
-                    best = BestSingle(simple);
+            if(stop())return;
+            int k=size>140?4:size>60?5:6;
+            var ranked=Shortlist(candidates,Stock.Limit,Stock.Narrow);
+            var full=new List<ChainSheets>();
+            Action<ChainSheets> simulate=q=>{
+                if(stop())throw new OperationCanceledException();
+                if(full.Contains(q))return;
+                q.Trial=q.Forecast(Chain,settings[q],stop);
+                if(stop())throw new OperationCanceledException();
+                full.Add(q);
+            };
+            // Protect the simple transport alternative against splitter starvation.
+            var serial=ranked.FirstOrDefault(q=>q.FeedSplitters==0);
+            var priority=ranked.Take(k-1).ToList();
+            if(first.FeedPilers>0){
+                var plain=ranked.FirstOrDefault(q=>q.FeedPilers==0);
+                if(plain!=null)priority.Insert(0,plain);
             }
-
-            if (!Stock.Cluster && Stock.RowPolicy != 1 && Stock.Routing == 0 && best.FeedPilers == 0 && best.Discharge.Count == 1)
-            {
-                var state = settings[best];
-                for (int shapeIndex = 0; shapeIndex < (size < 85 ? 2 : 1) && !stop(); shapeIndex++)
-                {
-                    int second = shapeIndex == 0 ? best.Variant : (best.Variant + 1) % 6;
-                    probe(state.BeltTier, state.ArmTier, 6 + second, state.Routing);
-                    if (Priority == 1 && arms.Count > 1)
-                        probe(state.BeltTier, arms.Last(), 6 + second, state.Routing);
-                }
-
-                var paired = candidates.Where(c => c.Paired + c.Linked > 0 &&
-                    c.Missing <= best.Missing &&
-                    c.Constraints.Count <= best.Constraints.Count &&
-                    c.Trial.Fulfilment + 1e-6 >= best.Trial.Fulfilment &&
-                    (Stock.Limit == 0 || best.Parts > Stock.Limit || c.Parts <= Stock.Limit)).ToList();
-                if (paired.Count != 0)
-                    best = Recommend(paired.Concat(new[] { best }), Priority);
+            if(serial!=null&&!priority.Contains(serial))priority.Add(serial);
+            if(Stock.PreferHistory&&Stock.RefCount>0){
+                var close=ranked.Where(c=>settings[c].PreferHistory).OrderBy(HistoryDistance).FirstOrDefault();
+                if(close!=null)priority.Insert(0,close);
             }
-
-            if (Stock.PreferHistory && Stock.RefCount > 0)
-            {
-                var hint = settings[best];
-                foreach (int shapeIndex in new[]
-                {
-                    best.Variant,
-                    (best.Variant + 1) % 6
+            foreach(var q in priority.Concat(ranked).Distinct().Take(k))simulate(q);
+            var best=BestSingle(full);
+            if(best.Trial.Fulfilment<.999999){
+                // Fallback for dynamic starvation. Keep a separate, bounded
+                // budget for the fastest safe grade and unshared transports.
+                int direct=Stock.Routing==0?1:Stock.Routing;
+                int fast=beltTiers.Max();
+                // Retry distinct turn orders on uniform belts. A slower arm
+                // can share an intake more fairly than a saturated first tap.
+                var alternatives=new List<int[]>();
+                foreach(int v in new[]{2,5,0,1,3,4}){
+                    if(v==3)alternatives.Add(new[]{fast,arms[0],v,Stock.Routing});
+                    alternatives.Add(new[]{fast,arms[0],v,direct});
                 }
-
-                )
-                {
-                    probe(hint.BeltTier, hint.ArmTier, shapeIndex + 12, hint.Routing);
-                    if (Stock.RowPolicy == 0)
-                        probe(hint.BeltTier, hint.ArmTier, shapeIndex + 18, hint.Routing);
+                foreach(int b in beltTiers){
+                    if(arms.Contains(2))alternatives.Add(new[]{b,2,2,direct});
+                    if(Stock.RowPolicy==0)alternatives.Add(new[]{b,arms[0],10,direct});
+                    alternatives.Add(new[]{b,arms.Max(),best.Variant,Stock.Routing});
                 }
-
-                if (stop())
-                    return;
-                var close = candidates.Where(c => c.Missing <= best.Missing &&
-                    c.Constraints.Count <= best.Constraints.Count &&
-                    c.Trial.Fulfilment >= best.Trial.Fulfilment - 1e-6 &&
-                    c.Area <= best.Area * 1.25 &&
-                    c.Parts <= best.Parts * 1.2 &&
-                    (Stock.Limit <= 0 || c.Parts <= Stock.Limit || best.Parts > Stock.Limit));
-                best = close.OrderBy(HistoryDistance).ThenByDescending(c => settings[c].PreferHistory).FirstOrDefault() ?? best;
+                foreach(var opt in alternatives){
+                    if(stop())return;
+                    int previous=candidates.Count;
+                    probe(opt[0],opt[1],36+opt[2],opt[3]);
+                    if(previous==candidates.Count)continue;
+                    var q=candidates.Last();
+                    simulate(q);
+                    if(q.Trial.Fulfilment>=.999999&&(Stock.Limit<=0||q.Parts<=Stock.Limit))break;
+                }
+                best=BestSingle(full);
             }
+            if(Stock.Routing==0 && !Stock.Narrow && best.FeedSplitters>0 && best.FeedPilers==0 && size>=60){
+                var simple=full.Where(q=>q.FeedSplitters==0&&q.Missing<=best.Missing&&
+                    q.Trial.Fulfilment>=best.Trial.Fulfilment-1e-6&&q.Constraints.Count<=best.Constraints.Count&&
+                    q.Parts<=best.Parts*1.2&&(Stock.Limit<=0||best.Parts>Stock.Limit||q.Parts<=Stock.Limit)).ToList();
+                if(simple.Count!=0)best=BestSingle(simple);
+            }
+            if(Stock.PreferHistory&&Stock.RefCount>0&&!Stock.Narrow){
+                var close=full.Where(c=>c.Missing<=best.Missing&&c.Constraints.Count<=best.Constraints.Count&&
+                    c.Trial.Fulfilment>=best.Trial.Fulfilment-1e-6&&c.Area<=best.Area*1.25&&c.Parts<=best.Parts*1.2&&
+                    (Stock.Limit<=0||c.Parts<=Stock.Limit||best.Parts>Stock.Limit));
+                best=close.OrderBy(HistoryDistance).ThenByDescending(c=>settings[c].PreferHistory).FirstOrDefault()??best;
+            }
+            int forecasts=full.Count;
+            if(!stop()&&best.Trial.Fulfilment<.999999&&Chain.Stages>2){
+                var late=best.Forecast(Chain,settings[best],stop,false,3600);
+                best.Trial.LateRate=late.Rate[Product];
+                forecasts++;
+            }
+            if(!stop())send(new Result{Pick=best,Equipment=settings[best],Tested=candidates.Count,Forecasts=forecasts,Complete=true});
+        }
 
-            if (stop())
-                return;
-            if (Stock.Narrow)
-                best = BestSingle(candidates);
-            var selected = settings[best];
-            var choices = candidates.Where(c => settings[c].ArmTier == selected.ArmTier && settings[c].BeltTier == selected.BeltTier)
-                .OrderByDescending(c => c == best)
-                .ThenByDescending(c => c.Trial.Fulfilment)
-                .ThenBy(c => c.Area)
-                .GroupBy(c => c.Area + " " + c.Parts)
-                .Select(g => g.First())
-                .Take(5).ToList();
-            send(new Result { Pick = best, Equipment = selected, Tested = candidates.Count, Complete = true, Settings = settings, Options = choices });
+        static FlowResult Screen(SupplyChain chain,ChainSheets q){
+            double ratio=q.TransportBound;
+            foreach(var n in chain.Steps)ratio=Math.Min(ratio,PlantBalance.At(q.Capacity,n.Id)/n.Rate);
+            return new FlowResult{Seconds=0,Fulfilment=Math.Min(1,ratio)};
+        }
+
+        static List<ChainSheets> Shortlist(List<ChainSheets> all,int limit,bool narrow){
+            double area=Math.Max(1,all.Min(q=>q.Area)),parts=Math.Max(1,all.Min(q=>q.Parts));
+            return all.OrderBy(q=>limit>0&&q.Parts>limit).ThenByDescending(q=>Math.Round(q.Trial.Fulfilment,6))
+                .ThenBy(q=>q.Missing).ThenBy(q=>q.Constraints.Count).ThenBy(q=>q.Layouts.Pages.Count)
+                .ThenBy(q=>narrow?q.Layouts.Pages[0].dragBoxSize_y:0)
+                .ThenBy(q=>q.Area/area+q.Parts/parts).ThenBy(q=>q.Power).ToList();
+        }
+
+        // Only fully stepped rings can reach the UI. Keep the first feasible
+        // layout for quick preview, then compare compact and fast alternatives.
+        void FinishLoops(List<ChainSheets> candidates,Dictionary<ChainSheets,Stock> settings,
+            Func<bool> stop,Action<Result> send){
+            var ranked=Shortlist(candidates,Stock.Limit,Stock.Narrow);
+            var measured=new List<ChainSheets>{candidates[0]};
+            var grades=ranked.GroupBy(q=>settings[q].BeltTier).Select(g=>g.First());
+            foreach(var q in grades.Concat(ranked).Distinct()){
+                if(stop())return;
+                if(measured.Contains(q))continue;
+                if(measured.Count>=6&&measured.Any(t=>t.Trial.Fulfilment>=.999999&&
+                    (Stock.Limit<=0||t.Parts<=Stock.Limit)))break;
+                q.Trial=q.Forecast(null,settings[q],stop);
+                measured.Add(q);
+            }
+            var best=BestSingle(measured);
+            send(new Result{Pick=best,Equipment=settings[best],Tested=candidates.Count,Forecasts=measured.Count,Complete=true});
+        }
+
+        void RegisterLoop(ChainSheets q,Stock s,List<ChainSheets> candidates,Dictionary<ChainSheets,Stock> settings,
+            Func<bool> stop,Action<Result> send){
+            settings[q]=s;
+            if(candidates.Count==0){
+                q.Trial=q.Forecast(null,s,stop);
+                send(new Result{Pick=q,Equipment=s,Tested=1,Forecasts=1});
+            }else q.Trial=new FlowResult{Seconds=0,Fulfilment=Math.Min(1,q.Capacity[Product]/PerMinute)};
+            candidates.Add(q);
         }
 
         void SolveFractionator(Func<bool> stop, Action<Result> send)
@@ -443,13 +414,10 @@ namespace FactoryCompass
                     state.Variant = v;
                     try
                     {
-                        var result = ChainSheets.FractionateOne(state, PerMinute);
+                        var result = ChainSheets.BuildFractionateOne(state, PerMinute);
                         if (stop())
                             return;
-                        settings[result] = state;
-                        candidates.Add(result);
-                        if (candidates.Count == 1)
-                            send(new Result { Pick = result, Equipment = state, Tested = 1 });
+                        RegisterLoop(result,state,candidates,settings,stop,send);
                     }
                     catch (InvalidOperationException ex) { reason = DescribeFailure(ex); }
                     catch (System.IO.InvalidDataException ex) { reason = DescribeFailure(ex); }
@@ -460,12 +428,7 @@ namespace FactoryCompass
                 return;
             if (candidates.Count == 0)
                 throw new InvalidOperationException(reason == "" ? "当前设备和科技无法生成分馏蓝图" : reason);
-            var best = BestSingle(candidates);
-            var selected = settings[best];
-            var choices = candidates.OrderByDescending(c => c == best)
-                .ThenBy(c => c.Area).ThenBy(c => c.Parts)
-                .GroupBy(c => c.Area + " " + c.Parts).Select(g => g.First()).Take(5).ToList();
-            send(new Result { Pick = best, Equipment = selected, Tested = candidates.Count, Complete = true, Settings = settings, Options = choices });
+            FinishLoops(candidates,settings,stop,send);
         }
 
         void SolveSelfLoop(Func<bool> stop, Action<Result> send)
@@ -497,13 +460,10 @@ namespace FactoryCompass
                         state.Variant = v;
                         try
                         {
-                            var result = ChainSheets.LoopOne(Recipes, state, formula, Product, PerMinute, Family);
+                            var result = ChainSheets.BuildLoopOne(Recipes, state, formula, Product, PerMinute, Family);
                             if (stop())
                                 return;
-                            settings[result] = state;
-                            candidates.Add(result);
-                            if (candidates.Count == 1)
-                                send(new Result { Pick = result, Equipment = state, Tested = 1 });
+                            RegisterLoop(result,state,candidates,settings,stop,send);
                         }
                         catch (InvalidOperationException ex) { reason = DescribeFailure(ex); }
                         catch (System.IO.InvalidDataException ex) { reason = DescribeFailure(ex); }
@@ -515,12 +475,7 @@ namespace FactoryCompass
                 return;
             if (candidates.Count == 0)
                 throw new InvalidOperationException(reason == "" ? "当前设备和科技无法生成自循环蓝图" : reason);
-            var best = BestSingle(candidates);
-            var selected = settings[best];
-            var choices = candidates.OrderByDescending(c => c == best)
-                .ThenBy(c => c.Area).ThenBy(c => c.Parts)
-                .GroupBy(c => c.Area + " " + c.Parts).Select(g => g.First()).Take(5).ToList();
-            send(new Result { Pick = best, Equipment = selected, Tested = candidates.Count, Complete = true, Settings = settings, Options = choices });
+            FinishLoops(candidates,settings,stop,send);
         }
 
         internal void Run(Func<bool> canceled, Action<Result> output)
@@ -537,11 +492,11 @@ namespace FactoryCompass
                         // Run the other probability through the same inventory,
                         // belt, stacking and site search on the worker thread.
                         var alt = new AutoPlan { Stock = Stock.Fresh(), Product = Product,
-                            PerMinute = PerMinute, Priority = Priority };
+                            PerMinute = PerMinute };
                         alt.Stock.Spray = mode == 0 ? 2 : 0;
                         try {
                             alt.SolveFractionator(canceled, other => {
-                                if (other.Complete) counts[1-mode] = other.Pick.Units[Product].Count;
+                                if (other.Complete){counts[1-mode]=other.Pick.Units[Product].Count;result.Forecasts+=other.Forecasts;result.Tested+=other.Tested;}
                             });
                         } catch (InvalidOperationException) {
                             // A locked coater or a restricted site may rule out just one mode.
@@ -558,13 +513,28 @@ namespace FactoryCompass
                     return;
                 }
 
-                Chain = new SupplyChain(Recipes, Stock, Family, new Dictionary<int, int> { { Product, 1 } }, PerMinute, Outside, new PlantBalance(), false);
-                int size = Chain.Steps.Sum(n => n.Machines.Count);
-                if (Stock.Single)
-                {
-                    SolveOne(size, canceled, output);
+                var order=new Dictionary<int,int>{{Product,1}};
+                if(Stock.Single){
+                    Result regular=null;
+                    try {
+                        Chain=new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false);
+                        SolveOne(Chain.Steps.Sum(n=>n.Machines.Count),canceled,r=>regular=r);
+                    }catch(InvalidOperationException ex){
+                        if(!ChainSheets.MaySplit(Stock)||Chain==null&&!ex.Message.Contains("400 台"))throw;
+                    }
+                    if(canceled())return;
+                    if(regular!=null&&(ChainSheets.FitsPage(regular.Pick.Layouts.Pages[0],Stock)||!ChainSheets.MaySplit(Stock))){
+                        output(regular);return;
+                    }
+                    if(Chain==null)Chain=new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false,true);
+                    Stock chosen;
+                    var group=ChainSheets.Modules(Chain,Stock,canceled,out chosen);
+                    if(!canceled())output(new Result{Pick=group,Equipment=chosen,Complete=true,
+                        Tested=group.ModuleCandidates+(regular==null?0:regular.Tested),Forecasts=group.ModuleTrials+(regular==null?0:regular.Forecasts)});
                     return;
                 }
+                Chain = new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false);
+                int size=Chain.Steps.Sum(n=>n.Machines.Count);
 
                 var versions = new List<ChainSheets>();
                 string error = "";
@@ -656,7 +626,7 @@ namespace FactoryCompass
                         {
                             if (canceled())
                                 return;
-                            candidate.Trial = candidate.Forecast(Chain, s, canceled);
+                            candidate.Trial = Screen(Chain,candidate);
                             if (canceled())
                                 return;
                             versions.Add(candidate);
@@ -675,8 +645,8 @@ namespace FactoryCompass
                 evaluate(Stock.BeltTier, Stock.ArmTier, 0);
                 if (versions.Count > 0 && !canceled())
                 {
-                    var first = Recommend(versions, Priority);
-                    output(new Result { Pick = first, Equipment = stockFor[first], Tested = versions.Count });
+                    var first = Recommend(versions, Stock.Limit);
+                    output(new Result { Pick = first.Evaluated(Chain,stockFor[first],canceled), Equipment = stockFor[first], Tested = versions.Count });
                 }
 
                 if (canceled())
@@ -693,7 +663,7 @@ namespace FactoryCompass
 
                 if (canceled())
                     return;
-                var lead = versions.Count == 0 ? Stock : stockFor[Recommend(versions, Priority)];
+                var lead = versions.Count == 0 ? Stock : stockFor[Recommend(versions, Stock.Limit)];
                 foreach (int variantIndex in tests)
                 {
                     if (canceled())
@@ -707,21 +677,11 @@ namespace FactoryCompass
                     return;
                 if (versions.Count == 0)
                     throw new InvalidOperationException(error != "" ? error : "当前设备组合无法排布");
-                var best = Recommend(versions, Priority);
+                var finalists=Shortlist(versions,Stock.Limit,false).Take(size>100?5:8).ToList();
+                foreach(var q in finalists)q.Trial=q.Forecast(Chain,stockFor[q],canceled);
+                var best = Recommend(finalists, Stock.Limit);
                 var selected = stockFor[best];
-                var same = versions.Where(q => stockFor[q].BeltTier == selected.BeltTier && stockFor[q].ArmTier == selected.ArmTier).ToList();
-                var picks = new List<ChainSheets>
-                {
-                    best
-                };
-                for (int i = 0; i < 3; i++)
-                {
-                    var other = Recommend(same, i);
-                    if (!picks.Contains(other))
-                        picks.Add(other);
-                }
-
-                output(new Result { Pick = best, Equipment = selected, Tested = versions.Count, Complete = true, Options = picks });
+                output(new Result { Pick = best, Equipment = selected, Tested = versions.Count, Forecasts=finalists.Count+1, Complete = true });
             }
             catch (OperationCanceledException)
             {

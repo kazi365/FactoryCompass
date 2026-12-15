@@ -13,8 +13,8 @@ namespace FactoryCompass {
             int maxStack=MaxStationStack();
             s.StationStack=lineUi.StationMode==0?1:lineUi.DockStack==0?(World.Playing?maxStack:1):Math.Min(maxStack,lineUi.DockStack);
             s.DockWarper=lineUi.StationMode==2&&lineUi.DockWarper;
-            s.Fractionate=lineUi.Product==GameIds.Deuterium&&lineUi.Fractionate;
-            s.LoopRecipe=!s.Fractionate&&lineUi.LoopRecipe>0&&planner.Loops.ContainsKey(lineUi.LoopRecipe)&&planner.Loops[lineUi.LoopRecipe].Out.Contains(lineUi.Product)?lineUi.LoopRecipe:0;
+            // A previous winning recipe must not become the next search constraint.
+            s.Fractionate=false;s.LoopRecipe=0;
             s.RowPolicy=lineUi.FormMode;s.Cluster=lineUi.FormMode==2;
             if(lineUi.FormMode==3){s.RowSpan=32;s.RowPolicy=1;}
             s.PreferHistory=lineUi.LikeHistory;

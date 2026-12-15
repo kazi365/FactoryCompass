@@ -20,6 +20,31 @@ namespace FactoryCompass {
             }
         }
         static int GridKey(int x,int y){return x*2048+y;}
+        // The game permits 1.5-cell belt spans. An integer grid point
+        // can sit on the middle of the mesh without being a belt node.
+        static void ReserveBelt(HashSet<int> floor,BlueprintBuilding b){
+            var next=b.outputObj;
+            if(next==null||!Stock.Belts.Contains(next.itemId))next=b;
+            if(Math.Min(b.localOffset_z,next.localOffset_z)>.1f)return;
+            double x=b.localOffset_x,y=b.localOffset_y;
+            double dx=next.localOffset_x-x,dy=next.localOffset_y-y;
+            double length=dx*dx+dy*dy;
+            int left=(int)Math.Floor(Math.Min(x,x+dx)),right=(int)Math.Ceiling(Math.Max(x,x+dx));
+            int bottom=(int)Math.Floor(Math.Min(y,y+dy)),top=(int)Math.Ceiling(Math.Max(y,y+dy));
+            for(int i=left;i<=right;i++)for(int j=bottom;j<=top;j++){
+                double t=length==0?0:Math.Max(0,Math.Min(1,((i-x)*dx+(j-y)*dy)/length));
+                double u=i-x-dx*t,v=j-y-dy*t;
+                if(u*u+v*v<.81)floor.Add(GridKey(i,j));
+            }
+        }
+        internal static void ValidatePowerClearance(BlueprintData data){
+            var floor=new HashSet<int>();
+            foreach(var b in data.buildings)if(Stock.Belts.Contains(b.itemId))ReserveBelt(floor,b);
+            foreach(var b in data.buildings)if(b.itemId==GameIds.TeslaTower||b.itemId==GameIds.SatelliteSubstation){
+                if(floor.Contains(GridKey((int)Math.Round(b.localOffset_x),(int)Math.Round(b.localOffset_y))))
+                    throw new System.IO.InvalidDataException("供电设施覆盖了传送带");
+            }
+        }
         void GridPower(){
             var floor=new HashSet<int>();var high=new HashSet<int>();
             var targets=new List<float[]>();
@@ -38,9 +63,10 @@ namespace FactoryCompass {
                     continue;
                 }
                 int id=b.itemId;
+                if(Stock.Belts.Contains(id))ReserveBelt(floor,b);
                 if(Tower(id)||b.recipeId>0||id==GameIds.SprayCoater||id==GameIds.Fractionator||id==Piler)targets.Add(new[]{b.localOffset_x,b.localOffset_y});
                 // Leave clearance for the fractionator's three short belt stubs.
-                int pad=id==GameIds.Fractionator?2:b.recipeId>0||Junction(id)?1:0;
+                int pad=id==GameIds.Fractionator?2:b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
                 int px=Tower(id)?3:id==GameIds.ParticleCollider?5:id==GameIds.ChemicalPlant||id==GameIds.QuantumChemicalPlant||id==GameIds.Refinery?3:id==GameIds.MatrixLab||id==GameIds.SelfEvolutionLab?2:pad;
                 int py=Tower(id)?3:px>1&&id!=GameIds.Refinery?2:pad;
                 for(int i=x-px;i<=x+px;i++)for(int j=y-py;j<=y+py;j++)floor.Add(GridKey(i,j));
@@ -50,6 +76,13 @@ namespace FactoryCompass {
                     int h=px>1||id==GameIds.RecomposingAssembler||id==GameIds.NegentropySmelter?3:2;
                     for(int i=x-px-h;i<=x+px+h;i++)for(int j=y-py-h;j<=y+py+h;j++)high.Add(GridKey(i,j));
                 }
+            }
+            if(s.IntegratedMall)foreach(var tail in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&
+                v.outputObj==null&&v.yaw==90&&v.localOffset_z<.1f))
+                floor.Add(GridKey((int)Math.Ceiling(tail.localOffset_x)+1,(int)tail.localOffset_y));
+            if(shortShop)foreach(var head in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&v.parameters.Length>1)){
+                int y=(int)head.localOffset_y;
+                for(int x=l-2;x<(int)head.localOffset_x;x++)floor.Add(GridKey(x,y));
             }
             if(wide)foreach(int key in floor)
                 for(int dx=-1;dx<=1;dx++)for(int dy=-1;dy<=1;dy++)high.Add(key+GridKey(dx,dy));
@@ -68,7 +101,7 @@ namespace FactoryCompass {
                     if(kind==0||!tower)relays.Add(site);
                     if(kind>0&&tower&&(x+y)%2!=0)continue;
                     work.Clear();
-                    float radius=kind>0?19.4f:7.35f;
+                    float radius=kind>0?19.4f:s.IntegratedMall?6.25f:7.35f;
                     for(int k=0;k<targets.Count;k++){
                         var p=targets[k];float dx=p[0]-x,dy=p[1]-y;
                         if(dx*dx+dy*dy<=radius*radius)work.Add(k);

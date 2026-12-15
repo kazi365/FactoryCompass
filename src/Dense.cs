@@ -8,9 +8,21 @@ namespace FactoryCompass {
     // Implement just enter/exit so ScrollRect still receives wheel and drag events.
     public sealed class ItemHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler {
         internal Action<bool> Display;
-        public void OnPointerEnter(PointerEventData e){if(Display!=null)Display(true);}
-        public void OnPointerExit(PointerEventData e){if(Display!=null)Display(false);}
-        void OnDisable(){if(Display!=null)Display(false);}
+        Coroutine wait;
+        System.Collections.IEnumerator Reveal(){
+            yield return new WaitForSecondsRealtime(.2f);
+            wait=null;
+            if(isActiveAndEnabled&&Display!=null)Display(true);
+        }
+        public void OnPointerEnter(PointerEventData e){
+            if(wait==null&&isActiveAndEnabled)wait=StartCoroutine(Reveal());
+        }
+        void Clear(){
+            if(wait!=null){StopCoroutine(wait);wait=null;}
+            if(Display!=null)Display(false);
+        }
+        public void OnPointerExit(PointerEventData e){Clear();}
+        void OnDisable(){Clear();}
     }
     public sealed partial class Assistant {
         // Body text, captions and headings have fixed roles at every screen scale.
@@ -18,11 +30,12 @@ namespace FactoryCompass {
             return size<=12?size:size<18?13:size<22?14:17;
         }
         static Color RowTone(int index){return index%2==0?Panel:C(0x102036);}
-        bool Broad {get{return page==Page.Calc||page==Page.Products||page==Page.Choose||page==Page.Library||page==Page.Enlarge;}}
+        bool MallGoals {get{return page==Page.Goals&&!lineUi.FactoryMode;}}
+        bool Broad {get{return MallGoals||page==Page.Calc||page==Page.Products||page==Page.Choose||page==Page.Library||page==Page.Enlarge;}}
         readonly Dictionary<string,float> offsets=new Dictionary<string,float>();
         void Top(string key){offsets.Remove(key);}
         void Header(string title,string detail=""){
-            int width=Broad?BenchW:W;
+            int width=MallGoals?WorkWidth:Broad?BenchW:W;
             var back=Round(body,20,13,78,33,Strip,6);
             ActionOn(back,Back);
             Arrow(back,17,16,Mute,true);
@@ -36,21 +49,6 @@ namespace FactoryCompass {
             Title(body,title,115,8,412,42,23);
             if(detail!="")Right(body,detail,width-442,9,315,40,13,Mute);
             Tile(body,20,57,width-40,1,LineC);
-        }
-        void HintOn(RectTransform cell,string message){
-            RectTransform panel=body,tip=null;
-            cell.gameObject.AddComponent<ItemHover>().Display=show=>{
-                if(!show||!panel||!panel.gameObject.activeInHierarchy){
-                    if(tip){tip.gameObject.SetActive(false);Destroy(tip.gameObject);tip=null;}
-                    return;
-                }
-                if(tip)return;
-                var pos=panel.InverseTransformPoint(cell.TransformPoint(new Vector3(cell.rect.center.x,cell.rect.yMax,0)));
-                float width=Mathf.Clamp(22+13*message.Length,100,panel.rect.width-24);
-                float left=Mathf.Clamp(pos.x-width/2,12,panel.rect.width-width-12);
-                tip=Round(panel,left,-pos.y-32,width,28,C(0x29516b),5);
-                Center(tip,message,5,0,width-10,28,12,Ice);
-            };
         }
         void CompactSearch(InputField field,int x,int y,int w,int h){
             bool has=field.text.Length>0;

@@ -47,13 +47,16 @@ namespace FactoryCompass
         public readonly Dictionary<int, int> Discharge = new Dictionary<int, int>();
         public static ChainSheets One(SupplyChain plan, Stock source)
         {
-            if (source.Outlet != 3)
+            bool stackToTower=source.Dock>0&&source.DockSide!=1&&source.StationStack>=2&&source.Outlet==0;
+            if (source.Outlet != 3&&!stackToTower)
                 return AssembleOne(plan, source.Fresh());
             // An optional merge must never prevent construction because it costs
             // extra belts, poles, or exceeds the player's blueprint allowance.
             try
             {
-                var merged = AssembleOne(plan, source.Fresh());
+                var attempt=source.Fresh();
+                if(stackToTower)attempt.Outlet=3;
+                var merged = AssembleOne(plan, attempt);
                 if (merged.Pilers == 0 || merged.Missing == 0 && (source.Limit <= 0 || merged.Parts <= source.Limit))
                     return merged;
             }
@@ -73,6 +76,7 @@ namespace FactoryCompass
         {
             var set = new ChainSheets
             {
+                IntegratedMall = inventory.IntegratedMall,
                 Joined = true,
                 Variant = inventory.Variant
             };
@@ -81,8 +85,12 @@ namespace FactoryCompass
             set.ReadUnits(plan);
             set.Flights.Add("");
             set.Missing = set.Layouts.Short = inventory.Miss;
-            set.Estimate(plan);
             set.Audit(plan, inventory);
+            if(set.IntegratedMall){
+                set.ConfigureStores(plan,inventory);
+                set.Missing=set.Layouts.Short=!inventory.InGame?0:set.Layouts.Bill.Sum(p=>Math.Max(0,p.Value-inventory.Bag(p.Key)));
+            }
+            set.Estimate(plan);
             foreach (var stage in plan.Steps)
             {
                 if (PlantBalance.At(set.Capacity, stage.Id) + 1e-6 < stage.Rate)
@@ -232,17 +240,23 @@ namespace FactoryCompass
             {
                 if (inputOrder.Length > 3)
                     throw new InvalidOperationException(s.Name(stage.Id) + " 有副产物，请外接此项");
+                // A chemical plant has only one south-facing socket in this
+                // layout. Use an unused north socket for the second output.
+                bool north = stage.Kind == 3;
+                if (north && inputOrder.Length >= 3)
+                    throw new InvalidOperationException(s.Name(stage.Id) + " 没有空余的副产物端口");
                 var sideRoute = new Route
                 {
                     Id = side,
                     Out = true,
                     Extra = true,
-                    Port = 1,
-                    Dy = -bottom - 1,
+                    Port = north ? inputOrder.Length : 1,
+                    Dy = north ? first + inputOrder.Length : -bottom - 1,
                     Row = band,
                     Rate = load * recipe.Amount(side) / recipe.Amount(stage.Id)
                 };
-                band.Bottom = Math.Max(band.Bottom, bottom + 1);
+                band.Top = Math.Max(band.Top, sideRoute.Dy);
+                band.Bottom = Math.Max(band.Bottom, -sideRoute.Dy);
                 band.Positions.Add(sideRoute);
                 var byproductLine = new Circuit
                 {
@@ -296,9 +310,14 @@ namespace FactoryCompass
                 if (stage.IsFinal)
                 {
                     double left = stage.Final;
+                    double exitRate = bandwidth;
+                    if(s.IntegratedMall){
+                        int arm=s.Fresh().Take(Stock.Arms);
+                        exitRate=Math.Min(bandwidth,ArmTransport.Rate(s,arm,1));
+                    }
                     while (left > 1e-7)
                     {
-                        double amount = Math.Min(left, bandwidth);
+                        double amount = Math.Min(left, exitRate);
                         if (sixInputs)
                         {
                             int skip = lines.Count * floors;
@@ -317,6 +336,7 @@ namespace FactoryCompass
                 if (lines.Count == 0)
                     throw new InvalidOperationException(s.Name(stage.Id) + " 缺少下游工序");
                 int cursor = 0;
+                int storedMachines = 0;
                 int maxWidth = new[]
                 {
                     68,
@@ -338,9 +358,11 @@ namespace FactoryCompass
                     double remain = path.Rate;
                     while (remain > 1e-7)
                     {
+                        int requested = s.IntegratedMall && path.Finish && path==lines.Last()
+                            ? Math.Max(0,stage.MinCount-storedMachines) : 0;
                         var units = new List<Request>();
                         double groupCapacity = 0;
-                        while (groupCapacity + 1e-6 < remain && units.Count < limit)
+                        while ((groupCapacity + 1e-6 < remain || units.Count<requested) && units.Count < limit)
                         {
                             var job = stage.Machines[Math.Min(cursor, stage.Machines.Count - 1)];
                             double capacity = UnitCapacity(plan, stage, job);
@@ -354,6 +376,10 @@ namespace FactoryCompass
                         }
 
                         double amount = Math.Min(remain, Math.Min(groupCapacity, bandwidth / ratio));
+                        if(s.IntegratedMall && path.Finish){
+                            if(requested>units.Count)amount=Math.Min(amount,remain*units.Count/requested);
+                            storedMachines+=units.Count;
+                        }
                         if (amount < 1e-7 || rows.Count > 160 || cursor > 480)
                             throw new InvalidOperationException("一体图过大，请多选几种外接料");
                         AddBand(stage, units, path, amount);
@@ -365,6 +391,8 @@ namespace FactoryCompass
             foreach (var stage in plan.Active.Where(m => m.Recipe == null))
             {
                 double cap = stage.Reused <= 1e-7 && s.Dock > 0 && s.DockSide != 2 ? bandwidth * Math.Max(1, s.StationStack) : bandwidth;
+                // Small shop layouts may use multiple signed inputs for
+                // the same material, avoiding a full-width return belt.
                 var inputs = LinesFor(stage.Id, cap);
                 if (stage.Reused > 1e-7)
                     ReuseSide(stage, inputs);
@@ -460,6 +488,10 @@ namespace FactoryCompass
                 }
             }
 
+            // The row envelope is fixed now. Reject impossible sites before
+            // allocating thousands of conveyor cells. OrientLine checks again.
+            if (!s.Narrow && s.SiteHeight == 0 && rows.Max(b => b.Y + b.Top) - rows.Min(b => b.Y - b.Bottom) > 155)
+                throw new InvalidOperationException("产线过宽，请选择更多外接材料或提升设备等级");
             foreach (var link in joinsDirect)
                 LinkRows(link);
             ink = coatCount > 0;
@@ -766,7 +798,7 @@ namespace FactoryCompass
             bool tooTall = s.SiteHeight > 0 && blueprint.dragBoxSize_y > s.SiteHeight;
             bool tooWide = s.SiteWidth > 0 && blueprint.dragBoxSize_x > s.SiteWidth;
             bool preferTurn = s.Narrow && blueprint.dragBoxSize_y > blueprint.dragBoxSize_x;
-            if (fitsAcross && (preferTurn || tooTall || tooWide))
+            if (fitsAcross && (preferTurn && (!s.IntegratedMall || blueprint.dragBoxSize_y>155) || tooTall || tooWide))
             {
                 TurnLine(blueprint);
                 one.Turned = true;
@@ -793,6 +825,7 @@ namespace FactoryCompass
             if (one.Docks > 0)
                 blueprint.desc = (s.Dock == 1 ? "行星" : "星际") + "物流塔 × " + one.Docks
                     + (s.DockSide == 1 ? "。塔进料、成品带直出。" : s.DockSide == 2 ? "。原料带直入、塔供成品。" : "。进料需求，成品供应。") + "接通电网、补运输工具并配置对端塔。"
+                    + (one.TowerOut&&one.Pilers>0?"成品集装 "+one.RawOutlets+" 路合为 "+one.Discharge.Count+" 个入塔口。":"")
                     + network + (ink ? (s.DockSide == 2 ? paint : "含增产剂进料。") : "");
             string detail = ChainSheets.Latitude(blueprint.dragBoxSize_y) + "。";
             if (ink && s.SelfSpray)
@@ -823,20 +856,30 @@ namespace FactoryCompass
             foreach (var outlet in paths.Where(p => p.Byproduct && p.Finish))
                 Plan.Add(one.Surplus, outlet.Id, outlet.Rate);
             foreach (var path in paths)
-                if (path.Trunk)
-                    RouteTrunk(path);
-                else
-                    RouteLine(path);
+            {
+                // Downgrade whole dedicated runs, never a segment on a high-flow
+                // trunk. Leave headroom for batches, and respect manual tiers.
+                int main=s.BeltTier;
+                double load=Math.Max(path.Rate,Math.Max(path.Sources.Sum(x=>x.Rate),path.Sinks.Sum(x=>x.Rate)));
+                if(s.MixedBelts && !path.Byproduct && !path.Stacked && !path.Finish && load>0)
+                    for(int t=1;t<main;t++){
+                        int id=Stock.Belts[t-1];
+                        if(load>ArmTransport.Belt(id)*.8 || !s.Unlocked(id))continue;
+                        if(s.InGame&&s.Left(id)<path.Segments.Sum(r=>Math.Abs(r.Begin-r.End)+1))continue;
+                        s.BeltTier=t;break;
+                    }
+                if(path.Trunk)RouteTrunk(path);else RouteLine(path);
+                s.BeltTier=main;
+            }
             if (one.FeedSplitters > 0)
                 ClearTaps();
             one.Routing = s.Routing;
-            Outlets();
+            if(s.IntegratedMall)MallStores();
+            else Outlets();
             Coating();
             Docks();
             if (parts.Count > 12500)
-                throw new InvalidOperationException("图纸过大，建议多外接中间品");
-            if (!s.Narrow && s.SiteHeight == 0 && rows.Max(b => b.Y + b.Top) - rows.Min(b => b.Y - b.Bottom) > 155)
-                throw new InvalidOperationException("产线过宽，请选择更多外接材料或提升设备等级");
+                throw new InvalidOperationException(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品");
             GridPower();
             var finalStage = plan.Steps.First(n => n.IsFinal);
             var jobs = rows.Where(r => r.N.IsFinal).SelectMany(b => b.Jobs).ToList();

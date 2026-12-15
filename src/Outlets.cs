@@ -69,9 +69,9 @@ namespace FactoryCompass {
             var link=Port(unit,1);
             return FeedCell(link,x+2,y);
         }
-        void Combine(ExitLane hi,ExitLane lo){
+        ExitLane Merge(ExitLane hi,ExitLane lo,bool dock){
             if(hi.Item!=lo.Item||hi.X!=lo.X||hi.Y-lo.Y<4)throw new InvalidOperationException("相邻出带间距不足，请改用直出");
-            int x=hi.X+6,y=lo.Y+(hi.Y-lo.Y)/2;
+            int x=hi.X+(dock?4:6),y=lo.Y+(hi.Y-lo.Y)/2;
             var merge=JunctionAt(Splitter,x,y);
             foreach(var lane in new[]{hi,lo}){
                 var tail=StackLane(lane);
@@ -80,8 +80,19 @@ namespace FactoryCompass {
                 for(int j=lane.Y+step;j!=y;j+=step)tail=FeedCell(tail,x,j);
                 Port(merge,step<0?0:2,tail);
             }
-            var end=FeedCell(Port(merge,1),x+2,y);
-            SendOut(FeedCell(end,x+3,y),hi.Item,hi.Rate+lo.Rate);
+            var end=Port(merge,1);
+            if(!dock)end=FeedCell(FeedCell(end,x+2,y),x+3,y);
+            return new ExitLane{Tail=end,Item=hi.Item,Rate=hi.Rate+lo.Rate};
+        }
+        // The last belt feeds a dedicated store. Registering a second free
+        // exit in Discharge would let trial flow bypass the storage arm.
+        void MallStores(){
+            foreach(var lane in products){
+                var box=Store(lane.X+2,lane.Y,lane.Item,false,false);
+                Arm(new End(lane.Tail,lane.X),new End(box,3,0),lane.Item);
+                if(ArmTransport.Rate(s,parts.Last())+.001<lane.Rate)
+                    one.Constraints.Add(s.Name(lane.Item)+" 的入箱分拣速度不足");
+            }
         }
         void Outlets(){
             one.RawOutlets=products.Count;
@@ -93,7 +104,19 @@ namespace FactoryCompass {
                     bool pair=i+1<lanes.Length;
                     bool auto=s.Outlet==3&&pair&&lane.Rate>=bandwidth-.001&&lanes[i+1].Rate>=bandwidth-.001&&
                         s.Unlocked(Piler)&&s.Unlocked(Splitter)&&(!s.InGame||s.Left(Piler)>=2&&s.Left(Splitter)>=1);
-                    if((s.Outlet==2||auto)&&pair){Combine(lane,lanes[++i]);continue;}
+                    if((s.Outlet==2||auto)&&pair){
+                        bool dock=s.Dock!=0&&s.DockSide!=1;
+                        bool four=dock&&s.StationStack==4&&i+3<lanes.Length&&
+                            lanes.Skip(i).Take(4).All(t=>t.Rate>=bandwidth-.001)&&
+                            (!s.InGame||s.Left(Piler)>=6&&s.Left(Splitter)>=3);
+                        var merged=Merge(lane,lanes[++i],dock);
+                        if(four){
+                            var other=Merge(lanes[i+1],lanes[i+2],true);i+=2;
+                            merged=Merge(merged,other,true);
+                        }
+                        SendOut(merged.Tail,lane.Item,merged.Rate);
+                        continue;
+                    }
                     if(s.Outlet==2&&lanes.Length==1){SendOut(StackLane(lane),lane.Item,lane.Rate);continue;}
                     SendOut(lane.Tail,lane.Item,lane.Rate);
                 }
@@ -117,9 +140,24 @@ namespace FactoryCompass {
                     m.itemId==Piler&&slot!=(input?1:0))throw new InvalidDataException("集装机或分流器端口冲突");
                 if(input)ins.Add(m.index);else outs.Add(m.index);
             }
-            foreach(var m in machines.Values)
+            // The flat splitter's unused mouth still occupies the adjoining
+            // ground cell. An unrelated through belt there fails native paste.
+            var clearance=new HashSet<int>();
+            foreach(var m in machines.Values){
                 if(ports[m.index].Count!=(m.itemId==Piler?2:3)||!ins.Contains(m.index)||!outs.Contains(m.index))
                     throw new InvalidDataException("集装机或分流器缺少进出带");
+                if(m.itemId!=Splitter)continue;
+                for(int slot=0;slot<4;slot++){
+                    if(ports[m.index].Contains(slot))continue;
+                    int dir=((int)Math.Round(m.yaw/90)+4+slot)%4;
+                    clearance.Add(GridKey((int)m.localOffset_x+AxisX[dir],(int)m.localOffset_y+AxisY[dir]));
+                }
+            }
+            if(clearance.Count>0)foreach(var b in data.buildings){
+                if(b.localOffset_z!=0||b.localOffset_x!=(int)b.localOffset_x||b.localOffset_y!=(int)b.localOffset_y)continue;
+                if(clearance.Contains(GridKey((int)b.localOffset_x,(int)b.localOffset_y))&&Stock.Belts.Contains(b.itemId))
+                    throw new InvalidDataException("传送带占用分流器空口");
+            }
         }
     }
 }

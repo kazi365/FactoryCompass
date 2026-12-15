@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 namespace FactoryCompass {
     public sealed partial class ChainSheets {
+        // An upper bound at the requested load, calculated during the existing
+        // transfer audit. This is only a shortlist key, never a displayed rate.
+        internal double TransportBound=1;
+        void Bound(double rate,double demand){
+            if(demand>1e-7)TransportBound=Math.Min(TransportBound,rate/demand);
+        }
         readonly List<string> transportWarnings=new List<string>();
         void TransferWarning(int page,string message){
             if(!Single){Warn(page,message);return;}
@@ -31,6 +37,7 @@ namespace FactoryCompass {
                     double demand=cycles*formula.Qty[i];
                     Plan.Add(imports,material,demand);
                     double intake=drops[root.index].Where(a=>a.filterId==material).Sum(a=>ArmTransport.Rate(stock,a));
+                    Bound(intake,demand);
                     if(intake+1e-7<demand)TransferWarning(page,stock.Name(n.Id)+" 的"+stock.Name(material)+"进料分拣偏慢");
                 }
                 foreach(int id in formula.Out){
@@ -38,6 +45,7 @@ namespace FactoryCompass {
                     var output=pickups[root.index].Where(a=>a.filterId==id).ToArray();
                     double rate=output.Sum(a=>ArmTransport.Rate(stock,a));
                     string label=id==n.Id?stock.Name(id):"副产物 "+stock.Name(id);
+                    Bound(rate,need);
                     if(rate+1e-7<need)TransferWarning(page,label+" 出料分拣不足，需 "+need.ToString("0.#")+" / 分");
                     if(id==n.Id)continue;
                     foreach(var arm in output){
@@ -63,6 +71,7 @@ namespace FactoryCompass {
             foreach(var item in loads){
                 int key=item.Key;
                 double limit=beltLimits[key]*layers[key];
+                Bound(limit,item.Value);
                 if(item.Value>limit+1e-6)TransferWarning(page,"副产物 "+stock.Name(materials[key])+" 出料带不足，需 "+item.Value.ToString("0.#")+" / 分，上限 "+limit.ToString("0.#"));
             }
             return imports;

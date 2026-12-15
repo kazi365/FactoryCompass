@@ -18,23 +18,22 @@ namespace FactoryCompass {
         InputField worldFilter,quickFind,bookSearch,productSearch,rateField,mallSearch,goalField;
         Text foot;
         Action<int> flip;
-        enum Page { Home, Choose, Basket, LayoutMap, Equipment, Bill, Feed, Planning, SuiteBill, Goals, EditTarget, ComparePlans, Trial, Optimise, Examples, Terrain, Ports, Stages, Monitor, Enlarge, Salvage,
-            Calc, Products, Machines, Library, Details }
+        enum Page { Home, Choose, LayoutMap, Equipment, Bill, Feed, SuiteBill, Goals, EditTarget, Terrain, Ports, Stages, Monitor, Enlarge, Salvage,
+            Calc, Products, Library, Details }
         enum MonitorTab { Diagnostics, Supply, Acceptance, Tech }
-        enum PlanTab { Preview, Logistics, Materials, Compare }
+        enum PlanTab { Preview, Logistics }
         enum LogisticsDetail { None, Ports, Width, Height }
-        enum MaterialTab { Steps, Inputs, Spray, Loop }
         Page page;
         readonly Stack<Page> trail=new Stack<Page>();
         void OpenTask(Page target) {
             if(target==Page.Library){Top("book-folders");SelectGroup(catalog.DefaultGroup);}
             if(target==Page.Choose) {
                 mallSearch.text="";mallUi.MallGroup=4;Top("choose");
-                if(!mallUi.StartedMall) {mallUi.StartedMall=true; PickSet(0);}
             }
             Go(target);
         }
         void Go(Page next) {
+            CloseFlyout();
             if(page==Page.Calc&&next!=Page.Calc&&next!=Page.Enlarge)DropPreview();
             if(next==Page.Calc)Schedule();
             if(page!=next) {
@@ -46,6 +45,7 @@ namespace FactoryCompass {
             notice="";Dirty();
         }
         void Back() {
+            if(CloseFlyout())return;
             if(page==Page.Home) {Hide();return;}
             if(page==Page.Calc && lineUi.Tab==PlanTab.Logistics && lineUi.Detail!=LogisticsDetail.None) {
                 lineUi.Detail=LogisticsDetail.None; Dirty(); return;
@@ -70,7 +70,6 @@ namespace FactoryCompass {
         // Tabs replace the current panel without pushing another page on the Back stack.
         void ResetPlanTabs() {
             lineUi.Tab=PlanTab.Preview;
-            lineUi.Materials=MaterialTab.Steps;
             lineUi.Detail=LogisticsDetail.None;
         }
         void TabStrip(Transform host,float x,float y,float width,float height,string[] captions,int selected,Action<int> change) {
@@ -239,6 +238,7 @@ namespace FactoryCompass {
             if(on)frame.SetAsLastSibling();
         }
         void Redraw() {
+            CloseFlyout();ClearHint();
             dirty=false;flip=null;
             if(body!=null) { body.gameObject.SetActive(false);Destroy(body.gameObject); }
             bool wide=Broad;
@@ -253,9 +253,6 @@ namespace FactoryCompass {
             else if(page==Page.Enlarge)LargeView();
             else if(page==Page.Salvage)SalvageView();
             else if(page==Page.Monitor)MonitorCenter();
-            else if(page==Page.Trial)TrialPage();
-            else if(page==Page.Optimise)OptimisePage();
-            else if(page==Page.Examples)ExamplesPage();
             else if(page==Page.Terrain)TerrainPage();
             else if(page==Page.Ports)PortsPage();
             else if(IsWorkshop(page)) Mall();

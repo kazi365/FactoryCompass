@@ -15,6 +15,13 @@ namespace FactoryCompass
 
         public static ChainSheets LoopOne(Planner recipes, Stock source, Formula formula, int product, int targetRate, Func<int, int> family)
         {
+            var set=BuildLoopOne(recipes,source,formula,product,targetRate,family);
+            set.Trial=set.Forecast(null,source);
+            return set;
+        }
+
+        internal static ChainSheets BuildLoopOne(Planner recipes, Stock source, Formula formula, int product, int targetRate, Func<int, int> family)
+        {
             var s = source.Fresh();
             var set = new ChainSheets { Joined = true, Variant = s.Variant, LoopRecipe = formula.Id };
             double actualRate, unitMw;
@@ -28,14 +35,8 @@ namespace FactoryCompass
             set.Units[product] = Enumerable.Repeat(req, count).ToList();
             set.Capacity[product] = actualRate;
             set.Power = count * unitMw;
-            var flow = new FlowResult { Seconds = 240, Fulfilment = Math.Min(1.0, actualRate / Math.Max(1e-6, targetRate)), Nodes = count };
-            flow.Rate[product] = actualRate;
-            flow.Made[product] = actualRate * 4;
-            flow.Upper[product] = actualRate;
-            flow.Delivered[product] = actualRate;
-            flow.First[product] = 15;
-            set.Trial = flow;
             set.EstimateSpecial(product, targetRate);
+            set.refining=new SupplyChain(recipes,s,formula,product,targetRate,actualRate,machineId);
             return set;
         }
     }

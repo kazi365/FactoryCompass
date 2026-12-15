@@ -29,7 +29,7 @@ namespace FactoryCompass {
         public double Seconds;
         public Meter Cause;
         public int Faults;
-        public string Status {get{return (nearby?"附近同配方":"施工后新增")+"  "+Count+" / "+Total+" 台"+(ambiguous?"  ·  同类过多，请靠近厂区重新选取":"");}}
+        public string Status {get{return (nearby?"附近同配方":"建造后新增")+"  "+Count+" / "+Total+" 台"+(ambiguous?"  ·  同类过多，请靠近厂区重新选取":"");}}
         public Dictionary<int,double> Rates=new Dictionary<int,double>();
         public Acceptance(PlanetFactory f,ChainSheets pages){
             world=f;
@@ -88,6 +88,11 @@ namespace FactoryCompass {
                 yield return m;
             }
         }
+        // The extra counter is independent of ordinary cycles. Bonus batches
+        // create goods without another withdrawal from the return belt.
+        internal static long NetOutput(long cycles,long extra,int amount,int returned){
+            return cycles*(amount-returned)+extra*amount;
+        }
         public void Sample(long now){
             if(now>=tick&&tick>=0&&now-tick<60)return;
             if(now<tick)Reset();
@@ -118,11 +123,11 @@ namespace FactoryCompass {
                     long qty;row.Items.TryGetValue(r.Results[i],out qty);
                     // Recycling consumes the same item only on ordinary cycles.
                     // Deduct each recipe's own return once, never another line's inputs.
-                    long made=(m.Cycles+m.Extra)*r.ResultCounts[i];
+                    int returned=0;
                     if(Array.IndexOf(r.Results,r.Results[i])==i)
                         for(int j=0;j<r.Items.Length;j++)
-                            if(r.Items[j]==r.Results[i])made-=m.Cycles*r.ItemCounts[j];
-                    row.Items[r.Results[i]]=qty+made;
+                            if(r.Items[j]==r.Results[i])returned+=r.ItemCounts[j];
+                    row.Items[r.Results[i]]=qty+NetOutput(m.Cycles,m.Extra,r.ResultCounts[i],returned);
                 }
             }
             if(Count==0||ambiguous){Reset();return;}
@@ -139,7 +144,7 @@ namespace FactoryCompass {
         Job boundJob;
         float nextRead;
         void PollLine(){
-            if(!hasJob||job.Pages==null||!job.Pages.Single){liveLine=null;boundJob=null;return;}
+            if(!hasJob||job.Pages==null||(!job.Pages.Single&&!job.Pages.Modular)||job.Pages.IntegratedMall){liveLine=null;boundJob=null;return;}
             if(Time.unscaledTime<nextRead)return;
             nextRead=Time.unscaledTime+1.15f;
             if(!MonitorReady()){boundJob=null;liveLine=null;return;}
@@ -165,7 +170,7 @@ namespace FactoryCompass {
         void Gap(int id,double amount){
             ToProduct(id);lineUi.Seconds=false;
             rateField.text=Math.Min(10000,Math.Max(1,Math.Ceiling(amount))).ToString();
-            MatchSupplies();
+            Schedule();
         }
         void PlantMonitor(PlanSpec intent){
             nextRead=0;PollLine();
@@ -182,7 +187,7 @@ namespace FactoryCompass {
             string[] values={target.ToString(),simulated?Num(Math.Round(model,2)):"—",valid?Num(Math.Round(actual,2)):"采样中",r.Make+" / "+r.Use};
             for(int k=0;k<4;k++){Label(card,titles[k],17+202*k,7,190,26,12,Mute);Title(card,values[k],17+202*k,34,191,37,18);}
             string conclusion=a.Count==0?"等待建造。已有产线可在厂区中心选取附近设备。":!valid||a.Seconds<55?"预热采样中":
-                a.Count<a.Total?"只找到部分设备，请核对施工进度":actual>=target*.99?"本次采样达到目标的 99%":"每分钟差 "+Num(Math.Round(target-actual,2));
+                a.Count<a.Total?"只找到部分设备，请核对建造进度":actual>=target*.99?"本次采样达到目标的 99%":"每分钟差 "+Num(Math.Round(target-actual,2));
             Label(body,conclusion+"     ·     已观察 "+Math.Round(a.Seconds)+" 秒，按轮次扣除配方回流，含增产。",36,213,834,35,13,Blue);
             var m=a.Cause;
             if(m!=null){
@@ -195,7 +200,7 @@ namespace FactoryCompass {
                     if(planner.Recipes.ContainsKey(m.Need))ButtonAt(body,"补上游",759,250,111,34,()=>InspectItem(m.Need),0,13);
                 }
             }else Label(body,"暂未发现持续两次采样的等料、缺电或积货。",36,250,760,38,13,Mute);
-            var raw=job.Pages.Layouts.Strips[0].InputRates.ToArray();
+            var raw=job.Pages.NetInlets.ToArray();
             Rows(body,"incoming90",32,297,841,119,raw.Length,29,(host,i)=>{
                 var e=raw[i];int site;long num;int n=SupplySlots(e.Key,out site,out num);
                 var info=Measure(GameMain.localPlanet.factory,e.Key);
@@ -212,7 +217,7 @@ namespace FactoryCompass {
             ButtonAt(body,"工厂诊断",310,519,125,44,OpenScan,0,13);
             bool gap=valid&&a.Seconds>=55&&actual<target*.99&&a.Count==a.Total;
             ButtonAt(body,"补差额",445,519,135,44,gap?(Action)(()=>Gap(id,target-actual)):null,gap?1:4,14);
-            ButtonAt(body,"回施工图",675,516,196,49,ResumeJob,2,15);
+            ButtonAt(body,"返回建造",675,516,196,49,ResumeJob,2,15);
         }
     }
 }

@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace FactoryCompass {
+    // A shop has one order per product. The recipe graph, feed boundary,
+    // calculated demand and the actual one-page bill travel together.
+    internal sealed class ShopPlan {
+        internal SupplyChain Chain;
+        internal ChainSheets Layout;
+        internal Stock Stock;
+        internal HashSet<int> External;
+        internal int Required;
+        internal FlowResult Service;
+    }
+
+    // Roll up shared requirements before rounding to a whole recipe cycle.
+    // Shelf targets are quantities. Continuous production uses items/minute.
+    internal sealed class ShopDemand {
+        internal readonly Dictionary<int,double> Total=new Dictionary<int,double>();
+        internal readonly Dictionary<int,double> Cycles=new Dictionary<int,double>();
+        internal readonly Dictionary<int,double> Goals=new Dictionary<int,double>();
+        internal readonly Dictionary<int,double> Incoming=new Dictionary<int,double>();
+        internal readonly bool Batch;
+        // Allocate complete batches across consumers once, in route order.
+        // Leftovers from a previous branch reduce the next branch's input.
+        internal double Allocate(Need n,double qty,Dictionary<int,double> used){
+            double before=PlantBalance.At(used,n.Id);
+            Plan.Add(used,n.Id,qty);
+            double yield=n.Gain*n.Recipe.Amount(n.Id);
+            return Batch?Math.Ceiling((before+qty)/yield-1e-8)-Math.Ceiling(before/yield-1e-8):qty/yield;
+        }
+        internal ShopDemand(SupplyChain chain,Dictionary<int,int> shelves){
+            Batch=shelves.Count>0;
+            var secondary=new Dictionary<int,double>();
+            foreach(var n in chain.Steps.Where(n=>n.IsFinal)){
+                int target;
+                double value=Batch&&shelves.TryGetValue(n.Id,out target)?target:n.Final;
+                Goals[n.Id]=Total[n.Id]=value;
+            }
+            foreach(var n in chain.Steps){
+                var f=n.Recipe;
+                double cycles=Total[n.Id]/(n.Gain*f.Amount(n.Id));
+                Cycles[n.Id]=Batch?Math.Ceiling(cycles-1e-8):cycles;
+                for(int i=0;i<f.In.Length;i++)
+                    Plan.Add(Total,f.In[i],Cycles[n.Id]*f.Qty[i]);
+                foreach(int id in f.Out.Where(id=>id!=n.Id))
+                    Plan.Add(secondary,id,Cycles[n.Id]*n.Gain*f.Amount(id));
+            }
+            foreach(var n in chain.Active.Where(x=>x.Recipe==null)){
+                double reused=n.Reused>1e-7?PlantBalance.At(secondary,n.Id):0;
+                double outside=Batch?Math.Max(0,Total[n.Id]-reused):n.Import;
+                if(outside>1e-7)Incoming[n.Id]=outside;
+            }
+        }
+    }
+
+    internal sealed class ShopPlanner {
+        readonly Planner data;
+        readonly Stock stock;
+        readonly Func<int,int> kind;
+        readonly Dictionary<int,int> orders;
+        readonly HashSet<int> external,keep;
+        readonly Dictionary<int,LocalFeed> supplies;
+        readonly double speed;
+        SupplyChain full;
+        ShopPlan best,compact;
+        string error="";
+
+        internal ShopPlanner(Planner recipes,Stock snapshot,Func<int,int> family,
+            Dictionary<int,int> selection,double rate,HashSet<int> outside,HashSet<int> inside,
+            Dictionary<int,LocalFeed> local){
+            data=recipes;stock=snapshot;kind=family;speed=rate;
+            orders=selection.Keys.ToDictionary(i=>i,i=>1);
+            external=new HashSet<int>(outside.Except(orders.Keys));
+            keep=new HashSet<int>(inside);keep.UnionWith(orders.Keys);
+            supplies=local;
+        }
+        SupplyChain Graph(HashSet<int> buy,bool estimate,int parallel=0){
+            var sizing=stock.Fresh();sizing.ShopParallel=parallel;
+            return new SupplyChain(data,sizing,kind,orders,speed,buy,new PlantBalance(),false,estimate);
+        }
+        bool Covered(Need n){
+            LocalFeed f;
+            return supplies.TryGetValue(n.Id,out f)&&f.Covers(n.Recipe==null?n.Import:n.Input);
+        }
+        bool Fits(ShopPlan p){
+            return p!=null&&(stock.Limit<=0||p.Layout.Parts<=stock.Limit);
+        }
+        // A cut is a boundary for the whole shop, never for one branch.
+        // In particular, the component bus stops before every smelter.
+        internal static bool Raw(int id){return id>=GameIds.Water&&id<=GameIds.LastRawResource;}
+        static bool Component(int id){
+            return id>GameIds.LastRawResource&&id!=GameIds.Hydrogen&&id!=GameIds.Deuterium&&id!=GameIds.Photon;
+        }
+        internal static bool IsOre(SupplyChain plan){
+            var ids=plan.Active.Where(n=>n.Import>1e-7).Select(n=>n.Id).ToArray();
+            if(ids.Length>0&&ids.All(Raw))return true;
+            if(ids.Length==0||!ids.All(Component)||plan.Steps.Any(n=>n.Kind!=0))
+                throw new InvalidOperationException("不能混接原矿与零件。请统一使用原矿，或接入已加工的零件。");
+            return false;
+        }
+        Func<bool> canceled;
+        public ShopPlan Choose(Func<bool> stop=null){
+            canceled=stop??(()=>false);
+            if(canceled())throw new OperationCanceledException();
+            full=Graph(external,true);
+            foreach(var n in full.Steps.Reverse())
+                if(n.Recipe.In.Any(keep.Contains))keep.Add(n.Id);
+            bool tower=stock.Dock>0,delivery=stock.Mode==2;
+            bool local=full.Active.Any(n=>Component(n.Id)&&!keep.Contains(n.Id)&&Covered(n));
+            if(!tower&&!delivery&&stock.ShopBoundary!=2&&external.Count==0){
+                var ore=TryLayout(external);
+                if(ore!=null&&(stock.ShopBoundary==1||Fits(ore)&&!local&&
+                    (stock.Limits.Count==0?ore.Service==null||ore.Service.Fulfilment>=.999:ore.Layout.Balanced&&Prompt(ore))))return Accelerate(ore);
+            }
+            if(stock.ShopBoundary==1)throw new InvalidOperationException(error!=""?error:"该组合无法从纯原矿生产。");
+            // Simulate cuts at the actual recipes. Common single-step parts
+            // can be made at the head of the bus to avoid extra inputs.
+            var known=new HashSet<string>();
+            for(int pass=0;pass<7;pass++){
+                var edge=new HashSet<int>(external);
+                foreach(var n in full.Active){
+                    if(keep.Contains(n.Id)||!Component(n.Id))continue;
+                    bool make=n.Kind==0&&n.Recipe!=null&&n.Recipe.Out.Length==1&&
+                        n.Recipe.In.All(Component)&&!Covered(n);
+                    if(pass==1)make&=n.Id!=GameIds.PlasmaExciter&&n.Id!=GameIds.Prism;
+                    if(pass==2)make&=n.Id==GameIds.Gear||n.Id==GameIds.CircuitBoard||n.Id==1302;
+                    if(pass==3)make&=n.Id==GameIds.Gear;
+                    if(pass==4)make&=n.Id==GameIds.Gear||n.Id==1302;
+                    if(pass==5)make&=n.Id!=GameIds.CircuitBoard&&n.Id!=GameIds.MagneticCoil;
+                    if(!make||pass==6)edge.Add(n.Id);
+                }
+                var demand=Graph(edge,true);
+                var feeds=demand.Active.Where(n=>n.Import>1e-7).ToArray();
+                if(feeds.Any(n=>!Component(n.Id))||demand.Steps.Any(n=>n.Kind!=0))continue;
+                if(tower&&feeds.Length>(stock.Dock==1?8:10))continue;
+                if(!known.Add(string.Join(",",feeds.Select(n=>n.Id))))continue;
+                TryLayout(edge);
+            }
+            if(best==null)throw new InvalidOperationException(error!=""?error:
+                tower?"两座物流塔的货槽不足":"这组配方无法统一为纯原矿或零件入口，请调整建筑或恢复自动。");
+            return Accelerate(best);
+        }
+        void PackPairs(ShopPlan option,int parallel){
+            if(option==null||stock.Dock==0||stock.Limits.Count==0)return;
+            var chain=option.Chain;
+            var destinations=chain.Steps.Where(n=>!n.IsFinal&&n.Machines.Count==1)
+                .Select(n=>chain.Steps.Where(step=>step.Recipe.In.Contains(n.Id)).ToArray())
+                .Where(steps=>steps.Length==1&&steps[0].IsFinal&&steps[0].Input==0&&steps[0].Machines.Count==1);
+            if(destinations.Select(steps=>steps[0].Id).Distinct().Take(2).Count()<2)return;
+            for(int pattern=1;pattern<=4;pattern++)TryLayout(option.External,parallel,pattern);
+        }
+        ShopPlan Accelerate(ShopPlan selected){
+            // A single output sorter on a shared intermediate can strand
+            // several consumers. Add parallel feeds only on the inside of
+            // the bus, and only if they measurably improve the same order.
+            // A small base can afford more parallel production within
+            // the cap. Keep it in the search even when a larger base
+            // initially supplies its last customer sooner.
+            var small=compact;
+            Improve(selected);
+            if(!Prompt(best)&&small!=null&&small!=selected&&(stock.Mode==2||stock.Dock>0))
+                Improve(small);
+            return best;
+        }
+        void Improve(ShopPlan selected){
+            if(!Fits(selected)||Prompt(selected))PackPairs(selected,0);
+            if(!Fits(selected)||stock.Limits.Count==0||Prompt(best)||selected.Service==null)return;
+            if(stock.Mode==2&&stock.Dock==0&&selected.External.Any(id=>
+                selected.Chain.Steps.Count(n=>n.Recipe.In.Contains(id))>=5))
+                TryLayout(selected.External,0,Stock.ParallelDepot);
+            var shared=selected.Chain.Steps.Where(n=>!n.IsFinal)
+                .Select(n=>selected.Chain.Steps.Count(step=>step.Recipe.In.Contains(n.Id))).DefaultIfEmpty(0).Max();
+            int maxCopies=Math.Min(4,shared);
+            for(int copies=2;copies<=maxCopies;copies++){
+                var candidate=TryLayout(selected.External,copies);
+                if(candidate!=null&&(candidate==best||!Fits(candidate)))PackPairs(candidate,copies);
+                if(Prompt(best)||candidate!=null&&!Fits(candidate)&&stock.Dock==0)break;
+            }
+            // If a late consumer is still starved, compare an unbroken
+            // trunk before reserving the first pair for single-use items.
+            if(stock.Dock>0&&!Prompt(best)&&selected.External.Count>6&&maxCopies>=2)
+                TryLayout(selected.External,maxCopies,Stock.StraightShop);
+        }
+        ShopPlan TryLayout(HashSet<int> buy,int parallel=0,int pattern=0){
+            try{
+                if(canceled())throw new OperationCanceledException();
+                var plan=Graph(buy,false,parallel);
+                IsOre(plan);
+                var s=stock.Fresh();s.ShopPattern=pattern;
+                var inputs=plan.Active.Where(n=>n.Import>1e-7&&Component(n.Id)).ToList();
+                var sheet=ChainSheets.Mall(plan,s);
+                var option=new ShopPlan{
+                    Stock=s,Chain=plan,Layout=sheet,
+                    External=new HashSet<int>(inputs.Select(n=>n.Id)),
+                    Required=inputs.Count(n=>!external.Contains(n.Id)&&!Covered(n))
+                };
+                // Check finite shelves and sustained orders separately. A
+                // cheap shared upstream stage can starve its last customer.
+                if(Fits(option)&&sheet.Units.Values.Sum(u=>u.Count)<=32)
+                    option.Service=sheet.Forecast(plan,s,canceled);
+                if(pattern==0&&parallel==0&&Fits(option)&&
+                    (compact==null||sheet.Parts<compact.Layout.Parts))compact=option;
+                if(best==null||Better(option,best))best=option;
+                return option;
+            }catch(InvalidOperationException ex){if(error=="")error=ex.Message;}
+            catch(System.IO.InvalidDataException ex){if(error=="")error=ex.Message;}
+            return null;
+        }
+        internal static bool Prompt(ShopPlan p){
+            return p.Service!=null&&p.Service.Fulfilment>=.999999&&
+                p.Service.First.Count==p.Layout.Shelf.Count&&p.Service.First.Values.DefaultIfEmpty(0).Max()<=60;
+        }
+        // Compare cold starts at the LAST bin. One starving product must
+        // not be hidden behind the combined throughput of faster products.
+        // Coarse intervals avoid buying extra inputs for one simulation tick.
+        internal static int CompareService(ShopPlan a,ShopPlan b){
+            if(a.Service==null||b.Service==null)
+                return (a.Service==null?1:0).CompareTo(b.Service==null?1:0);
+            var x=a.Service;var y=b.Service;
+            if(Math.Abs(x.Fulfilment-y.Fulfilment)>1e-6)return y.Fulfilment.CompareTo(x.Fulfilment);
+            if(a.Layout.Shelf.Count==0||b.Layout.Shelf.Count==0)return 0;
+            int missing=(a.Layout.Shelf.Count-x.First.Count).CompareTo(b.Layout.Shelf.Count-y.First.Count);
+            if(missing!=0)return missing;
+            int first=(x.First.Values.DefaultIfEmpty(0).Max()/10).CompareTo(y.First.Values.DefaultIfEmpty(0).Max()/10);
+            return first!=0?first:(x.Seconds/30).CompareTo(y.Seconds/30);
+        }
+        bool Better(ShopPlan a,ShopPlan b){
+            if(Fits(a)!=Fits(b))return Fits(a);
+            if(!Fits(a))return a.Layout.Parts<b.Layout.Parts;
+            int service=CompareService(a,b);
+            if(service!=0)return service<0;
+            int localA=a.External.Count-a.Required,localB=b.External.Count-b.Required;
+            if(localA!=localB)return localA>localB;
+            if(a.Layout.Constraints.Count!=b.Layout.Constraints.Count)
+                return a.Layout.Constraints.Count<b.Layout.Constraints.Count;
+            // For comparable delivery times trade a new external connection
+            // only for a meaningful saving (one 4x4 workshop pitch).
+            int spaceA=a.Layout.Area+16*a.Required,spaceB=b.Layout.Area+16*b.Required;
+            if(stock.Limits.Count>0&&spaceA!=spaceB)return spaceA<spaceB;
+            if(a.Required!=b.Required)return a.Required<b.Required;
+            return a.Layout.Parts<b.Layout.Parts;
+        }
+    }
+}
+

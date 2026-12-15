@@ -13,6 +13,7 @@ namespace FactoryCompass
         public List<Request> Orders;
         public int[] Feeds;
         public int Upstream, Form;
+        internal readonly List<double> InletQuantities=new List<double>();
         public Dictionary<int, double> InputRates = new Dictionary<int, double>();
     }
 
@@ -593,7 +594,7 @@ namespace FactoryCompass
 
         internal BlueprintData Strip(List<Request> orders, StripInfo info)
         {
-            var bridge = info.Ore ? Bridge(orders, s) : null;
+            var bridge = info.Ore && shopPlan==null ? Bridge(orders, s) : null;
             if (info.Ore &&
                 !info.Delivery &&
                 s.Shape == 0 &&
@@ -629,7 +630,7 @@ namespace FactoryCompass
                 OreRow(orders, info);
             else
                 Components(orders, info);
-            shortLinks = s.Balanced || info.Form == 5 || s.Variant % 2 == 1;
+            shortLinks = s.IntegratedMall || s.Balanced || info.Form == 5 || s.Variant % 2 == 1;
             if (!Connect(info.Form == 3))
                 return null;
             if (info.Form == 3)
@@ -787,26 +788,40 @@ namespace FactoryCompass
         void OreRow(List<Request> orders, StripInfo info)
         {
             int brick = Brick(s);
+            Request wireless=shopPlan==null?null:orders.FirstOrDefault(q=>q.Product==GameIds.WirelessTower);
+            bool glass=shopPlan!=null&&orders.Any(q=>q.Input.Contains(GameIds.Glass));
             var goods = new HashSet<int>(orders.SelectMany(j => j.Input));
+            if(wireless!=null)goods.Add(Coil);
             bool stone = goods.Contains(brick), gears = goods.Contains(Gear), board = goods.Contains(Board), coil = goods.Contains(Coil);
             bool split = orders.Any(j => j.Input.Contains(brick) && j.Input.Contains(Gear));
-            var jobs = orders.OrderBy(q => q.Input.Contains(brick) ? 0 : q.Input.Contains(Gear) ? 2 : 1)
+            var jobs = orders.Where(q=>q!=wireless).OrderBy(q=>glass&&q.Input.Contains(GameIds.Glass)?-1:q.Input.Contains(brick) ? 0 : q.Input.Contains(Gear) ? 2 : 1)
                 .ThenBy(q => q.Input.Contains(Board) ? 0 : q.Input.Contains(Coil) ? 1 : 2)
                 .ThenBy(q => q.Product).ToList();
             info.Orders = jobs;
             var iron = new Track(Iron, 4);
-            var boards = new Track(Board, 3);
-            var coils = new Track(Coil, 2);
+            // When coils carry the heavier load, move that belt one tile
+            // closer and let the two output arms feed opposite halves.
+            var boards = new Track(Board, nearCoils ? 2 : 3);
+            var coils = new Track(Coil, nearCoils ? 3 : 2);
             var bricks = new Track(brick, -2);
             var wheels = new Track(Gear, split ? -3 : -2);
             var ore = new Track(IronOre, 8);
             var copper = new Track(CopperOre, 9);
-            int x = stone ? 4 : 0;
+            int x = (stone ? 4 : 0) + (glass ? 4 : 0);
+            BlueprintBuilding furnaceGlass=null;
+            if(glass){
+                furnaceGlass=ShopMachine(GameIds.Glass,x-4,0);
+                var inbound=new Track(Stone,2);
+                inbound.Load(furnaceGlass,0);
+                Wire(inbound,x-7,x-4,true);
+            }
             foreach (var job in jobs)
             {
                 var machine = Machine(job, x, 0);
                 if (job.Input.Contains(Iron))
                     iron.Load(machine, 0);
+                if(glass&&job.Input.Contains(GameIds.Glass))
+                    Arm(new End(furnaceGlass,1,0),new End(machine,3,0),GameIds.Glass);
                 if (job.Input.Contains(Board))
                     boards.Load(machine, 0, -1);
                 if (job.Input.Contains(Coil))
@@ -855,11 +870,15 @@ namespace FactoryCompass
                 Wire(wheels, x, wheels.To.Min(a => a.X));
             }
 
+            if(wireless!=null){
+                WirelessEnd(wireless,x+(gears?4:0),iron,coils);
+                jobs.Add(wireless);
+            }
             int plateCount = Math.Max(1, Math.Min(5, (orders.Count + 2) / 3));
             // Boards can draw every plate from a short single-furnace strip,
             // leaving the gear assembler dry until the board consumers fill.
             // Feed the shared belt again between the first two consumers.
-            if (board && gears && orders.Count <= 3)
+            if (board && gears && (orders.Count <= 3 || shopPlan!=null&&shopPlan.Nodes[Iron].Rate>80))
                 plateCount = Math.Max(plateCount, 3);
             int last = -1;
             for (int j = 0; j < plateCount; j++)
@@ -875,7 +894,7 @@ namespace FactoryCompass
             int edge = (int)iron.From.Last().Port.B.localOffset_x;
             if (board)
             {
-                int boxX = edge + 4;
+                int boxX = edge + (nearCoils ? 8 : 4);
                 while (boxX % 4 != 1)
                     boxX++;
                 var circuit = Machine(s.Prep[50], boxX, 6);
@@ -905,7 +924,7 @@ namespace FactoryCompass
             if (board || coil)
                 feed.Add(CopperOre);
             feed.Add(IronOre);
-            if (stone)
+            if (stone || glass || wireless!=null)
                 feed.Add(Stone);
             info.Feeds = feed.ToArray();
         }
@@ -917,6 +936,11 @@ namespace FactoryCompass
             ore.Load(magnet, 0);
             Arm(new End(copper, 1, 0), new End(coil, 3, 0), Copper);
             Arm(new End(magnet, 3, 0), new End(coil, 1, 0), Magnet);
+            if(shopPlan!=null&&shopPlan.Nodes[Magnet].Machines.Count>1){
+                var supplement=Machine(s.Prep[2],x,10);
+                ore.Load(supplement,2,1);
+                Arm(new End(supplement,2,0),new End(coil,0,0),Magnet);
+            }
             Branch(coils, coil);
         }
 

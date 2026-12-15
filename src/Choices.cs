@@ -47,6 +47,8 @@ namespace FactoryCompass {
         }
         public string Title {
             get {
+                if(Modular)return "塔进塔出 · "+Level.Count+" 张";
+                if(IntegratedMall)return "一体超市";
                 if(Single)return "一体产线 · "+OutfeedName;
                 string shape=Variant>=16?"独立供料":Layouts.Strips.Any(v=>v.Form==6)?"专用共线":Layouts.Strips.Any(v=>v.Form==5)?"双侧直连":Balanced?"分路供铁":Joined?"原矿共线":Layouts.Strips.Any(v=>v.Form==3)?"五带续接":Layouts.Strips.Any(v=>v.Form==2)?"双排":"单排";
                 return shape+(Layouts.Pages.Count>1?"分段":"")+" · "+(Bots?"配送":"带运");
@@ -57,6 +59,7 @@ namespace FactoryCompass {
         }
         public readonly Dictionary<int,int> Shelf=new Dictionary<int,int>();
         public static List<ChainSheets> Compare(SupplyChain plan,Stock stock) {
+            if(stock.IntegratedMall)return new List<ChainSheets>{Mall(plan,stock)};
             if(stock.Single)return new List<ChainSheets>{One(plan,stock)};
             var s=stock.Fresh();s.Suite=true;
             var versions=new List<ChainSheets>();
@@ -99,12 +102,12 @@ namespace FactoryCompass {
             if(s.Limits.Count==0)return;
             var outputs=Layouts.Pages.SelectMany(p=>p.buildings)
                 .Where(a=>Stock.Arms.Contains(a.itemId)&&a.outputObj!=null&&a.outputObj.itemId==GameIds.SmallStorage
-                        && a.inputObj!=null&&a.inputObj.recipeId>0)
-                .ToLookup(a=>a.inputObj.recipeId,a=>a.outputObj);
+                        && a.inputObj!=null&&(a.inputObj.recipeId>0||IntegratedMall&&Stock.Belts.Contains(a.inputObj.itemId)))
+                .ToLookup(a=>IntegratedMall?(int)a.filterId:a.inputObj.recipeId,a=>a.outputObj);
             foreach(var n in plan.Steps.Where(q=>q.IsFinal)) {
                 int desired;
                 if(!s.Limits.TryGetValue(n.Id,out desired))continue;
-                var boxes=outputs[n.Recipe.Id].Distinct()
+                var boxes=outputs[IntegratedMall?n.Id:n.Recipe.Id].Distinct()
                     .Where(b=>b.parameters!=null&&b.parameters.Length>=40&&b.parameters[10]==n.Id).ToList();
                 if(boxes.Count==0)continue;
                 int stack=Math.Max(1,s.Stack(n.Id));
@@ -128,7 +131,7 @@ namespace FactoryCompass {
                         bp.buildings=bp.buildings.Concat(new[]{upper}).ToArray();AddBill(Layouts.Bill,GameIds.SmallStorage,1);b=upper;
                     }
                 }
-                if(n.Input>0)Warn(0,s.Name(n.Id)+" 也要供给上游，箱内可用量会变化");
+                if(!IntegratedMall&&n.Input>0)Warn(0,s.Name(n.Id)+" 也要供给上游，箱内可用量会变化");
             }
         }
     }

@@ -3,6 +3,64 @@ using System.Linq;
 using System.Collections.Generic;
 namespace FactoryCompass {
     internal sealed partial class Layout {
+        // The glass furnace feeds the lab directly at the west end. A second
+        // furnace at the east end feeds prisms and then plasma exciters.
+        // A tower that is itself ordered has a separate output for storage.
+        SupplyChain shopPlan;
+        bool nearCoils;
+        internal Draft StarterShop(SupplyChain plan,bool coilPriority){
+            nearCoils=coilPriority;
+            var jobs=plan.Steps.Where(n=>n.IsFinal).SelectMany(n=>n.Machines).ToList();
+            if(jobs.Count==0||jobs.Count>15||jobs.Any(q=>q.Kind!=0))return null;
+            var wireless=jobs.Where(q=>q.Product==GameIds.WirelessTower).ToList();
+            var labs=jobs.Where(q=>q.Input.Contains(GameIds.Glass)).ToList();
+            if(wireless.Count+labs.Count==0||wireless.Count>1||labs.Count>1)return null;
+            var allowed=new HashSet<int>{Iron,Brick(s),Board,Coil,Gear,GameIds.Glass};
+            if(jobs.Except(wireless).Any(q=>!q.Input.Contains(Iron)||q.Input.Any(id=>!allowed.Contains(id))))return null;
+            if(labs.Any(q=>q.Product!=GameIds.MatrixLab||q.Recipe!=10))return null;
+            if(!ShopRecipe(plan,GameIds.Glass,57,Stone))return null;
+            if(wireless.Count>0&&(!ShopRecipe(plan,GameIds.WirelessTower,13,GameIds.TeslaTower,GameIds.PlasmaExciter)||
+                !ShopRecipe(plan,GameIds.TeslaTower,8,Iron,Coil)||!ShopRecipe(plan,GameIds.PlasmaExciter,12,Coil,GameIds.Prism)||
+                !ShopRecipe(plan,GameIds.Prism,11,GameIds.Glass)))return null;
+            if(plan.Active.Any(n=>n.Import>1e-7&&n.Id!=Stone&&n.Id!=IronOre&&n.Id!=CopperOre))return null;
+            foreach(int key in new[]{1,2,3,4,5,6,50}){
+                if(plan.Steps.Any(n=>n.Recipe.Id==key)&&!s.Prep.ContainsKey(key))return null;
+            }
+            shopPlan=plan;
+            var record=new StripInfo{Form=1,Ore=true,Orders=jobs};
+            var bp=Strip(jobs,record);
+            if(bp==null)return null;
+            var draft=new Draft{Bill=s.Used,Short=s.Miss};
+            draft.Pages.Add(bp);draft.Delivery.Add(false);draft.Strips.Add(record);
+            return draft;
+        }
+        static bool ShopRecipe(SupplyChain plan,int id,int recipe,params int[] inputs){
+            Need n;
+            return plan.Nodes.TryGetValue(id,out n)&&n.Recipe!=null&&n.Recipe.Id==recipe&&
+                n.Recipe.In.SequenceEqual(inputs)&&n.Machines.Count>0;
+        }
+        BlueprintBuilding ShopMachine(int id,int x,int y){
+            return Machine(shopPlan.Nodes[id].Machines[0],x,y);
+        }
+        void WirelessEnd(Request order,int x,Track iron,Track coils){
+            var post=ShopMachine(GameIds.TeslaTower,x,0);
+            iron.Load(post,0);coils.Load(post,0,1);
+            var exciter=ShopMachine(GameIds.PlasmaExciter,x+4,0);
+            coils.Load(exciter,0,1);
+            var prism=ShopMachine(GameIds.Prism,x+8,0);
+            var glass=ShopMachine(GameIds.Glass,x+12,0);
+            var entry=FeedCell(null,x+15,0);
+            entry.parameters=new[]{Stone,0};
+            var last=FeedCell(entry,x+14,0);
+            Arm(new End(last,x+14),new End(glass,1,0),Stone);
+            Arm(new End(glass,3,0),new End(prism,1,0),GameIds.Glass);
+            Arm(new End(prism,3,0),new End(exciter,1,0),GameIds.Prism);
+            var tower=Machine(order,x+4,-4);
+            Arm(new End(exciter,2,0),new End(tower,0,0),GameIds.PlasmaExciter);
+            var posts=new Track(GameIds.TeslaTower,-2);
+            posts.Supply(post,2);posts.Load(tower,0,-1);Wire(posts,x,x+3);
+            Output(tower,order,2,4);
+        }
         // Share the middle channel between two independent runs: boards enter
         // from the left, gears from the right. The joint machine uses both slots.
         internal static List<Request> Bridge(List<Request> orders,Stock s) {

@@ -1,0 +1,646 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace FactoryCompass {
+    public sealed partial class ChainSheets {
+        // Re-use exactly the belt and sorter grades available for this paste.
+        // Construction order would otherwise spend scarce fast sorters on
+        // low-volume product boxes before reaching the busiest input relays.
+        void EquipShop(SupplyChain plan,Stock s){
+            if(!s.InGame||s.Tier!=0)return;
+            var parts=Layouts.Pages[0].buildings;
+            var arms=parts.Where(b=>Stock.Arms.Contains(b.itemId)).ToList();
+            var belts=parts.Where(b=>Stock.Belts.Contains(b.itemId)).ToList();
+            bool mixedArms=arms.Select(a=>a.itemId).Distinct().Count()>1;
+            bool mixedBelts=belts.Select(a=>a.itemId).Distinct().Count()>1;
+            if(!mixedArms&&!mixedBelts)return;
+            var byRecipe=plan.Steps.GroupBy(n=>n.Recipe.Id).ToDictionary(g=>g.Key,g=>g.First());
+            var loads=new Dictionary<int,double>();
+            foreach(var a in arms){
+                Need n;
+                if(byRecipe.TryGetValue(a.outputObj.recipeId,out n)){
+                    int i=Array.IndexOf(n.Recipe.In,(int)a.filterId);
+                    if(i>=0)loads[a.index]=Capacity[n.Id]*n.Recipe.Qty[i]/
+                        (Units[n.Id].Count*n.Gain*n.Recipe.Amount(n.Id));
+                }else if(byRecipe.TryGetValue(a.inputObj.recipeId,out n)){
+                    loads[a.index]=Capacity[n.Id]/Units[n.Id].Count;
+                }
+            }
+            var prev=new HashSet<int>(belts.Where(b=>b.outputObj!=null).Select(b=>b.outputObj.index));
+            var paths=new List<List<BlueprintBuilding>>();
+            var exit=new Dictionary<int,int>();
+            foreach(var head in belts.Where(b=>!prev.Contains(b.index))){
+                var path=new List<BlueprintBuilding>();
+                for(var b=head;b!=null&&Stock.Belts.Contains(b.itemId)&&!exit.ContainsKey(b.index);b=b.outputObj){
+                    exit.Add(b.index,paths.Count);path.Add(b);
+                }
+                paths.Add(path);
+            }
+            if(exit.Count!=belts.Count)return;
+            var taps=arms.Where(a=>exit.ContainsKey(a.inputObj.index)).ToLookup(a=>exit[a.inputObj.index]);
+            // Propagate full-speed demand back along each short sorter relay.
+            for(int pass=0;pass<paths.Count;pass++){
+                bool progress=false;
+                foreach(var a in arms){
+                    int path;
+                    if(loads.ContainsKey(a.index)||!exit.TryGetValue(a.outputObj.index,out path))continue;
+                    if(!taps[path].Any()||taps[path].Any(t=>!loads.ContainsKey(t.index)))continue;
+                    loads[a.index]=taps[path].Sum(t=>loads[t.index]);progress=true;
+                }
+                if(!progress)break;
+            }
+            if(mixedArms){
+                var priority=arms.OrderByDescending(a=>PlantBalance.At(loads,a.index)/
+                    ArmTransport.Rate(s,GameIds.SorterI,ArmTransport.Span(a))).ToList();
+                var grades=arms.OrderByDescending(a=>ArmTransport.Rate(s,a.itemId,1)).Select(a=>a.itemId).ToArray();
+                for(int i=0;i<priority.Count;i++){
+                    priority[i].itemId=grades[i];priority[i].modelIndex=(short)s.Model(grades[i]);
+                }
+            }
+            if(mixedBelts){
+                var priority=paths.OrderByDescending(path=>taps[exit[path[0].index]].Sum(a=>PlantBalance.At(loads,a.index)))
+                    .ThenByDescending(path=>path.Count).SelectMany(path=>path).ToList();
+                var grades=belts.OrderByDescending(b=>ArmTransport.Belt(b.itemId)).Select(b=>b.itemId).ToArray();
+                for(int i=0;i<priority.Count;i++){
+                    priority[i].itemId=grades[i];priority[i].modelIndex=(short)s.Model(grades[i]);
+                }
+            }
+        }
+    }
+    internal sealed partial class Layout {
+        // Distances are in equatorial grid cells. Lanes run left to right.
+        // A free cross row after every pair of belts lets a sorter relay a
+        // distant ingredient without a sushi belt, splitter or second inlet.
+        sealed class ShopCell {
+            internal Need Item;
+            internal Request Job;
+            internal int Side,X;
+            internal BlueprintBuilding Unit;
+            internal bool East,West;
+            internal List<ShopTap> Ports=new List<ShopTap>();
+        }
+        sealed class ShopTap {
+            internal ShopCell Cell;
+            internal int Id,Offset;
+            internal List<int> Relays;
+            internal bool Supply;
+            internal int X {get{return Cell.X+Offset;}}
+        }
+        sealed class ShopLane {
+            internal int Id,Y;
+            internal bool West;
+            internal List<ShopTap> Ports=new List<ShopTap>();
+            internal bool Import {get{return !Ports.Any(t=>t.Supply);}}
+            internal int First {get{return Import?-1:Ports.Min(t=>t.Cell.X);}}
+            internal int Last {get{return Ports.Max(t=>t.Cell.X);}}
+        }
+        static int Match(Need a,Need b){
+            if(b==null)return 0;
+            return a.Recipe.In.Intersect(b.Recipe.In).Count()*4+(a.Recipe.In.Contains(b.Id)?3:0);
+        }
+        // Place upstream workshops first, then pair similar end products.
+        // No consumer may precede the last producer feeding its trunk.
+        List<ShopCell> ShopCells(SupplyChain plan){
+            var cells=new List<ShopCell>();
+            var pending=plan.Steps.ToList();
+            var prior=new Need[2];
+            while(pending.Count>0){
+                int side=cells.Count%2;
+                var ready=pending.Where(n=>!pending.Any(p=>n.Recipe.In.Contains(p.Id)));
+                var next=ready.OrderBy(n=>n.IsFinal&&n.Input<1e-7?1:0)
+                    .ThenByDescending(n=>Match(n,prior[side])*2+Match(n,prior[1-side]))
+                    .ThenByDescending(n=>n.Level).ThenBy(n=>n.Id).First();
+                foreach(var job in next.Machines){
+                    side=cells.Count%2;
+                    var cell=new ShopCell{Item=next,Job=job,Side=side,X=cells.Count/2*5};
+                    foreach(int id in job.Input)cell.Ports.Add(new ShopTap{Cell=cell,Id=id});
+                    if(next.Input>1e-7)cell.Ports.Add(new ShopTap{Cell=cell,Id=next.Id,Supply=true});
+                    cells.Add(cell);prior[side]=next;
+                }
+                pending.Remove(next);
+            }
+            return cells;
+        }
+        // Small local search, evaluated without instantiating any buildings.
+        // Prefer adjacent consumers and short runs on the same side. Swaps
+        // never move a producer behind a dependent workshop.
+        int ShopCost(List<ShopCell> cells){
+            for(int i=0;i<cells.Count;i++){
+                cells[i].Side=i%2;
+                cells[i].X=i/2*5;
+            }
+            var lanes=ShopLanes(cells);
+            int cost=shopTop*4;
+            foreach(var l in lanes.Values){
+                cost+=l.Last-l.First;
+                foreach(var t in l.Ports){
+                    int d=DistanceToLane(t,l.Y);
+                    cost+=Math.Max(0,d/4)*5;
+                }
+            }
+            return cost;
+        }
+        void ClusterShop(List<ShopCell> cells){
+            if(cells.Count>32)return;
+            int score=ShopCost(cells);
+            int budget=90;
+            for(int pass=0;pass<2;pass++){
+                bool improved=false;
+                for(int i=westShop?2:0;i<cells.Count&&budget>0;i++){
+                    var a=cells[i];
+                    if(a.Item.Input>1e-7)continue;
+                    for(int j=i+1;j<cells.Count&&budget>0;j++){
+                        var b=cells[j];
+                        if(b.Item.Input>1e-7||a.Item==b.Item)continue;
+                        if(cells.Skip(i+1).Take(j-i-1).Any(c=>b.Job.Input.Contains(c.Item.Id)))continue;
+                        cells[j]=a;cells[i]=b;budget--;
+                        int next=ShopCost(cells);
+                        if(next<score){score=next;improved=true;a=b;}
+                        else{cells[i]=a;cells[j]=b;}
+                    }
+                }
+                if(!improved)break;
+            }
+            ShopCost(cells);
+        }
+        int shopTop;
+        int DistanceToLane(ShopTap p,int y){return p.Cell.Side==0?y:shopTop-y;}
+        // Reuse a corridor once the previous material's last tap has passed.
+        Dictionary<int,ShopLane> ShopLanes(List<ShopCell> cells){
+            var lanes=cells.SelectMany(c=>c.Ports).GroupBy(t=>t.Id)
+                .Select(g=>new ShopLane{Id=g.Key,Ports=g.ToList()}).ToList();
+            // A material consumed only by the first workshop can terminate
+            // at its west side. This frees the shared channels for real fans.
+            if(westShop){
+                foreach(var c in cells.Take(2)){
+                    int slot=0;
+                    foreach(var l in lanes.Where(l=>l.Import&&l.Ports.Count==1&&l.Ports[0].Cell==c).Take(3)){
+                        l.West=true;l.Y=new[]{-2,-3,-1}[slot++];
+                    }
+                }
+            }
+            var rows=new List<List<ShopLane>>();
+            foreach(var l in lanes.Where(l=>!l.West).OrderBy(l=>l.First).ThenBy(l=>l.Last)){
+                var row=rows.Where(r=>r.Last().Last<l.First)
+                    .OrderByDescending(r=>r.Last().Last).FirstOrDefault();
+                if(row==null)rows.Add(row=new List<ShopLane>());
+                row.Add(l);
+            }
+            // A dedicated ingredient used on just one side fits under the
+            // output arm, in the gap between that row and its filtered bins.
+            var outside=new List<ShopLane>[4];
+            for(int edge=0;edge<4&&rows.Count>3;edge++){
+                int side=edge%2;
+                var row=rows.Where(r=>r.SelectMany(l=>l.Ports).All(t=>t.Cell.Side==side))
+                    .OrderByDescending(r=>r.Sum(l=>l.Ports.Count)).FirstOrDefault();
+                if(row!=null){rows.Remove(row);outside[edge]=row;}
+            }
+            if(rows.Count>3&&rows.Count%2!=0)rows.Add(new List<ShopLane>());
+            var slots=Enumerable.Range(0,rows.Count).Select(i=>rows.Count<=3?i:i+i/2*2).ToList();
+            shopTop=slots.Last();
+            foreach(var l in lanes.Where(l=>l.West&&l.Ports[0].Cell.Side==1))l.Y=shopTop-l.Y;
+            for(int edge=0;edge<4;edge++)if(outside[edge]!=null)
+                foreach(var l in outside[edge])l.Y=edge%2==0?-4-edge/2:shopTop+4+edge/2;
+            // Sort by relative demand, so the materials used predominantly
+            // on one side lie nearest to it. Shared lanes occupy the middle.
+            int rank=0;
+            foreach(var row in rows.OrderByDescending(r=>r.Sum(l=>l.Ports.Sum(t=>t.Cell.Side==0?1:-1)))){
+                foreach(var l in row)l.Y=slots[rank];
+                rank++;
+            }
+            return lanes.ToDictionary(l=>l.Id);
+        }
+        // Reserve both the sorter tap and every relay cell. The other side
+        // can use the same column only when the two paths are disjoint.
+        bool FitPorts(List<ShopTap> ports,int index,Dictionary<int,ShopLane> lanes,HashSet<int> used){
+            if(index==ports.Count)return true;
+            var p=ports[index];
+            int dir=p.Cell.Side==0?1:-1;
+            int d=DistanceToLane(p,lanes[p.Id].Y);
+            if(d<0){
+                p.Offset=lanes[p.Id].West?-2:d==-4?-1:1;
+                return FitPorts(ports,index+1,lanes,used);
+            }
+            foreach(int side in new[]{0,-1,1,-2,2}){
+                if(side==-2&&(p.Cell.West||p.Cell.Ports.Any(t=>lanes[t.Id].West))||side==2&&p.Cell.East)continue;
+                // A sorter cannot take from upstream of the producer.
+                if(ports.Take(index).Any(t=>p.Id==t.Id&&t.Supply!=p.Supply&&
+                    (p.Supply?p.Cell.X+side>=t.X:p.Cell.X+side<=t.X)))continue;
+                if(ports.Take(index).Any(t=>p.Cell==t.Cell&&
+                    (t.Offset==side||Math.Abs(side)>1&&Math.Abs(t.Offset)>1&&Math.Sign(side)==Math.Sign(t.Offset))))continue;
+                int x=p.Cell.X+side;
+                // Columns at the side of a machine run on a stub of belt
+                // to the middle side socket. Front sockets reach three tiles.
+                var keys=new List<int>();
+                for(int z=-1;z<=d;z++)keys.Add(GridKey(x,p.Cell.Side*shopTop+dir*z));
+                if(keys.Any(used.Contains))continue;
+                p.Offset=side;used.UnionWith(keys);
+                if(FitPorts(ports,index+1,lanes,used))return true;
+                used.ExceptWith(keys);
+            }
+            return false;
+        }
+        void ArrangeShop(List<ShopCell> cells,Dictionary<int,ShopLane> lanes){
+            int x=0;
+            for(int i=0;i<cells.Count;i+=2){
+                var pair=cells.Skip(i).Take(2).ToList();
+                var taps=pair.SelectMany(c=>c.Ports).OrderByDescending(t=>DistanceToLane(t,lanes[t.Id].Y)).ToList();
+                if(pair.Any(c=>c.Ports.Count>5))throw new InvalidOperationException("超市单台超过五个总线接口");
+                pair[0].X=x;
+                int shift=0;
+                for(;shift<=5;shift++){
+                    if(pair.Count==2)pair[1].X=x+shift;
+                    if(FitPorts(taps,0,lanes,new HashSet<int>()))break;
+                }
+                if(shift>5)throw new InvalidOperationException("超市分拣端口不足");
+                // Four-grid pitch when the east flank is free. The next
+                // column can then use its own west tap without overlap.
+                x+=shift+(taps.Any(t=>t.Offset==2)?5:4);
+            }
+        }
+        // Keep integral corner positions. On longer straight sections use
+        // two legal 1.5-cell spans for every three cells of travel.
+        BlueprintBuilding ShopRun(BlueprintBuilding tip,int x,int y,BlueprintBuilding end=null){
+            float dx=x-tip.localOffset_x,dy=y-tip.localOffset_y;
+            int span=(int)Math.Round(Math.Abs(dx)+Math.Abs(dy));
+            if(span==0)return tip;
+            for(int done=0;done<span;){
+                int step=span-done>=3?3:1;
+                if(step==3){
+                    var mid=ShopBelt(tip.localOffset_x+Math.Sign(dx)*1.5f,tip.localOffset_y+Math.Sign(dy)*1.5f,90);
+                    Wire(tip,mid);tip=mid;
+                }
+                done+=step;
+                var next=done==span&&end!=null?end:ShopBelt(x-(span-done)*Math.Sign(dx),y-(span-done)*Math.Sign(dy),90);
+                Wire(tip,next);tip=next;
+            }
+            return tip;
+        }
+        BlueprintBuilding ShopBelt(float x,float y,int yaw){
+            var b=Piece(s.Take(Stock.Belts),x,y,yaw);
+            b.inputToSlot=b.outputToSlot=1;
+            return b;
+        }
+        void TapShop(ShopTap tap,BlueprintBuilding belt){
+            var c=tap.Cell;
+            int dir=c.Side==0?1:-1,origin=c.Side*shopTop;
+            int d=DistanceToLane(tap,(int)belt.localOffset_y);
+            int offset=tap.Offset,x=tap.X;
+            if(d<0&&d>=-3){
+                var port=new End(c.Unit,3,(d+2)*dir);
+                Arm(new End(belt,x),port,tap.Id);return;
+            }
+            if(d<0){
+                var port=new End(c.Unit,2-c.Side*2,-offset*dir);
+                if(tap.Supply)Arm(port,new End(belt,port.X),tap.Id);
+                else Arm(new End(belt,port.X),port,tap.Id);
+                return;
+            }
+            bool flank=Math.Abs(offset)>1;
+            int side=flank?(offset>0?1:3):c.Side*2;
+            End from=new End(c.Unit,side,flank?0:offset*dir);
+            Action<End,End> transfer=(a,b)=>{
+                if(tap.Supply)Arm(a,b,tap.Id);else Arm(b,a,tap.Id);
+            };
+            if(flank){
+                int heading=dir*(tap.Supply?1:-1)>0?0:180;
+                var a=ShopBelt(x,origin-dir*2,heading);
+                var b=ShopBelt(x,origin-dir,heading);
+                transfer(from,new End(a,x));
+                if(tap.Supply)Wire(a,b);else Wire(b,a);
+                from=new End(b,x);
+            }
+            if(tap.Relays==null){
+                tap.Relays=new List<int>();
+                for(int z=2;z<d;z+=4)tap.Relays.Add(z);
+            }
+            foreach(int z in tap.Relays){
+                int yaw=dir*(tap.Supply?1:-1)>0?0:180;
+                var a=ShopBelt(x,origin+z*dir,yaw);
+                var b=ShopBelt(x,origin+(z+1)*dir,yaw);
+                transfer(from,new End(a,x));
+                if(tap.Supply)Wire(a,b);else Wire(b,a);
+                from=new End(b,x);
+            }
+            transfer(from,new End(belt,from.X));
+        }
+        // Only reserve space for a two-cell transfer where a sorter
+        // actually needs it. Short belts often end before the next tap.
+        // FitPorts has already assigned disjoint pickup columns. Keeping
+        // lane order preserves that separation for opposite-facing arms.
+        static bool RelayPath(int distance,int taken,int from,List<int> path){
+            if(distance-from<=3)return true;
+            for(int z=Math.Min(from+3,distance-2);z>from;z--){
+                if((taken&(3<<z))!=0)continue;
+                path.Add(z);
+                if(RelayPath(distance,taken,z+1,path))return true;
+                path.RemoveAt(path.Count-1);
+            }
+            return false;
+        }
+        void CompressShop(Dictionary<int,ShopLane> lanes){
+            if(shopTop<=2||shopTop>24)return;
+            var rows=lanes.Values.Where(l=>l.Y>=0&&l.Y<=shopTop).GroupBy(l=>l.Y)
+                .OrderBy(g=>g.Key).Select(g=>g.ToList()).ToArray();
+            if(rows.Length>12||rows.Length==0)return;
+            var taps=rows.SelectMany(r=>r).SelectMany(l=>l.Ports).ToArray();
+            var ends=rows.SelectMany(r=>r).ToDictionary(l=>l.Id,l=>l.Ports.Max(p=>p.X));
+            var starts=rows.SelectMany(r=>r).ToDictionary(l=>l.Id,l=>l.Import?-3:l.Ports.Min(p=>p.X));
+            var laneIndex=Enumerable.Range(0,rows.Length).SelectMany(i=>rows[i].Select(l=>new{l.Id,Index=i}))
+                .ToDictionary(a=>a.Id,a=>a.Index);
+            var blocked=taps.Select(t=>Enumerable.Range(0,rows.Length).Where(i=>
+                rows[i].Any(l=>starts[l.Id]<=t.X&&ends[l.Id]>=t.X)).ToArray()).ToArray();
+            var slots=new int[rows.Length];
+            var paths=taps.Select(t=>new List<int>()).ToArray();
+            int budget=650;
+            for(int height=rows.Length-1;height<shopTop&&budget>0;height++){
+                Func<int,int,bool> place=null;
+                place=(row,start)=>{
+                    if(row<rows.Length){
+                        for(int y=start;y<=height-(rows.Length-1-row)&&budget>0;y++){
+                            slots[row]=y;
+                            if(place(row+1,y+1))return true;
+                        }
+                        return false;
+                    }
+                    budget--;
+                    for(int j=0;j<taps.Length;j++){
+                        var t=taps[j];bool upper=t.Cell.Side==1;
+                        int distance=slots[laneIndex[t.Id]];
+                        if(upper)distance=height-distance;
+                        paths[j].Clear();
+                        if(distance<=2)continue;
+                        int used=0;
+                        foreach(int i in blocked[j])used|=1<<(upper?height-slots[i]:slots[i]);
+                        if(!RelayPath(distance,used,-1,paths[j]))return false;
+                    }
+                    return true;
+                };
+                if(!place(0,0))continue;
+                foreach(var l in lanes.Values.Where(l=>l.Y>shopTop))l.Y+=height-shopTop;
+                for(int i=0;i<rows.Length;i++)foreach(var l in rows[i])l.Y=slots[i];
+                for(int j=0;j<taps.Length;j++)taps[j].Relays=paths[j];
+                shopTop=height;return;
+            }
+        }
+        // The short central lane can end before the first through-tap
+        // from the far side. Reuse its trailing space for those relays.
+        void FoldShopLanes(Dictionary<int,ShopLane> lanes){
+            if(!westShop||shopTop!=9)return;
+            var middle=lanes.Values.Where(l=>l.Y>=0&&l.Y<=shopTop).ToList();
+            if(middle.Any(l=>l.Y==4))return;
+            var shortRun=middle.Where(l=>l.Y==5).ToArray();
+            if(shortRun.Length==0)return;
+            int end=shortRun.Max(l=>l.Ports.Max(t=>t.X));
+            if(middle.Where(l=>l.Y<=1).SelectMany(l=>l.Ports)
+                .Any(t=>t.Cell.Side==1&&t.X<=end))return;
+            foreach(var l in lanes.Values){
+                if(l.Y==5)l.Y=4;
+                else if(l.Y>5)l.Y-=3;
+            }
+            shopTop=6;
+        }
+        bool shortShop,westShop;
+        // One Mk.I assembler alone can drain eight gears per cycle. Give
+        // belts their own wheel and iron run; reserve two other wheels for
+        // the assembler. All five smelters share the same ore intake.
+        Draft FastStarter(SupplyChain plan,ChainSheets sheets){
+            if(s.Mode==2||s.Dock!=0||s.Spray!=0||!ShopPlanner.IsOre(plan))return null;
+            var finals=plan.Steps.Where(n=>n.IsFinal).OrderBy(n=>n.Id).ToArray();
+            if(finals.Length!=3||!finals.Select(n=>n.Id).SequenceEqual(new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI})||
+                finals.Any(n=>n.Machines.Count!=1)||!finals.Select(n=>n.Recipe.Id).SequenceEqual(new[]{84,85,45}))return null;
+            if(!plan.Steps.Select(n=>n.Recipe.Id).OrderBy(id=>id).SequenceEqual(new[]{1,3,5,45,50,84,85})||
+                new[]{1,3,5,50}.Any(i=>!s.Prep.ContainsKey(i))||
+                plan.Steps.Any(n=>n.Machines.Count>(n.Id==Iron?5:n.Id==Gear?3:1)))return null;
+            var orders=finals.Select(n=>n.Machines.Single()).ToList();
+            var demand=new ShopDemand(plan,s.Limits);
+            var row=new StripInfo{Form=demand.Batch?8:9,Orders=orders,Ore=true};
+            PriorityRow(orders,row);
+            shortLinks=shortShop=true;
+            if(!Connect(false))throw new InvalidOperationException("开局超市分路失败");
+            foreach(int id in row.Feeds){
+                var belt=parts.Single(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]==id);
+                double qty=demand.Incoming[id];
+                row.InletQuantities.Add(qty);
+                belt.parameters[1]=(int)Math.Ceiling(qty-1e-7);
+            }
+            GridPower();
+            var bp=Finish(orders,false);
+            var draft=new Draft{Bill=s.Used,Short=s.Miss};
+            draft.Pages.Add(bp);draft.Strips.Add(row);draft.Delivery.Add(false);
+            sheets.Balanced=true;
+            return draft;
+        }
+        // Keep a one-customer intermediate beside its consumer. Moving
+        // these two pairs to the end frees two whole shared lanes and
+        // still leaves every common producer upstream of all of its users.
+        static bool PairEnds(List<ShopCell> cells,int pattern){
+            var sources=new List<ShopCell>();var sinks=new List<ShopCell>();
+            foreach(var a in cells){
+                if(a.Item.IsFinal||a.Item.Machines.Count!=1)continue;
+                var targets=cells.Where(c=>c.Job.Input.Contains(a.Item.Id)).ToList();
+                if(targets.Count!=1||!targets[0].Item.IsFinal||targets[0].Item.Input>0||
+                    sinks.Contains(targets[0]))continue;
+                sources.Add(a);sinks.Add(targets[0]);
+                if(sources.Count==2)break;
+            }
+            if(sources.Count!=2)return false;
+            var rest=cells.Except(sources).Except(sinks).ToList();
+            // Try both sides of the bus and both directions for the
+            // unpaired end products, keeping complete facing rows.
+            if(((pattern-1)&1)!=0){sources.Reverse();sinks.Reverse();}
+            var end=rest.Where(c=>c.Item.IsFinal&&c.Item.Input==0).ToList();
+            if(((pattern-1)&2)!=0)end.Reverse();
+            var start=rest.Except(end).ToList();
+            int split=Math.Min(2,end.Count);
+            cells.Clear();cells.AddRange(start);cells.AddRange(end.Take(split));
+            cells.AddRange(sources);cells.AddRange(sinks);
+            cells.AddRange(end.Skip(split));return true;
+        }
+        internal Draft ShopBus(SupplyChain plan,ChainSheets sheets){
+            if(s.Spray!=0||plan.Steps.Any(n=>n.Kind>1||n.Recipe.Out.Length!=1))
+                throw new InvalidOperationException("超市仅在图内制造、熔炼单产物配方");
+            var starter=FastStarter(plan,sheets);
+            if(starter!=null)return starter;
+            var cells=ShopCells(plan);
+            westShop=s.ShopPattern!=Stock.StraightShop&&plan.Active.Count(n=>n.Import>1e-7)>6&&cells.Count>=4;
+            if(westShop){
+                var visits=cells.SelectMany(c=>c.Job.Input).ToLookup(i=>i);
+                var first=cells.Where(c=>c.Job.Input.All(id=>plan.Nodes[id].Recipe==null))
+                    .OrderByDescending(c=>c.Job.Input.Count(id=>visits[id].Count()==1))
+                    .ThenByDescending(c=>!c.Item.IsFinal).Take(2).ToList();
+                if(first.Count==2&&first.Any(c=>c.Job.Input.Any(id=>visits[id].Count()==1)))
+                    cells=first.Concat(cells.Except(first)).ToList();
+                else westShop=false;
+            }
+            bool paired=s.ShopPattern>0&&PairEnds(cells,s.ShopPattern);
+            if(!paired)ClusterShop(cells);
+            else for(int i=0;i<cells.Count;i++){cells[i].Side=i%2;cells[i].X=i/2*5;}
+            var lanes=ShopLanes(cells);
+            // Adjacent workshops with one producer and one consumer can
+            // share a direct sorter. Keep every multi-consumer trunk intact.
+            var direct=new List<ShopLane>();
+            if(westShop||paired){
+                foreach(var l in lanes.Values.Where(l=>!l.Import&&l.Ports.Count==2)){
+                    var a=l.Ports.First(t=>t.Supply).Cell;
+                    var b=l.Ports.First(t=>!t.Supply).Cell;
+                    if(cells.IndexOf(b)!=cells.IndexOf(a)+2||a.East||b.West)continue;
+                    a.East=b.West=true;direct.Add(l);
+                }
+            }
+            if(direct.Count>0){
+                foreach(var l in direct)foreach(var t in l.Ports)t.Cell.Ports.Remove(t);
+                lanes=ShopLanes(cells);
+                ArrangeShop(cells,lanes);
+                if(direct.Any(l=>Math.Abs(l.Ports[0].Cell.X-l.Ports[1].Cell.X)>5)){
+                    foreach(var l in direct)foreach(var t in l.Ports){
+                        t.Cell.Ports.Add(t);t.Cell.East=t.Cell.West=false;
+                    }
+                    direct.Clear();lanes=ShopLanes(cells);ArrangeShop(cells,lanes);
+                }
+            }else ArrangeShop(cells,lanes);
+            FoldShopLanes(lanes);
+            CompressShop(lanes);
+            var orders=new List<Request>();
+            var targets=new Dictionary<int,int>(s.Limits);
+            foreach(var c in cells){
+                int y=c.Side==0?-2:shopTop+2;
+                c.Unit=Machine(c.Job,c.X,y);
+                if(!c.Item.IsFinal)continue;
+                orders.Add(c.Job);
+                int target;
+                if(targets.TryGetValue(c.Item.Id,out target))
+                    targets[c.Item.Id]=Math.Max(c.Item.Machines.Count*s.Stack(c.Item.Id),target);
+                int side=c.Side==0?2:0;
+                int step=lanes.Values.Any(l=>l.Y==(c.Side==0?-5:shopTop+5))?5:4;
+                var box=Store(c.X,y+(c.Side==0?-step:step),c.Item.Id,false,false);
+                Arm(new End(c.Unit,side,0),new End(box,2-side,0),c.Item.Id);
+            }
+            foreach(var l in direct){
+                var a=l.Ports.First(t=>t.Supply).Cell.Unit;
+                var b=l.Ports.First(t=>!t.Supply).Cell.Unit;
+                Arm(new End(a,1,0),new End(b,3,0),l.Id);
+            }
+            var demand=new ShopDemand(plan,targets);
+            var record=new StripInfo{Form=demand.Batch?8:9,Orders=orders,Delivery=s.Mode==2,Ore=ShopPlanner.IsOre(plan)};
+            var heads=new List<BlueprintBuilding>();
+            foreach(var l in lanes.Values.Where(l=>!l.Import)){
+                if(l.Ports.Where(t=>t.Supply).Max(t=>t.X)>=l.Ports.Where(t=>!t.Supply).Min(t=>t.X))
+                    throw new InvalidOperationException("总线的供料端必须先于取料端");
+            }
+            foreach(var l in lanes.Values.OrderByDescending(l=>l.Y).ThenBy(l=>l.First)){
+                int start=l.Import?-3:l.Ports.Min(t=>t.X),end=l.Ports.Max(t=>t.X);
+                var byX=l.Ports.ToLookup(t=>t.X);
+                BlueprintBuilding last=null;
+                for(int x=start;x<=end;x++){
+                    var b=ShopBelt(x,l.Y,90);
+                    if(last!=null)Wire(last,b);
+                    else if(l.Import){
+                        double qty=demand.Incoming[l.Id];
+                        record.InletQuantities.Add(qty);
+                        b.parameters=new[]{l.Id,(int)Math.Min(int.MaxValue,Math.Ceiling(qty-1e-7))};
+                        heads.Add(b);
+                    }
+                    foreach(var tap in byX[x])TapShop(tap,b);
+                    last=b;
+                    if(end-x>=3&&!byX.Contains(x+1)&&!byX.Contains(x+2)){
+                        last=ShopBelt(x+1.5f,l.Y,90);
+                        Wire(b,last);x+=2;
+                    }
+                }
+            }
+            record.Feeds=heads.Select(b=>b.parameters[0]).ToArray();
+            if(!new HashSet<int>(record.Feeds).SetEquals(demand.Incoming.Keys))
+                throw new InvalidOperationException("超市总线与需求不一致");
+            if(s.Dock>0)ShopStations(heads,sheets);
+            else if(s.Mode==2)ShopDepots(heads,lanes);
+            else shortShop=true;
+            if(parts.Count>12500||cells.Max(c=>c.X)>950)
+                throw new InvalidOperationException("一体超市过大，请减少建筑种类或调低目标。");
+            GridPower();
+            var bp=Finish(orders,s.Mode==2);
+            var draft=new Draft{Bill=s.Used,Short=s.Miss};
+            draft.Pages.Add(bp);draft.Strips.Add(record);draft.Delivery.Add(s.Mode==2);
+            return draft;
+        }
+        void ShopStations(List<BlueprintBuilding> heads,ChainSheets sheets){
+            int id=s.Dock==1?GameIds.PLS:GameIds.ILS;
+            if(!s.Unlocked(id))throw new InvalidOperationException(s.Name(id)+" 未解锁");
+            var lanes=heads.Select(b=>new TowerLane{End=b,Material=b.parameters[0],Target=(int)b.localOffset_y})
+                .OrderBy(p=>p.Target).ToArray();
+            var packs=PackTowers(lanes);
+            if(packs.Count>2)throw new InvalidOperationException("超市需要超过两座物流塔，请减少进料种类");
+            one=sheets;
+            Mount(lanes,packs,-3,-1);
+            sheets.TowerIn=true;
+        }
+        // Inputs and targets are both sorted by y. Two bends may use the
+        // same column unless the earlier one has to pass the other inlet.
+        // Solve the two directions independently, inside to outside.
+        static int[] ShopTurns(int[] from,int[] to){
+            var turns=new int[from.Length];
+            for(int i=0;i<from.Length;i++)if(from[i]>to[i]){
+                turns[i]=1;
+                for(int j=i-1;j>=0&&from[j]>=to[i];j--)turns[i]=Math.Max(turns[i],turns[j]+1);
+            }
+            for(int i=from.Length-1;i>=0;i--)if(from[i]<to[i]){
+                turns[i]=1;
+                for(int j=i+1;j<from.Length&&from[j]<=to[i];j++)turns[i]=Math.Max(turns[i],turns[j]+1);
+            }
+            return turns;
+        }
+        // A single demand box per item, with a monotone fan-in to the bus.
+        // These are internal connections; there are no exposed belt inputs.
+        void ShopDepots(List<BlueprintBuilding> heads,Dictionary<int,ShopLane> lanes){
+            if(!s.CanDeliver||!s.Unlocked(GameIds.Dispenser))
+                throw new InvalidOperationException("需要解锁物流配送器");
+            int n=heads.Count;
+            var inputs=heads.OrderBy(h=>h.localOffset_y).ToArray();
+            var targets=inputs.Select(h=>(int)h.localOffset_y).ToArray();
+            var rows=Enumerable.Range(0,n).Select(i=>shopTop/2+2*i-(n-1)).ToArray();
+            // Use the three sockets of a high-fanout demand box before
+            // letting a single sorter throttle several downstream workshops.
+            var demand=inputs.Select(h=>lanes[h.parameters[0]].Ports.Count).ToArray();
+            int high=Array.IndexOf(demand,demand.Max());
+            bool fast=s.ShopPattern==Stock.ParallelDepot;
+            int rear=fast?1-high%2:1;
+            var boost=demand.Select(count=>fast&&count>=5).ToArray();
+            // Rear belts must pass at their original y through the gap
+            // between front boxes. Move their box one tile instead.
+            int gap=3;
+            var exits=(int[])rows.Clone();
+            for(int i=0;i<n;i++)if(boost[i]){
+                if(i%2==rear){rows[i]--;gap=4;}
+                else exits[i]++;
+            }
+            var turns=ShopTurns(exits,targets);
+            int front=-6-turns.Max();
+            for(int i=0;i<n;i++){
+                var head=inputs[i];int y=targets[i],row=exits[i];
+                // Stagger two banks. Each rear outlet runs through the
+                // empty channel between the two adjacent front boxes.
+                int left=i%2==rear?front-gap:front;
+                int bend=front+2+turns[i];
+                var box=Store(left,rows[i],head.parameters[0],true,true);
+                BlueprintBuilding tail=null;
+                if(boost[i])for(int k=-1;k<=0;k++){
+                    var stub=ShopBelt(left+2,rows[i]+k,0);
+                    if(tail!=null)Wire(tail,stub);
+                    Arm(new End(box,1,-k),new End(stub,left+2),head.parameters[0]);
+                    tail=stub;
+                }
+                var tip=ShopBelt(left+2,row,90);
+                if(tail!=null)Wire(tail,tip);
+                Arm(new End(box,1,boost[i]?-1:0),new End(tip,left+2),head.parameters[0]);
+                if(row!=y){
+                    tip=ShopRun(tip,bend,row);
+                    tip=ShopRun(tip,bend,y);
+                }
+                ShopRun(tip,-3,y,head);head.parameters=new int[0];
+            }
+        }
+    }
+}
+
+

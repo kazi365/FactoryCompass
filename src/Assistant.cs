@@ -8,12 +8,12 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
-[assembly: System.Reflection.AssemblyVersion("0.1.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.1.3.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.3")]
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0")]
 
 namespace FactoryCompass {
-    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.1.3")]
+    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.2.0")]
     [BepInProcess("DSPGAME.exe")]
     public sealed partial class Assistant:BaseUnityPlugin {
         ConfigEntry<KeyCode> toggle;
@@ -58,7 +58,7 @@ namespace FactoryCompass {
                 if(!visible) { if(diagnosticsUi.Scan!=null)diagnosticsUi.Scan=null;return; }
                 if(page!=Page.Monitor&&diagnosticsUi.Scan!=null&& !trail.Contains(Page.Monitor))diagnosticsUi.Scan=null;
                 if(playingAtOpen!=World.Playing || UIRoot.instance==null) { Hide(); return; }
-                if(page==Page.Stages&&hasJob&&(!Here(job.Session)||Location()!=job.World)){StartHome();Dirty();Alert("星球已变化，请点继续施工重新核对。");return;}
+                if(page==Page.Stages&&hasJob&&(!Here(job.Session)||Location()!=job.World)){StartHome();Dirty();Alert("星球已变化，请点继续建造重新核对。");return;}
                 if(Input.GetKeyDown(KeyCode.Escape)) { VFInput.UseEscape(); Back(); return; }
                 if(resX!=Screen.width || resY!=Screen.height) Resize();
                 if(notice!="" && Time.unscaledTime>noticeEnd) { notice=""; Footer(); }
@@ -105,7 +105,6 @@ namespace FactoryCompass {
         void Show() {
             if(World.Playing!=playingAtOpen) {
                 mallUi.MallTier=mallUi.MallMode=mallUi.MallFeed=mallUi.MallShape=0;mallUi.ExternalSender=false; mallUi.DraftPage=0;
-                if(!mallUi.EditedBasket)mallUi.StartedMall=false;
             }
             playingAtOpen=World.Playing;mallUi.MallDirty=true;
             notice=""; Resize(); Redraw();
@@ -113,7 +112,8 @@ namespace FactoryCompass {
             Logger.LogInfo("Open "+(playingAtOpen?"factory":"menu")+" / "+Screen.width+"x"+Screen.height+" / UI scale "+canvas.scaleFactor);
         }
         void Hide() {
-            DropPreview();
+            CloseFlyout();ClearHint();
+            DropPreview();CancelGoalSearch();
             visible=false;
             if(root==null) return;
             if(EventSystem.current!=null && EventSystem.current.currentSelectedGameObject!=null &&
@@ -122,7 +122,7 @@ namespace FactoryCompass {
         }
         void OnDestroy() {
             FlushPendingUpdate();
-            DropPreview();
+            DropPreview();CancelGoalSearch();
             if(root!=null) Destroy(root.gameObject);
             ReleaseSkin();
             if(font!=null && createdFont) Destroy(font);

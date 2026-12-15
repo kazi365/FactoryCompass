@@ -25,6 +25,58 @@ namespace FactoryCompass {
         public static ChainSheets Make(SupplyChain plan, Stock s){
             return Compare(plan,s).First();
         }
+        // Shops share a single material boundary and one physical bus.
+        public bool IntegratedMall;
+        internal int StonePorts {get{return Layouts.Pages[0].buildings.Count(b=>
+            Stock.Belts.Contains(b.itemId)&&b.parameters!=null&&b.parameters.Length>0&&b.parameters[0]==GameIds.Stone);}}
+        public bool OnePlacement {get{return Single||IntegratedMall;}}
+        internal ChainSheets Evaluated(SupplyChain plan,Stock stock,Func<bool> stop){
+            // Never write a partial forecast into the preview or a saved job.
+            var copy=(ChainSheets)MemberwiseClone();
+            copy.Trial=Forecast(plan,stock,stop);
+            return copy;
+        }
+        public static ChainSheets Mall(SupplyChain plan,Stock source){
+            bool ore=ShopPlanner.IsOre(plan);
+            if(plan.Active.Any(n=>n.Borrow>1e-7))throw new InvalidOperationException("一体超市不能依赖本星的临时余量");
+            var s=source.Fresh();
+            s.IntegratedMall=true;s.Suite=true;s.Feed=0;s.Shape=0;
+            if(s.Dock>0)s.DockSide=1;
+            if(s.Mode!=2||s.Dock>0)s.Mode=1;
+            // Size the entire requested bundle before enforcing the paste cap.
+            s.Limit=-1;
+            var finals=plan.Steps.Where(n=>n.IsFinal).OrderBy(n=>n.Id).ToList();
+            var shop=new ChainSheets{Joined=true,IntegratedMall=true,Bots=s.Mode==2};
+            var bus=new Layout(s).ShopBus(plan,shop);
+            shop.Append(bus,0);
+            shop.ReadUnits(plan);
+            shop.EquipShop(plan,s);
+            if(plan.Steps.Any(n=>PlantBalance.At(shop.Capacity,n.Id)+1e-6<n.Rate))
+                throw new InvalidOperationException("超市设备产能不足");
+            shop.Audit(plan,s);shop.Estimate(plan);
+            var draft=shop.Layouts;
+            if(draft.Pages.Count!=1||draft.Strips.Count!=1||!shop.Joined)
+                throw new InvalidOperationException("无法生成完整的一体超市");
+            var bp=draft.Pages[0];
+            var storage=new HashSet<int>(bp.buildings.Where(a=>Stock.Arms.Contains(a.itemId)&&
+                a.outputObj!=null&&a.outputObj.itemId==GameIds.SmallStorage).Select(a=>(int)a.filterId));
+            if(finals.Any(n=>!storage.Contains(n.Id)))
+                throw new InvalidOperationException("成品箱没有全部接通，请检查目标");
+            Layout.Validate(bp);
+            Layout.ValidatePowerClearance(bp);
+            string name=s.Name(finals[0].Id)+(finals.Count==1?"":"等 "+finals.Count+" 种");
+            bp.shortDesc="一体超市 "+name;
+            string supply=string.Join("、",draft.Strips[0].Feeds.Select(s.Name).ToArray());
+            string mode=shop.TowerIn?(s.Dock==1?"行星塔":"星际塔"):shop.Bots?"配送箱":"传送带";
+            string description=(ore?"纯原矿":"零件总线")+" · "+mode+"    "+supply+"。"+
+                (shop.TowerIn?"设置对端供应并补充运输机。":shop.Bots?"设置供货箱并补充配送运输机。":"按带头图标接入。")+
+                "接通电网，从两侧成品箱取货。";
+            if(!shop.Bots&&!shop.TowerIn)description+=draft.Strips[0].Form==8?"带头标本批用量。":"带头标每分钟用量。";
+            bp.desc=description.Length>186?description.Substring(0,185)+"…":description;
+            if(source.Limit>0&&shop.Parts>source.Limit)
+                shop.Constraints.Insert(0,"整图 "+shop.Parts+" 件，当前蓝图上限 "+source.Limit+" 件");
+            return shop;
+        }
         static ChainSheets Compact(SupplyChain plan,Stock source,bool bots) {
             if(source.Spray>0||plan.Active.Any(n=>n.Borrow>0 || n.IsFinal && n.Input>0 || n.Recipe==null && n.Id!=GameIds.IronOre && n.Id!=GameIds.CopperOre && n.Id!=GameIds.Stone))return null;
             var jobs=plan.Steps.Where(n=>n.IsFinal).SelectMany(n=>n.Machines).ToList();
@@ -98,6 +150,31 @@ namespace FactoryCompass {
             if(count>10)Warn(k,s.Name(material)+" 运力不足，缩短配送距离或拆分产线");
             return Math.Min(10,count);
         }
+        // Unstacked capacity of this ingredient's own input lane. A lower
+        // grade on a different branch must not slow the entire shop.
+        internal static double ShopLaneRate(BlueprintBuilding[] parts,int item){
+            var head=parts.FirstOrDefault(b=>Stock.Belts.Contains(b.itemId)&&b.parameters!=null&&
+                b.parameters.Length>0&&b.parameters[0]==item);
+            if(head==null){
+                var pickup=parts.FirstOrDefault(a=>Stock.Arms.Contains(a.itemId)&&a.filterId==item&&
+                    a.inputObj!=null&&a.inputObj.itemId==GameIds.SmallStorage&&
+                    a.outputObj!=null&&Stock.Belts.Contains(a.outputObj.itemId));
+                if(pickup==null)return 0;
+                head=pickup.outputObj;
+            }
+            double rate=ArmTransport.Belt(head.itemId);
+            int remaining=parts.Length;
+            for(var b=head.outputObj;b!=null&&Stock.Belts.Contains(b.itemId)&&--remaining>0;b=b.outputObj)
+                rate=Math.Min(rate,ArmTransport.Belt(b.itemId));
+            return rate;
+        }
+        // Forecast and fleet advice must agree on the extra courier
+        // capacity needed when several sorters drain a single box.
+        double DepotLoad(BlueprintBuilding[] parts,Stock stock,int id,double needed,List<BlueprintBuilding> outlets){
+            if(!IntegratedMall||Shelf.Count==0||outlets.Count<2)return needed;
+            double unload=outlets.Sum(a=>ArmTransport.Rate(stock,a));
+            return Math.Max(needed,Math.Min(ShopLaneRate(parts,id),unload));
+        }
         internal void Audit(SupplyChain plan,Stock s){
             if(Single){
                 foreach(var warning in transportWarnings)Constraints.Remove(warning);
@@ -120,18 +197,22 @@ namespace FactoryCompass {
                     double needed=PlantBalance.At(imports,material);
                     if(Joined&&plan.Nodes.ContainsKey(material))needed=plan.Nodes[material].Import;
                     row.InputRates[material]=needed;
-                    if(needed>max+1e-7)Warn(k,s.Name(material)+" 可能超过单条带的运量");
+                    double limit=IntegratedMall?ShopLaneRate(pieces,material):max;
+                    if(needed>(limit>0?limit:max)+1e-7)Warn(k,s.Name(material)+" 可能超过单条带的运量");
                     if(!Bots)continue;
                     var port=pieces.FirstOrDefault(b=>b.itemId==GameIds.Dispenser&&b.filterId==material&&b.parameters[1]==2);
                     if(port==null)throw new InvalidOperationException("缺少 "+s.Name(material)+" 的需求箱。");
                     var chest=port.inputObj;
-                    if(arms.Where(a=>a.inputObj==chest).Sum(a=>ArmTransport.Rate(s,a))+1e-7<needed)Warn(k,s.Name(material)+" 需求箱出料较慢");
+                    var outlets=arms.Where(a=>a.inputObj==chest).ToList();
+                    double unload=outlets.Sum(a=>ArmTransport.Rate(s,a));
+                    if(unload+1e-7<needed)Warn(k,s.Name(material)+" 需求箱出料较慢");
                     if(s.ExternalSender && !Units.ContainsKey(material)){
                         advice.Add(s.Name(material)+"由图外送");
                     }else if(Dispatch.Contains(material)){
                         advice.Add(s.Name(material)+"×0");
                     }else{
-                        int take=Fleet(k,material,needed,false,s);
+                        double load=DepotLoad(pieces,s,material,needed,outlets);
+                        int take=Fleet(k,material,load,false,s);
                         advice.Add(s.Name(material)+"×"+take);
                         Couriers+=take;
                     }

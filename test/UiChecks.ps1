@@ -44,7 +44,7 @@ $all = foreach ($file in $files) {
 $text = $all -join [Environment]::NewLine
 $members = [regex]::Match($text,'enum Page\s*\{([^}]+)\}').Groups[1].Value
 $pages = @(($members -split ',') | ForEach-Object { $_.Trim() })
-if ($pages.Count -ne 26) { $issues.Add("Unexpected page count $($pages.Count)") }
+if ($pages.Count -ne 19) { $issues.Add("Unexpected page count $($pages.Count)") }
 foreach ($page in $pages) {
     if ($page -ne 'Home' -and $text -notmatch "\b(?:Go|OpenTask)\(Page\.$page\b") { $issues.Add("Missing entry $page") }
 }
@@ -52,10 +52,16 @@ foreach ($ref in [regex]::Matches($text,'\bPage\.(\w+)')) {
     if ($ref.Groups[1].Value -notin $pages) { $issues.Add("Residual reference $ref") }
 }
 if ($text -match 'LineDrawer|\bTuning\s*\(|计算设置') { $issues.Add('Retired settings or drawer found') }
-if ($text -notmatch 'Center\(body,"来源",1002,') { $issues.Add('Supply source column moved') }
+if (!$text.Contains('new[]{"合成路线","本星产能"}') -or !$text.Contains('new[]{"图纸预览","物流与布局"}')) { $issues.Add('Unexpected planning tabs') }
 if ($text -notmatch 'KeyCode\.Escape\)\)\s*\{\s*VFInput\.UseEscape\(\);\s*Back\(\)') { $issues.Add('Escape no longer uses Back') }
-foreach ($tab in '图纸预览','物流与布局','配方与物料','方案对比','工厂诊断','星球供需','施工验收','科技建议') {
+foreach ($tab in '图纸预览','物流与布局','工厂诊断','星球供需','施工验收','科技建议') {
     if (!$text.Contains('"' + $tab + '"')) { $issues.Add("Missing panel $tab") }
+}
+foreach ($removed in '补库存','持续生产','批量设置','返回选料','返回物料','工序与检查','比较方案','方案对比','试运行','布局偏好','保产量','省材料','深度优选','CalcPriority','Page.ComparePlans','配方与物料','常规配方','生产方式','外接推荐','一键外接余量充足的材料','RecipeSelector(','MaterialTab','FeedComparison','PlanTab.Materials','Page.Machines','Page.Basket','SetCount(','点 − / + 调台数') {
+    if ($text.Contains($removed)) { $issues.Add("Retired manual planning control found $removed") }
+}
+foreach ($required in 'RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','看一体图','看布局','GoalStatus(inputs,pending)') {
+    if (!$text.Contains($required)) { $issues.Add("Missing automatic planning result $required") }
 }
 if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
 "UI checks OK. $($files.Count) source files, $coordinates geometry arguments, $($pages.Count) pages."

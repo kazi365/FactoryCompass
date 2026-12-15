@@ -45,57 +45,14 @@ namespace FactoryCompass {
                 Alert("已扣除本星满速产能 "+Num(existing)+" / 分。新增目标 "+delta+" / 分。");
             },1,16);
             if(sheets!=null){
-                string reason=sheets.Constraints.FirstOrDefault();
-                if(sheets.Trial!=null&&!mallUi.Refill&&sheets.Trial.Fulfilment<.99999)reason="试运行预计 "+Num(Math.Round(sheets.Trial.Rate[id],1))+" / 分。可用「比较方案 → 深度优选」找出货更快的排布。";
-                bool special=sheets.IsFractionator||sheets.LoopRecipe>0||chain==null;
-                Label(body,reason??(special?"分馏/自循环产线已锁定核心闭环，可直接查看施工图。":"在「工序与检查」中把已有零件改成外接。"),37,322,813,40,15,reason==null?Mute:Gold);
-                int stepCount=chain!=null?chain.Steps.Count():1;
-                int importCount=chain!=null?chain.Active.Count(x=>x.Import>0):sheets.Layouts.Strips[0].Feeds.Length;
-                Label(body,stepCount+" 道工序    ·    "+sheets.Units.Values.Sum(x=>x.Count)+" 台    ·    "+Num(sheets.Power)+" MW    ·    "+importCount+" 种外接料",37,370,810,39,16,Ice);
+                int steps=chain!=null?chain.Steps.Count():1;
+                Label(body,steps+" 道工序    ·    生产设备功率 "+Num(Math.Round(sheets.Power,2))+" MW",37,323,813,38,15,Blue);
+                Label(body,"修改目标后会自动重新计算。",37,366,813,35,14,Mute);
             }
         }
         void ApplyGrade(int grade){
             lineUi.CalcGrade=grade;int p=LDB.items.Select(GameIds.Proliferator(grade)).Ability;
             planner.Bonus=Cargo.incTableMilli[p];planner.Acc=Cargo.accTableMilli[p];planner.Power=Cargo.powerTableRatio[p];Dirty();
-        }
-        void SprayPanel(RectTransform host){
-            double v;if(!Expression.Try(rateField.text,out v)||v<=0)return;
-            int original=planner.Spray;double rate=v*(lineUi.Seconds?60:1);
-            Options(host,16,63,287,32,new[]{"I 级","II 级","III 级"},lineUi.CalcGrade-1,k=>{ApplyGrade(k+1);Schedule();},13);
-            var proto=LDB.items.Select(GameIds.Proliferator(lineUi.CalcGrade));
-            Right(host,(World.Item(proto.ID)?"":"未解锁  ·  ")+"每瓶 "+proto.HpMax+" 次    "+Num(rate)+" 件 / 分",310,63,406,32,13,World.Item(proto.ID)?Mute:Gold);
-            var data=new Plan[3];var usage=new double[3];
-            int netDoses=lineUi.CoatFeed?Math.Max(1,proto.HpMax+(int)(proto.HpMax*Cargo.incTableMilli[proto.Ability]+.1)-1):Math.Max(1,proto.HpMax);
-            try{for(int i=0;i<3;i++){
-                planner.Spray=i;var a=SpecialTheoretical(rate);data[i]=a;
-                usage[i]=a.SprayDoses(i)/netDoses;
-            }}finally{planner.Spray=original;}
-            double baseRaw=data[0].Supply.Values.Sum();
-            bool fraction=lineUi.Fractionate&&lineUi.Product==GameIds.Deuterium;
-            var counts=fraction&&HasLayout?lineUi.Displayed.FractionatorCounts:null;
-            Formula lf;
-            bool speedOnly=lineUi.LoopRecipe>0&&planner.Loops.TryGetValue(lineUi.LoopRecipe,out lf)&&!lf.Productive;
-            Func<int,bool> valid=i=>(i==0||World.Item(proto.ID))&&!(speedOnly&&i==1)&&
-                (!fraction||counts!=null&&counts[i>0?1:0]>0);
-            var best=Enumerable.Range(0,3).Where(valid).OrderBy(i=>data[i].Supply.Values.Sum()/Math.Max(1,baseRaw)*.50+data[i].Machines/Math.Max(1,data[0].Machines)*.30+data[i].MW/Math.Max(.01,data[0].MW)*.2+usage[i]/Math.Max(1,baseRaw)).DefaultIfEmpty(-1).First();
-            for(int i=0;i<3;i++){
-                int mode=i;var a=data[i];
-                var row=Round(host,16,111+i*68,704,61,i==original?Selected:Panel,8);
-                Title(row,sprayNames[i]+(best==i?"   ·   推荐":""),14,0,140,61,15);
-                if(!valid(i)){
-                    string why=speedOnly&&i==1?"该配方不支持额外产出":i>0&&!World.Item(proto.ID)?"该等级增产剂未解锁":
-                        counts==null&&lineUi.Invalid==""?"正在计算分馏方案…":"当前科技或场地无法排布此方案";
-                    Label(row,why,162,3,420,48,13,Mute);
-                    continue;
-                }
-                Label(row,Num(a.Machines)+" 台      "+Num(a.MW)+" MW      增产剂 "+Num(usage[i])+" 瓶 / 分",162,3,420,29,13,Ice);
-                double delta=baseRaw-a.Supply.Values.Sum();
-                Label(row,delta>0?"每分钟少用 "+Num(delta)+" 件外接料":"外接原料 "+Num(a.Supply.Values.Sum())+" 件 / 分",162,31,420,27,13,Blue);
-                ButtonAt(row,mode==original?"已选":"应用",593,14,96,33,delegate{planner.Spray=mode;Schedule();},mode==original?1:0,13);
-            }
-            Label(host,fraction?"分馏的两种喷涂效果相同。塔数按各自布局计算，耗药按目标补氢量估算。":lineUi.LoopRecipe>0?"按目标净产量计算耗药，包含回流料。整图满载用量见预览。":"推荐优先节省外接原料，再比较设备、用电和药剂消耗。按每件输入喷一次估算。",19,324,695,32,13,Mute);
-            Label(host,lineUi.CoatFeed?"图内有喷涂机和内置自喷环，药剂用量已按自喷节省估算。未计制药及喷涂机电耗。":"图内有喷涂机和药带，需外接增产剂。未计制药、喷涂机电耗及自喷。",19,365,536,43,12,Gold);
-            if(best>=0)ButtonAt(host,"使用推荐",570,369,150,35,delegate{planner.Spray=best;Schedule();},1,13);
         }
     }
 }

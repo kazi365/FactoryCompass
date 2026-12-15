@@ -10,6 +10,13 @@ namespace FactoryCompass
         public bool IsFractionator;
         public static ChainSheets FractionateOne(Stock source, int targetRate)
         {
+            var set=BuildFractionateOne(source,targetRate);
+            set.Trial=set.Forecast(null,source);
+            return set;
+        }
+
+        internal static ChainSheets BuildFractionateOne(Stock source, int targetRate)
+        {
             var s = source.Fresh();
             var set = new ChainSheets { Joined = true, Variant = s.Variant, IsFractionator = true };
             double actualRate;
@@ -23,13 +30,6 @@ namespace FactoryCompass
             set.Capacity[GameIds.Deuterium] = actualRate;
             double unitMw = 0.72 * (s.Spray > 0 ? s.Power : 1.0);
             set.Power = count * unitMw;
-            var flow = new FlowResult { Seconds = 240, Fulfilment = Math.Min(1.0, actualRate / Math.Max(1e-6, targetRate)), Nodes = count };
-            flow.Rate[GameIds.Deuterium] = actualRate;
-            flow.Made[GameIds.Deuterium] = actualRate * 4;
-            flow.Upper[GameIds.Deuterium] = actualRate;
-            flow.Delivered[GameIds.Deuterium] = actualRate;
-            flow.First[GameIds.Deuterium] = 10;
-            set.Trial = flow;
             set.EstimateSpecial(GameIds.Deuterium, targetRate);
             return set;
         }

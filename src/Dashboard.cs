@@ -64,7 +64,7 @@ namespace FactoryCompass {
                 return;
             }
             DashboardCard(0,"产线规划",World.Name(lineUi.Product),lineUi.Product,Teal,delegate{ResetPlanTabs();Go(Page.Calc);});
-            DashboardCard(1,"建筑超市","多种建筑共用供料",GameIds.AssemblerI,Blue,delegate{OpenTask(Page.Choose);});
+            DashboardCard(1,"建筑超市","一张图生产多种建筑",GameIds.AssemblerI,Blue,delegate{OpenTask(Page.Choose);});
             DashboardCard(2,"黑雾回收","筛选并导出掉落物",GameIds.AnalysisBase,Gold,delegate{Go(Page.Salvage);});
             DashboardCard(3,"本地蓝图库","共 "+catalog.All.Count+" 张蓝图",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});
 
@@ -87,7 +87,7 @@ namespace FactoryCompass {
             Label(monitor,"工厂诊断    ·    星球供需    ·    施工验收    ·    科技建议",141,0,width-185,70,13,Mute);
             Arrow(monitor,width-23,34,Blue);
             if(pinPlanet!=null)ButtonAt(body,"清除标记",32+width,501,110,44,delegate{pinPlanet=null;Dirty();},0,13);
-            if(hasJob)ButtonAt(body,"继续施工    "+(job.Page+1)+" / "+job.Pages.Layouts.Pages.Count,690,501,194,44,ResumeJob,1,13);
+            if(hasJob)ButtonAt(body,job.Pages.IntegratedMall?"继续建造超市":"继续建造    "+(job.Page+1)+" / "+job.Pages.Layouts.Pages.Count,690,501,194,44,ResumeJob,1,13);
         }
         void TechPage(){
             Section("下一步科技",World.Playing?"根据当前进度":"开局参考");

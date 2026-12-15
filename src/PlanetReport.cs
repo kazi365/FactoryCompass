@@ -93,14 +93,14 @@ namespace FactoryCompass {
             Dirty();
         }
         void MonitorPage(){
-            Section("施工验收",hasJob&&job.Pages.Single?"设备周期计数    ·    每 3 秒刷新":"本星近一分钟   ·   每 3 秒刷新");
+            Section("施工验收",hasJob&&(job.Pages.Single||job.Pages.Modular)&&!job.Pages.IntegratedMall?"设备周期计数    ·    每 3 秒刷新":"本星近一分钟   ·   每 3 秒刷新");
             if(!MonitorReady()){
-                Center(body,"进入存档，打开本星施工图后再验收。",49,179,806,136,19,Ice);
+                Center(body,"进入存档，打开本星的建造页面后再验收。",49,179,806,136,19,Ice);
                 Rule();ButtonAt(body,"回到首页",662,516,210,52,delegate{StartHome();Dirty();},2,17);return;
             }
             var intent=PlanSpec.Parse(job.Spec);
-            if(job.Pages.Single&&!intent.Refill){PlantMonitor(intent);return;}
-            Label(body,"已标记 "+job.Done.Count+" / "+job.Pages.Level.Count+" 张    ·    "+(intent.Refill?"看全星库存":"看本星相对施工前的产量变化"),34,69,811,36,14,Blue);
+            if((job.Pages.Single||job.Pages.Modular)&&!job.Pages.IntegratedMall&&!intent.Refill){PlantMonitor(intent);return;}
+            Label(body,(job.Pages.IntegratedMall?"一体超市":"已标记 "+job.Done.Count+" / "+job.Pages.Level.Count+" 张")+"    ·    "+(intent.Refill?"看全星库存":"看本星相对建造前的产量变化"),34,69,811,36,14,Blue);
             Rows(body,"watch",32,116,840,320,diagnosticsUi.WatchList.Count,40,(host,i)=>{
                 var r=diagnosticsUi.WatchList[i];int id=r.Item;
                 long prior=0;diagnosticsUi.Baseline.TryGetValue(id,out prior);long now=intent.Refill?r.Inventory:r.Make-prior;
@@ -114,9 +114,9 @@ namespace FactoryCompass {
                 },0,15);
                 ButtonAt(row,"查原因",713,4,100,29,OpenScan,1,15);
             });
-            Label(body,"基准为首次打开这套施工图时的全星产量。旧厂波动、进出口、库存和统计延迟都会影响结果。",35,437,829,49,15,Mute);
+            Label(body,"基准为首次打开这套蓝图时的全星产量。旧厂波动、进出口、库存和统计延迟都会影响结果。",35,437,829,49,15,Mute);
             Rule();ButtonAt(body,"重新记基准",32,518,157,46,delegate{diagnosticsUi.Basis="";SetBaseline();RefreshMonitor();},0,16);
-            ButtonAt(body,"回施工图",662,516,210,52,ResumeJob,2,17);
+            ButtonAt(body,"返回建造",662,516,210,52,ResumeJob,2,17);
         }
     }
 }

@@ -43,15 +43,18 @@ namespace FactoryCompass {
                 "/"+h.recipeUnlocked.Count;
         }
         PlanSpec CurrentSpec(){
-            var extra=sheets.Single?lineUi.LineSpec:new PlanSpec();
-            return new PlanSpec{SelfSpray=extra.SelfSpray,Narrow=extra.Narrow,Dock=extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
-                Tier=mallUi.MallTier,Mode=mallUi.MallMode,Shape=mallUi.MallShape,Feed=mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
-                BeltTier=lineUi.LineBelt,ArmTier=lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=lineUi.LockedUnits,Recipes=lineUi.LockedRecipes,
+            var extra=(sheets.Single||sheets.Modular)&&!sheets.IntegratedMall?lineUi.LineSpec:new PlanSpec();
+            return new PlanSpec{SelfSpray=extra.SelfSpray,Narrow=extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
+                Tier=mallUi.MallTier,Mode=sheets.IntegratedMall&&shopMode==3?2:mallUi.MallMode,Shape=mallUi.MallShape,Feed=sheets.IntegratedMall?Math.Min(2,shopMode):mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
+                BeltTier=lineUi.LineBelt,ArmTier=lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single||sheets.Modular?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=lineUi.LockedUnits,Recipes=lineUi.LockedRecipes,
                 UsePlanet=borrowLocal&&canBorrow,Refill=mallUi.Refill,Choice=sheets.Key,Orders=mallUi.Basket,
                 Limits=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,true)),Rates=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,false)),
                 Buy=buy,Confirmed=mallUi.Confirmed};
         }
         static string Revision(ChainSheets set,string spec){
+            // Stocking and continuous orders may share the same geometry
+            // but have different calculated inlet rates in the saved index.
+            if(set.IntegratedMall||set.Modular)spec+="\n"+PageList(set);
             return PlanSpec.Hash(spec+"\n"+string.Join("\n",set.Layouts.Pages.Select(p=>
                 p.ToBase64String().Split('"')[1]+" "+p.desc).ToArray())+"\n"+string.Join("\n",set.Flights.ToArray()));
         }
@@ -67,7 +70,7 @@ namespace FactoryCompass {
             SetBaseline();Go(Page.Stages);
             if(savedRevision!=""&&savedRevision!=key)Alert("与保存时的配置或图纸有变化，已单独记录进度。");
             else if(job.Done.Count>0)Alert("已完成 "+job.Done.Count+" / "+sheets.Layouts.Pages.Count+" 张。");
-            else if(sheets.Constraints.Count>0)Alert("有 "+sheets.Constraints.Count+" 项提醒，请先查看工序与检查。");
+            else if(sheets.Constraints.Count>0)Alert(sheets.Constraints[0]);
         }
         void ResumeJob(){
             if(!hasJob)return;
@@ -78,7 +81,7 @@ namespace FactoryCompass {
             sheets=job.Pages;stagePage=job.Page;
             SetBaseline();Go(Page.Stages);
             if(InventoryFor(sheets)!=job.Inventory)
-                Alert("科技或背包有变化，保留原图。可先看清单，或回建筑超市重新计算。");
+                Alert("科技或背包有变化，保留原图。可返回规划重新计算。");
         }
         string ProgressPath(){
             return Path.Combine(Path.Combine(Paths.ConfigPath,"FactoryCompass"),PlanSpec.Hash(job.World+"|"+job.Key)+".progress");
@@ -105,7 +108,7 @@ namespace FactoryCompass {
                     File.WriteAllText(temp,index+","+string.Join(",",marked.OrderBy(n=>n).Select(n=>n.ToString()).ToArray()));
                     if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
                 }finally{if(File.Exists(temp))File.Delete(temp);}
-            }catch(Exception ex){Logger.LogWarning("Write progress: "+ex.Message);Alert("本次会话保留页码，未能写入施工记录。");}
+            }catch(Exception ex){Logger.LogWarning("Write progress: "+ex.Message);Alert("本次会话保留页码，未能写入建造记录。");}
         }
         void MarkPage(){
             if(!World.Playing||job.World!=Location()||!Here(job.Session)){Alert("星球或存档已变化，请重新核对。");return;}
@@ -133,6 +136,7 @@ namespace FactoryCompass {
                 PlanSpec.Save(indexPath,PageList(job.Pages,legacy));
                 PlanSpec.Save(path,job.Spec);
             }finally{catalog.Scan();}
+            if(job.Pages.IntegratedMall){Alert(count>0?"一体超市已存入「我的定制」。":"相同的一体超市已保存。");return;}
             Alert("已存入「我的定制」，新增 "+count+" 张，保留 "+(pages.Count-count)+" 张。可从任一页整套选型。");
         }
         void LoadSeries(Entry e){
@@ -143,21 +147,25 @@ namespace FactoryCompass {
             string name=Path.GetFileName(Path.GetDirectoryName(path));
             string prior=name.Substring(name.LastIndexOf(' ')+1);
             RestoreIntent(config,true);savedRevision=prior;
+            if(!config.Factory){
+                if(sheets!=null)Alert("已按当前条件生成一体超市，原图仍保留。");
+                return;
+            }
             if(sheets!=null&&Revision(sheets,CurrentSpec().Encode())==prior)
                 Alert("已还原整套配置。点看布局可继续同一星球上的进度。");
             else Alert("已按当前科技和背包重算整套，原图仍保留。手动供料需重新确认。");
         }
         void RestoreIntent(PlanSpec config,bool same){
             StartTemporary();CheckPlace();lineUi.LineSpec=config;
-            foreach(var p in config.Orders)mallUi.Basket.Add(p.Key,p.Value);
+            foreach(var p in config.Orders)mallUi.Basket.Add(p.Key,config.Factory?p.Value:1);
             lineUi.LineRouting=config.Routing;lineUi.LineGrid=Stock.AvailableGrid(config.Grid,World.Item(GameIds.TeslaTower),World.Item(GameIds.SatelliteSubstation));lineUi.LineOutlet=config.Outlet;lineUi.LineBelt=config.BeltTier;lineUi.LineArm=config.ArmTier;lineUi.FactoryMode=config.Factory;lineUi.LineSpray=config.Spray;lineUi.LineGrade=config.Grade;lineUi.LabCap=config.Height;
             lineUi.PlanVariant=config.Variant;lineUi.LockedUnits=config.Machines;lineUi.LockedRecipes=config.Recipes;
             mallUi.ShelfTargets=config.Limits;mallUi.RateTargets=config.Rates;
             mallUi.MallTier=config.Tier;mallUi.MallMode=config.Mode;mallUi.MallShape=config.Shape;mallUi.MallFeed=config.Feed;goalIndex=config.Goal;
             mallUi.ExternalSender=config.External;borrowLocal=config.UsePlanet;mallUi.Refill=config.Refill;
             buy.Clear();buy.UnionWith(config.Buy);mallUi.Confirmed.Clear();
-            OpenPlanning();
-            if(same&&mallUi.Choices.Count>0){
+            OpenOrder(config);
+            if(same&&mallUi.Choices.Count>0&&sheets!=null&&sheets.Trial==null){
                 var option=mallUi.Choices.FirstOrDefault(v=>v.Key==config.Choice);
                 if(option!=null&&option.Missing<=mallUi.Choices[0].Missing&&option.Constraints.Count<=mallUi.Choices[0].Constraints.Count)sheets=option;
             }

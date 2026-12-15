@@ -140,6 +140,11 @@ namespace FactoryCompass
                 // producers can be combined only within the one-slot belt budget.
                 int cost = Math.Max(0, circuit.Sources.Count - 1) + circuit.Sinks.Count - 1;
                 double limit = circuit.External && s.Dock > 0 && s.DockSide != 2 ? bandwidth * Math.Max(1, s.StationStack) : bandwidth;
+                // A binary splitter cascade at a fully occupied four-stack
+                // port periodically starves its last branch. A straight
+                // manifold keeps the original single port and all four layers.
+                if(s.Routing==0&&circuit.External&&circuit.Sinks.Count>=3&&
+                    limit>bandwidth*3&&circuit.Rate>=limit-.001)continue;
                 if (cost > availableSplitters || circuit.Rate > limit + 1e-6)
                     continue;
                 circuit.Trunk = true;

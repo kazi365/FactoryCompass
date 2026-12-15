@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Collections.Generic;
 using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
@@ -8,22 +7,15 @@ namespace FactoryCompass {
         static int StackFor(int id){return Math.Max(1,LDB.items.Select(id).StackSize);}
         int TargetFor(int id,bool stock){
             int n;
-            if(stock)return mallUi.ShelfTargets.TryGetValue(id,out n)?n:StackFor(id)*mallUi.Basket[id];
-            return mallUi.RateTargets.TryGetValue(id,out n)?n:targets[goalIndex]*mallUi.Basket[id];
+            if(stock)return mallUi.ShelfTargets.TryGetValue(id,out n)?n:StackFor(id);
+            return mallUi.RateTargets.TryGetValue(id,out n)?n:targets[goalIndex];
         }
-        void Nudge(int id,int amount){
-            var dict=mallUi.Refill?mallUi.ShelfTargets:mallUi.RateTargets;
-            int step=mallUi.Refill?StackFor(id):1;
-            int cap=mallUi.Refill?step*30*StorageDepth()*mallUi.Basket[id]:10000;
-            dict[id]=Math.Max(step,Math.Min(cap,TargetFor(id,mallUi.Refill)+amount*step));ComputePlan();
-        }
-
         void EditTarget(){
-            Section(mallUi.Refill?"设置备货数量":"设置每分钟产量");
+            Section(mallUi.Refill?"设置成品箱上限":"设置每分钟产量");
             Icon(body,mallUi.EditingGoal,237,131,77);
             Title(body,World.Name(mallUi.EditingGoal),338,132,396,77,23);
-            int step=StackFor(mallUi.EditingGoal),cap=mallUi.Refill?step*30*StorageDepth()*mallUi.Basket[mallUi.EditingGoal]:10000;
-            string tip=mallUi.Refill?"每格 "+step+" 件，向上取整。分箱时每箱至少留一格。":"按该建筑所有生产机合计。目标只用于规划。";
+            int step=StackFor(mallUi.EditingGoal),cap=mallUi.Refill?step*30*StorageDepth():10000;
+            string tip=mallUi.Refill?"每格 "+step+" 件，按整格向上取整。满箱停产，取走就补。":"按该建筑每分钟的总产量自动安排设备。";
             Center(body,tip,72,325,760,54,16,Mute);
             Center(body,"可输入 1 至 "+cap+" 的整数，也可以输入算式。",76,378,752,41,15,Blue);
             Rule();
@@ -39,18 +31,17 @@ namespace FactoryCompass {
             },2,18);
         }
         void GoalsView(){
-            Section(lineUi.FactoryMode?"一体工厂":"想备多少货？",lineUi.FactoryMode?"按科技和背包试排":"第 2 步    定目标");
-            if(lineUi.FactoryMode){mallUi.Refill=false;FactorySettings();}
-            else
-            Options(body,32,75,319,34,new[]{"补库存","持续生产"},mallUi.Refill?0:1,delegate(int k){mallUi.Refill=k==0;ComputePlan();},17);
-            if(mallUi.Refill)Right(body,"点数字可输入。按整格补货，取走再补。",364,75,504,34,16,Mute);
-            else {
-                Right(body,"批量设置每台",371,75,171,34,15,Mute);
-                Options(body,554,75,318,34,new[]{"2 / 分","6 / 分","12 / 分"},mallUi.RateTargets.Count>0?-1:goalIndex,
-                    delegate(int k){goalIndex=k;mallUi.RateTargets.Clear();ComputePlan();},15);
+            Section(lineUi.FactoryMode?"一体工厂":"建筑超市",lineUi.FactoryMode?"按科技和背包试排":"第 2 步    设箱子上限");
+            if(lineUi.FactoryMode){
+                mallUi.Refill=false;FactorySettings();
+                Label(body,"点产量修改目标，支持输入算式",34,75,778,34,14,Mute);
+            }else{
+                ShopRoute();ShopSelector();
+                Title(body,"成品箱上限",32,75,162,34,17);
+                Right(body,"点件数设上限，满箱停产，取走就补",522,75,350,34,14,Mute);
             }
             var items=mallUi.Basket.OrderBy(q=>q.Key).ToArray();
-            Rows(body,"goals",32,123,840,lineUi.FactoryMode?80:296,items.Length,37,(host,i)=>{
+            Rows(body,"goals",32,123,840,lineUi.FactoryMode?80:320,items.Length,37,(host,i)=>{
                 int id=items[i].Key;
                 int n=TargetFor(id,mallUi.Refill),actual;
                 var row=Round(host,0,0,host.sizeDelta.x,34,RowTone(i),5);
@@ -58,52 +49,72 @@ namespace FactoryCompass {
                 string detail=mallUi.Refill?"每格 "+StackFor(id)+" 件":"总目标";
                 if(mallUi.Refill&&sheets!=null&&sheets.Shelf.TryGetValue(id,out actual)&&actual!=n)detail="分箱后共 "+actual+" 件";
                 Label(row,detail,281,0,190,34,13,Mute);
-                ButtonAt(row,"−",491,3,46,28,delegate{Nudge(id,-1);},0,21);
-                ButtonAt(row,n+(mallUi.Refill?" 件":" / 分"),544,3,137,28,delegate{mallUi.EditingGoal=id;goalField.text=n.ToString();Go(Page.EditTarget);},1,17);
-                ButtonAt(row,"+",688,3,49,28,delegate{Nudge(id,1);},0,21);
-                ButtonAt(row,mallUi.Refill?"+5":"+10",744,3,68,28,delegate{Nudge(id,mallUi.Refill?5:10);},0,15);
+                ButtonAt(row,n+(mallUi.Refill?" 件":" / 分")+"    ›",633,2,180,30,delegate{
+                    mallUi.EditingGoal=id;goalField.text=n.ToString();Go(Page.EditTarget);
+                },1,15);
             });
+            bool pending=shopSearch!=null||sheets!=null&&sheets.Trial==null&&chain!=null&&goalFailure=="";
             if(sheets!=null){
-                var bar=Round(body,32,428,840,53,Selected,9);
-                string counts=sheets.Layouts.Pages.Count+" 张图    "+sheets.Parts+" 件"+(sheets.Bots?"    "+sheets.Couriers+" 架运输机":"");
-                Label(bar,sheets.Title,17,0,274,53,17,Teal);
-                Label(bar,counts,300,0,305,53,16,Ice);
-                string status=!World.Playing?"主菜单试排":sheets.Missing>0?"清单缺 "+sheets.Missing+" 件":"图内已备齐";
-                if(sheets.Constraints.Count>0)status+="  ·  "+sheets.Constraints.Count+" 项提醒";
-                Right(bar,status,586,0,238,53,15,sheets.Missing>0||sheets.Constraints.Count>0?Gold:Blue);
-            }else Center(body,planIssue,33,424,838,56,16,Gold);
-            Rule();
-            ButtonAt(body,lineUi.FactoryMode?"返回选料":"设备与供料",32,518,149,47,delegate{if(lineUi.FactoryMode)Back();else Go(Page.Equipment);},0,16);
-            ButtonAt(body,"工序与检查",192,518,148,47,delegate{planTab=0;Top("plan");Go(Page.Planning);},0,16);
-            if(sheets!=null){
-                ButtonAt(body,"比较方案  "+mallUi.Choices.Count,351,518,157,47,delegate{Top("choices");Go(Page.ComparePlans);},1,16);
-                ButtonAt(body,"试运行",519,518,118,47,OpenTrial,1,16);
-                ButtonAt(body,"看布局  →",649,515,223,53,BeginJob,2,18);
-            }else ButtonAt(body,"重新计算",649,515,223,53,delegate{ComputePlan(true);},2,18);
+                var bar=Round(body,32,MallGoals?455:425,840,61,Selected,9);
+                var bp=sheets.Layouts.Pages[0];
+                string size=sheets.OnePlacement?bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格":sheets.Area+" 格";
+                int machines=sheets.Units.Values.Sum(x=>x.Count);
+                var inputs=sheets.Modular?sheets.NetInlets.Keys.ToArray():sheets.Layouts.Strips.SelectMany(x=>x.Feeds).Distinct().ToArray();
+                GoalMetric(bar,17,214,"占地",size);
+                GoalMetric(bar,247,147,"进料",inputs.Length+" 种");
+                GoalMetric(bar,425,178,"生产设备",machines+" 台");
+                int limit=MallGoals?lineUi.ActiveStock.Limit:0;
+                GoalMetric(bar,634,184,sheets.Modular?sheets.Level.Count+" 张 · 单页最多":"建造用料",(sheets.Modular?sheets.LargestPage:sheets.Parts)+(limit>0?" / "+limit:"")+" 件");
+                GoalStatus(inputs,pending);
+            }else if(shopSearch==null)Center(body,planIssue,33,424,838,56,16,Gold);
+            int actionY=MallGoals?557:515;
+            if(MallGoals)Tile(body,32,536,840,1,LineC);else Rule();
+            if(pending)Right(body,"正在计算…",652,actionY,218,52,15,Blue);
+            else if(sheets!=null)ButtonAt(body,lineUi.FactoryMode?"看布局  →":"看一体图  →",649,actionY,223,53,BeginJob,2,18);
+            else ButtonAt(body,"重新计算",649,actionY,223,53,delegate{ComputePlan(true);},2,18);
         }
-        void ChoicesView(){
-            Section("比较方案","按现有条件试排");
-            Options(body,32,74,302,34,new[]{"图内","含外接估算"},mallUi.SiteCost?1:0,delegate(int i){mallUi.SiteCost=i==1;Dirty();},15);
-            if(chain!=null)ButtonAt(body,"深度优选",352,74,148,34,OpenOptimise,1,15);
-            else Center(body,"单级循环方案",352,74,148,34,14,Mute);
-            ButtonAt(body,"历史参考",511,74,158,34,OpenExamples,0,15);
-            ButtonAt(body,"刷新背包与科技",687,74,185,34,delegate{ComputePlan(true);if(sheets==null)Back();},0,15);
-            Rows(body,"choices",32,121,840,322,mallUi.Choices.Count,46,(host,i)=>{
-                var v=mallUi.Choices[i];bool active=v==sheets;
-                var row=Round(host,0,0,host.sizeDelta.x,43,active?Selected:RowTone(i),5);
-                ActionOn(row,delegate{sheets=v;Back();});
-                Title(row,v.Title,11,0,264,22,15);
-                string cost=v.Layouts.Pages.Count+" 张    "+(mallUi.SiteCost?v.ServiceArea:v.Area)+" 格    "+(mallUi.SiteCost?v.Installed:v.Parts)+" 件"+(v.Bots?"    "+v.Couriers+" 架运输机":"");
-                Label(row,cost,287,0,380,22,13,Ice);
-                var note=v.Constraints.FirstOrDefault()??(v.Balanced?"制造台独立供齿轮":v.Layouts.Pages.Count==1?"整张放置":v.Bots?"段间由配送器运输":"需手动连接各段");
-                if(v.Trial!=null&&!mallUi.Refill)note=(v.SpecialLine?"预计达标 ":"模拟达标 ")+(100*v.Trial.Fulfilment).ToString("0.#")+"%   "+note;
-                if(mallUi.Refill&&v.FillMinutes>0&&v.Constraints.Count==0)note+="    理想补满至少 "+Math.Floor(v.FillMinutes*10)/10+" 分钟";
-                Label(row,(World.Playing?(v.Missing>0?"缺 "+v.Missing+" 件":"清单齐全"):"试排")+"    ·    "+note,11,21,707,21,12,v.Missing>0||v.Constraints.Count>0?Gold:Mute);
-                Right(row,active?"已选":v==mallUi.Choices[0]?"推荐  ›":"选用  ›",704,0,109,43,13,active?Teal:Blue);
-            });
-            Label(body,mallUi.SiteCost?"每图四周留 1 格，每个带口接 6 格带。配送另计供货箱、配送器和电塔，未计电源和地基。":"占地按各张外框相加。补满时间按生产设备满速估算，未计等待和运输。",34,453,834,35,15,Mute);
-            Rule();ButtonAt(body,"返回目标",32,518,167,46,Back,0,16);
-            if(sheets!=null)ButtonAt(body,"看选中布局",661,516,211,52,BeginJob,2,17);
+        void GoalMetric(RectTransform bar,int x,int w,string label,string value){
+            Label(bar,label,x,3,w,22,12,Mute);
+            Title(bar,value,x,24,w,31,16);
+        }
+        static string ShopDuration(int seconds){
+            return seconds<60?seconds+" 秒":seconds/60+" 分"+(seconds%60==0?"":seconds%60+" 秒");
+        }
+        void GoalStatus(int[] inputs,bool pending){
+            string status=goalFailure;
+            bool warn=status!="";
+            if(World.Playing&&!World.Fits(sheets.Parts)&&sheets.OnePlacement){
+                status=World.Limit==0?"批量建造未解锁":"整图需要 "+sheets.Parts+" 件，蓝图上限 "+World.Limit+" 件";
+                warn=true;
+            }else if(!warn){
+                var t=sheets.Trial;
+                if(pending)status="正在核对产量、占地和用料";
+                else if(t!=null&&t.Fulfilment<.999999){
+                    status=(t.Worst>0?World.Name(t.Worst):"最低产量")+
+                        (mallUi.Refill?" 预计备齐 ":" 预计达标 ")+(100*t.Fulfilment).ToString("0.#")+"%";
+                    if(mallUi.Refill)status+="（"+t.Seconds/60+" 分钟内）";
+                    warn=true;
+                }else if(sheets.Constraints.Count>0){
+                    status=sheets.Constraints[0];warn=true;
+                }else if(t!=null&&mallUi.Refill){
+                    int first=t.First.Values.DefaultIfEmpty(0).Max();
+                    status=(MallGoals&&first>0?"预计 "+ShopDuration(first)+" 全品出货    ·    ":"预计 ")+(t.Seconds>=60?t.Seconds/60+" 分 ":"")+(t.Seconds%60>0?t.Seconds%60+" 秒":"")+"备齐";
+                }else if(t!=null)status="预计达到目标产量";
+                if(World.Playing&&sheets.Missing>0){
+                    status="背包缺 "+sheets.Missing+" 件"+(status==""?"":"    ·    "+status);
+                    warn=true;
+                }
+            }
+            string raw=string.Join("、",inputs.Take(5).Select(World.Name).ToArray());
+            if(inputs.Length>5)raw+=" 等 "+inputs.Length+" 种";
+            string summary=raw==""?"":"进料    "+raw;
+            if(MallGoals&&shopResult!=null){
+                string kind=sheets.TowerIn?"物流塔 × "+sheets.Docks:sheets.Bots?"配送箱 × "+inputs.Length:
+                    (shopResult.External.Count==0?"纯原矿":"零件总线")+" · "+inputs.Length+" 个带头";
+                summary=kind+"    "+raw;
+            }
+            Label(body,summary,34,MallGoals?554:512,593,26,13,Mute);
+            Label(body,status,34,MallGoals?581:539,593,26,14,warn?Gold:Blue);
         }
     }
 }

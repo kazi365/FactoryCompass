@@ -23,6 +23,7 @@ namespace FactoryCompass {
         public bool Bidirectional;
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
+        internal bool MixedBelts;
         public int RefRun,RefPitch,RefCount;
         public double RefBelts,RefForks,RefPiles,RefDirect,RefArea;
         public Dictionary<int,int> Trade=new Dictionary<int,int>();
@@ -43,7 +44,11 @@ namespace FactoryCompass {
         public int Feed; // 0 auto, 1 ore processing, 2 direct components
         public Dictionary<int,Request> Prep=new Dictionary<int,Request>();
         public int BeltTier,ArmTier,Grade=3,Doses=60;
-        public bool Single;
+        public bool Single,IntegratedMall;
+        internal const int ParallelDepot=-1,StraightShop=-2;
+        internal int ShopPattern; // 0 clustered, 1..4 facing pairs
+        internal int ShopParallel; // spare parallel workshops for shared intermediates
+        internal int ShopBoundary; // 0 automatic, 1 ores, 2 components
         public int Grid; // 0 automatic, 1 towers only, 2 prefer satellites, 3 satellites only
         public static int AvailableGrid(int requested,bool towers,bool satellites){
             if(requested==1&&towers)return requested;

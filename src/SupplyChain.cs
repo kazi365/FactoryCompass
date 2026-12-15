@@ -49,13 +49,17 @@ namespace FactoryCompass {
         readonly Stock stock;
         readonly Func<int,int> category;
         readonly ISet<int> buy;
+        internal bool Imported(int id){return buy.Contains(id)&&!requested.Contains(id);}
         readonly bool usePlanet;
         readonly HashSet<int> path=new HashSet<int>();
         readonly HashSet<int> requested;
         public IEnumerable<Need> Active {get{return Order.Where(n=>n.Input+n.Final>1e-7);}}
         public IEnumerable<Need> Steps {get{return Active.Where(n=>n.Rate>1e-7);}}
         public SupplyChain(Planner p,Stock inventory,Func<int,int> kind,Dictionary<int,int> basket,double target,
-            ISet<int> external,PlantBalance planet,bool useExisting) {
+            ISet<int> external,PlantBalance planet,bool useExisting)
+            :this(p,inventory,kind,basket,target,external,planet,useExisting,false) { }
+        internal SupplyChain(Planner p,Stock inventory,Func<int,int> kind,Dictionary<int,int> basket,double target,
+            ISet<int> external,PlantBalance planet,bool useExisting,bool demandOnly) {
             if(basket.Count==0||basket.Any(k=>k.Value<=0)||!(target>0&&target<=10000))throw new InvalidOperationException("请先勾选建筑并检查补货目标。");
             stock=inventory.Fresh();category=kind;buy=external;Data=p;Planet=planet;usePlanet=useExisting;
             requested=new HashSet<int>(basket.Keys);
@@ -95,11 +99,17 @@ namespace FactoryCompass {
                     sink.Reused+=Math.Min(gross,sink.Import);
                 }
             }
+            // Price the graph before allocating machines. A verified supply
+            // point may remove a branch that alone exceeds the machine cap.
+            if(demandOnly)return;
             int allocated=0;
             // Reserve preferred equipment for final machines, then shared inputs.
             foreach(var n in Steps.OrderByDescending(x=>x.IsFinal).ThenBy(x=>x.Level).ThenBy(x=>x.Id)){
                 var f=n.Recipe;
-                while(n.Capacity+1e-7<n.Rate || n.Machines.Count<n.MinCount){
+                int minimum=n.MinCount;
+                if(stock.IntegratedMall&&!n.IsFinal&&stock.ShopParallel>1)
+                    minimum=Math.Min(stock.ShopParallel,Steps.Count(step=>step.Recipe.In.Contains(n.Id)));
+                while(n.Capacity+1e-7<n.Rate || n.Machines.Count<minimum){
                     if(++allocated>400)throw new InvalidOperationException("整套超过 400 台。调低补货目标，或把部分中间品改成外接。");
                     int selected;
                     int machine=stock.MachineIds.TryGetValue(n.Id,out selected)&&stock.Tier==0&&Stock.Pools[n.Kind].Contains(selected)?
@@ -110,6 +120,20 @@ namespace FactoryCompass {
                     Power+=m.MW*n.Draw;
                     n.Machines.Add(new Request(n.Id,f.Id,n.Kind,f.In,f.Qty,machine));
                 }
+            }
+        }
+        // An isolated, primed refinery row has one real stage. Only fresh
+        // ingredients are infinite sources. The recycled ingredient is never
+        // a supply node, even when the requested product is the coproduct.
+        internal SupplyChain(Planner p,Stock s,Formula f,int product,double target,double capacity,int machine){
+            Data=p;stock=s;Planet=new PlantBalance();requested=new HashSet<int>{product};
+            buy=new HashSet<int>();Stages=1;
+            var n=new Need{Id=product,Recipe=f,Rate=capacity,Final=target,Capacity=capacity,
+                MinCount=1,Gain=s.Gain(f),Speed=s.Speed(f)*ChainSheets.LoopDuty(machine,s.Speed(f)),Draw=s.Draw(f)};
+            Order.Add(n);Nodes.Add(product,n);
+            foreach(var entry in Planner.Balance(f,product,capacity,n.Gain-1).Supply){
+                var raw=new Need{Id=entry.Key,Input=entry.Value};
+                Order.Add(raw);Nodes.Add(raw.Id,raw);
             }
         }
         public static Plan LoopBalance(Planner planner,int recipe,int product,double rate){
@@ -134,8 +158,7 @@ namespace FactoryCompass {
             else {
                 bool supported=false;
                 int pick;stock.RecipeIds.TryGetValue(id,out pick);
-                foreach(var f in options.OrderByDescending(a=>a.Id==pick).ThenBy(a=>a.Id)){
-                    if(pick>0&&f.Id!=pick)continue;
+                foreach(var f in Data.Ranked(id,pick)){
                     int k=category(f.Type);
                     if(k<0 || k>(stock.Factory?5:1) || (f.Out.Length!=1&&(!stock.Factory||f.Out.Length!=2)) || !f.Out.Contains(id) || f.In.Length<1 || f.In.Length>6 ||
                         f.In.Contains(id)||f.In.Distinct().Count()!=f.In.Length)continue;

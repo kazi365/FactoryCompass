@@ -11,6 +11,9 @@ namespace FactoryCompass
     {
         public int Seconds = 240;
         public double Fulfilment = 1;
+        // A separate late sample for lines still filling. Do not replace
+        // the fixed benchmark window, inflate fulfilment, or change ranking.
+        public double LateRate = -1;
         public int Worst, Waiting, Blocked, SideBlocked;
         public readonly Dictionary<int, double> Vented = new Dictionary<int, double>();
         public readonly Dictionary<int, double> Made = new Dictionary<int, double>(), Rate = new Dictionary<int, double>(), Lost = new Dictionary<int, double>();
@@ -23,6 +26,7 @@ namespace FactoryCompass
 
     public sealed partial class ChainSheets
     {
+        SupplyChain refining;
         sealed class Buffer
         {
             public double Qty, Room, Rate, Sent, Flow;
@@ -46,6 +50,7 @@ namespace FactoryCompass
             public int Index = -1;
             public int Rank, Wait;
             public bool Half, Drain;
+            public FeedLink OtherOutput;
         }
 
         sealed class Plant
@@ -108,8 +113,11 @@ namespace FactoryCompass
             }
         }
 
-        public FlowResult Forecast(SupplyChain plan, Stock inventory, Func<bool> cancel = null, bool inspect = false)
+        public FlowResult Forecast(SupplyChain plan, Stock inventory, Func<bool> cancel = null, bool inspect = false, int duration = 0)
         {
+            if(Modular&&Trial!=null)return Trial;
+            if(IsFractionator)return ForecastFraction(inventory,cancel);
+            if(refining!=null)plan=refining;
             var result = new FlowResult();
             var map = new Dictionary<int, Buffer>();
             var buffers = new List<Buffer>();
@@ -117,6 +125,10 @@ namespace FactoryCompass
             var plants = new List<Plant>();
             var joins = new Dictionary<int, Buffer>();
             var byproductSinks = new Dictionary<int, Buffer>();
+            // A mall fills finite bins. Keep their contents in the physical
+            // buffers so a full product stops competing for shared inputs.
+            bool refill = IntegratedMall && Shelf.Count>0;
+            var bins = new List<Buffer>();
             Func<int, Buffer> vent = id =>
             {
                 Buffer drainTarget;
@@ -171,6 +183,7 @@ namespace FactoryCompass
 
                 var lines = new Dictionary<int, Buffer>();
                 var rank = new Dictionary<int, int>();
+                var arrival = new Dictionary<int,int>();
                 var makers = new Dictionary<int, Plant>();
                 var stationStacks = new Dictionary<Buffer, int>();
                 var depots = parts.Where(b => b.itemId == GameIds.Dispenser && b.inputObj != null).ToDictionary(b => b.inputObj.index);
@@ -184,6 +197,7 @@ namespace FactoryCompass
                     track.Start = cell.index;
                     bool supplied = false;
                     int discharge = 0, spill = 0, layers = 4;
+                    double secondsToTap=0;
                     for (var piece = cell; piece != null && Stock.Belts.Contains(piece.itemId) && !lines.ContainsKey(piece.index); piece = piece.outputObj)
                     {
                         if (Single && (piece.outputObj == null || Layout.Tower(piece.outputObj.itemId)))
@@ -194,6 +208,16 @@ namespace FactoryCompass
 
                         lines[piece.index] = track;
                         rank[piece.index] = (int)track.Room / 3;
+                        if(refill){
+                            // Three cargo slots per grid cell. A fast segment
+                            // shortens travel even on a mixed-grade belt.
+                            arrival[piece.index]=(int)Math.Ceiling(secondsToTap);
+                            var next=piece.outputObj;
+                            if(next!=null&&Stock.Belts.Contains(next.itemId)){
+                                double dx=next.localOffset_x-piece.localOffset_x,dy=next.localOffset_y-piece.localOffset_y;
+                                secondsToTap+=Math.Sqrt(dx*dx+dy*dy)*180/ArmTransport.Belt(piece.itemId);
+                            }
+                        }
                         track.Room += 3;
                         foreach (var arm in injections[piece.index])
                         {
@@ -228,7 +252,7 @@ namespace FactoryCompass
 
                     if (inspect && cell.parameters.Length > 0)
                         track.Id = cell.parameters[0];
-                    if (Single)
+                    if (Single||refill)
                         track.Room = Math.Max(track.Room, track.Rate);
                     if (discharge > 0)
                     {
@@ -253,6 +277,8 @@ namespace FactoryCompass
                 // of TWO pilers, can carry two cargo units per slot in this estimate.
                 // Propagate station output stacking through downstream splitters.
                 var devices = parts.Where(x => x.itemId == GameIds.Splitter || x.itemId == GameIds.Piler).OrderByDescending(x => x.itemId).ToArray();
+                var inPorts=parts.Where(x=>x.outputObj!=null&&lines.ContainsKey(x.index)).ToLookup(x=>x.outputObj);
+                var outPorts=parts.Where(x=>x.inputObj!=null&&lines.ContainsKey(x.index)).ToLookup(x=>x.inputObj);
                 bool propagated = true;
                 while (propagated)
                 {
@@ -261,8 +287,8 @@ namespace FactoryCompass
                     {
                         if (device.itemId != GameIds.Splitter)
                             continue;
-                        var ins = parts.Where(x => x.outputObj == device && lines.ContainsKey(x.index)).Select(x => lines[x.index]).ToArray();
-                        var outs = parts.Where(x => x.inputObj == device && lines.ContainsKey(x.index)).Select(x => lines[x.index]).ToArray();
+                        var ins = inPorts[device].Select(x => lines[x.index]).ToArray();
+                        var outs = outPorts[device].Select(x => lines[x.index]).ToArray();
                         int sf;
                         if (ins.Length == 1 && stationStacks.TryGetValue(ins[0], out sf) && sf > 1)
                         {
@@ -278,35 +304,71 @@ namespace FactoryCompass
                         }
                     }
                 }
-                var stacked = new HashSet<Buffer>();
+                // Compute stack capacity in graph order, independently of
+                // blueprint indices. Piling one lane alone cannot increase
+                // supply. A merge needs two independently packed inputs.
+                var packed=new Dictionary<Buffer,int>();
+                bool changed=true;
+                while(changed){
+                    changed=false;
+                    foreach(var device in devices){
+                        var ins=inPorts[device].Select(x=>lines[x.index]).ToArray();
+                        var outs=outPorts[device].Select(x=>lines[x.index]).ToArray();
+                        if(outs.Length!=1||packed.ContainsKey(outs[0]))continue;
+                        int layers;
+                        if(device.itemId==GameIds.Piler&&ins.Length==1){
+                            int before;
+                            if(!packed.TryGetValue(ins[0],out before))before=1;
+                            layers=Math.Min(4,before*2);
+                            // A second-level piler is fed by the preceding merge.
+                            if(before==1 && ins[0].Start>=0 && parts[ins[0].Start].inputObj!=null &&
+                               parts[ins[0].Start].inputObj.itemId==GameIds.Splitter)continue;
+                            outs[0].Rate*=before;
+                        }else if(device.itemId==GameIds.Splitter&&ins.Length==2&&ins.All(packed.ContainsKey)){
+                            layers=ins.Min(b=>packed[b]);outs[0].Rate*=layers;
+                        }else continue;
+                        packed[outs[0]]=layers;
+                        outs[0].Room=Math.Max(outs[0].Room,outs[0].Rate);
+                        changed=true;
+                    }
+                }
                 foreach (var device in devices)
                 {
-                    var inputLanes = parts.Where(x => x.outputObj == device &&
-                        lines.ContainsKey(x.index))
+                    var inputLanes = inPorts[device]
                         .OrderByDescending(x => device.itemId == GameIds.Splitter &&
                         device.parameters != null &&
                         x.outputToSlot >= 0 &&
                         x.outputToSlot < device.parameters.Length &&
                         device.parameters[x.outputToSlot] == 1)
                         .Select(x => lines[x.index]).ToArray();
-                    var outputLanes = parts.Where(x => x.inputObj == device && lines.ContainsKey(x.index)).Select(x => lines[x.index]).ToArray();
+                    var outputLanes = outPorts[device].Select(x => lines[x.index]).ToArray();
                     if (inputLanes.Length == 0 || outputLanes.Length == 0)
                         throw new InvalidOperationException("分流或集装端口缺少接线");
                     if (device.itemId == GameIds.Piler)
                     {
-                        stacked.Add(outputLanes[0]);
                         links.Add(new FeedLink { From = inputLanes[0], To = outputLanes[0], Speed = Math.Min(inputLanes[0].Rate, outputLanes[0].Rate), Rank = 8000 });
                     }
                     else if (inputLanes.Length == 2 && outputLanes.Length == 1)
                     {
-                        if (inputLanes.All(stacked.Contains))
-                            outputLanes[0].Rate *= 2;
                         outputLanes[0].Room = Math.Max(outputLanes[0].Room, outputLanes[0].Rate);
                         foreach (var lane in inputLanes)
                             links.Add(new FeedLink { From = lane, To = outputLanes[0], Speed = lane.Rate, Rank = 9000 });
                     }
                     else if (inputLanes.Length == 1 && outputLanes.Length == 2)
                     {
+                        if(refining!=null&&device.parameters[0]==1){
+                            // North is the return port in splitter coordinates,
+                            // also after rotations. Seed once, fill the return
+                            // belt first, and measure only the overflow outlet.
+                            var back=lines[outPorts[device].Single(x=>x.inputFromSlot==0).index];
+                            var surplus=outputLanes.Single(x=>x!=back);
+                            var f=plan.Nodes[SpecialProduct].Recipe;
+                            int i=Array.FindIndex(f.In,id=>f.Out.Contains(id));
+                            back.Id=f.In[i];back.Qty=f.Qty[i];
+                            links.Add(new FeedLink{From=inputLanes[0],To=back,Speed=back.Rate,Rank=9000});
+                            links.Add(new FeedLink{From=inputLanes[0],To=surplus,Speed=surplus.Rate,Rank=9001});
+                            continue;
+                        }
                         // Divide available goods evenly. If either side backs up,
                         // let the open side take the remainder up to the inlet limit.
                         links.Add(new FeedLink { From = inputLanes[0], To = outputLanes[0], Speed = outputLanes[0].Rate, Half = true, Rank = 9000 });
@@ -333,6 +395,15 @@ namespace FactoryCompass
                     bool demand = enabled && depot.parameters[1] == 2;
                     var box = add(id, Math.Max(1, 30 - piece.parameters[0]) * inventory.Stack(id), 1e6);
                     lines[piece.index] = box;
+                    if(refill && !sideBin && Shelf.ContainsKey(id)){
+                        // Storage stacks link down via inputObj. The lower
+                        // box has no corresponding outputObj reference.
+                        foreach(var upper in parts.Where(b=>b.itemId==GameIds.SmallStorage &&
+                            b.localOffset_z>1 && b.localOffset_x==piece.localOffset_x &&
+                            b.localOffset_y==piece.localOffset_y && b.parameters!=null && b.parameters.Length>=40))
+                            box.Room+=Math.Max(1,30-upper.parameters[0])*inventory.Stack(id);
+                        bins.Add(box);continue;
+                    }
                     if (sideBin)
                     {
                         links.Add(new FeedLink { From = box, To = vent(id), Drain = true, Rank = 10000 });
@@ -340,7 +411,8 @@ namespace FactoryCompass
                     else if (demand)
                     {
                         double per = Math.Max(.1, inventory.CourierSpeed) * Math.Max(1, inventory.Carry) / 60.0;
-                        int number = Dispatch.Contains(id) ? 3 : Math.Min(10, Math.Max(inventory.Startup(false), (int)Math.Ceiling(plan.Nodes[id].Input / (60 * per))));
+                        double load=DepotLoad(parts,inventory,id,plan.Nodes[id].Input,taps.Where(a=>a.inputObj==piece).ToList());
+                        int number = Dispatch.Contains(id) ? 3 : Math.Min(10, Math.Max(inventory.Startup(false), (int)Math.Ceiling(load / (60 * per))));
                         links.Add(new FeedLink { From = joins[id], To = box, Speed = per * number, Share = PlantBalance.At(pageDemand, id), Wait = (int)Math.Ceiling(30 / Math.Max(.1, inventory.CourierSpeed)), Rank = 0 });
                     }
                     else if (Units.ContainsKey(id))
@@ -349,6 +421,12 @@ namespace FactoryCompass
                         var arms = taps.Where(a => a.inputObj == piece).ToList();
                         if (arms.Count > 0)
                             rate = arms.Sum(a => ArmTransport.Rate(inventory, a) / 60);
+                        // A continuously supplied mall has finite output
+                        // buffers. Withdraw at the requested rate instead of
+                        // emptying the fastest box every frame.
+                        if(IntegratedMall && plan.Nodes[id].IsFinal)
+                            rate=Math.Min(rate,plan.Nodes[id].Final/60/parts.Count(t=>t.itemId==GameIds.SmallStorage&&
+                                t.localOffset_z<1&&t.parameters!=null&&t.parameters.Length>10&&t.parameters[10]==id));
                         links.Add(new FeedLink { From = box, To = joins[id], Speed = rate, Rank = 100 });
                     }
                 }
@@ -422,7 +500,9 @@ namespace FactoryCompass
                             toBuffer.Id = arm.filterId;
                     }
 
-                    links.Add(new FeedLink { Index = arm.index, From = fromBuffer, To = toBuffer, Speed = ArmTransport.Rate(inventory, arm) / 60, Rank = 1 + position, Wait = position / 6 });
+                    int wait=position/6;
+                    if(refill&&arrival.TryGetValue(arm.inputObj.index,out wait))wait++;
+                    links.Add(new FeedLink { Index = arm.index, From = fromBuffer, To = toBuffer, Speed = ArmTransport.Rate(inventory, arm) / 60, Rank = 1 + position, Wait = wait });
                 }
 
                 if (inspect)
@@ -464,6 +544,15 @@ namespace FactoryCompass
             }
 
             var ordered = links.OrderBy(x => x.Rank).ToList();
+            if(refill){
+                // An assembler can stock a building and feed an upgrade on
+                // the same tick. Iteration order must not make the shelf
+                // take every fractional cycle until it fills (e.g. Tesla towers).
+                foreach(var plant in plants.Where(p=>p.Item.IsFinal&&p.Item.Input>0)){
+                    var outlets=ordered.Where(link=>link.From==plant.Output).ToArray();
+                    if(outlets.Length==2)outlets[0].OtherOutput=outlets[1];
+                }
+            }
             foreach (var stage in sink)
             {
                 result.Made[stage.Id] = result.Rate[stage.Id] = 0;
@@ -474,6 +563,9 @@ namespace FactoryCompass
             // complete minute after warm-up. First arrival still uses the entire run.
             if (Single && plan.Stages > 2)
                 result.Seconds = Math.Min(1800, Math.Max(360, 150 * plan.Stages));
+            if(refining!=null)result.Seconds=720;
+            if(IntegratedMall)result.Seconds=Math.Min(7200,Math.Max(1800,600000/Math.Max(1,plants.Count)));
+            if(duration>result.Seconds&&!refill&&refining==null)result.Seconds=Math.Min(duration,3600);
             int window = result.Seconds > 360 ? 180 : 60;
             int measureFrom = result.Seconds - window;
             for (int second = 1; second <= result.Seconds; second++)
@@ -500,6 +592,12 @@ namespace FactoryCompass
                         double rate = link.Drain ? link.From.Rate : link.Speed;
                         if (link.Half)
                             rate = Math.Min(rate, Math.Min(link.From.Qty, link.From.Rate - link.From.Sent) * .5);
+                        if(link.OtherOutput!=null){
+                            var other=link.OtherOutput;
+                            double available=Math.Min(link.From.Qty,link.From.Rate-link.From.Sent);
+                            double reserve=Math.Min(available*.5,Math.Min(other.Speed,other.To.Room-other.To.Qty));
+                            rate=Math.Min(rate,available-Math.Max(0,reserve));
+                        }
                         double sent = link.From.Move(link.To, rate);
                         if (inspect && second > measureFrom)
                         {
@@ -518,10 +616,22 @@ namespace FactoryCompass
                     side.Value.Qty = 0;
                 }
 
+                if(refill){
+                    foreach(var item in sink)result.Made[item.Id]=0;
+                    foreach(var bin in bins)result.Made[bin.Id]+=bin.Qty;
+                    bool full=true;
+                    foreach(var item in sink){
+                        if(result.Made[item.Id]>=1-1e-7&&!result.First.ContainsKey(item.Id))
+                            result.First[item.Id]=second;
+                        if(result.Made[item.Id]+1e-6<Shelf[item.Id])full=false;
+                    }
+                    if(full){result.Seconds=second;break;}
+                    continue;
+                }
                 foreach (var stage in sink)
                 {
                     var tank = joins[stage.Id];
-                    double shipped = Math.Max(0, tank.Qty - (stage.Input > 0 ? stage.Input / 60 : 0));
+                    double shipped = Math.Max(0, tank.Qty - (!IntegratedMall && stage.Input > 0 ? stage.Input / 60 : 0));
                     tank.Qty -= shipped;
                     result.Made[stage.Id] += shipped;
                     if (second > measureFrom)
@@ -533,7 +643,8 @@ namespace FactoryCompass
 
             foreach (var stage in sink)
             {
-                double ratio = result.Rate[stage.Id] / stage.Final;
+                if(refill)result.Rate[stage.Id]=result.Made[stage.Id]*60/result.Seconds;
+                double ratio = refill?result.Made[stage.Id]/Shelf[stage.Id]:result.Rate[stage.Id]/stage.Final;
                 if (ratio < result.Fulfilment)
                 {
                     result.Fulfilment = ratio;
@@ -556,6 +667,7 @@ namespace FactoryCompass
                     result.Load[plant.Index] = new LoadInfo(plant.Item.Id, plant.Made * 60 / window, plant.Cycles * 60 * plant.Item.Recipe.Amount(plant.Item.Id) * plant.Item.Gain, -1);
             }
 
+            if(refining!=null)result.Delivered[SpecialProduct]=result.Rate[SpecialProduct];
             return result;
         }
     }

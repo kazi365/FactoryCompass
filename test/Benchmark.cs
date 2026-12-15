@@ -1,0 +1,169 @@
+using FactoryCompass;
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+
+public static partial class ChainTests {
+    static string Cell(object x) {
+        return "\""+Convert.ToString(x,CultureInfo.InvariantCulture).Replace("\"","\"\"").Replace("\r"," ").Replace("\n"," ")+"\"";
+    }
+    static int[] Numbers(string s){return s.Split(',').Select(int.Parse).ToArray();}
+    static Planner Vanilla(string file,out Stock stock){
+        var names=new Dictionary<int,string>();
+        var stacks=new Dictionary<int,int>();
+        var models=new Dictionary<int,int>();
+        var p=new Planner{Known=id=>true};
+        string version="";
+        foreach(var line in File.ReadLines(file)){
+            var t=line.Split('|');
+            if(t[0]=="V"){version=t[1];continue;}
+            int k=int.Parse(t[1]);
+            if(t[0]=="M"){
+                if(!p.Machines.ContainsKey(k))p.Machines[k]=new List<Machine>();
+                p.Machines[k].Add(new Machine(int.Parse(t[2]),double.Parse(t[3],CultureInfo.InvariantCulture),double.Parse(t[4],CultureInfo.InvariantCulture)));
+            }else if(t[0]=="I"){names[k]=t[2];stacks[k]=int.Parse(t[3]);models[k]=int.Parse(t[4]);}
+            else p.Add(new Formula{Id=int.Parse(t[2]),Type=k,Ticks=int.Parse(t[3]),In=Numbers(t[4]),Qty=Numbers(t[5]),
+                Out=Numbers(t[6]),Yield=Numbers(t[7]),Productive=t[8]=="1"});
+        }
+        foreach(var pool in p.Machines.Values)pool.Sort((l,r)=>l.Speed.CompareTo(r.Speed));
+        A(version!=""&&p.Recipes.Count==151&&p.Loops.ContainsKey(58)&&p.Loops.ContainsKey(121),"expected vanilla 151 + loops");
+        stock=new Stock{Version=version,Name=id=>names[id],Model=id=>models[id],Stack=id=>stacks[id],
+            Unlocked=names.ContainsKey,Bag=id=>0,Factory=true,Single=true,Mode=1,LabDepth=3,BoxDepth=2};
+        return p;
+    }
+    sealed class Scenario {
+        public string Name;
+        public int Id,Rate,Special,Cap,Height;
+        public bool Tower;
+        public Scenario(string n,int id,int rate,bool tower=false,int special=0,int cap=0,int height=0){
+            Name=n;Id=id;Rate=rate;Tower=tower;Special=special;Cap=cap;Height=height;
+        }
+    }
+    static IEnumerable<Scenario> Scenarios(Planner p){
+        foreach(int id in p.Recipes.Keys.OrderBy(x=>x))
+            yield return new Scenario("base-"+id,id,id>=6001&&id<=6006?10:id>=1101&&id<=1113?360:6);
+        yield return new Scenario("fraction",1121,360,true,115);
+        yield return new Scenario("fraction-high",1121,1800,true,115);
+        yield return new Scenario("xray",1120,180,true,58);
+        yield return new Scenario("graphite",1109,180,true,58);
+        yield return new Scenario("reform",1114,180,true,121);
+        yield return new Scenario("iron",1101,3600,true);
+        yield return new Scenario("iron-high",1101,7200,true);
+        yield return new Scenario("copper",1104,5400,true);
+        yield return new Scenario("board",1301,1800,true);
+        yield return new Scenario("motor",1203,360,true);
+        yield return new Scenario("turbine",1204,180,true);
+        yield return new Scenario("processor",1303,120,true);
+        yield return new Scenario("cap300",1203,120,true,0,300);
+        yield return new Scenario("cap900",1204,360,true,0,900);
+        yield return new Scenario("latitude",1303,240,true,0,0,30);
+        yield return new Scenario("white",6006,30,true,0,1200);
+        yield return new Scenario("rocket",1503,60,true,0,900);
+    }
+    public static void Benchmark(string file,string dest,string folder,string pattern,string preference){
+        Stock basic;var p=Vanilla(file,out basic);
+#if FC020
+        p.Preference=(RoutePreference)Enum.Parse(typeof(RoutePreference),preference,true);
+#else
+        if(!String.Equals(preference,"Standard",StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Legacy source supports Standard only");
+#endif
+        if(folder!="")Directory.CreateDirectory(folder);
+        int total=0,ok=0,pass=0;
+        using(var log=new StreamWriter(dest,false,new System.Text.UTF8Encoding(true))){
+            log.AutoFlush=true;
+            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate");
+            foreach(var sc in Scenarios(p).Where(v=>Regex.IsMatch(v.Name,pattern))){
+                var s=basic.Fresh();int id=sc.Id;
+                s.Limit=sc.Cap;s.SiteHeight=sc.Height;
+                if(sc.Tower){s.Dock=1;s.StationStack=4;s.Tier=3;}
+                if(sc.Special==115)s.Fractionate=true;
+                else s.LoopRecipe=sc.Special;
+                var task=new AutoPlan{Recipes=p,Product=id,PerMinute=sc.Rate,Stock=s,Family=i=>i,
+                    Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};
+                var t=Stopwatch.StartNew();
+                AutoPlan.Result r=null;AutoPlan model=task;ChainSheets q=null;
+                string why="",late="";int forecasts=0;
+                try {
+                    if(sc.Special==0)new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
+                        ()=>false,(m,x)=>{if(x.Complete){model=m;r=x;}});
+                    else task.Run(()=>false,x=>{if(x.Complete)r=x;});
+                    t.Stop();
+                    if(r==null||r.Pick==null)throw new Exception(r==null?"no result":r.Problem);
+                    q=r.Pick;
+                    if(pattern!=".")Console.WriteLine("{0} belt {1} arm {2} v {3} cluster {4} route {5} rate {6:0.##} split {7}",sc.Name,r.Equipment.BeltTier,r.Equipment.ArmTier,r.Equipment.Variant,r.Equipment.Cluster,r.Equipment.Routing,q.Trial.Rate[id],q.FeedSplitters);
+                    A(q.Trial!=null&&q.Trial.Rate.ContainsKey(id),"no forecast");
+#if FC020
+                    forecasts=r.Forecasts;
+                    if(q.Trial.LateRate>=0)late=q.Trial.LateRate.ToString("0.#####",CultureInfo.InvariantCulture);
+                    if(!q.SpecialLine){
+                        var tree=RecipeSearch.Route(model,r);
+                        A(tree.Steps.Count==model.Chain.Steps.Count(),"wrong number of stages");
+                        A(Math.Abs(tree.MW-q.Power)<1e-5,"power mismatch");
+                        var machines=q.Layouts.Pages.SelectMany(g=>g.buildings).Where(a=>a.recipeId>0).ToLookup(a=>a.recipeId);
+                        foreach(var step in model.Chain.Steps){
+                            var line=tree.Steps[step.Id];
+                            A(line.Formula.Id==step.Recipe.Id&&machines[line.Formula.Id].Count()==line.Count,"wrong recipe or machine count "+step.Id);
+                            A(!r.Equipment.RecipeIds.ContainsKey(step.Id)||r.Equipment.RecipeIds[step.Id]==line.Formula.Id,"manual recipe ignored");
+                            A(Math.Abs(line.Rate-step.Rate)<1e-5,"wrong preview rate");
+                        }
+                        foreach(var x in model.Chain.Active){
+                            double needed=x.Import+(x.Id==q.Drug?q.Bottles:0);
+                            A(Math.Abs(needed-PlantBalance.At(tree.Supply,x.Id))<1e-5,"net intake mismatch "+x.Id);
+                        }
+                        var balance=new Dictionary<int,double>();
+                        foreach(var line in tree.Steps.Values){
+                            foreach(var change in line.Formula.NetFlow(line.Boost))
+                                Plan.Add(balance,change.Key,tree.Runs(line)*change.Value);
+                        }
+                        foreach(var feed in tree.Supply)Plan.Add(balance,feed.Key,feed.Value);
+                        foreach(var vent in tree.Extra)Plan.Add(balance,vent.Key,-vent.Value);
+                        Plan.Add(balance,sc.Id,-sc.Rate);
+                        if(q.Drug>0)Plan.Add(balance,q.Drug,-q.Bottles);
+                        A(balance.Values.All(v=>Math.Abs(v)<1e-5),"tree inputs/outputs fail material balance");
+                    }
+#endif
+                    int j=0;
+                    foreach(var b in q.Layouts.Pages){
+                        Layout.Validate(b);
+                        var copy=RoundTrip(b);
+                        Layout.Validate(copy);Layout.ValidatePowerClearance(copy);GridCheck(copy);
+                        if(!q.SpecialLine)TransportGraph(copy,q);
+                        else {
+                            var a=copy.buildings;
+                            int chosen=q.IsFractionator?115:q.LoopRecipe;
+                            int units=a.Count(z=>q.IsFractionator?z.itemId==2314:z.recipeId==chosen);
+                            A(chosen>0&&(sc.Special==0||sc.Special==chosen)&&units==q.Units[id].Count&&units>0,
+                                "loop recipe or preview machine count");
+                            A(a.Any(z=>z.itemId==2020&&z.parameters[0]==1),"no priority return");
+                            foreach(var f in a.Where(z=>z.itemId==2314))
+                                A(a.Count(z=>z.outputObj==f&&z.outputToSlot==1)==1&&a.Count(z=>z.inputObj==f&&(z.inputFromSlot==0||z.inputFromSlot==2))==2,"fraction ports");
+                        }
+                        if(sc.Cap>0&&b.buildings.Length>sc.Cap)throw new Exception("超过件数上限");
+                        if(b.dragBoxSize_y>(sc.Height>0?sc.Height:156))throw new Exception("超出纬线或场地高度");
+                        if(folder!="")File.WriteAllText(Path.Combine(folder,sc.Name+"-"+(++j)+".txt"),b.ToBase64String());
+                    }
+                }catch(Exception e){why=e.Message;}
+                t.Stop();
+                var pieces=q==null?new BlueprintBuilding[0]:q.Layouts.Pages.SelectMany(b=>b.buildings).ToArray();
+                bool success=why=="";
+                bool met=success&&q.Trial.Fulfilment>=.999999;
+                if(success)ok++;if(met)pass++;total++;
+                int recipe=q==null?0:q.SpecialLine?(q.IsFractionator?115:q.LoopRecipe):model.Chain.Nodes[id].Recipe.Id;
+                log.WriteLine(string.Join(",",new object[]{sc.Name,id,s.Name(id),sc.Rate,sc.Cap,sc.Height,success?1:0,why,
+                    q==null?0:q.Layouts.Pages.Count,q==null?0:q.Layouts.Pages.Max(b=>b.buildings.Length),q==null?0:q.Area,
+                    pieces.Length,pieces.Count(b=>Stock.Belts.Contains(b.itemId)),pieces.Count(b=>b.itemId==2001||b.itemId==2002),
+                    q==null?0:Math.Round(q.Power,5),q==null?0:Math.Round(PlantBalance.At(q.Trial.Rate,id),5),
+                    q==null?0:Math.Round(q.Trial.Fulfilment,8),met?1:0,Math.Round(t.Elapsed.TotalMilliseconds,2),r==null?0:r.Tested,
+                    pieces.Count(b=>b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)),pieces.Count(b=>Layout.Tower(b.itemId)),
+                    pieces.Count(b=>b.itemId==2040),recipe,q==null?"":string.Join(" / ",q.Constraints.ToArray()),forecasts,
+                    q==null?0:q.Trial.Seconds,q==null?"":string.Join(" ",q.Trial.Lost.OrderByDescending(v=>v.Value).Take(3).Select(v=>s.Name(v.Key)).ToArray()),late}.Select(Cell).ToArray()));
+                if(total%25==0||!success)Console.WriteLine("{0}: {1} {2}",total,sc.Name,why);
+            }
+        }
+        Console.WriteLine("Total {0} valid {1} target {2}",total,ok,pass);
+    }
+}

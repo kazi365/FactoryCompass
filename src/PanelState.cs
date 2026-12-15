@@ -16,7 +16,6 @@ namespace FactoryCompass {
             internal int Product = GameIds.YellowMatrix;
             internal bool Seconds;
             internal int ProductFilter;
-            internal int PickerType = -1, PickerProduct;
             internal Stock ActiveStock;
             internal bool FactoryMode;
             internal int LineBelt, LineArm, LineOutlet, LineRouting, LineGrid;
@@ -29,13 +28,13 @@ namespace FactoryCompass {
             internal readonly Stack<Dictionary<int, int>> UndoLine = new Stack<Dictionary<int, int>>(), RedoLine = new Stack<Dictionary<int, int>>();
             internal ScrollRect EditorPan;
             internal Vector2 SavedPan = new Vector2(.5f, .5f);
-            internal int CalcBelt, CalcArm, CalcPriority, CalcOutlet, CalcRouting, CalcGrid;
+            internal int CalcBelt, CalcArm, CalcOutlet, CalcRouting, CalcGrid;
             internal string CalcLocation = "";
             internal WeakReference CalcSession;
             internal int CurrentDesign;
             internal float RunAfter, NextPowerCheck;
             internal int LastPowerTech = -1;
-            internal AutoPlan PreviewModel;
+            internal AutoPlan PreviewModel, PendingModel;
             internal AutoPlan.Result Displayed;
             internal readonly object PendingLock = new object();
             internal AutoPlan.Result PendingResult;
@@ -44,7 +43,6 @@ namespace FactoryCompass {
             internal bool Awaiting;
             internal bool LikeHistory, ReverseLine, CoatFeed, DockWarper, Fractionate;
             internal PlanTab Tab;
-            internal MaterialTab Materials;
             internal LogisticsDetail Detail;
             internal int StationMode, DockSide, DockStack, LoopRecipe, FormMode, SiteW, SiteH;
             internal readonly Dictionary<int, int> Trades = new Dictionary<int, int>();
@@ -55,7 +53,7 @@ namespace FactoryCompass {
         sealed class MallState {
             internal readonly Dictionary<int, int> Basket = new Dictionary<int, int>();
             internal int MallTier, MallMode, MallGroup, DraftPage;
-            internal bool MallDirty = true, StartedMall, EditedBasket, Transient;
+            internal bool MallDirty = true, Transient;
             // A line from the calculator or library must never erase a hand-picked mall.
             internal Dictionary<int, int> Parked;
             internal bool ParkedExternal, ParkedRefill, ParkedBorrow;
@@ -68,7 +66,7 @@ namespace FactoryCompass {
             internal int LineMachine, LineRecipe, LineProduct;
             internal string MallError = "";
             internal Draft Draft;
-            internal bool ExternalSender, SiteCost, Refill = true;
+            internal bool ExternalSender, Refill = true;
             internal List<ChainSheets> Choices = new List<ChainSheets>();
             internal Dictionary<int, int> ShelfTargets = new Dictionary<int, int>(), RateTargets = new Dictionary<int, int>();
             internal HashSet<int> Confirmed = new HashSet<int>();

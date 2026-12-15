@@ -7,22 +7,23 @@ using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         const int BenchW=1112,BenchH=640,CalcW=1404,CalcH=684;
-        int WorkWidth {get{return page==Page.Calc&&!lineUi.HideRoute?CalcW:BenchW;}}
+        int WorkWidth {get{return MallGoals?1232:page==Page.Calc&&!lineUi.HideRoute?CalcW:BenchW;}}
 
         void Schedule(bool typing=false){
-            InvalidateComparison();lineUi.FocusItem=0;
+            modulePage=0;
+            InvalidateLoads();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
-            lock(lineUi.PendingLock)lineUi.PendingResult=null;
+            lock(lineUi.PendingLock){lineUi.PendingResult=null;lineUi.PendingModel=null;}
             lineUi.Displayed=null;lineUi.PreviewModel=null;lineUi.Invalid="";
+            lineUi.Fractionate=false;lineUi.LoopRecipe=0;
             lineUi.RunAfter=Time.unscaledTime+(typing?.16f:0);
             lineUi.Awaiting=true;Dirty();
         }
         void DropPreview(){
-            InvalidateComparison();lineUi.FocusItem=0;
+            InvalidateLoads();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
-            desk.Loaded=false;
             lineUi.Awaiting=false;lineUi.PreviewModel=null;lineUi.Displayed=null;
-            lock(lineUi.PendingLock)lineUi.PendingResult=null;
+            lock(lineUi.PendingLock){lineUi.PendingResult=null;lineUi.PendingModel=null;}
         }
         bool Goal(out double value){
             double n;value=0;
@@ -31,11 +32,7 @@ namespace FactoryCompass {
             return value<=10000.0000001;
         }
         // Freeze game objects into plain numeric values before dispatching the search.
-        AutoPlan Capture(int rate){
-            var s=Snapshot(1,0);s.Factory=true;s.Single=true;s.Grade=lineUi.CalcGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.CalcGrade)).HpMax;s.ExternalSender=false;
-            s.Grid=lineUi.CalcGrid;s.Routing=lineUi.CalcRouting;s.Outlet=lineUi.CalcOutlet;s.BeltTier=lineUi.CalcBelt;s.ArmTier=lineUi.CalcArm;s.Spray=planner.Spray;
-            s.Feed=0;s.LabDepth=LabDepth();s.BoxDepth=StorageDepth();
-            s.Acc=planner.Acc;s.Bonus=planner.Bonus;s.Power=planner.Power;
+        static void FreezeStock(Stock s){
             var ids=new HashSet<int>();var names=new Dictionary<int,string>();var models=new Dictionary<int,int>();
             var stacks=new Dictionary<int,int>();var counts=new Dictionary<int,int>();
             foreach(var item in LDB.items.dataArray){
@@ -51,21 +48,36 @@ namespace FactoryCompass {
             s.Model=i=>models.ContainsKey(i)?models[i]:0;
             s.Stack=i=>stacks.ContainsKey(i)?stacks[i]:1;
             s.Bag=i=>counts.ContainsKey(i)?counts[i]:0;
-            if(s.Spray>0&&!ids.Contains(GameIds.Proliferator(lineUi.CalcGrade)))throw new InvalidOperationException("该等级增产剂尚未解锁，请切换等级");
+        }
+        AutoPlan Capture(int rate){
+            var s=Snapshot(1,0);s.Factory=true;s.Single=true;s.Grade=lineUi.CalcGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.CalcGrade)).HpMax;s.ExternalSender=false;
+            s.Grid=lineUi.CalcGrid;s.Routing=lineUi.CalcRouting;s.Outlet=lineUi.CalcOutlet;s.BeltTier=lineUi.CalcBelt;s.ArmTier=lineUi.CalcArm;s.Spray=planner.Spray;
+            s.Feed=0;s.LabDepth=LabDepth();s.BoxDepth=StorageDepth();
+            s.Acc=planner.Acc;s.Bonus=planner.Bonus;s.Power=planner.Power;
+            FreezeStock(s);
+            if(s.Spray>0&&!s.Unlocked(GameIds.Proliferator(lineUi.CalcGrade)))throw new InvalidOperationException("该等级增产剂尚未解锁，请切换等级");
             foreach(int id in planner.Recipes.Keys){
                 var f=planner.Get(id);if(f==null)continue;
-                if(id==lineUi.Product||planner.Choices.ContainsKey(id)||((id==GameIds.Hydrogen||id==GameIds.Deuterium||id==GameIds.Photon)&&!planner.External.Contains(id)))s.RecipeIds[id]=f.Id;
+                if(id!=lineUi.Product&&desk.Inside.Contains(id)&&
+                    (id==GameIds.Hydrogen||id==GameIds.Deuterium||id==GameIds.Photon))s.RecipeIds[id]=f.Id;
                 if(planner.ByType.ContainsKey(f.Type)||planner.ByProduct.ContainsKey(id)){
                     var machine=planner.GetMachine(f.Type,id);
                     if(machine!=null)s.MachineIds[id]=machine.Id;
                 }
             }
             var known=planner.KnownRecipes(World.Known);
-            var copy=new Planner{Recipes=planner.Recipes,Machines=planner.Machines,Known=known.Contains};
+            if(World.Known(115))known.Add(115);
+            var copy=new Planner{Recipes=planner.Recipes,Machines=planner.Machines,Known=known.Contains,
+                Tier=planner.Tier,Preference=planner.Preference,CanBuild=s.Unlocked,
+                ByType=new Dictionary<int,int>(planner.ByType),ByProduct=new Dictionary<int,int>(planner.ByProduct),
+                Choices=new Dictionary<int,int>(planner.Choices)};
             foreach(var loop in planner.Loops)copy.Loops.Add(loop.Key,loop.Value);
             var outside=new HashSet<int>(planner.External.Where(i=>i>GameIds.LastRawResource&&i!=lineUi.Product));
             ConfigureLine(s);
-            return new AutoPlan{Product=lineUi.Product,PerMinute=rate,Priority=lineUi.CalcPriority,Outside=outside,
+            if(manualLoop==115&&lineUi.Product==GameIds.Deuterium)s.Fractionate=true;
+            else if(manualLoop>0&&planner.Loops.ContainsKey(manualLoop)&&planner.Loops[manualLoop].Out.Contains(lineUi.Product))
+                s.LoopRecipe=manualLoop;
+            return new AutoPlan{Product=lineUi.Product,PerMinute=rate,Outside=outside,
                 Family=ProductionKind,Stock=s,Recipes=copy};
         }
         void LiveTick(){
@@ -73,7 +85,7 @@ namespace FactoryCompass {
             bool changed=lineUi.CalcLocation!=Location()||!Here(lineUi.CalcSession);
             if(changed){
                 if(desk.Return!=null)desk.Return(false);
-                ClearSupplyContext();
+                ClearFeedOverrides();ClearSupplyContext();
             }
             if(changed||Time.unscaledTime>=lineUi.NextPowerCheck){
                 lineUi.NextPowerCheck=Time.unscaledTime+1;
@@ -101,13 +113,16 @@ namespace FactoryCompass {
                 }
                 try{
                     int id=lineUi.CurrentDesign;
+                    ReadSupply();
                     var model=Capture(Math.Max(1,(int)Math.Ceiling(requested-1e-8)));
+                    var search=new RecipeSearch(model,desk.Local,desk.Inside);
                     lineUi.PreviewModel=model;
                     ThreadPool.QueueUserWorkItem(delegate(object state){
-                        model.Run(()=>Thread.VolatileRead(ref lineUi.CurrentDesign)!=id, result=>{
+                        search.Run(()=>Thread.VolatileRead(ref lineUi.CurrentDesign)!=id,(chosen,result)=>{
+                            if(!result.Complete)return;
                             lock(lineUi.PendingLock){
                                 if(id!=lineUi.CurrentDesign)return;
-                                lineUi.PendingDesign=id;lineUi.PendingResult=result;
+                                lineUi.PendingDesign=id;lineUi.PendingModel=chosen;lineUi.PendingResult=result;
                             }
                         });
                     });
@@ -115,11 +130,14 @@ namespace FactoryCompass {
             }
             lock(lineUi.PendingLock){
                 if(lineUi.PendingResult!=null&&lineUi.PendingDesign==lineUi.CurrentDesign){
+                    lineUi.PreviewModel=lineUi.PendingModel;lineUi.PendingModel=null;
                     lineUi.Displayed=lineUi.PendingResult;lineUi.Invalid=lineUi.Displayed.Problem;lineUi.PendingResult=null;
+                    var chosen=lineUi.Displayed.Pick;
+                    lineUi.LoopRecipe=chosen==null?0:chosen.LoopRecipe;
+                    lineUi.Fractionate=chosen!=null&&chosen.IsFractionator;
                     Dirty();
                 }
             }
-            SupplyTick();
         }
         bool HasLayout {get{return lineUi.Displayed!=null&&lineUi.Displayed.Pick!=null&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
         PlanSpec PreviewSpec(){
@@ -140,20 +158,27 @@ namespace FactoryCompass {
                 SaveSeries();
             }finally{job=old;}
         }
-        void UseLive(bool plan){
+        void UseLive(bool plan,bool build=false){
             if(!HasLayout||!lineUi.Displayed.Complete)return;
             var spec=PreviewSpec();var model=lineUi.PreviewModel;
-            var best=lineUi.Displayed.Pick;var versions=lineUi.Displayed.Options;
+            CancelGoalSearch();
+            var best=lineUi.Displayed.Pick;
             StartTemporary();CheckPlace();lineUi.LineSpec=spec;lineUi.FactoryMode=true;mallUi.Refill=false;
             mallUi.Basket[lineUi.Product]=1;mallUi.RateTargets[lineUi.Product]=model.PerMinute;
             lineUi.LockedUnits=spec.Machines;lineUi.LockedRecipes=spec.Recipes;
             buy.UnionWith(spec.Buy);
             lineUi.LineRouting=spec.Routing;lineUi.LineGrid=spec.Grid;lineUi.LineOutlet=spec.Outlet;lineUi.LineBelt=spec.BeltTier;lineUi.LineArm=spec.ArmTier;lineUi.LineSpray=spec.Spray;lineUi.LineGrade=spec.Grade;
             mallUi.MallMode=spec.Mode;mallUi.MallFeed=spec.Feed;lineUi.PlanVariant=spec.Variant;lineUi.LabCap=spec.Height;
-            planIssue=savedRevision="";local=ReadPlanet();planTab=0;Top("plan");Top("goals");Top("choices");
-            lineUi.ActiveStock=lineUi.Displayed.Equipment;chain=model.Chain;sheets=best;mallUi.Choices=versions;
+            planIssue=savedRevision="";local=ReadPlanet();Top("goals");
+            lineUi.ActiveStock=lineUi.Displayed.Equipment;chain=model.Chain;sheets=best;
             if(plan)Go(Page.Goals);
-            else BeginJob();
+            else{
+                BeginJob();
+                // Reuse the native paste flow, including all tech, site and
+                // blueprint checks. The player chooses the position in game.
+                if(build&&World.Playing&&sheets.Single&&sheets.Constraints.Count==0)
+                    PreviewPage(sheets.Layouts.Pages[stagePage]);
+            }
         }
         void SetFamily(int type,int index){
             int kind=ProductionKind(type);

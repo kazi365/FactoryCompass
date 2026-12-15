@@ -45,7 +45,12 @@ namespace FactoryCompass {
         public void Spray(double rate){
             int original=planner.Spray;
             var proto=new FixtureProto();
-            /*USAGE*/
+            var data=new Plan[3];var usage=new double[3];
+            int netDoses=lineUi.CoatFeed?Math.Max(1,proto.HpMax+(int)(proto.HpMax*Cargo.incTableMilli[proto.Ability]+.1)-1):Math.Max(1,proto.HpMax);
+            try{for(int i=0;i<3;i++){
+                planner.Spray=i;var a=SpecialTheoretical(rate);data[i]=a;
+                usage[i]=a.SprayDoses(i)/netDoses;
+            }}finally{planner.Spray=original;}
             var branch=planner.Route(data[0],lineUi.Product);
             if(branch.Any(q=>Math.Abs(q.PerMinute-q.Quantity*(lineUi.Fractionate?rate:data[0].Cycles))>1e-6))
                 throw new Exception("loop gross consumption or net fractionation intake");
@@ -123,21 +128,30 @@ public static partial class ChainTests {
         feed.Used=180;feed.Measured=false;
         if(feed.Covers(120))throw new Exception("missing stats");
         feed.Measured=true;
-        var plan=p.Calculate(2011,90);
         local[1104]=new LocalFeed{Measured=true,Made=60,Stock=1};
         local[1101]=new LocalFeed{Measured=true,Made=120,Stock=10};
-        if(!FeedComparison.Match(p,plan,2011,local).SetEquals(new[]{1301}))throw new Exception("redundant imports or shared quantity");
-        var ids=FeedComparison.Shortlist(p,plan,2011,local);
         var run=new AutoPlan{Recipes=p,Stock=stock,Family=k=>k,Product=2011,PerMinute=90,Outside=new HashSet<int>{1120}};
-        var report=FeedComparison.Compare(run,ids,local,()=>false);
-        if(report.Tested!=6||report.Results.Count<2||!report.Results[0].Supplied||!report.Results.Any(q=>q.Imports.Count==2)
-           ||!report.Results.Any(q=>q.Imports.ContainsKey(1301)&&q.Imports[1301]==90)||report.Results.Any(q=>q.Output<89.99))
-            throw new Exception("external supply comparison: "+report.Tested+"/"+report.Results.Count+" "+
-                String.Join(" ",report.Results.Select(x=>String.Join(",",x.Imports.Select(k=>k.Key+"="+k.Value).ToArray())).ToArray()));
-        if(!run.Outside.SetEquals(new[]{1120})||FeedComparison.Compare(run,ids,local,()=>true).Tested!=0)throw new Exception("worker cancellation or mutation");
-        var small=stock.Fresh();small.Limit=2;run.Stock=small;
-        if(FeedComparison.Compare(run,ids,local,()=>false).Results.Count>0)throw new Exception("blueprint cap");
-        Console.WriteLine("Feed comparison: {0} alternatives, {1} feasible. Stock, deficit, shared demand, cap, cancellation OK",report.Tested,report.Results.Count);
+        Func<RecipeSearch> search=()=>new RecipeSearch(run,local,new HashSet<int>());
+        AutoPlan.Result report=null;
+        search().Run(()=>false,(m,r)=>report=r);
+        if(report==null||report.Pick==null||!report.AutomaticFeeds.SetEquals(new[]{1301,1101})||
+           report.Pick.Trial.Rate[2011]<89.99||report.Pick.Layouts.Strips.Single().InputRates[1301]!=90)
+            throw new Exception("auto supply selection or shared demand");
+        bool interrupted=false;
+        search().Run(()=>true,(m,r)=>interrupted=true);
+        if(interrupted||!run.Outside.SetEquals(new[]{1120}))throw new Exception("worker cancellation or mutation");
+        var limited=stock.Fresh();limited.Limit=report.Pick.Parts;
+        run.Stock=limited;
+        search().Run(()=>false,(m,r)=>report=r);
+        if(report.Pick.Parts>limited.Limit)throw new Exception("blueprint cap");
+        local.Clear();run.Stock=stock.Fresh();run.Product=1120;run.Outside.Clear();
+        search().Run(()=>false,(m,r)=>report=r);
+        if(report.Pick==null||report.Pick.LoopRecipe!=0)throw new Exception("no source of refined oil");
+        local[1114]=new LocalFeed{Measured=true,Made=1000,Stock=10};
+        search().Run(()=>false,(m,r)=>report=r);
+        if(report.Pick==null||report.Pick.LoopRecipe!=58||report.Pick.Layouts.Strips.Single().InputRates.ContainsKey(1120))
+            throw new Exception("loop should consume only the net feed");
+        Console.WriteLine("Auto supply: stock, deficit, shared demand, cap, cancellation, net loop OK");
     }
     public static void Review(){
         var p=Warper();
@@ -156,7 +170,7 @@ public static partial class ChainTests {
             var q=GetOne(p,s,id,180).Pick;
             Console.WriteLine("layout base: area={0}, parts={1}, ServiceArea={2}, Installed={3}",q.Area,q.Parts,q.ServiceArea,q.Installed);
             foreach(var cycles in new[]{180,75})t.Line(q,p.Loops[s.LoopRecipe],id,cycles);
-            if(id==1120)t.Line(q,p.Loops[58],id,75,2);
+            if(id==1120||id==1114)t.Line(q,p.Loops[pair[0]],id,75,2);
             if(q.ServiceArea<=q.Area||q.Installed<=q.Parts||q.SpecialProduct!=id||q.SpecialTarget!=180||q.Trial==null)throw new Exception("loop estimate or trial");
             t.lineUi.LoopRecipe=pair[0];t.lineUi.Product=id;t.Spray(180);
             s.Spray=2;

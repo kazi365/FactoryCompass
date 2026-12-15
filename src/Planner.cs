@@ -69,13 +69,15 @@ namespace FactoryCompass {
         public Formula Formula;
         public double Rate,Equivalent,Factor,Boost;
         public double Count { get { return Math.Max(1.0,Math.Ceiling(Equivalent-1e-8)); } }
-        public double MW { get { return Count*Machine.MW*Factor; } }
+        internal double? InstalledMW;
+        public double MW { get { return InstalledMW??Count*Machine.MW*Factor; } }
     }
     public sealed class Plan {
         public Dictionary<int,Line> Steps=new Dictionary<int,Line>();
         public Dictionary<int,double> Supply=new Dictionary<int,double>(), Extra=new Dictionary<int,double>();
         public List<int> Order=new List<int>();
         public bool Loop;
+        internal bool FromLayout;
         public double Cycles;
         public readonly Dictionary<int,double> Seed=new Dictionary<int,double>();
         public double Machines { get { return Steps.Values.Sum(x=>x.Count); } }
@@ -116,7 +118,31 @@ namespace FactoryCompass {
         public double Amount(int unit) { return unit==0?Quantity:unit==2?PerMinute/60:PerMinute; }
         public bool Last,Toggle,External,Expandable,Shared,Return,Byproduct;
     }
+    public enum RoutePreference { Standard, Rare, Economy }
     public sealed class Planner {
+        public RoutePreference Preference;
+        internal static bool RareInput(Formula f){
+            return f.In.Any(i=>i>=1011&&i<=GameIds.MonopoleMagnet);
+        }
+        // One ordering for theory, the graph, and the layout search. A saved
+        // recipe ID is a constraint. Choices is the legacy zero-based UI index.
+        internal IEnumerable<Formula> Ranked(int id,int pin=0) {
+            List<Formula> fs;
+            if(!Recipes.TryGetValue(id,out fs)||fs.Count==0)return Enumerable.Empty<Formula>();
+            int index;
+            if(pin==0&&Choices.TryGetValue(id,out index)&&index>=0)pin=fs[index%fs.Count].Id;
+            if(pin!=0)return fs.Where(f=>f.Id==pin);
+            if(fs.Count==1)return fs;
+            return fs.OrderBy(f=>Known!=null&&!Known(f.Id))
+                .ThenBy(f=>Preference==RoutePreference.Rare&&!RareInput(f))
+                .ThenBy(f=>f.Out[0]!=id)
+                .ThenBy(f=>Preference==RoutePreference.Economy?Cost(f,id):0)
+                .ThenBy(f=>f.Id);
+        }
+        double Cost(Formula f,int id) {
+            var m=GetMachine(f.Type,id);
+            return m==null?double.MaxValue:f.Ticks*(1+m.MW)/(m.Speed*f.Amount(id));
+        }
         public Dictionary<int,List<Formula>> Recipes=new Dictionary<int,List<Formula>>();
         public Dictionary<int,List<Machine>> Machines=new Dictionary<int,List<Machine>>();
         public Dictionary<int,int> Choices=new Dictionary<int,int>();
@@ -173,14 +199,7 @@ namespace FactoryCompass {
                 list.Add(f);
             }
         }
-        public Formula Get(int id) {
-            List<Formula> fs;
-            if(!Recipes.TryGetValue(id,out fs)) return null;
-            int pick;
-            if(Choices.TryGetValue(id,out pick)) return fs[pick%fs.Count];
-            return fs.FirstOrDefault(x=>x.Out[0]==id && (Known==null || Known(x.Id))) ??
-                   fs.FirstOrDefault(x=>x.Out[0]==id) ?? fs[0];
-        }
+        public Formula Get(int id) {return Ranked(id).FirstOrDefault();}
         public Machine GetMachine(int type,int product=0) {
             List<Machine> ms;
             if(!Machines.TryGetValue(type,out ms) || ms.Count==0) return null;
@@ -220,7 +239,7 @@ namespace FactoryCompass {
                 int id=f.In[i];
                 bool recycle=special&&plan.Seed.ContainsKey(id);
                 bool toggle=!special&&!path.Contains(id)&&id>GameIds.LastRawResource&&Recipes.ContainsKey(id);
-                bool outside=toggle&&External.Contains(id);
+                bool outside=toggle&&(plan.FromLayout?plan.Supply.ContainsKey(id):External.Contains(id));
                 bool build=!special&&!outside&&!path.Contains(id)&&plan.Steps.ContainsKey(id);
                 bool shared=build&&!expanded.Add(id);
                 rows.Add(new RecipeEdge{Item=id,Parent=parent,Depth=depth,Quantity=f.Qty[i],PerMinute=plan.Runs(stage)*f.Qty[i],

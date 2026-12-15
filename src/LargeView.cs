@@ -108,9 +108,9 @@ namespace FactoryCompass {
                     int id=info.Material;
                     ButtonAt(body,lineUi.MaterialTrace==id?"取消追踪":"追踪 "+World.Name(id),563,577,157,35,delegate{lineUi.MaterialTrace=lineUi.MaterialTrace==id?0:id;RefreshEditor();},lineUi.MaterialTrace==id?1:0,12);
                     if(id!=lineUi.Product&&id>GameIds.LastRawResource&&planner.Get(id)!=null&&id!=q.Drug){
-                        ButtonAt(body,planner.External.Contains(id)?"改为自制并重排":"改为外接并重排",726,577,147,35,delegate{
-                            RememberFeeds();if(!planner.External.Add(id))planner.External.Remove(id);
-                            Back();Schedule();
+                        bool outside=lineUi.PreviewModel.Outside.Contains(id);
+                        ButtonAt(body,outside?"改为自制并重排":"改为外接并重排",726,577,147,35,delegate{
+                            Back();ToggleFeed(id,outside);
                         },0,12);
                     }
                 }

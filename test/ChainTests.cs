@@ -14,7 +14,7 @@ public static partial class ChainTests {
             int unit=Stock.Pools[0][i%4],smelt=Stock.Pools[1][(i/3)%3];
             s.Spray=i<8?0:i<12?1:2;
             foreach(int id in p.Recipes.Keys)s.MachineIds[id]=p.Get(id).Type==0?unit:smelt;
-            var task=new AutoPlan{Stock=s,Recipes=p,Product=1204,PerMinute=180,Family=k=>k,Priority=i%3,Outside=new HashSet<int>()};
+            var task=new AutoPlan{Stock=s,Recipes=p,Product=1204,PerMinute=180,Family=k=>k,Outside=new HashSet<int>()};
             AutoPlan.Result delivered=null;
             var timer=System.Diagnostics.Stopwatch.StartNew();
             task.Run(()=>false,z=>delivered=z);durations.Add(timer.ElapsedMilliseconds);
@@ -189,7 +189,379 @@ public static partial class ChainTests {
         A(total+d.Couriers==d.Layouts.Bill.Values.Sum()&&depots<=d.Couriers&&(!d.Bots?d.Couriers==0:d.Layouts.Bill[5003]==d.Couriers),"bill");
         foreach(var n in c.Steps)A(d.Capacity[n.Id]+1e-7>=n.Rate,"shortage");
     }
+    static ChainSheets Candidate(int width,int parts,double rate,int missing=0){
+        var v=new ChainSheets{Missing=missing,Trial=new FactoryCompass.FlowResult{Fulfilment=rate}};
+        v.Layouts.Pages.Add(new BlueprintData{dragBoxSize_x=width,dragBoxSize_y=10,buildings=new BlueprintBuilding[parts]});
+        return v;
+    }
+    static Plan Selected(Planner p,int id,int goal,Dictionary<int,LocalFeed> feeds,int outside=0,int inside=0){
+        var s=Inventory(p);s.Mode=1;s.Factory=s.Single=true;
+        var source=new AutoPlan{Stock=s,Recipes=p,Product=id,PerMinute=goal,Family=k=>k,Outside=new HashSet<int>()};
+        if(outside>0)source.Outside.Add(outside);
+        var keep=new HashSet<int>();if(inside>0)keep.Add(inside);
+        Plan plan=null;
+        new RecipeSearch(source,feeds,keep).Run(()=>false,(model,r)=>{
+            A(r.Complete&&r.Pick!=null,"no automatic recipe: "+r.Problem);
+            A(r.Pick.Layouts.Pages.Count==1&&r.Pick.Trial.Fulfilment>.999,"recipe must deliver");
+            plan=RecipeSearch.Route(model,r);
+            A(plan.FromLayout&&plan.Steps[id].Formula.Id==model.Stock.RecipeIds[id],"stale recipe in route");
+            foreach(int input in r.AutomaticFeeds)
+                A(feeds[input].Covers(plan.Supply[input]),"automatic connection over budget");
+        });
+        A(plan!=null&&source.Outside.Count==(outside>0?1:0),"missing plan or automatic feed became a manual override");
+        return plan;
+    }
+    static void AutomaticRecipes(){
+        var p=Make();var feeds=new Dictionary<int,LocalFeed>();
+        var board=new LocalFeed{Nominal=600,Inventory=600,Stock=50,Made=100,Used=40};
+        feeds.Add(1301,board);
+        A(Selected(p,2011,60,feeds).Steps.ContainsKey(1301),"inventory is not output");
+        board.Measured=true;board.Stock=0;
+        A(Selected(p,2011,60,feeds).Steps.ContainsKey(1301),"no pickup point");
+        board.Stock=50;board.Used=41;
+        A(Selected(p,2011,60,feeds).Steps.ContainsKey(1301),"partially supplied");
+        board.Used=40;
+        var plan=Selected(p,2011,60,feeds);
+        A(!plan.Steps.ContainsKey(1301)&&!plan.Supply.ContainsKey(1002),"covered branch must collapse");
+        Eq(60,plan.Supply[1301]);
+        A(p.Route(plan,2011).Any(e=>e.Item==1301&&e.External),"route/source mismatch");
+        A(Selected(p,2011,61,feeds).Steps.ContainsKey(1301),"stale supply on goal change");
+        A(Selected(p,2011,60,feeds,0,1301).Steps.ContainsKey(1301),"manual self production ignored");
+        feeds.Clear();
+        A(Selected(p,2011,60,feeds,1301).Supply.ContainsKey(1301),"manual feed ignored");
+        Recipe(p,0,510,1301,60,2,1011,1);
+        A(Selected(p,1301,60,feeds).Steps[1301].Formula.Id==50,"cannot assume a rare raw material");
+        feeds.Add(1011,new LocalFeed{Stock=5,Measured=true,Made=30});
+        A(Selected(p,1301,60,feeds).Steps[1301].Formula.Id==510,"available alternate raw material ignored");
+        A(Selected(p,2011,60,feeds).Steps[1301].Formula.Id==510,"available nested recipe ignored");
+        p.Known=k=>k!=510;
+        A(Selected(p,1301,60,feeds).Steps[1301].Formula.Id==50,"locked alternative selected");
+        var chemistry=Warper();
+        chemistry.Add(new Formula{Id=32,Type=3,Ticks=120,In=new[]{1011},Qty=new[]{2},
+            Out=new[]{1123,1120},Yield=new[]{2,1}});
+        feeds[1011].Made=89;
+        A(Selected(chemistry,1123,90,feeds).Steps[1123].Formula.Id==31,"insufficient fire ice");
+        feeds[1011].Made=90;
+        var graphene=Selected(chemistry,1123,90,feeds);
+        A(graphene.Steps[1123].Formula.Id==32,"fire ice bypass");
+        Eq(90,graphene.Supply[1011]);Eq(45,graphene.Extra[1120]);
+        A(Selected(chemistry,1120,45,feeds).Steps[1120].Formula.Id==32,"hydrogen from fire ice");
+        bool published=false;
+        var source=new AutoPlan{Stock=Inventory(p),Recipes=p,Product=2011,PerMinute=60,Family=k=>k,Outside=new HashSet<int>()};
+        new RecipeSearch(source,feeds,new HashSet<int>()).Run(()=>true,(m,r)=>published=true);
+        A(!published,"stale search published");
+    }
+    static void AutomaticSelection(){
+        var ready=Candidate(10,75,.89);
+        var full=Candidate(24,122,1,4);
+        A(AutoPlan.Recommend(new[]{ready,full},150)==full,"target comes before missing items");
+        A(AutoPlan.Recommend(new[]{ready,full},100)==ready,"blueprint limit is respected");
+        var compact=Candidate(12,82,1);
+        var fewer=Candidate(18,80,1);
+        var bigger=Candidate(19,120,1);
+        var smallest=Candidate(11,113,1);
+        A(AutoPlan.Recommend(new[]{full,bigger,fewer,compact,smallest})==compact,"relative footprint and material cost");
+        A(AutoPlan.Recommend(new[]{smallest,compact,fewer,bigger,full})==compact,"selection does not depend on candidate order");
+        A(AutoPlan.Recommend(new[]{Candidate(10,80,1,3),bigger})==bigger,"prefer complete stock at equal throughput");
+        var warn=Candidate(8,44,1);warn.Constraints.Add("bottleneck");
+        A(AutoPlan.Recommend(new[]{warn,bigger})==bigger,"prefer a stable layout");
+        var higher=Candidate(19,108,.90);
+        A(AutoPlan.Recommend(new[]{ready,higher})==higher,"best attainable throughput when all short");
+        A(AutoPlan.Recommend(new[]{Candidate(12,90,1.5),compact})==compact,"do not buy unrequested capacity");
+        Console.WriteLine("Automatic selection checks OK");
+    }
+    static Planner ShopExample(){
+        var p=Make();
+        Recipe(p,1,59,1105,120,1,1003,2);
+        Recipe(p,1,63,1103,180,1,1101,3);
+        Recipe(p,1,57,1110,120,1,1005,2);
+        Recipe(p,0,11,1111,120,2,1110,3);
+        Recipe(p,0,12,1401,120,1,1202,4,1111,2);
+        Recipe(p,0,53,1302,120,1,1105,2,1104,1);
+        Recipe(p,0,64,2204,300,1,1101,10,1108,4,1201,4,1202,4);
+        Recipe(p,0,67,2205,360,1,1104,10,1105,10,1301,5);
+        Recipe(p,0,15,2308,360,1,1103,10,1108,10,1301,6,1401,6);
+        Recipe(p,0,22,2309,300,1,1103,8,1108,8,1110,8,1301,2);
+        Recipe(p,0,109,2313,180,1,1103,4,1401,2,1301,2,1302,2);
+        Recipe(p,0,13,2202,180,1,2201,1,1401,3);
+        Recipe(p,0,10,2901,180,1,1101,8,1110,4,1301,4,1202,4);
+        Recipe(p,0,48,2301,120,1,1101,4,1301,2,1202,2,1201,2);
+        return p;
+    }
+    static void CheckBus(ShopPlan plan){
+        var q=plan.Layout;
+        var bp=q.Layouts.Pages.Single();
+        var strip=q.Layouts.Strips.Single();
+        var feeds=strip.Feeds;
+        var heads=bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]>0).ToList();
+        var inputs=q.Bots?bp.buildings.Where(b=>b.itemId==2107&&b.parameters[1]==2).Select(b=>(int)b.filterId):heads.Select(b=>b.parameters[0]);
+        A(feeds.Length==feeds.Distinct().Count()&&inputs.OrderBy(i=>i).SequenceEqual(feeds.OrderBy(i=>i)),"exactly one port per ingredient");
+        A(strip.InletQuantities.Count==feeds.Length&&strip.InletQuantities.All(n=>n>0),"complete inlet quantities");
+        A(!q.Single&&q.Joined&&q.IntegratedMall,"dedicated shared bus");
+        A(strip.Ore?feeds.All(ShopPlanner.Raw):!feeds.Any(ShopPlanner.Raw)&&plan.Chain.Steps.All(n=>n.Kind==0),"mixed shop boundary");
+        A(!q.Bots||heads.Count==0,"no exposed dispenser input belts");
+        A(!q.TowerIn||q.Docks>=1&&q.Docks<=2&&heads.All(h=>h.inputObj!=null&&Layout.Tower(h.inputObj.itemId)),"station inputs not connected");
+        var arms=bp.buildings.Where(b=>Stock.Arms.Contains(b.itemId)).ToList();
+        foreach(var n in plan.Chain.Steps.Where(n=>n.IsFinal)){
+            A(arms.Any(b=>b.filterId==n.Id&&b.inputObj.recipeId==n.Recipe.Id&&b.outputObj.itemId==2101&&b.outputObj.parameters[10]==n.Id),"missing filtered output");
+        }
+        Layout.Validate(bp);var parsed=RoundTrip(bp);Layout.Validate(parsed);
+        Layout.ValidatePowerClearance(parsed);GridCheck(parsed);TransportGraph(parsed,q);
+    }
+    static void ShopLimits(){
+        // Neither endpoint occupies x=6, but the ground belt does.
+        var tip=new BlueprintBuilding{itemId=2001,localOffset_x=6.5f,localOffset_y=8};
+        var start=new BlueprintBuilding{itemId=2001,localOffset_x=5,localOffset_y=8,outputObj=tip};
+        var pole=new BlueprintBuilding{itemId=2201,localOffset_x=6,localOffset_y=8};
+        var clash=new BlueprintData{buildings=new[]{start,tip,pole}};
+        bool collision=false;
+        try{Layout.ValidatePowerClearance(clash);}catch(System.IO.InvalidDataException){collision=true;}
+        A(collision,"tower on a stretched belt segment");
+        pole.localOffset_y=9;Layout.ValidatePowerClearance(clash);
+        var p=ShopExample();var orders=Basket(2204,2205,2308,2309,2313);
+        var s=Inventory(p);s.Factory=s.Single=s.IntegratedMall=true;
+        s.Mode=1;s.Tier=1;s.Limit=300;s.Unlocked=id=>id!=2212;
+        s.Stack=id=>id==2308||id==2309?30:50;
+        foreach(int id in orders.Keys)s.Limits[id]=s.Stack(id);
+        var stock=new Dictionary<int,LocalFeed>();
+        var want=new HashSet<int>();var keep=new HashSet<int>();
+        Func<ShopPlan> plan=()=>new ShopPlanner(p,s,k=>k,orders,1,want,keep,stock).Choose();
+        var first=plan();
+        CheckBus(first);
+        A(ShopPlanner.Prompt(first),"avoid extended starts at the last of five bins");
+        A(first.Layout.Area<=13*17&&first.Layout.Parts<=110&&first.External.Count<=10,
+            "tighten the five-product bus without adding more connections");
+        A(first.Layout.Layouts.Pages.Single().buildings.Any(b=>Stock.Arms.Contains(b.itemId)&&
+            b.inputObj.recipeId>0&&b.outputObj.recipeId>0),"direct short intermediate hop");
+        var speedPaper=first.Layout.Layouts.Pages.Single();
+        var tracks=speedPaper.buildings.Where(b=>Stock.Belts.Contains(b.itemId)).ToList();
+        var picks=speedPaper.buildings.Where(b=>Stock.Arms.Contains(b.itemId)).ToList();
+        int slowSeconds=first.Service.Seconds;
+        foreach(var belt in tracks)belt.itemId=GameIds.BeltIII;
+        var swiftBelts=first.Layout.Forecast(first.Chain,first.Stock);
+        A(swiftBelts.First.Values.Max()<first.Service.First.Values.Max(),"fast belts shorten cold start");
+        Eq(1800,ChainSheets.ShopLaneRate(speedPaper.buildings,first.External.First()));
+        foreach(var belt in tracks)belt.itemId=GameIds.BeltI;
+        foreach(var arm in picks)arm.itemId=GameIds.SorterIII;
+        A(first.Layout.Forecast(first.Chain,first.Stock).Seconds<slowSeconds,"long grabs benefit from faster sorters");
+        foreach(var arm in picks)arm.itemId=GameIds.SorterI;
+        Eq(360,ArmTransport.Belt(2001));Eq(720,ArmTransport.Belt(2002));Eq(1800,ArmTransport.Belt(2003));
+        Eq(90,ArmTransport.Rate(s,2011,1));Eq(30,ArmTransport.Rate(s,2011,3));
+        var mix=s.Fresh();mix.InGame=true;mix.Tier=0;
+        mix.Bag=id=>id==2013?12:id==2003?30:id==2011||id==2001||id==2303||id==2302||id==2101||id==2201?900:0;
+        var mixed=new ShopPlanner(p,mix,k=>k,orders,1,want,keep,stock).Choose();
+        CheckBus(mixed);
+        A(mixed.Layout.Area<=13*17&&ShopPlanner.Prompt(mixed),"mixed inventory keeps the shop compact");
+        var devices=mixed.Layout.Layouts.Pages.Single().buildings;
+        A(devices.Count(b=>b.itemId==2013)==12&&devices.Count(b=>b.itemId==2003)==30,"mixed stock actual quantity");
+        A(devices.Any(b=>b.itemId==2013&&ArmTransport.Span(b)==3)&&
+            !devices.Any(b=>b.itemId==2013&&b.outputObj.itemId==2101),"reserve quick sorters for demanding transfers");
+        var ample=s.Fresh();ample.Limit=1200;
+        var quick=new ShopPlanner(p,ample,k=>k,orders,1,want,keep,stock).Choose();
+        A(ShopPlanner.Prompt(quick)&&quick.External.Count>0,"a larger build limit alone must not force slow ore processing");
+        var ten=Basket(2001,2011,2101,2201,2202,2203,2301,2302,2303,2901);
+        foreach(var basket in new[]{ten,Basket(ten.Keys.Concat(orders.Keys).ToArray())}){
+            var group=s.Fresh();
+            group.Stack=id=>id==2001?300:id==2011?200:id==2201||id==2202?100:s.Stack(id);
+            group.Limits=basket.Keys.ToDictionary(id=>id,group.Stack);
+            var built=new ShopPlanner(p,group,k=>k,basket,1,want,keep,stock).Choose();
+            CheckBus(built);
+            A(built.Layout.Area<=(basket.Count==10?20*18:32*20)&&ShopPlanner.Prompt(built),"compact shared lanes and prompt delivery");
+            A(built.Layout.Parts<=300&&built.Service.Fulfilment>=.999999&&
+                basket.Keys.All(id=>built.Layout.Shelf[id]==group.Stack(id)&&built.Service.First.ContainsKey(id)),
+                "all ten/fifteen capped shelves delivered");
+        }
+        var opening=Inventory(p);
+        opening.Factory=opening.Single=opening.IntegratedMall=true;
+        opening.Tier=1;opening.Mode=1;opening.Limit=150;
+        opening.Stack=id=>id==2001?300:id==2011?200:50;
+        var trio=Basket(2001,2011,2303);
+        foreach(var id in trio.Keys)opening.Limits[id]=opening.Stack(id);
+        var started=new ShopPlanner(p,opening,k=>k,trio,6,want,keep,stock).Choose();
+        CheckBus(started);
+        A(started.Layout.Balanced&&started.Layout.Parts<=150&&started.Service.First.Count==3&&
+            started.Service.First.Values.Max()<=60,"all starter shelves must receive within the first simulated minute");
+        A(started.Layout.Layouts.Strips.Single().Feeds.Length==2&&started.Layout.Units[1101].Count==5,"dedicated smelter groups, one ore head each");
+        foreach(int mode in new[]{1,2,3}){
+            var t=s.Fresh();t.Limit=900;t.Mode=mode==1?2:1;t.Dock=mode>1?mode-1:0;
+            var sample=new ShopPlanner(p,t,k=>k,orders,1,want,keep,stock).Choose();
+            CheckBus(sample);
+            int bound=mode==1?25*20:mode==2?27*23:21*28;
+            A(sample.Layout.Area<=bound&&sample.Layout.Parts<=300,"compact logistics footprint "+mode+" "+sample.Layout.Area+" "+sample.Layout.Parts);
+            var page=sample.Layout.Layouts.Pages.Single().buildings;
+            if(mode==1){
+                var depots=page.Where(b=>b.itemId==2107&&b.parameters[1]==2);
+                A(depots.Select(b=>b.localOffset_x).Distinct().Count()==2,"two staggered demand box rows");
+            }else{
+                var towers=page.Where(b=>Layout.Tower(b.itemId)).ToList();
+                A(towers.Count==2&&towers[0].localOffset_x==towers[1].localOffset_x&&
+                    Math.Abs(towers[0].localOffset_y-towers[1].localOffset_y)==(mode==2?13:25),"compact tower bank");
+            }
+            var early=t.Fresh();early.Limit=300;
+            var budget=new ShopPlanner(p,early,k=>k,orders,1,want,keep,stock).Choose();
+            CheckBus(budget);
+            A(budget.Layout.Parts<=300&&budget.Layout.Area<=bound&&ShopPlanner.Prompt(budget),"five logistics products under the 300 piece cap "+mode);
+            A(sample.Layout.Bots==(mode==1)&&sample.Layout.TowerIn==(mode>1),"supply mode");
+            A(sample.Layout.Forecast(sample.Chain,sample.Stock).Fulfilment>.999,"logistics reached all five bins");
+        }
+        var common=Basket(2001,2011,2101,2201,2202,2203,2301,2302,2303,2901);
+        foreach(var order in new[]{common,Basket(common.Keys.Concat(orders.Keys).ToArray())}){
+            foreach(int mode in new[]{1,2,3}){
+                var t=s.Fresh();t.Mode=mode==1?2:1;t.Dock=mode-1;
+                t.Limit=order.Count==10?300:900;
+                t.Stack=i=>i==2001?300:i==2011?200:i==2201||i==2202?100:s.Stack(i);
+                t.Limits=order.Keys.ToDictionary(i=>i,i=>t.Stack(i));
+                var result=new ShopPlanner(p,t,k=>k,order,1,want,keep,stock).Choose();
+                CheckBus(result);
+                A(result.Layout.Parts<=t.Limit&&result.Layout.Shelf.Count==order.Count,"logistics shop size "+mode+"/"+order.Count);
+                A(result.Service!=null&&result.Service.First.Count==order.Count,"all logistics bins served");
+                if(mode==1){
+                    var parts=result.Layout.Layouts.Pages.Single().buildings;
+                    var iron=parts.Single(b=>b.itemId==2107&&b.parameters[1]==2&&b.filterId==1101).inputObj;
+                    var slots=parts.Where(b=>Stock.Arms.Contains(b.itemId)&&b.inputObj==iron).Select(b=>b.inputFromSlot);
+                    A(slots.Distinct().Count()==3,"parallel iron pickups from a single demand box");
+                }
+            }
+        }
+        var sh=AutoPlan.BestGoal(first.Chain,first.Stock,first.Layout,()=>false);
+        var bp=sh.Layouts.Pages.Single();
+        A(sh.IntegratedMall&&sh.Parts==bp.buildings.Length&&sh.Parts<=300,"five-product cap");
+        A(sh.Shelf.Count==orders.Count&&orders.Keys.All(i=>sh.Shelf[i]==s.Stack(i)),"preserve five shelves");
+        A(sh.Trial.Fulfilment>.999&&orders.Keys.All(sh.Trial.First.ContainsKey),"all five products delivered");
+        A(first.Required>0&&first.Chain.Steps.Count()>orders.Count,"work upstream when the cap allows");
+        Layout.Validate(bp);
+        var restored=new BlueprintData();
+        A(restored.FromBase64String(bp.ToBase64String())==BlueprintDataIOError.OK,"shop roundtrip");Layout.Validate(restored);
+        var needs=new ShopDemand(first.Chain,sh.Shelf);
+        Eq(740,needs.Total[1103]);Eq(740,needs.Total[1108]);Eq(590,needs.Total[1301]);
+        var input=sh.Layouts.Strips.Single();
+        foreach(var id in input.Feeds){
+            Eq(first.Chain.Nodes[id].Import,input.InputRates[id]);
+            A(needs.Incoming.ContainsKey(id),"missing batch input");
+            A(bp.buildings.Any(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>1&&
+                b.parameters[0]==id&&b.parameters[1]>0),"unsigned shop port");
+        }
+        s.Limits[2205]=100;
+        var after=plan();var more=new ShopDemand(after.Chain,after.Layout.Shelf);
+        Eq(840,more.Total[1301]);Eq(740,more.Total[1103]);
+        s.Limits.Clear();
+        foreach(int id in orders.Keys)s.Rates[id]=2;
+        s.Rates[2205]=4;
+        var production=plan();
+        var rates=new ShopDemand(production.Chain,production.Layout.Shelf);
+        A(!rates.Batch&&production.Layout.Parts<=300,"continuous stock is a rate");
+        Eq(40,rates.Total[1301]);Eq(44,rates.Total[1103]);
+        GridCheck(bp);TransportGraph(bp,sh);
+        s.Rates.Clear();s.Limit=0;
+        stock[1301]=new LocalFeed{Made=20,Used=5,Measured=true,Stock=10};
+        var connected=plan();
+        A(connected.External.Contains(1301)&&connected.Required==connected.External.Count-1,"credit only verified local circuits on a component-only bus");
+        A(connected.Chain.Steps.All(n=>n.Kind==0)&&connected.Layout.Layouts.Strips.Single().Feeds.All(i=>!ShopPlanner.Raw(i)),"no ore or furnace on part bus");
+        keep.Add(1301);
+        A(plan().Chain.Steps.Any(n=>n.Id==1301),"explicit production overrides local availability");
+        keep.Clear();stock[1301].Used=6;
+        A(!plan().External.Contains(1301),"insufficient local surplus");
+        want.Add(1301);A(plan().External.Contains(1301),"manual import");
+        want.Clear();stock.Clear();
+        s.Limit=60;
+        var tiny=plan();
+        A(tiny.Layout.Parts>60&&tiny.Layout.Constraints.Count>0&&tiny.Layout.Layouts.Pages.Count==1,
+            "too small cap must stay visible, not split or drop products");
+        s.Limit=300;
+        Recipe(p,0,89,2002,60,3,2001,3,1204,1);
+        Recipe(p,0,92,2003,60,3,2002,3,1205,1,1123,1);
+        Recipe(p,0,88,2012,60,2,2011,2,1203,1);
+        Recipe(p,0,90,2013,60,2,2012,2,1204,1);
+        foreach(int id in new[]{1203,1204,1205,1123})Recipe(p,0,600+id,id,120,1,1301,2,1202,1);
+        orders=Basket(2001,2002,2003,2011,2012,2013);
+        foreach(int id in orders.Keys)s.Limits[id]=s.Stack(id);
+        var tiers=plan();
+        var together=tiers.Layout;
+        A(together.Layouts.Pages.Count==1&&together.Parts<=300&&together.Shelf.Count==6,"linked tiers under cap");
+        A(!tiers.External.Overlaps(orders.Keys),"no importing an ordered lower tier");
+        GridCheck(together.Layouts.Pages.Single());TransportGraph(together.Layouts.Pages.Single(),together);
+        A(together.Forecast(tiers.Chain,tiers.Stock).Fulfilment>.999,"delivered all linked tiers");
+        Console.WriteLine("Five-product shop: "+sh.Parts+"/300, 6 linked tiers: "+together.Parts+"/300");
+    }
+    static void IntegratedMalls(){
+        var p=Make();
+        Recipe(p,1,57,1110,120,1,1005,2);
+        Recipe(p,0,11,1111,120,2,1110,3);
+        Recipe(p,0,12,1401,120,1,1202,4,1111,2);
+        Recipe(p,0,13,2202,180,1,2201,1,1401,3);
+        Recipe(p,0,10,2901,180,1,1101,8,1110,4,1301,4,1202,4);
+        Recipe(p,0,48,2301,120,1,1101,4,1301,2,1202,2,1201,2);
+        Recipe(p,0,600,2320,180,1,1301,2,1401,2,1111,1);
+        var four=Basket(2001,2011,2101,2201);
+        var wireless=Basket(2001,2011,2101,2201,2202);
+        var rich=Basket(2001,2011,2101,2201,2202,2203,2301,2302,2303,2901);
+        foreach(var orders in new[]{Basket(2001,2011),Basket(2001,2011,2303),four,
+                Basket(2001,2011,2101,2201,2203,2303,2302),Basket(2301,2302,2303,2901,2203),wireless,rich,Basket(2320,2101)}){
+            var s=Inventory(p);s.Factory=s.Single=s.IntegratedMall=true;s.Mode=1;s.Tier=1;s.Limit=60;
+            s.Stack=i=>i==2001?300:i==2011?200:i==2201||i==2202?100:50;
+            foreach(int id in orders.Keys)s.Limits[id]=s.Stack(id);
+            var c=Build(p,s,orders,orders.Count==3?6:1);
+            var shop=ChainSheets.Compare(c,s).Single();
+            var bp=shop.Layouts.Pages.Single();var row=shop.Layouts.Strips.Single();
+            A(shop.Joined&&shop.OnePlacement&&shop.IntegratedMall&&!shop.Bots,"only integrated mall");
+            A(shop.Parts==bp.buildings.Length&&shop.Layouts.Bill.Values.Sum()==shop.Parts,"whole bill");
+            A((shop.Parts>60)==shop.Constraints.Any(t=>t.Contains("当前蓝图上限")),"limit preserves one preview");
+            A(row.Feeds.All(i=>i==1001||i==1002||i==1005),"no handoff belts");
+            A(orders.Keys.All(i=>shop.Shelf.ContainsKey(i)&&shop.Shelf[i]==s.Stack(i)),"one filtered shelf per product");
+            var restored=new BlueprintData();
+            A(restored.FromBase64String(bp.ToBase64String())==BlueprintDataIOError.OK,"integrated roundtrip");
+            Layout.Validate(restored);
+            if(orders==wireless||orders==rich){
+                // A raw-only preview must keep every furnace. Apply the old
+                // compact blueprint limits to the end-user planning entry point.
+                var early=s.Fresh();early.Limit=orders==wireless?150:300;
+                var chosenBudget=new ShopPlanner(p,early,k=>k,orders,1,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).Choose();
+                A(chosenBudget.Layout.Parts<=early.Limit&&chosenBudget.Layout.Shelf.Count==orders.Count,"compact early shop");
+                A(chosenBudget.Layout.Forecast(chosenBudget.Chain,chosenBudget.Stock).Fulfilment>.999,"compact shop delivered");
+                CheckBus(chosenBudget);
+                foreach(int recipe in new[]{57,11,12,13})A(restored.buildings.Any(b=>b.recipeId==recipe),"glass to wireless tower");
+            }
+            var trial=shop.Forecast(c,s);
+            var chosen=AutoPlan.BestGoal(c,s,shop,()=>false);
+            A(chosen.Trial.Fulfilment+1e-6>=trial.Fulfilment||chosen.Parts<=s.Limit&&shop.Parts>s.Limit,"automatic selection honors target and tech");
+            A(chosen.IntegratedMall&&chosen.Layouts.Pages.Count==1&&chosen.Shelf.Count==orders.Count,"automatic mall is one connected plan");
+            A(shop.Trial==null,"working forecast leaves the original preview untouched");
+            bool stopped=false;
+            try{AutoPlan.BestGoal(c,s,shop,()=>true);}catch(OperationCanceledException){stopped=true;}
+            A(stopped,"stale goal canceled");
+            A(orders.Keys.All(i=>trial.First.ContainsKey(i)),"every mall product reaches storage");
+            if(orders==wireless||orders==rich||orders==four)A(trial.Fulfilment>.999,"refill reached all shelves");
+        }
+        var continuous=Inventory(p);continuous.Factory=continuous.Single=continuous.IntegratedMall=true;
+        continuous.Mode=1;continuous.Tier=1;
+        foreach(int id in wireless.Keys)continuous.Rates[id]=2;
+        var line=Build(p,continuous,wireless,2);
+        var live=new ShopPlanner(p,continuous,k=>k,wireless,2,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).Choose();
+        CheckBus(live);
+        var made=live.Layout;line=live.Chain;
+        A(made.Layouts.Pages.Count==1&&made.Forecast(line,continuous).Fulfilment>.999,"continuous mall draws to demand");
+        var mixed=Inventory(p);mixed.Factory=mixed.Single=mixed.IntegratedMall=true;
+        mixed.Tier=1;mixed.Mode=1;mixed.Stack=i=>i==2001?300:i==2011?200:i==2201||i==2202?100:50;
+        foreach(int id in rich.Keys)mixed.Rates[id]=2;
+        var fullLine=Build(p,mixed,rich,2);
+        var mix=ChainSheets.Make(fullLine,mixed);
+        A(mix.Layouts.Pages.Count==1&&mix.Layouts.Strips.Single().Feeds.All(ShopPlanner.Raw),"continuous ore bus");
+        GridCheck(mix.Layouts.Pages.Single());TransportGraph(mix.Layouts.Pages.Single(),mix);
+        mixed.Limit=300;
+        var within=new ShopPlanner(p,mixed,k=>k,rich,2,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).Choose();
+        CheckBus(within);
+        A(within.Layout.Parts<=300&&within.Layout.Forecast(within.Chain,within.Stock).Fulfilment>.999,"balanced coil branches");
+        var tall=Inventory(p);tall.Factory=tall.Single=tall.IntegratedMall=true;tall.BoxDepth=2;tall.Limits[2320]=3100;
+        var custom=Build(p,tall,Basket(2320),2);var stacked=ChainSheets.Make(custom,tall);
+        A(!stacked.Single&&stacked.IntegratedMall&&stacked.OnePlacement&&stacked.Shelf[2320]==3100&&stacked.Layouts.Bill[2101]==2,"stacked outlet storage");
+        var many=Build(p,tall,Basket(Enumerable.Repeat(2320,19).ToArray()),1);
+        var large=ChainSheets.Make(many,tall);
+        A(large.Layouts.Pages.Count==1&&large.Units[2320].Count>=19,"respect explicit machine count across rows");
+        Console.WriteLine("Integrated mall checks OK");
+    }
     public static void Run(){
+        AutomaticSelection();AutomaticRecipes();
+        ShopLimits();IntegratedMalls();
         var p=Make();var s=Inventory(p);
         var trio=Basket(2001,2011,2303);
         var seven=Basket(2001,2011,2101,2201,2203,2303,2302);

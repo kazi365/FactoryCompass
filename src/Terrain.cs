@@ -96,15 +96,15 @@ namespace FactoryCompass {
                 Label(row,(v.Cross?"跨纬线   ":"")+"已有设施 "+v.Overlap+"   水面采样 "+v.Wet+" / 49   矿点 "+v.Veins,237,0,350,77,15,v.Cost>=90?Gold:Teal);
                 ButtonAt(row,"标记",595,17,96,43,delegate{MarkPoint(v.Pos,"推荐中心");Hide();},0,15);
                 ButtonAt(row,"标记并预览",703,17,122,43,delegate{
-                    if(!MonitorReady()){Alert("请先回到施工星球。");return;}
+                    if(!MonitorReady()){Alert("请先回到建造星球。");return;}
                     PreviewPage(sitePlan);
                     if(pendingLayout!=null){MarkPoint(v.Pos,"图纸中心");rotating=v.Rotate?90:0;}
                 },1,15);
             }
-            if(k==0)Center(body,"降落到施工星球后可检查地形。",40,228,822,112,18,Mute);
+            if(k==0)Center(body,"降落到建造星球后可检查地形。",40,228,822,112,18,Mute);
             Label(body,"十字标记保留 90 秒。采样可能漏掉狭窄水面和建筑边缘，最终以游戏放置检查为准。",35,439,828,42,15,Mute);
             Rule();ButtonAt(body,"重新选址",32,518,174,46,delegate{OpenTerrain(sitePlan);},0,16);
-            ButtonAt(body,"回施工图",662,516,210,52,Back,2,17);
+            ButtonAt(body,"返回建造",662,516,210,52,Back,2,17);
         }
     }
 }

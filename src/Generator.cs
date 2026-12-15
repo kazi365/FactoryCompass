@@ -50,7 +50,7 @@ namespace FactoryCompass {
             List<Formula> fs;
             if(!planner.Recipes.TryGetValue(id,out fs)) return null;
             if(id==mallUi.LineProduct && mallUi.LineRecipe!=0) return fs.FirstOrDefault(x=>x.Id==mallUi.LineRecipe);
-            return fs.FirstOrDefault(x=>Supported(x,id) && World.Known(x.Id)) ?? fs.FirstOrDefault(x=>Supported(x,id));
+            return planner.Ranked(id).FirstOrDefault(x=>Supported(x,id));
         }
         bool Available(int id) {
             var f=RecipeFor(id);
@@ -67,19 +67,16 @@ namespace FactoryCompass {
             int[] pool=PresetItems[k];
             int[] choices=pool.Where(id=>IsBuilding(id) && Available(id)).ToArray();
             if(choices.Length==0) {if(visible)Alert("这个组合还没解锁，已保留原来的勾选。");return;}
-            ClearBasket();
+            ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();
             foreach(int id in choices)mallUi.Basket[id]=1;
         }
-        void SetCount(int id,int count) {
-            if(count>0) {
-                if(count>160 || mallUi.Basket.Where(p=>p.Key!=id).Sum(p=>p.Value)+count>160) {Alert("一次可安排 160 台，请先保存本批。");return;}
-                if(!mallUi.Basket.ContainsKey(id) && !Available(id)) {Alert(World.Name(id)+" 的生产配方尚未解锁。");return;}
-                mallUi.Basket[id]=count;
-            } else {
-                mallUi.Basket.Remove(id);
-                if(id==mallUi.LineProduct) mallUi.LineProduct=mallUi.LineMachine=mallUi.LineRecipe=0;
+        void ToggleBuilding(int id) {
+            if(mallUi.Basket.Remove(id)){
+                mallUi.ShelfTargets.Remove(id);mallUi.RateTargets.Remove(id);
+            }else{
+                if(!Available(id)){Alert(World.Name(id)+" 的生产配方尚未解锁。");return;}
+                mallUi.Basket.Add(id,1);
             }
-            if(!mallUi.Transient)mallUi.EditedBasket=true;
             Replan();
         }
         void SendLine(Line line) {
@@ -177,6 +174,12 @@ namespace FactoryCompass {
             } catch(Exception ex) {Logger.LogWarning("Generator test: "+ex);}
         }
         static IEnumerable<BlueprintBuilding> FinalMachines(BlueprintData bp) {
+            if((bp.shortDesc??"").StartsWith("一体超市 ")){
+                var goods=new HashSet<int>(bp.buildings.Where(a=>Stock.Arms.Contains(a.itemId)&&
+                    a.outputObj!=null&&a.outputObj.itemId==GameIds.SmallStorage).Select(a=>(int)a.filterId));
+                return bp.buildings.Where(b=>b.recipeId>0&&LDB.recipes.Select(b.recipeId)!=null&&
+                    LDB.recipes.Select(b.recipeId).Results.Any(goods.Contains));
+            }
             var final=bp.buildings.Where(x=>Stock.Arms.Contains((int)x.itemId) && x.outputObj!=null && x.outputObj.itemId==GameIds.SmallStorage &&
                 x.inputObj!=null && x.inputObj.recipeId>0).Select(x=>x.inputObj).Distinct().ToList();
             if(final.Count>0)return final.Concat(bp.buildings.Where(t=>t.recipeId>0&&t.localOffset_z>1)).Distinct();
@@ -198,6 +201,7 @@ namespace FactoryCompass {
         }
         void Reopen(Entry entry) {
             var bp=entry.Load();
+            if((bp.shortDesc??"").StartsWith("一体超市 ")&&HasSpec(entry)){LoadSeries(entry);return;}
             var work=FinalMachines(bp).Select(t=>LDB.recipes.Select(t.recipeId)).Where(f=>f!=null && f.Results.Length==1).ToList();
             if(work.Any(f=>Family((int)f.Type)<0)){
                 var target=work.Last().Results[0];
@@ -214,6 +218,7 @@ namespace FactoryCompass {
                 mallUi.Basket[pair.Key]=pair.Count();
                 if(!IsBuilding(pair.Key)) {mallUi.LineProduct=pair.Key;mallUi.LineRecipe=pair.First().ID;}
             }
+            if(mallUi.LineProduct==0){OpenPlanning();return;}
             Go(Page.LayoutMap);
             Alert("已恢复本页产品和机器数量，按当前科技与背包重新选型。");
         }
