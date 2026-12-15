@@ -169,6 +169,9 @@ namespace FactoryCompass
                 state.Cluster = variant % 12 >= 6 || Stock.Cluster;
                 state.Variant = variant % 6;
                 state.PreferHistory = variant >= 12 && variant < 24;
+                // The starvation fallback also retries the plain row order,
+                // whose belts may fill sooner than the shortened ones.
+                state.KeepOrder = variant >= 36;
                 if (variant >= 24 && variant < 36 && Stock.RowPolicy==0 && Stock.RowSpan==0)
                     state.RowSpan = variant%6==0 ? 24 : variant%6==1 ? 32 : 20;
                 state.MixedBelts = Stock.BeltTier==0 && variant<36;
@@ -268,6 +271,13 @@ namespace FactoryCompass
                     probe(lead.BeltTier,lead.ArmTier,v,1);
                     if(first.FeedPilers>0)probe(lead.BeltTier,lead.ArmTier,v,2);
                 }
+                // A stacked lead skips the direct-link probes above. When an
+                // unstacked routing now leads, try them once: gears at 720/min
+                // on basic belts drop from 324 to 167 parts.
+                first=BestSingle(candidates);lead=settings[first];
+                if(!Stock.Cluster&&Stock.RowPolicy!=1&&first.FeedPilers==0&&!lead.Cluster)
+                    foreach(int v in new[]{0,1,2}.Take(size>150?1:3))
+                        probe(lead.BeltTier,lead.ArmTier,v+6,lead.Routing);
             }
             if(Stock.PreferHistory&&Stock.RefCount>0){
                 probe(lead.BeltTier,lead.ArmTier,12+first.Variant,Stock.Routing);

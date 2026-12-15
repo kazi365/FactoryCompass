@@ -275,6 +275,7 @@ namespace FactoryCompass
                 }
             }
 
+            Repack(used);
             int west = used.Where(w => w.Side < 0).Select(w => w.X - (w.Net.Trunk ? 5 : 4)).DefaultIfEmpty(ink ? -8 : -3).Min();
             int east = Math.Max(rightEdge + (ink ? 8 : 3), used
                 .Where(w => w.Side > 0)
@@ -295,6 +296,45 @@ namespace FactoryCompass
                     circuit.Segments[0].Begin = west;
                 if (circuit.Finish)
                     circuit.Segments.Last().End = east;
+            }
+        }
+
+        // The loop above fixes each run's side while placing whole circuits,
+        // longest first. Placing the runs of one side again in order of their
+        // lower end (the left-edge rule for interval channels) usually needs
+        // fewer columns. Keep it only when that side gets no wider.
+        void Repack(List<Corridor> used)
+        {
+            foreach (int sign in new[] { -1, 1 })
+            {
+                var side = used.Where(u => u.Side == sign).ToList();
+                if (side.Count < 2)
+                    continue;
+                var lanes = new Dictionary<Corridor, int>();
+                var placed = new List<Corridor>();
+                foreach (var c in side.OrderBy(u => u.Min).ThenByDescending(u => u.Max))
+                {
+                    int lane = c.Edge + margin + (c.Net.Trunk ? 2 : 0);
+                    foreach (var neighbor in placed.Where(c.Overlap).OrderBy(u => lanes[u]))
+                    {
+                        int other = lanes[neighbor];
+                        int gap = 4 + (c.Net.Trunk || neighbor.Net.Trunk ? 1 : 0);
+                        if (lane <= other - gap - (neighbor.Net.Stacked ? 4 : 0))
+                            break;
+                        lane = Math.Max(lane, other + gap + (c.Net.Stacked ? 4 : 0));
+                    }
+                    lanes[c] = lane;
+                    placed.Add(c);
+                }
+                int before = side.Max(u => u.X * sign), after = lanes.Values.Max();
+                if (after > before || after == before && lanes.Values.Sum() >= side.Sum(u => u.X * sign))
+                    continue;
+                foreach (var c in side)
+                {
+                    c.X = lanes[c] * sign;
+                    if (c.Net.Trunk)
+                        c.Net.X = c.X;
+                }
             }
         }
 
