@@ -25,7 +25,8 @@ namespace FactoryCompass {
         static void ReserveBelt(HashSet<int> floor,BlueprintBuilding b){
             var next=b.outputObj;
             if(next==null||!Stock.Belts.Contains(next.itemId))next=b;
-            if(Math.Min(b.localOffset_z,next.localOffset_z)>.1f)return;
+            // A pole can pierce an elevated span even with its base clear.
+            // Keep the complete projected segment out of the power grid.
             double x=b.localOffset_x,y=b.localOffset_y;
             double dx=next.localOffset_x-x,dy=next.localOffset_y-y;
             double length=dx*dx+dy*dy;
@@ -64,13 +65,13 @@ namespace FactoryCompass {
                 }
                 int id=b.itemId;
                 if(Stock.Belts.Contains(id))ReserveBelt(floor,b);
-                if(Tower(id)||b.recipeId>0||id==GameIds.SprayCoater||id==GameIds.Fractionator||id==Piler)targets.Add(new[]{b.localOffset_x,b.localOffset_y});
+                if(Tower(id)||b.recipeId>0||id==GameIds.SprayCoater||id==GameIds.Fractionator||id==Piler||id==GameIds.Dispenser)targets.Add(new[]{b.localOffset_x,b.localOffset_y});
                 // Leave clearance for the fractionator's three short belt stubs.
                 int pad=id==GameIds.Fractionator?2:b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
                 int px=Tower(id)?3:id==GameIds.ParticleCollider?5:id==GameIds.ChemicalPlant||id==GameIds.QuantumChemicalPlant||id==GameIds.Refinery?3:id==GameIds.MatrixLab||id==GameIds.SelfEvolutionLab?2:pad;
                 int py=Tower(id)?3:px>1&&id!=GameIds.Refinery?2:pad;
                 for(int i=x-px;i<=x+px;i++)for(int j=y-py;j<=y+py;j++)floor.Add(GridKey(i,j));
-                if(wide&&(b.recipeId>0||Tower(id)||id==GameIds.Fractionator)){
+                if(wide&&(b.recipeId>0||Tower(id)||id==GameIds.Fractionator||id==GameIds.Dispenser)){
                     // The satellite canopy is wider than the base, especially
                     // next to labs, chemical plants and particle colliders.
                     int h=px>1||id==GameIds.RecomposingAssembler||id==GameIds.NegentropySmelter?3:2;

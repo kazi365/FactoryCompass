@@ -98,14 +98,15 @@ namespace FactoryCompass {
             foreach(var l in Steps.Values){
                 var f=l.Formula;
                 if(f.Id==115&&l.Product==GameIds.Deuterium){doses+=l.Rate;continue;}
-                if(mode==1&&!f.Productive)continue;
+                if(mode==1&&(!f.Productive||FromLayout&&l.Boost<=1))continue;
                 // Closed loops already know their required cycles from net yield.
                 double cycles=Runs(l);
                 doses+=cycles*f.Qty.Sum();
             }
             return doses;
         }
-        public double MW { get { return Steps.Values.Sum(x=>x.MW); } }
+        internal double CourierMW;
+        public double MW { get { return CourierMW+Steps.Values.Sum(x=>x.MW); } }
         internal static void Add(Dictionary<int,double> table,int id,double n) {
             double v; table.TryGetValue(id,out v); table[id]=v+n;
         }

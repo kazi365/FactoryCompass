@@ -3,6 +3,26 @@ using System.Linq;
 using System.Collections.Generic;
 using FactoryCompass;
 public static partial class ChainTests {
+    // Keep testing the geometry of historical single-page layouts even
+    // when v0.3.0 rejects their flow and ships tower modules instead.
+    static ChainSheets DiagnosticSingle(Planner p,Stock s,int id,int rate,HashSet<int> outside=null){
+        var task=new AutoPlan{Stock=s,Recipes=p,Product=id,PerMinute=rate,Family=k=>k,Outside=outside??new HashSet<int>{1120,1121,1208}};
+        task.Chain=new SupplyChain(p,s,task.Family,Basket(id),rate,task.Outside,new PlantBalance(),false);
+        var result=task.SolveOne(task.Chain.Steps.Sum(n=>n.Machines.Count),()=>false);
+        var q=result.Pick;q.Trial=q.Forecast(task.Chain,result.Equipment);
+        A(q.Single&&q.Trial.Seconds>0,"expected measured single geometry");
+        var b=RoundTrip(q.Layouts.Pages.Single());
+        Layout.Validate(b);Layout.ValidatePowerClearance(b);GridCheck(b);TransportGraph(b,q);
+        return q;
+    }
+    static void AssertPublished(ChainSheets q,Stock s){
+        A(AutoPlan.Safe(q.Trial)&&q.Trial.Seconds>0&&q.Layouts.Pages.All(b=>ChainSheets.FitsPage(b,s)),"unsafe result published");
+        foreach(var page in q.Layouts.Pages){
+            var b=RoundTrip(page);
+            Layout.Validate(b);Layout.ValidatePowerClearance(b);GridCheck(b);
+            if(q.Modular)ChainSheets.ValidateModule(b);
+        }
+    }
     static void LiveChecks(){
         var p=Make();Recipe(p,0,97,1203,120,1,1101,2,1201,1,1202,1);Recipe(p,0,98,1204,120,1,1203,2,1202,2);
         p.Get(1204).Productive=true;
@@ -65,8 +85,16 @@ public static partial class ChainTests {
             var task=new AutoPlan{Stock=inv,Recipes=p,Product=1204,PerMinute=180,Family=k=>k,Outside=buy};
             AutoPlan.Result result=null;
             task.Run(()=>false,z=>result=z);
-            A(result!=null&&result.Complete&&result.Pick!=null,"single plan "+i);
-            var q=result.Pick;
+            A(result!=null&&result.Complete,"single plan "+i);
+            var q=result.Pick==null||result.Pick.Modular?DiagnosticSingle(p,inv,1204,180,buy):result.Pick;
+            if(result.Pick==null){
+                A(!AutoPlan.Safe(q.Trial)&&!string.IsNullOrEmpty(result.Problem),"unsafe pinned grade rejected");
+                inv.ArmTier=0;
+                AutoPlan.Result recovered=null;task.Run(()=>false,z=>recovered=z);
+                inv.ArmTier=1+i%4;
+                A(recovered!=null&&recovered.Pick!=null,"retry unlocked arms "+i+" "+result.Problem);
+                AssertPublished(recovered.Pick,inv);
+            }else AssertPublished(result.Pick,inv);
             A(q.Single&&q.Layouts.Pages.Count==1&&q.Discharge.Count>0,"one connected page");
             var bp=q.Layouts.Pages[0];Layout.Validate(bp);
             var objects=bp.buildings;
@@ -202,7 +230,8 @@ public static partial class ChainTests {
         Plan plan=null;
         new RecipeSearch(source,feeds,keep).Run(()=>false,(model,r)=>{
             A(r.Complete&&r.Pick!=null,"no automatic recipe: "+r.Problem);
-            A(r.Pick.Layouts.Pages.Count==1&&r.Pick.Trial.Fulfilment>.999,"recipe must deliver");
+            AssertPublished(r.Pick,s);
+            A(r.Pick.Trial.Fulfilment>.999,"recipe must deliver");
             plan=RecipeSearch.Route(model,r);
             A(plan.FromLayout&&plan.Steps[id].Formula.Id==model.Stock.RecipeIds[id],"stale recipe in route");
             foreach(int input in r.AutomaticFeeds)

@@ -173,7 +173,7 @@ namespace FactoryCompass {
                 if(custom){Reopen(e);return;}
                 ToProduct(target);
                 if(limit>0) {
-                    lineUi.Seconds=false;rateField.text=limit.ToString("0.########",System.Globalization.CultureInfo.InvariantCulture);
+                    lineUi.Seconds=false;rateField.text=RateInput.Show(limit,false);
                     Alert("已带入蓝图末道理论产量，设备和配方沿用当前选择。");
                 }
             },can?0:2,17);

@@ -231,7 +231,7 @@ namespace FactoryCompass {
             desk.Split="本星 "+CompactRate(localFeed.Available)+" + 需补 "+CompactRate(desk.Minimum)+" / 分，保存后用带或塔接回主线";
             lineUi.Folded.Clear();lineUi.Tab=PlanTab.Preview;lineUi.Detail=LogisticsDetail.None;
             lineUi.RouteTab=0;lineUi.Seconds=false;planner.External.Remove(id);
-            rateField.text=Math.Ceiling(gap-1e-8).ToString(CultureInfo.InvariantCulture);
+            rateField.text=RateInput.Show(gap,false);
             Top("route");Top("materials");Top("intakes");Schedule();
         }
     }

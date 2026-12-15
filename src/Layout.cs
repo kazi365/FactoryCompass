@@ -155,21 +155,39 @@ namespace FactoryCompass {
             ValidateExits(data);
             ValidateTowers(data);
             var occupied=new HashSet<string>();var slots=new HashSet<string>();
+            var tapsIn=new HashSet<int>();var tapsOut=new HashSet<int>();
+            var space=new BeltSpace(data.buildings.Length);
             foreach(var b in data.buildings) {
                 if(b.index<0||b.index>=data.buildings.Length||data.buildings[b.index]!=b || b.localOffset_x<0||b.localOffset_y<0 ||
-                    b.localOffset_x>=data.dragBoxSize_x || b.localOffset_y>=data.dragBoxSize_y) throw new InvalidDataException("建筑越界");
-                if(Stock.Arms.Contains((int)b.itemId)) {
+                    !(b.localOffset_x<data.dragBoxSize_x && b.localOffset_y<data.dragBoxSize_y && b.localOffset_z>=0) ||
+                    float.IsInfinity(b.localOffset_z)) throw new InvalidDataException("建筑越界");
+                if(Stock.Belts.Contains(b.itemId)) {
+                    space.Check(b);
+                } else if(Stock.Arms.Contains((int)b.itemId)) {
                     if(b.inputObj==null || b.outputObj==null || b.inputObj==b.outputObj) throw new InvalidDataException("分拣器连接不完整");
+                    CheckSorter(b);
+                    if(Stock.Belts.Contains(b.inputObj.itemId)) tapsIn.Add(b.inputObj.index);
+                    if(Stock.Belts.Contains(b.outputObj.itemId)) tapsOut.Add(b.outputObj.index);
                     if((b.inputFromSlot>=0 && !slots.Add(b.inputObj.index+"/"+b.inputFromSlot)) ||
                         (b.outputToSlot>=0 && !slots.Add(b.outputObj.index+"/"+b.outputToSlot))) throw new InvalidDataException("分拣端口冲突");
+                } else if(!occupied.Add(b.localOffset_x+"/"+b.localOffset_y+"/"+b.localOffset_z)) {
+                    throw new InvalidDataException("建筑位置冲突 "+b.itemId+" @"+b.localOffset_x+","+b.localOffset_y);
                 } else if(b.itemId==GameIds.SprayCoater) {
                     if(!data.buildings.Any(z=>Stock.Belts.Contains(z.itemId)&&z.localOffset_x==b.localOffset_x&&z.localOffset_y==b.localOffset_y&&z.localOffset_z==b.localOffset_z))
                         throw new InvalidDataException("喷涂机下方缺少传送带");
-                } else if(b.itemId==GameIds.Dispenser) {
-                    if(b.inputObj==null||b.inputObj.itemId!=GameIds.SmallStorage||b.inputObj.parameters[10]!=b.filterId) throw new InvalidDataException("配送器货物不符");
-                } else if(b.localOffset_z>.1f&&!Stock.Belts.Contains(b.itemId)&&(b.inputObj==null||b.itemId!=b.inputObj.itemId||b.inputObj.localOffset_z>=b.localOffset_z))throw new InvalidDataException("堆叠缺少下层");
-                else if(!occupied.Add(b.localOffset_x+"/"+b.localOffset_y+"/"+b.localOffset_z)) throw new InvalidDataException("建筑位置冲突 "+b.itemId+" @"+b.localOffset_x+","+b.localOffset_y);
+                } else {
+                    space.Body(b);
+                    if(b.itemId==GameIds.Dispenser) {
+                        if(b.inputObj==null||b.inputObj.itemId!=GameIds.SmallStorage||b.inputObj.parameters==null||
+                            b.inputObj.parameters.Length<=10||b.inputObj.parameters[10]!=b.filterId||
+                            b.localOffset_x!=b.inputObj.localOffset_x||b.localOffset_y!=b.inputObj.localOffset_y)
+                            throw new InvalidDataException("配送器货物或安装位置不符");
+                    } else if(b.localOffset_z>.1f&&(b.inputObj==null||b.itemId!=b.inputObj.itemId||
+                        b.inputObj.localOffset_z>=b.localOffset_z||b.localOffset_x!=b.inputObj.localOffset_x||
+                        b.localOffset_y!=b.inputObj.localOffset_y))throw new InvalidDataException("堆叠缺少下层");
+                }
             }
+            if(tapsIn.Overlaps(tapsOut)) throw new InvalidDataException("相向分拣器共用同一带格");
         }
     }
 }

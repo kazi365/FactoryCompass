@@ -104,13 +104,15 @@ namespace FactoryCompass {
             Rows(body,"watch",32,116,840,320,diagnosticsUi.WatchList.Count,40,(host,i)=>{
                 var r=diagnosticsUi.WatchList[i];int id=r.Item;
                 long prior=0;diagnosticsUi.Baseline.TryGetValue(id,out prior);long now=intent.Refill?r.Inventory:r.Make-prior;
-                int goal;var table=intent.Refill?intent.Limits:intent.Rates;if(!table.TryGetValue(id,out goal))goal=intent.Orders[id];
+                double goal=intent.Orders[id];
+                if(intent.Refill&&intent.Limits.ContainsKey(id))goal=intent.Limits[id];
+                if(!intent.Refill&&intent.Rates.ContainsKey(id))goal=intent.Rates[id];
                 var row=Round(host,0,0,host.sizeDelta.x,37,RowTone(i),5);
                 Icon(row,id,7,6,25);Title(row,World.Name(id),40,0,148,37,15);
                 Label(row,(intent.Refill?"库存 ":"增量 ")+now+" / "+goal+(intent.Refill?" 件":" 每分"),194,0,179,37,13,now>=goal?Teal:Gold);
                 Label(row,"本星共生产 "+r.Make+"    消耗 "+r.Use,379,0,221,37,12,Mute);
                 if(now<goal&&!intent.Refill)ButtonAt(row,"补差额",608,4,97,29,delegate{
-                    ToProduct(id);lineUi.Seconds=false;rateField.text=(goal-Math.Max(0,now)).ToString();
+                    ToProduct(id);lineUi.Seconds=false;rateField.text=RateInput.Show(goal-Math.Max(0,now),false);
                 },0,15);
                 ButtonAt(row,"查原因",713,4,100,29,OpenScan,1,15);
             });

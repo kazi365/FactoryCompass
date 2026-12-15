@@ -64,8 +64,11 @@ public static partial class ChainTests {
                 A(q.Discharge.Keys.All(k=>bp.buildings[k].outputObj==null&&bp.buildings[k].parameters[0]==1204),"terminal marks");
                 if(style==0)A(before==n&&count+piled==0,"direct");
                 if(style==1)A(n==2*before&&count==before&&piled==0,"split");
-                if(style==2)A(n==(before+1)/2&&piled==(before==1?1:2*(before/2))&&count==before/2,"paired piler");
-                if(style==3)A(count==rate/3600&&piled==2*count&&n==before-count,"auto full pairs");
+                if(style==2||style==3){
+                    int pairs=rate==10000||rate==4100&&style==2?1:0;
+                    A(count==pairs&&piled==(before==1&&style==2?1:2*pairs)&&n==before-pairs,"reserved output pairs");
+                    A(q.Discharge.Keys.All(k=>bp.buildings[k].parameters[1]<=3240),"10% merge reserve");
+                }
                 q.Layouts.Pages[0]=bp;
                 double flow=q.Forecast(supply,inv).Rate[1204];
                 if(style==0)direct=flow;

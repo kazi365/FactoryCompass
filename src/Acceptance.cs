@@ -169,14 +169,14 @@ namespace FactoryCompass {
         }
         void Gap(int id,double amount){
             ToProduct(id);lineUi.Seconds=false;
-            rateField.text=Math.Min(10000,Math.Max(1,Math.Ceiling(amount))).ToString();
+            rateField.text=RateInput.Show(Math.Min(10000,Math.Max(1e-6,amount)),false);
             Schedule();
         }
         void PlantMonitor(PlanSpec intent){
             nextRead=0;PollLine();
             var a=liveLine;
             if(a==null||diagnosticsUi.WatchList.Count==0){Label(body,"等待读取本地生产设备…",32,94,756,50,14,Mute);Rule();return;}
-            var r=diagnosticsUi.WatchList[0];int id=r.Item,target;
+            var r=diagnosticsUi.WatchList[0];int id=r.Item;double target;
             if(!intent.Rates.TryGetValue(id,out target))target=1;
             double actual=0;bool valid=a.Rates.TryGetValue(id,out actual);
             double model=0;bool simulated=job.Pages.Trial!=null&&job.Pages.Trial.Rate.TryGetValue(id,out model);

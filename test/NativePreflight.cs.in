@@ -1,0 +1,180 @@
+using System.Linq;
+using BepInEx;
+using System;
+using System.IO;
+using System.Reflection;
+using UnityEngine;
+[BepInPlugin("local.compass.isolatedfieldcheck","Compass isolated production test","0.1.1")]
+[BepInProcess("DSPGAME.exe")]
+public class FieldCheck:BaseUnityPlugin {
+    static readonly string Dir=Paths.GameRootPath;
+    bool armed,started,loaded;
+    GameDesc own; Action step; int frames; string old="";
+    static void Note(string line){File.AppendAllText(Dir+"/run.txt",DateTime.Now.ToLongTimeString()+" "+line+"\n");}
+    bool Isolated() {return Path.GetFullPath(GameConfig.gameDocumentFolder).StartsWith(Dir+"\\Documents\\",StringComparison.OrdinalIgnoreCase)
+        &&Path.GetFullPath(GameConfig.gameSaveFolder).StartsWith(Dir+"\\Documents\\",StringComparison.OrdinalIgnoreCase);}
+    void Awake(){
+        var ticket=Dir+"/start.once";
+        if(!File.Exists(ticket)||(DateTime.UtcNow-File.GetLastWriteTimeUtc(ticket)).TotalMinutes>4)return;
+        File.Delete(ticket);
+        GameConfig.pathFilename=Dir+"/path.txt";
+        GameConfig.InitOverrideDocumentFolder();
+        GameSave.dontSaveToLastExit=true;
+        Note("isolation "+GameConfig.gameDocumentFolder+" "+GameConfig.gameSaveFolder);
+        armed=Isolated(); if(armed){Application.runInBackground=true;QualitySettings.vSyncCount=0;Application.targetFrameRate=60;}
+    }
+    System.Collections.IEnumerator LoadOwn(){
+        yield return new WaitForEndOfFrame();
+        if(!armed || !DSPGame.IsMenuDemo || !Isolated())yield break;
+        UIRoot.instance.CloseMainMenuUI();
+        DSPGame.StartGameSkipPrologue(own);
+    }
+    void LateUpdate(){
+        if(!armed) return;
+        try {
+            if(!Isolated()){armed=false;Note("Abort path mismatch");return;}
+            if(!started){
+                if(!VFPreload.done || UIRoot.instance==null||!DSPGame.MenuDemoLoaded||!DSPGame.IsMenuDemo||++frames<135)return;
+                started=true;own=new GameDesc();own.SetForNewGame(UniverseGen.algoVersion,27184714,32,1,1f);
+                own.isPeaceMode=true;own.isSandboxMode=true;own.achievementEnable=false;own.goalLevel=EGoalLevel.None;
+                GameSave.dontSaveToLastExit=true;
+                Note("New local sandbox, achievements off");
+                StartCoroutine(LoadOwn());return;
+            }
+            if(!loaded && DSPGame.IsMenuDemo)return;
+            if(DSPGame.GameDesc!=own||!own.isSandboxMode||!String.IsNullOrEmpty(DSPGame.LoadFile)||DSPGame.IsMenuDemo){armed=false;Note("Sandbox ended");return;}
+            if(!GameMain.isRunning||GameMain.mainPlayer==null||GameMain.localPlanet==null||!GameMain.localPlanet.factoryLoaded)return;
+            if(!loaded){
+                loaded=true;Note("ready tick="+GameMain.gameTick+" player="+GameMain.mainPlayer.position+" sandbox="+GameMain.sandboxToolsEnabled);
+                GameSave.dontSaveToLastExit=true;
+            }
+            if(GameMain.gameTick<160)return;
+            if(Time.frameCount%5==0 && File.Exists(Dir+"/case.txt")){
+                string s=File.ReadAllText(Dir+"/case.txt").Trim();
+                if(old!=s && s.Length>0){
+                    old=s;step=null;Note("case "+s+" tick="+GameMain.gameTick);
+                    if(s=="done"){armed=false;GameSave.dontSaveToLastExit=true;DSPGame.ExitProgram();return;}
+                    if(s.Length<1||s.Length>32||!System.Text.RegularExpressions.Regex.IsMatch(s,"^[a-zA-Z0-9_-]+$"))return;
+                    PlantCase.Start(s);step=PlantCase.Tick;
+                }
+            }
+            if(step!=null)step();
+        }catch(Exception e){step=null; Note(e.ToString());}
+    }
+}
+public static class PlantCase {
+    static readonly string Dir=Paths.GameRootPath;
+    static void Log(string line){File.AppendAllText(Dir+"/run.txt",DateTime.Now.ToLongTimeString()+" "+line+"\n");}
+    static Player player {get{return GameMain.mainPlayer;}}
+    static PlanetData world {get{return GameMain.localPlanet;}}
+    static PlanetFactory f {get{return world.factory;}}
+    static BuildTool_BlueprintPaste tool {get{return player.controller.actionBuild.blueprintPasteTool;}}
+    static int frame;
+
+   static BlueprintData bp;
+   static void Begin(string path){
+      if(!GameMain.sandboxToolsEnabled || !GameMain.history.createWithSandboxMode) throw new Exception("invalid sandbox");
+      bp=new BlueprintData(); if(bp.LoadBlueprintData(path)!=BlueprintDataIOError.OK)throw new Exception("read "+path);
+      GameMain.history.blueprintLimit=bp.buildings.Length<=300?300:bp.buildings.Length<=900?900:12000;GameMain.history.bpReformLimit=9000;
+      foreach(var r in LDB.recipes.dataArray)GameMain.history.recipeUnlocked.Add(r.ID);
+      foreach(var x in bp.buildings.GroupBy(a=>(int)a.itemId))player.TryAddItemToPackage(x.Key,x.Count(),0,false,0,false);
+      player.mecha.buildArea=650;
+      player.controller.OpenBlueprintPasteMode(bp,"",true);
+      Log("Open "+bp.shortDesc+" n="+bp.buildings.Length+" limit="+GameMain.history.blueprintLimit+" activated="+tool.active);
+   }
+   static bool Check(Vector3 point, bool detail){
+      var t=tool;
+      var v=world.aux.Snap(point.normalized*world.realRadius,true);
+      t.ClearErrorMessage(true);
+      t.cursorValid=t.castGround=t.castTerrain=true;
+      t.cursorTarget=t.castGroundPos=t.castGroundPosSnapped=t.startGroundPosSnapped=t.lastGroundPosSnapped=t.dotsSnapped[0]=v;
+      t.dotsCursor=1;t.yaw=0;t.isDragging=false;
+      t.GenerateBlueprintGratBoxes();
+      bool pre=t.CheckBuildConditionsPrestage();
+      t.DeterminePreviewsPrestage(true,true);
+      var model=player.controller.actionBuild.model;bool allowed;t.ActiveColliders(model);try {Physics.SyncTransforms(); allowed=t.CheckBuildConditions();}finally{t.DeactiveColliders(model);}
+      var a=t.bpPool.Take(t.bpCursor).ToArray();
+      var bad=a.Where(z=>z.condition!=EBuildCondition.Ok).ToArray();
+      if(detail||bad.Length==0){
+         Log("Check "+v+" active="+t.active+" boxes="+t.gratBoxCursor+" valid="+pre+"/"+allowed+" "+a.Length+" err="+bad.Length+" "+string.Join(",",bad.GroupBy(p=>p.condition).Select(g=>g.Key+"x"+g.Count()).ToArray()));
+         if(detail&&bad.Length>0)Log(string.Join(" ",bad.Take(20).Select(p=>Array.IndexOf(a,p)+"#"+p.item.ID+"-"+p.condition).ToArray()));
+      }
+      return pre && allowed && bad.Length==0 && a.Length==bp.buildings.Length;
+   }
+
+static void SetTech(){
+ GameMain.history.stationPilerLevel=4;
+ foreach(var r in LDB.recipes.dataArray)GameMain.history.recipeUnlocked.Add(r.ID);
+ RecipeProto.InitFractionatorNeeds();
+ GameMain.history.logisticShipWarpDrive=true;
+ GameMain.history.logisticShipWarpSpeed=400000f;
+
+
+}
+static string[] tests;
+static string batch;
+public static void Start(string name){
+  batch=Dir+"/"+name;
+  tests=File.ReadAllLines(batch+"/checkpages.txt");
+  idx=frame=passing=0;done=false;
+  DataFile=batch+"/native.csv";
+}
+static int idx,passing,tries;
+static bool done;
+static Vector3[] points;
+static string conditions;
+static string DataFile=Dir+"/native.csv";
+static bool Verify(string path){
+  // The game's default paste anchor is the SW corner, not the
+  // blueprint's saved centre. Centre the footprint on the equator.
+  double ang=-(bp.dragBoxSize_y-1)*Math.PI/1000;
+  for(int k=0;k<points.Length;k++){
+    tries++;
+    var xz=new Vector3(points[k].x,0,points[k].z).normalized;
+    var target=200*((float)Math.Cos(ang)*xz+(float)Math.Sin(ang)*Vector3.up);
+    if(Check(target,k==0)){
+      conditions="";return true;
+    }
+    conditions=string.Join("+",tool.bpPool.Take(tool.bpCursor).Where(z=>z.condition!=EBuildCondition.Ok).GroupBy(z=>z.condition).Select(g=>g.Key.ToString()+"x"+g.Count()).ToArray());
+    if(String.IsNullOrEmpty(conditions))conditions="native-veto";
+  }
+  return false;
+}
+public static void Tick(){
+  if(done)return;
+  frame++;
+  if(idx==0&&frame==1){
+     if(!GameMain.sandboxToolsEnabled||!GameMain.history.createWithSandboxMode||!Path.GetFullPath(GameConfig.gameSaveFolder).StartsWith(Dir+"\\Documents\\",StringComparison.OrdinalIgnoreCase)||f.entityCount!=0)throw new Exception("not isolated empty sandbox");
+     SetTech();GameMain.history.storageLevel=8;GameMain.history.labLevel=15;
+     if(points==null)f.PlanetReformAll(1,0,true,false);
+     File.WriteAllText(DataFile,"file,icon,objects,width,height,attempts,accepted,condition,parallel,cross,stretch,zMax\n");
+     var v=new Vector3(-180.98f,31.32f,-79.67f);
+     var dx=Vector3.Cross(Vector3.up,v.normalized).normalized;
+     var dy=Vector3.Cross(v.normalized,dx).normalized;
+     points=new[]{v+1.27f*(75*dx-24*dy),v+1.27f*(-92*dx-21*dy),new Vector3(194,0,47),new Vector3(-42,0,195),new Vector3(35,0,-197),new Vector3(145,0,140)};
+     Log("NATIVE BEGIN "+tests.Length+" blueprints "+GameConfig.gameVersion.ToFullString());
+  }
+  if(frame==2){
+    Begin(batch+"/"+tests[idx]+".txt");tries=0;conditions="";
+    return;
+  }
+  if(frame<3)return;
+  if(!tool.active&&frame<18)return;
+  bool ok=false;
+  try{ok=Verify(tests[idx]);}
+  catch(Exception ex){conditions="exception-"+ex.GetType().Name;Log(ex.ToString());}
+  player.controller.actionBuild.Close();
+  if(ok)passing++;else Log("NATIVE REJECT "+tests[idx]+" "+conditions);
+  File.AppendAllText(DataFile,tests[idx]+","+bp.icon0+","+bp.buildings.Length+","+bp.dragBoxSize_x+","+bp.dragBoxSize_y+","+tries+","+(ok?1:0)+","+conditions+","+
+      bp.buildings.Count(t=>t.itemId==2020&&t.modelIndex==39)+","+
+      bp.buildings.Count(t=>t.itemId==2020&&t.modelIndex==40)+","+
+      bp.buildings.Count(t=>t.itemId>=2001&&t.itemId<=2003&&t.outputObj!=null&&
+        (Math.Abs(t.localOffset_x-t.outputObj.localOffset_x)==1.5f||Math.Abs(t.localOffset_y-t.outputObj.localOffset_y)==1.5f))+","+
+      bp.buildings.Where(t=>t.itemId>=2001&&t.itemId<=2003).Max(t=>t.localOffset_z).ToString(System.Globalization.CultureInfo.InvariantCulture)+"\n");
+  idx++;frame=0;
+  if(idx%50==0)Log("NATIVE CHECKED "+idx+" accepted="+passing);
+  if(idx==tests.Length){
+    Log("NATIVE DONE "+idx+" accepted="+passing+" built="+f.entityCount);Log("END");done=true;
+  }
+}
+}

@@ -16,7 +16,7 @@ namespace FactoryCompass {
             if(!mallUi.Transient) {
                 mallUi.Parked=new Dictionary<int,int>(mallUi.Basket);
                 mallUi.ParkedGoal=goalIndex;mallUi.ParkedRefill=mallUi.Refill;mallUi.ParkedBorrow=borrowLocal;
-                mallUi.ParkedShelf=new Dictionary<int,int>(mallUi.ShelfTargets);mallUi.ParkedRates=new Dictionary<int,int>(mallUi.RateTargets);
+                mallUi.ParkedShelf=new Dictionary<int,int>(mallUi.ShelfTargets);mallUi.ParkedRates=new Dictionary<int,double>(mallUi.RateTargets);
                 mallUi.ParkedBuy=new HashSet<int>(buy);mallUi.ParkedConfirmed=new HashSet<int>(mallUi.Confirmed);
                 mallUi.ParkedPlace=Location();mallUi.ParkedSession=SessionRef();
                 mallUi.ParkedExternal=mallUi.ExternalSender;mallUi.ParkedShape=mallUi.MallShape;mallUi.ParkedFeed=mallUi.MallFeed;mallUi.ParkedMode=mallUi.MallMode;mallUi.ParkedTier=mallUi.MallTier;

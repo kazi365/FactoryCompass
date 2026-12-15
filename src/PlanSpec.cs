@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -19,7 +20,23 @@ namespace FactoryCompass {
         public int Tier,Mode,Shape,Feed,Goal;
         public bool External,UsePlanet,Refill;
         public string Choice="";
-        public Dictionary<int,int> Orders=new Dictionary<int,int>(),Limits=new Dictionary<int,int>(),Rates=new Dictionary<int,int>();
+        public Dictionary<int,int> Orders=new Dictionary<int,int>(),Limits=new Dictionary<int,int>();
+        public Dictionary<int,double> Rates=new Dictionary<int,double>();
+        public HashSet<int> SprayRecipes;
+        public bool KeepOrder,KeepLanes,MixedBelts,AirBridge;
+        static string Show(Dictionary<int,double> items){
+            return string.Join(",",items.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value.ToString("R",CultureInfo.InvariantCulture)).ToArray());
+        }
+        static Dictionary<int,double> RatePairs(string raw){
+            var values=new Dictionary<int,double>();
+            if(raw!="")foreach(var token in raw.Split(',')){
+                var pair=token.Split('=');double n;
+                if(pair.Length!=2||!double.TryParse(pair[1],NumberStyles.Float,CultureInfo.InvariantCulture,out n)||
+                    !(n>=1e-6&&n<=10000))throw new InvalidDataException("每分钟目标超出范围");
+                values.Add(Number(pair[0],1,65535),n);
+            }
+            return values;
+        }
         public HashSet<int> Buy=new HashSet<int>(),Confirmed=new HashSet<int>();
         static string Show(Dictionary<int,int> items){
             return string.Join(",",items.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value).ToArray());
@@ -28,16 +45,17 @@ namespace FactoryCompass {
             return string.Join(",",items.OrderBy(p=>p).Select(p=>p.ToString()).ToArray());
         }
         public string Encode(){
-            bool v8=DockStack>1||DockWarper||Fractionate||LoopRecipe>0;
+            bool v9=AirBridge||SprayRecipes!=null||KeepOrder||KeepLanes||MixedBelts||Rates.Values.Any(v=>v!=Math.Truncate(v));
+            bool v8=v9||DockStack>1||DockWarper||Fractionate||LoopRecipe>0;
             bool advanced=v8||Narrow||SelfSpray;
             bool layout=advanced||Dock>0||RowSpan>0||Cluster||Reverse||SiteWidth>0||SiteHeight>0;
             bool network=layout||Routing!=0||Grid!=0;
             bool ports=network||Outlet!=0;
             bool live=ports||BeltTier>0||ArmTier>0;
             bool extra=live||Factory||Variant!=0||Height!=0||Spray!=0;
-            string raw=string.Join("|",new[]{v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
+            string raw=string.Join("|",new[]{v9?"FC9":v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
                 External?"1":"0",UsePlanet?"1":"0",Refill?"1":"0",Choice,Show(Orders),Show(Limits),Show(Rates),Show(Buy),Show(Confirmed)});
-            return !extra?raw:raw+"|"+(Factory?1:0)+"|"+Spray+"|"+Grade+"|"+Variant+"|"+Height+"|"+Show(Machines)+"|"+Show(Recipes)+(live?"|"+BeltTier+"|"+ArmTier:"")+(ports?"|"+Outlet:"")+(network?"|"+Routing+"|"+Grid:"")+(layout?"|"+Dock+"|"+RowSpan+"|"+SiteWidth+"|"+SiteHeight+"|"+(Cluster?1:0)+"|"+(Reverse?1:0)+"|"+Show(Trade.Where(k=>k.Value>0).ToDictionary(k=>k.Key,k=>k.Value))+"|"+DockSide:"")+(advanced?"|"+(Narrow?1:0)+"|"+(SelfSpray?1:0):"")+(v8?"|"+DockStack+"|"+(DockWarper?1:0)+"|"+(Fractionate?1:0)+"|"+LoopRecipe:"");
+            return !extra?raw:raw+"|"+(Factory?1:0)+"|"+Spray+"|"+Grade+"|"+Variant+"|"+Height+"|"+Show(Machines)+"|"+Show(Recipes)+(live?"|"+BeltTier+"|"+ArmTier:"")+(ports?"|"+Outlet:"")+(network?"|"+Routing+"|"+Grid:"")+(layout?"|"+Dock+"|"+RowSpan+"|"+SiteWidth+"|"+SiteHeight+"|"+(Cluster?1:0)+"|"+(Reverse?1:0)+"|"+Show(Trade.Where(k=>k.Value>0).ToDictionary(k=>k.Key,k=>k.Value))+"|"+DockSide:"")+(advanced?"|"+(Narrow?1:0)+"|"+(SelfSpray?1:0):"")+(v8?"|"+DockStack+"|"+(DockWarper?1:0)+"|"+(Fractionate?1:0)+"|"+LoopRecipe:"")+(v9?"|"+(SprayRecipes==null?"*":Show(SprayRecipes))+"|"+(KeepOrder?1:0)+"|"+(KeepLanes?1:0)+"|"+(MixedBelts?1:0)+"|"+(AirBridge?1:0):"");
         }
         static int Number(string raw,int low,int high){
             int n;
@@ -59,7 +77,8 @@ namespace FactoryCompass {
         public static PlanSpec Parse(string raw){
             if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
             var t=raw.Split('|');
-            bool v8=(t.Length==40||t.Length==41)&&t[0]=="FC8";
+            bool v9=t.Length==46&&t[0]=="FC9";
+            bool v8=v9||(t.Length==40||t.Length==41)&&t[0]=="FC8";
             bool advanced=v8||t.Length==37&&t[0]=="FC7";
             bool layout=advanced||t.Length==35&&t[0]=="FC6";
             bool network=layout||t.Length==27&&t[0]=="FC5";
@@ -70,7 +89,7 @@ namespace FactoryCompass {
                 throw new InvalidDataException("无法识别这版规划配置");
             var p=new PlanSpec{Tier=Number(t[1],0,4),Mode=Number(t[2],0,2),Shape=Number(t[3],0,3),Feed=Number(t[4],0,2),Goal=Number(t[5],0,2),
                 External=Number(t[6],0,1)==1,UsePlanet=Number(t[7],0,1)==1,Refill=Number(t[8],0,1)==1,Choice=t[9],
-                Orders=Pairs(t[10],160),Limits=Pairs(t[11],10000000),Rates=Pairs(t[12],10000),Buy=Set(t[13]),Confirmed=Set(t[14])};
+                Orders=Pairs(t[10],160),Limits=Pairs(t[11],10000000),Rates=RatePairs(t[12]),Buy=Set(t[13]),Confirmed=Set(t[14])};
             if(extended){
                 p.Factory=Number(t[15],0,1)==1;p.Spray=Number(t[16],0,2);p.Grade=Number(t[17],1,3);
                 p.Variant=Number(t[18],0,39);p.Height=Number(t[19],0,64);
@@ -82,7 +101,11 @@ namespace FactoryCompass {
                     p.Cluster=Number(t[31],0,1)!=0;p.Reverse=Number(t[32],0,1)!=0;p.Trade=Pairs(t[33],2);p.DockSide=Number(t[34],0,2);
                 }
                 if(advanced){p.Narrow=Number(t[35],0,1)!=0;p.SelfSpray=Number(t[36],0,1)!=0;}
-                if(v8){p.DockStack=Number(t[37],0,4);p.DockWarper=Number(t[38],0,1)!=0;p.Fractionate=Number(t[39],0,1)!=0;if(t.Length==41)p.LoopRecipe=Number(t[40],0,65535);}
+                if(v8){p.DockStack=Number(t[37],0,4);p.DockWarper=Number(t[38],0,1)!=0;p.Fractionate=Number(t[39],0,1)!=0;if(t.Length>=41)p.LoopRecipe=Number(t[40],0,65535);}
+                if(v9){
+                    if(t[41]!="*")p.SprayRecipes=Set(t[41]);
+                    p.KeepOrder=Number(t[42],0,1)!=0;p.KeepLanes=Number(t[43],0,1)!=0;p.MixedBelts=Number(t[44],0,1)!=0;p.AirBridge=Number(t[45],0,1)!=0;
+                }
                 if(live){p.BeltTier=Number(t[22],0,3);p.ArmTier=Number(t[23],0,4);}
             }
             if(p.Orders.Count==0||p.Orders.Values.Sum()>160||!p.Factory&&p.Orders.Any(k=>k.Key<GameIds.FirstBuilding||k.Key>=GameIds.EndFactoryBuildings)||

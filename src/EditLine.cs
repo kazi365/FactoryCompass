@@ -15,7 +15,7 @@ namespace FactoryCompass {
             ReadUnits(chain);
             Layouts.Bill=Layouts.Pages.SelectMany(p=>p.buildings).GroupBy(b=>(int)b.itemId).ToDictionary(g=>g.Key,g=>g.Count());
             Layouts.Short=Missing=stock.InGame?Layouts.Bill.Sum(p=>Math.Max(0,p.Value-stock.Bag(p.Key))):0;
-            Audit(chain,stock);
+            TransportBound=1;Audit(chain,stock);
             Trial=Forecast(chain,stock,null,true);
         }
         internal void Replace(Dictionary<int,int> changes,SupplyChain chain,Stock stock){
@@ -30,7 +30,9 @@ namespace FactoryCompass {
                         throw new InvalidOperationException("多层研究站请在左侧整组换级");
                     old[b.index]=b.itemId;b.itemId=(short)id;b.modelIndex=(short)stock.Model(id);Changes[b.index]=id;
                 }
-                Layout.Validate(bp);Inspect(chain,stock);
+                Layout.Validate(bp);Layout.ValidatePowerClearance(bp);Inspect(chain,stock);
+                if(Single&&(!AutoPlan.Safe(Trial)||TransportBound<.999999))
+                    throw new InvalidOperationException("替换会导致掉产或堵塞，已恢复原设备");
             }catch{
                 foreach(var pair in old){var b=bp.buildings[pair.Key];b.itemId=(short)pair.Value;b.modelIndex=(short)stock.Model(pair.Value);}
                 Changes.Clear();foreach(var v in original)Changes[v.Key]=v.Value;

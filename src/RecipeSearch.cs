@@ -5,7 +5,7 @@ using System.Linq;
 namespace FactoryCompass {
     // Evaluated on an immutable copy of recipes, unlocks, inventory and
     // planet statistics. Never read current game state from this worker.
-    internal sealed class RecipeSearch {
+    internal sealed partial class RecipeSearch {
         readonly AutoPlan root;
         readonly Dictionary<int,LocalFeed> local;
         readonly HashSet<int> inside;
@@ -13,13 +13,25 @@ namespace FactoryCompass {
         readonly HashSet<string> seen=new HashSet<string>();
         readonly Dictionary<int,int> order;
         readonly Dictionary<int,double> baseline=new Dictionary<int,double>();
+        internal double ProcessMs;
+        internal int CandidateCount;
         sealed class Option {
             internal AutoPlan Model;
             internal AutoPlan.Result Result;
+            internal SupplyChain Demand;
+            internal Objective Estimate;
+            internal double Score;
+            internal int Missing;
             internal int Uncertain,Unknown,DefaultCost,Rare;
-            internal double Gap,Work;
+            internal double Gap;
             internal HashSet<int> Auto=new HashSet<int>();
             internal Dictionary<int,double> Feeds;
+            internal Option Copy(Stock stock){
+                var o=(Option)MemberwiseClone();
+                o.Model=new AutoPlan{Product=Model.Product,PerMinute=Model.PerMinute,Recipes=Model.Recipes,
+                    Family=Model.Family,Stock=stock,Outside=new HashSet<int>(Model.Outside)};
+                return o;
+            }
         }
         internal RecipeSearch(AutoPlan model,Dictionary<int,LocalFeed> supplies,HashSet<int> forcedInside){
             root=model;local=supplies;inside=new HashSet<int>(forcedInside);
@@ -86,16 +98,52 @@ namespace FactoryCompass {
             // A requested boundary can consume only a byproduct. It has no
             // net inlet, but must remain a boundary when replaying the plan.
             model.Outside.IntersectWith(plan.Active.Where(n=>n.Recipe==null).Select(n=>n.Id));
-            var o=new Option{Model=model,DefaultCost=cost,Feeds=feeds,Auto=automatic,
-                Rare=plan.Steps.Count(n=>Planner.RareInput(n.Recipe)),
-                Work=plan.Steps.Sum(n=>MachineWork(plan.Data,n.Recipe,n.Id,n.Rate/(n.Gain*n.Speed*n.Recipe.Amount(n.Id))))};
+            var o=new Option{Model=model,Demand=plan,DefaultCost=cost,Feeds=feeds,Auto=automatic,
+                Rare=plan.Steps.Count(n=>Planner.RareInput(n.Recipe))};
             Assess(o);options.Add(o);
+        }
+        // A byproduct can sometimes replace an entire production branch.
+        // Solving this as a boundary change lets the existing priority merge
+        // accept a verified local top-up, and still export any excess. Never
+        // create a circular dependency or let a manual choice disappear.
+        void BalanceSides(Dictionary<int,int> recipes,SupplyChain plan,int cost,HashSet<int> outside,HashSet<int> automatic){
+            if(!root.Stock.Single)return;
+            var candidates=new HashSet<int>();
+            foreach(var n in plan.Steps){
+                if(n.Recipe.Out.Length!=2)continue;
+                int side=n.Recipe.Out[0]==n.Id?n.Recipe.Out[1]:n.Recipe.Out[0];
+                Need sink;
+                if(!plan.Nodes.TryGetValue(side,out sink)||sink.IsFinal||sink.Recipe==null||
+                    outside.Contains(side)||inside.Contains(side)||root.Stock.RecipeIds.ContainsKey(side)||
+                    root.Recipes.Choices.ContainsKey(side)||root.Stock.MachineIds.ContainsKey(side))continue;
+                candidates.Add(side);
+            }
+            foreach(int side in candidates){
+                var cut=Fork(recipes,new HashSet<int>(outside){side});
+                if(AutomaticCoating)cut.Stock.Spray=0;
+                var next=Demand(cut);
+                Need sink;
+                if(!next.Nodes.TryGetValue(side,out sink)||sink.Reused<=1e-7)continue;
+                // The ordinary belt router cannot prime a cyclic side feed.
+                var dependent=new HashSet<int>{side};
+                bool cyclic=false;
+                for(int i=next.Order.Count-1;i>=0;i--){
+                    var n=next.Order[i];
+                    if(n.Recipe==null||!n.Recipe.In.Any(dependent.Contains))continue;
+                    dependent.Add(n.Id);
+                    if(n.Recipe.Out.Contains(side)){cyclic=true;break;}
+                }
+                if(cyclic)continue;
+                AddRegular(cut,next,cost,new HashSet<int>(automatic){side});
+            }
         }
         SupplyChain Explore(Dictionary<int,int> recipes,int cost,Func<bool> stop){
             var model=Fork(recipes,root.Outside);
+            if(AutomaticCoating)model.Stock.Spray=0;
             var plan=Demand(model);
             if(options.Count==0)foreach(var p in Inputs(plan))baseline[p.Key]=p.Value;
             AddRegular(model,plan,cost,new HashSet<int>());
+            BalanceSides(recipes,plan,cost,root.Outside,new HashSet<int>());
             var original=plan;
             if(local.Count==0)return original;
             // A downstream cut changes the quantities of shared ingredients.
@@ -106,15 +154,18 @@ namespace FactoryCompass {
             for(int round=0;round<24;round++){
                 if(stop())throw new OperationCanceledException();
                 var hit=plan.Steps.FirstOrDefault(n=>!n.IsFinal&&!inside.Contains(n.Id)&&
-                    !outside.Contains(n.Id)&&Covers(n.Id,n.Input));
+                    !root.Stock.RecipeIds.ContainsKey(n.Id)&&!root.Recipes.Choices.ContainsKey(n.Id)&&
+                    !root.Stock.MachineIds.ContainsKey(n.Id)&&!outside.Contains(n.Id)&&Covers(n.Id,n.Input));
                 if(hit==null)break;
                 outside.Add(hit.Id);picked.Add(hit.Id);
                 var cut=Fork(recipes,outside);
+                if(AutomaticCoating)cut.Stock.Spray=0;
                 var next=Demand(cut);
                 var need=Inputs(next);
                 if(picked.Any(id=>need.ContainsKey(id)&&!Covers(id,need[id])))break;
                 plan=next;
                 AddRegular(cut,plan,cost,new HashSet<int>(picked));
+                BalanceSides(recipes,plan,cost,outside,picked);
             }
             return original;
         }
@@ -138,7 +189,7 @@ namespace FactoryCompass {
                 if(net.Supply.Keys.Any(inside.Contains))continue;
                 var loop=Fork(root.Stock.RecipeIds,new HashSet<int>());
                 loop.Stock.LoopRecipe=formula.Id;loop.Stock.RecipeIds.Remove(p);
-                var o=new Option{Model=loop,Feeds=net.Supply,DefaultCost=1,Work=MachineWork(root.Recipes,formula,p,net.Cycles/root.Stock.Speed(formula))};
+                var o=new Option{Model=loop,Feeds=net.Supply,DefaultCost=1};
                 Assess(o);options.Add(o);
             }
         }
@@ -174,14 +225,6 @@ namespace FactoryCompass {
             }
             Special();
         }
-        IOrderedEnumerable<Option> Sort(IEnumerable<Option> all){
-            if(root.Recipes.Preference==RoutePreference.Rare)
-                return all.OrderByDescending(x=>x.Rare).ThenBy(x=>x.Uncertain).ThenBy(x=>x.Unknown).ThenBy(x=>x.Gap).ThenBy(x=>x.DefaultCost);
-            if(root.Recipes.Preference==RoutePreference.Economy)
-                return all.OrderBy(x=>x.Uncertain).ThenBy(x=>x.Work).ThenBy(x=>x.Gap).ThenBy(x=>x.DefaultCost);
-            return all.OrderBy(x=>x.Uncertain).ThenBy(x=>x.Unknown)
-                .ThenBy(x=>Math.Round(x.Gap,5)).ThenBy(x=>x.Work).ThenBy(x=>x.DefaultCost);
-        }
         static bool Buildable(ChainSheets q,Stock stock){
             return q.Layouts.Pages.All(bp=>ChainSheets.FitsPage(bp,stock));
         }
@@ -193,42 +236,52 @@ namespace FactoryCompass {
             if(valid.Count>0)all=valid;
             else if(stock.Limit>0&&all.Any(q=>q.LargestPage<=stock.Limit))
                 all.RemoveAll(q=>q.LargestPage>stock.Limit);
+            if(all.Any(q=>AutoPlan.Safe(q.Trial)))all.RemoveAll(q=>!AutoPlan.Safe(q.Trial));
             double rate=all.Max(q=>Math.Min(1,q.Trial.Fulfilment));
             all.RemoveAll(q=>q.Trial.Fulfilment+1e-6<rate);
-            if(valid.Any(q=>q.Single&&q.Trial.Fulfilment>=.999999))all.RemoveAll(q=>q.Modular);
+            int missing=all.Min(q=>q.Missing);
+            all.RemoveAll(q=>q.Missing>missing);
+            if(all.Any(q=>q.Single&&AutoPlan.Safe(q.Trial)))all.RemoveAll(q=>q.Modular);
             return all;
         }
         internal void Run(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             try{
+                var timer=System.Diagnostics.Stopwatch.StartNew();
                 Generate(stop);
                 if(stop())return;
                 if(options.Count==0){
                     root.Run(stop,result=>publish(root,result));return;
                 }
-                var original=options[0];
                 var eligible=new List<Option>();
-                var ordered=Sort(options).ToList();
-                // The default source remains a fallback when stock-aware
-                // shortcuts fail their full belt, power or site checks.
-                var candidates=ordered.Take(5).Concat(new[]{original}).Distinct().ToList();
+                var candidates=Frontier(stop);
+                ProcessMs=timer.Elapsed.TotalMilliseconds;
+                CandidateCount=candidates.Count;
+                // A tentative cut or a denser process may fail at the belt
+                // level. Retry the original source only when needed.
+                if(!candidates.Contains(options[0]))candidates.Add(options[0]);
                 string problem="";int tested=0,forecasts=0;
-                foreach(var o in candidates){
+                for(int i=0;i<candidates.Count;i++){
                     if(stop())return;
-                    if(root.Recipes.Preference==RoutePreference.Standard&&o.Unknown>0&&eligible.Any(x=>x.Unknown==0&&x.Result.Pick.Trial.Fulfilment>=.999999&&
-                        Buildable(x.Result.Pick,root.Stock)))continue;
+                    if(i>=CandidateCount&&eligible.Count>0)break;
+                    var o=candidates[i];
                     o.Model.Run(stop,r=>{
                         if(r.Complete)o.Result=r;
                     });
                     if(stop())return;
+                    if(o.Result!=null){tested+=o.Result.Tested;forecasts+=o.Result.Forecasts;}
                     if(o.Result==null||o.Result.Pick==null||!string.IsNullOrEmpty(o.Result.Problem)){
                         if(o.Result!=null&&problem=="")problem=o.Result.Problem;
                         continue;
                     }
                     var pick=o.Result.Pick;
-                    tested+=o.Result.Tested;forecasts+=o.Result.Forecasts;
+                    if(!AutoPlan.Safe(pick.Trial)||!Buildable(pick,root.Stock))continue;
                     var actual=pick.NetInlets;
                     if(o.Auto.Any(id=>!actual.ContainsKey(id)||!Covers(id,actual[id])))continue;
-                    o.Feeds=actual.Where(p=>p.Key!=pick.Drug).ToDictionary(p=>p.Key,p=>p.Value);
+                    o.Feeds=new Dictionary<int,double>(actual);
+                    if(pick.Drug>0&&o.Feeds.ContainsKey(pick.Drug)){
+                        o.Feeds[pick.Drug]-=pick.Bottles;
+                        if(o.Feeds[pick.Drug]<1e-7)o.Feeds.Remove(pick.Drug);
+                    }
                     Assess(o);
                     eligible.Add(o);
                 }
@@ -237,19 +290,8 @@ namespace FactoryCompass {
                     publish(root,new AutoPlan.Result{Complete=true,Problem=problem!=""?problem:"现有供料无法满足目标，请核对原料来源。"});
                     return;
                 }
-                int limit=root.Stock.Limit;
-                var preferred=Shortlist(eligible.Select(o=>o.Result.Pick),root.Stock);
-                eligible.RemoveAll(o=>!preferred.Contains(o.Result.Pick));
-                var lead=Sort(eligible).First();
-                var stable=eligible.Where(o=>o.Unknown==lead.Unknown&&o.Uncertain==lead.Uncertain&&o.Gap<=lead.Gap+1e-6);
-                if(root.Recipes.Preference==RoutePreference.Rare)stable=stable.Where(x=>x.Rare==lead.Rare);
-                ChainSheets best;
-                if(root.Recipes.Preference==RoutePreference.Economy){
-                    var picks=eligible.Where(o=>o.Uncertain==lead.Uncertain).Select(o=>o.Result.Pick).ToList();
-                    double area=Math.Max(1,picks.Min(x=>x.Area)),power=Math.Max(.001,picks.Min(x=>x.Power));
-                    best=picks.OrderBy(x=>x.Missing).ThenBy(x=>x.Constraints.Count)
-                        .ThenBy(x=>x.Area/area+x.Power/power).ThenBy(x=>x.Parts).First();
-                }else best=AutoPlan.Recommend(stable.Select(x=>x.Result.Pick),limit);
+                var stable=Available(eligible);
+                var best=AutoPlan.Recommend(stable.Select(x=>x.Result.Pick),root.Stock.Limit,root.Stock.Weights);
                 var chosen=eligible.First(x=>x.Result.Pick==best);
                 chosen.Result.Tested=tested;chosen.Result.Forecasts=forecasts;
                 chosen.Result.AutomaticFeeds=chosen.Auto;
@@ -265,6 +307,7 @@ namespace FactoryCompass {
         internal static Plan Route(AutoPlan model,AutoPlan.Result selected){
             var plan=new Plan{FromLayout=true};
             var pick=selected.Pick;
+            plan.CourierMW=pick.CourierMW;
             foreach(var n in model.Chain.Steps){
                 var units=pick.Units[n.Id];
                 var machine=model.Recipes.Machines[n.Recipe.Type].First(m=>m.Id==units[0].FixedMachine);

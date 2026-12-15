@@ -84,12 +84,43 @@ public static partial class ChainTests {
         Add(17,1,120,true,new[]{1006},new[]{2},new[]{1109},new[]{1});
         return p;
     }
-    static AutoPlan.Result GetOne(Planner p,Stock s,int id,int rate){
+    static AutoPlan.Result PlanNetwork(Planner p,Stock s,int id,int rate){
         var task=new AutoPlan{Stock=s,Recipes=p,Product=id,PerMinute=rate,Family=k=>k,Outside=new HashSet<int>{1120,1121,1208}};
         AutoPlan.Result result=null;
         task.Run(()=>false,r=>result=r);
-        A(result!=null&&result.Complete&&result.Pick!=null,"planning "+id+" "+rate+" "+(result==null?"nothing":result.Problem));
         return result;
+    }
+    static AutoPlan.Result GetOne(Planner p,Stock s,int id,int rate){
+        var result=PlanNetwork(p,s,id,rate);
+        A(result!=null&&result.Complete&&result.Pick!=null,"planning "+id+" "+rate+" "+(result==null?"nothing":result.Problem));
+        AssertPublished(result.Pick,s);
+        return result;
+    }
+    static ChainSheets GeometryOne(Planner p,Stock s,int id,int rate,bool lockedArm=false){
+        if(lockedArm){
+            // These historical grade-II fixtures visibly backpressure. Retain
+            // their geometry tests, assert that no unsafe plan is returned,
+            // and require recovery when automatic sorter choice is restored.
+            var single=DiagnosticSingle(p,s,id,rate);
+            A(single.Trial.Blocked>0&&!AutoPlan.Safe(single.Trial),"expected backpressure on locked sorter "+id);
+            var rejected=PlanNetwork(p,s,id,rate);
+            A(rejected!=null&&rejected.Complete&&rejected.Pick==null&&rejected.Problem.Length>0,"blocked locked sorter published "+id);
+            var automatic=s.Fresh();automatic.ArmTier=0;
+            GetOne(p,automatic,id,rate);
+            return single;
+        }
+        var q=GetOne(p,s,id,rate).Pick;
+        // The publication test above must succeed first. Keep the separate
+        // single-page geometry assertions even when a tower plan wins.
+        if(!q.Modular)return q;
+        var geometry=DiagnosticSingle(p,s,id,rate);
+        if(geometry.Trial.Fulfilment<.999999&&s.ArmTier==0&&s.BeltTier==0){
+            // Blocked candidates stop early in the production search. A
+            // geometry test still needs a full fixed-window measurement.
+            var fast=s.Fresh();fast.ArmTier=fast.BeltTier=3;
+            geometry=DiagnosticSingle(p,fast,id,rate);
+        }
+        return geometry;
     }
     static void Matrix(Planner p){
         int fail=0,pass=0;foreach(int i in new[]{1201,1202,1203,1204,1210,1301,1127,1206,1209,2001,2011,1109,2203,2101,2303,2302}){
@@ -98,7 +129,8 @@ public static partial class ChainTests {
            if(k==4){s.InGame=true;s.Bag=id=>id==2212||id==2020||id==2040?0:10000;s.Unlocked=id=>id!=2212&&id!=2020&&id!=2040;}
            foreach(int product in p.Recipes.Keys){if(p.Get(product).Type==0)s.MachineIds[product]=2304;}
            try{
-            var z=GetOne(p,s,i,i==1210?45:i==2303||i==2302||i==1209||i==1127||i==1206?15:90);var q=z.Pick;
+            var q=GeometryOne(p,s,i,i==1210?45:i==2303||i==2302||i==1209||i==1127||i==1206?15:90,
+                k==2&&(i==1209||i==2001));
             var page=RoundTrip(q.Layouts.Pages.Single());
             GridCheck(page);TransportGraph(page,q);
             if(i==1210)Console.WriteLine("warper sample "+k+" "+q.Parts+" Sat "+q.BillCount(2212)+" poles "+q.BillCount(2201)+" split "+q.FeedSplitters+" rate "+q.Trial.Rate[i]);
@@ -260,19 +292,20 @@ public static partial class ChainTests {
         var target=GetOne(p,local,7777,30);
         Eq(30,target.Pick.Reuse[1120]);Eq(30,target.Pick.Layouts.Strips.Single().InputRates[1120]);
         A(target.Pick.Trial.Rate[7777]>=29.99,"single final product with internal reuse");
-        var tall=GetOne(p,local,1210,10);
+        var tall=GeometryOne(p,local,1210,10);
         local.Narrow=true;
-        var candidate=GetOne(p,local,1210,10);
-        int shortHeight=candidate.Pick.Layouts.Pages[0].dragBoxSize_y;
-        A(shortHeight<tall.Pick.Layouts.Pages[0].dragBoxSize_y&&candidate.Pick.Trial.Rate[1210]>=9.99,"prefer latitude at same rate");
+        var candidate=GeometryOne(p,local,1210,10);
+        int shortHeight=candidate.Layouts.Pages[0].dragBoxSize_y;
+        A(shortHeight<tall.Layouts.Pages[0].dragBoxSize_y&&candidate.Trial.Rate[1210]>=9.99,"prefer latitude at same rate");
         local.Narrow=false;local.SiteHeight=shortHeight;
-        var capped=GetOne(p,local,1210,10);
-        A(capped.Pick.Layouts.Pages[0].dragBoxSize_y<=shortHeight,"explicit Y limit");
+        var capped=GeometryOne(p,local,1210,10);
+        A(capped.Layouts.Pages[0].dragBoxSize_y<=shortHeight,"explicit Y limit");
         Console.WriteLine("Loop balance, 9 byproduct circuits, 6 spray supply networks, slots, collision, electrical and latitude tests OK");
     }
     static void StableLayouts(){
         var p=Warper();
         var encodings=new List<string>();
+        var fallback=new List<string>();
         foreach(int index in Enumerable.Range(0,8)){
             var s=Inventory(p);s.Single=s.Factory=true;s.Mode=1;s.ArmTier=s.BeltTier=3;
             s.Narrow=index==3||index==5;s.Cluster=index==6;s.Spray=index==3||index==5?1:0;
@@ -284,21 +317,88 @@ public static partial class ChainTests {
             var q=ChainSheets.One(c,s);
             var bp=q.Layouts.Pages.Single();
             bp.time=new DateTime(2026,1,1);
+            var copy=RoundTrip(bp);Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
+            GridCheck(copy);TransportGraph(copy,q);
             var flow=q.Forecast(c,s);
             encodings.Add(bp.ToBase64String()+"|"+flow.Rate[product].ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+flow.SideBlocked);
+            var original=s.Fresh();original.KeepLanes=original.KeepOrder=true;
+            var legacy=ChainSheets.One(c,original);
+            var page=legacy.Layouts.Pages.Single();
+            page.time=bp.time;
+            var read=RoundTrip(page);Layout.Validate(read);Layout.ValidatePowerClearance(read);
+            GridCheck(read);TransportGraph(read,legacy);
+            fallback.Add(page.ToBase64String());
         }
         using(var sha=System.Security.Cryptography.SHA256.Create()){
             var fingerprint=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",encodings.ToArray())))).Replace("-","");
             Console.WriteLine("Eight normalized layouts and forecasts SHA256 "+fingerprint);
-            // Index 5 has two extra straight belt cells at the self-coater elbow.
-            // Both fingerprints were renewed for the shortened row order and the
-            // left-edge corridor pass; all eight pages still validate and none
-            // gained more than one part.
+            // Compare uncoated KeepOrder+KeepLanes geometry against d53814a.
+            // Fixtures 3 and 5 now route the coater supply above all rows.
+            // Arrival timing now depends on belt grade and physical distance,
+            // so only the new-layout fingerprints include the simulated rate.
+            var uncoated=string.Join("\n",fallback.Where((v,i)=>i!=3&&i!=5).ToArray());
+            var old=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(uncoated))).Replace("-","");
+            A(old=="2277BB9C7579065EBC96957FBCB9D0BFA05100D1D9AE1CDD2D091D846FFC9A52","d53814a fallback geometry changed");
+            var allFallback=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",fallback.ToArray())))).Replace("-","");
+            A(allFallback=="D07FFC2CD0DF90BCCBA6646DF20B419AA261B60EAAD85FDD10FBF831E803CDE8","fallback with new coater clearance");
             var untouched=string.Join("\n",encodings.Where((v,i)=>i!=5).ToArray());
             var seven=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(untouched))).Replace("-","");
-            A(seven=="770548152F87926F46917E2DF1E63905077C39F3115B8D6271C958F602322D45","seven unaffected layouts unchanged");
-            A(fingerprint=="C206B7DDF1EAEDD33F2642DF4E73DF9A1024D85E9883BF923EC061CD72226D8C","normalized layouts after self-spray clearance fix");
+            A(seven=="8DAA5C87EFA607FC9088BC8B437C0D99D2F08AF464479777E3A1AAB576E4AD8A","seven compact layouts changed");
+            A(fingerprint=="2D2B82034404CCF1AF3131980791D3FB748E524318DD1B2CCC50E020F145AC79","compact layouts including self-spray");
         }
+    }
+
+    static void PackedAndStretched(){
+        var p=Make();
+        foreach(int product in new[]{1101,1201})
+        foreach(int rate in new[]{600,1200,1440})
+        foreach(bool reverse in new[]{false,true}){
+            var s=Inventory(p);s.Factory=s.Single=true;s.Mode=1;s.Routing=3;
+            s.BeltTier=1;s.ArmTier=3;s.MachineIds[1201]=2304;s.Reverse=reverse;
+            var plan=Build(p,s,Basket(product),rate);
+            var q=ChainSheets.One(plan,s);
+            var bp=RoundTrip(q.Layouts.Pages.Single());
+            Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);TransportGraph(bp,q);
+            int layers=rate==600?2:4;
+            int devices=(product==1101?1:2)*(layers-1)*2;
+            A(q.FeedPilers==devices&&q.FeedSplitters==devices&&q.Packed.Contains(1001)&&
+                (product==1101||q.Packed.Contains(1101)),"west and internal packed banks");
+            int marked=bp.buildings.Count(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]==1001);
+            A(marked==layers+(rate==1440?1:0),"full four-stack demand needs independent overflow");
+            var run=q.Forecast(plan,s,null,true,720);
+            A(AutoPlan.Safe(run)&&run.Rate[product]+1e-8>=rate,"packed trunk must not block or starve");
+            Eq(360*layers,bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId)).Max(b=>run.Load[b.index].Limit));
+            var locked=s.Fresh();locked.Unlocked=id=>id!=2040;
+            var bypass=ChainSheets.One(plan,locked);
+            A(bypass.FeedPilers==0&&AutoPlan.Safe(bypass.Forecast(plan,locked)),"locked piler fallback");
+        }
+        foreach(int product in new[]{1101,1201,1301}){
+            var s=Inventory(p);s.Factory=s.Single=s.Cluster=true;s.Mode=1;s.Routing=1;
+            s.BeltTier=s.ArmTier=3;s.MachineIds[1301]=2304;s.Dock=product==1101?0:2;
+            var plan=Build(p,s,Basket(product),360);
+            var q=ChainSheets.One(plan,s);
+            var bp=RoundTrip(q.Layouts.Pages.Single());
+            Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);TransportGraph(bp,q);
+            if(product==1201)A(q.Paired>0&&q.Linked==0,"unequal transfer rows share one belt");
+            if(product==1301)A(q.Linked>0,"direct transfer with a second material");
+            var arms=bp.buildings.Where(b=>Stock.Arms.Contains(b.itemId)).ToList();
+            int longEdges=0;
+            foreach(var cell in bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId))){
+                var next=cell.outputObj;
+                if(next==null||!Stock.Belts.Contains(next.itemId))continue;
+                double length=Math.Abs(next.localOffset_x-cell.localOffset_x)+Math.Abs(next.localOffset_y-cell.localOffset_y);
+                if(length<1.01)continue;
+                Eq(1.5,length);Eq(cell.localOffset_z,next.localOffset_z);longEdges++;
+                A(!arms.Any(a=>a.inputObj==cell||a.inputObj==next||a.outputObj==cell||a.outputObj==next),"stretched sorter tap");
+            }
+            var plain=s.Fresh();plain.KeepLanes=true;
+            var before=ChainSheets.One(plan,plain);
+            var old=before.Forecast(plan,plain);var now=q.Forecast(plan,s);
+            A(longEdges>0&&before.Parts-q.Parts==longEdges/2&&q.Parts==q.Layouts.Bill.Values.Sum(),"two spans replace three cells");
+            A(AutoPlan.Safe(now)&&now.First[product]==old.First[product]&&now.Waiting==old.Waiting,"span transit and supply");
+            Eq(now.Rate[product],old.Rate[product]);
+        }
+        Console.WriteLine("Packed ingress, four-stack trees, pressure bypass, local links and 1.5-cell transport OK");
     }
     // Match the in-game snapshot. Vanilla recipes 58/121 are not productive.
     static void SnapshotAndLayoutTests(){
@@ -464,6 +564,7 @@ public static partial class ChainTests {
     }
     public static void NetworkTests(){
         StableLayouts();
+        PackedAndStretched();
         AdvancedFeatureTests();
         IntegrationTests();
         TransportTests();
@@ -478,7 +579,7 @@ public static partial class ChainTests {
         }
         foreach(int rate in new[]{10,45}){
             var s=Inventory(p);s.Single=s.Factory=true;s.Mode=1;
-            var q=GetOne(p,s,1210,rate).Pick;
+            var q=GeometryOne(p,s,1210,rate);
             var b=RoundTrip(q.Layouts.Pages.Single());
             GridCheck(b);TransportGraph(b,q);
             A(q.BillCount(2212)>0&&q.Trial.Rate[1210]>=rate-.01,"warper target or substations");
@@ -496,30 +597,48 @@ public static partial class ChainTests {
             GridCheck(b);TransportGraph(b,q);
             A(q.Trial.Rate[1201]>=719.99&&q.Discharge.Count==2,"parallel lanes");
             if(mode==0)A(q.Linked>0&&q.Parts<200,"retry direct links after the stacked lead loses");
-            A(mode==3?q.FeedPilers==2&&q.FeedSplitters==2&&q.Packed.Contains(1101):q.FeedPilers==0,"pile saturated iron only, compare direct alternatives");
+            A(q.FeedPilers==0&&!q.Packed.Contains(1101),"never merge saturated pairs");
             q.ReadPorts(b);A(q.RawOutlets==2&&q.Splitters==0&&q.Pilers==0,"restore separates internal routing");
             s.Outlet=1;s.Routing=3;
             var low=GetOne(p,s,1201,30).Pick;A(low.FeedPilers==0&&low.Splitters==1,"avoid empty pilers");
         }
         {
             var s=Inventory(p);s.Single=s.Factory=true;s.Mode=1;s.BeltTier=1;s.ArmTier=3;s.MachineIds[1201]=2304;
+            var automatic=GetOne(p,s,1201,2160).Pick;
+            s.Routing=3;
             var trunk=GetOne(p,s,1201,2160).Pick;s.Routing=1;
             var serial=GetOne(p,s,1201,2160).Pick;
-            A(trunk.FeedPilers==6&&trunk.Packed.Contains(1101)&&trunk.FeedSplitters==6,"full iron pairs");
-            A(trunk.Area<serial.Area&&trunk.Parts<serial.Parts&&trunk.Trial.Rate[1201]>=2159.99,"useful stacks");
-            var bp=RoundTrip(trunk.Layouts.Pages.Single());
+            A(automatic.Linked>0&&automatic.Area<Math.Min(trunk.Area,serial.Area)&&
+                automatic.Parts<Math.Min(trunk.Parts,serial.Parts)&&
+                automatic.Trial.Rate[1201]>=2159.99,"multi-exit direct route beats packed pairs");
+            A(trunk.FeedPilers==0&&!trunk.Packed.Contains(1101),"full iron lanes bypass the merge");
+            // Isolate the original 2D comparison: a serial route may also
+            // use elevated corridors, but the pairs need floor-level ports.
+            var plain=s.Fresh();plain.KeepLanes=plain.KeepOrder=true;
+            var fixture=Warper();
+            // Six 300/min iron lanes feed six 360/min outlets, leaving
+            // 16.7% spare on each packed leg of this synthetic fixture.
+            fixture.Get(1201).Qty[0]=5;fixture.Get(1201).Yield[0]=6;fixture.Get(1201).Ticks=360;
+            var plan=Build(fixture,plain,Basket(1201),2160);
+            var before=ChainSheets.One(plan,plain);
+            plain.Routing=3;
+            var packed=ChainSheets.One(plan,plain);
+            A(packed.Area<before.Area&&packed.Parts<before.Parts&&
+                AutoPlan.Safe(packed.Forecast(plan,plain))&&trunk.Trial.Rate[1201]>=2159.99,"useful stacks");
+            A(packed.FeedPilers==6&&packed.Packed.Contains(1101)&&packed.FeedSplitters==6,"six reserved leaves");
+            var bp=RoundTrip(packed.Layouts.Pages.Single());
             A(bp.buildings.Where(x=>x.itemId==2040).Select(x=>x.yaw).Distinct().Count()==2,"mirrored pilers");
-            GridCheck(bp);TransportGraph(bp,trunk);
+            GridCheck(bp);TransportGraph(bp,packed);
             s.Routing=3;s.Outlet=1;
-            var both=GetOne(p,s,1201,720).Pick;both.ReadPorts(RoundTrip(both.Layouts.Pages.Single()));
-            A(both.FeedPilers==2&&both.Pilers==0&&both.Splitters==2&&both.FeedSplitters==2&&both.Discharge.Count==4,"outlet restored separately");
+            var both=GetOne(p,s,1201,600).Pick;both.ReadPorts(RoundTrip(both.Layouts.Pages.Single()));
+            A(both.FeedPilers==4&&both.Pilers==0&&both.Splitters==2&&both.FeedSplitters==4&&both.Discharge.Count==4,"outlet restored separately");
         }
         foreach(int locked in new[]{0,1,2}){
             var s=Inventory(p);s.Single=s.Factory=true;s.Mode=1;s.ArmTier=2;s.BeltTier=3;
             if(locked==0){s.InGame=true;s.Bag=i=>i==2212||i==2040||i==2020?0:9999;}
             if(locked==1)s.Unlocked=i=>i!=2212&&i!=2040&&i!=2020;
             if(locked==2){s.Grid=1;s.Routing=1;}
-            var q=GetOne(p,s,1210,10).Pick;
+            var q=GeometryOne(p,s,1210,10,locked==0);
             GridCheck(q.Layouts.Pages.Single());
             A(q.BillCount(2212)==0&&q.BillCount(2201)>0&&q.FeedSplitters==0,"availability");
         }
@@ -570,7 +689,7 @@ public static partial class ChainTests {
         foreach(int rate in new[]{10,45})foreach(int k in new[]{0,1,2,3,4,5,6,7}){
          var s=Inventory(p);s.Single=s.Factory=true;s.Mode=1;s.Grid=k%4;
          if(k>=4)s.Unlocked=i=>i!=2212;
-         var q=GetOne(p,s,1210,rate).Pick;
+         var q=GeometryOne(p,s,1210,rate);
          var bp=RoundTrip(q.Layouts.Pages.Single());
          GridCheck(bp);TransportGraph(bp,q);
          int sat=q.BillCount(2212),pole=q.BillCount(2201);

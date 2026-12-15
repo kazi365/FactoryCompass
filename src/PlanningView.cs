@@ -50,7 +50,7 @@ namespace FactoryCompass {
                 // borrowed stock or an old selection of manual suppliers.
                 ResetFactory();mallUi.MallMode=1;mallUi.MallShape=mallUi.MallFeed=0;
                 mallUi.MallTier=0;mallUi.ExternalSender=false;
-                mallUi.Refill=true;mallUi.RateTargets=new Dictionary<int,int>();
+                mallUi.Refill=true;mallUi.RateTargets=new Dictionary<int,double>();
                 buy.Clear();borrowLocal=false;mallUi.Confirmed.Clear();
                 ResetShopRoute();
                 if(restored!=null&&restored.Choice.Length==3&&"89".Contains(restored.Choice[2])){
@@ -84,12 +84,12 @@ namespace FactoryCompass {
                 local.Confirmed.UnionWith(mallUi.Confirmed);
                 bool trio=mallUi.Basket.Count==3&&mallUi.Basket.ContainsKey(GameIds.AssemblerI)&&mallUi.Basket.ContainsKey(GameIds.SorterI)&&mallUi.Basket.ContainsKey(GameIds.BeltI);
                 foreach(var kv in mallUi.Basket){
-                    if(mallUi.Refill)s.Limits[kv.Key]=TargetFor(kv.Key,true);
+                    if(mallUi.Refill)s.Limits[kv.Key]=(int)TargetFor(kv.Key,true);
                     else s.Rates[kv.Key]=TargetFor(kv.Key,false);
                 }
                 if(s.Single&&mallUi.Basket.Count==1&&(s.Fractionate&&mallUi.Basket.ContainsKey(GameIds.Deuterium)||s.LoopRecipe>0&&planner.Loops.ContainsKey(s.LoopRecipe))){
                     int prod=mallUi.Basket.Keys.First();
-                    int goal=TargetFor(prod,false);
+                    double goal=TargetFor(prod,false);
                     var special=s.Fractionate&&prod==GameIds.Deuterium?
                         ChainSheets.FractionateOne(s,goal):
                         ChainSheets.LoopOne(planner,s,planner.Loops[s.LoopRecipe],prod,goal,ProductionKind);
@@ -121,7 +121,7 @@ namespace FactoryCompass {
                     var fast=s.Fresh();fast.Variant=18;fast.Shape=1;fast.LabDepth=1;
                     try{mallUi.Choices.AddRange(ChainSheets.Compare(chain,fast));}catch(InvalidOperationException){}
                     foreach(var set in mallUi.Choices)set.Trial=set.Forecast(chain,s);
-                    sheets=AutoPlan.Recommend(mallUi.Choices,s.Limit);
+                    sheets=AutoPlan.Recommend(mallUi.Choices,s.Limit,s.Weights);
                 }else sheets=mallUi.Choices[0];
             } catch(Exception ex){
                 planIssue=ex.Message;

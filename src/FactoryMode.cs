@@ -7,7 +7,7 @@ namespace FactoryCompass {
 
         void ResetFactory(){
             lineUi.LineSpec=new PlanSpec();
-            lineUi.FactoryMode=false;lineUi.LineBelt=lineUi.LineArm=lineUi.LineOutlet=lineUi.LineRouting=lineUi.LineGrid=lineUi.ExpandedTarget=lineUi.LineSpray=lineUi.LabCap=lineUi.PlanVariant=0;lineUi.LineGrade=3;
+            lineUi.FactoryMode=false;lineUi.LineBelt=lineUi.LineArm=lineUi.LineOutlet=lineUi.LineRouting=lineUi.LineGrid=lineUi.LineSpray=lineUi.LabCap=lineUi.PlanVariant=0;lineUi.LineGrade=3;lineUi.ExpandedTarget=0;
             lineUi.LockedUnits=new Dictionary<int,int>();lineUi.LockedRecipes=new Dictionary<int,int>();
         }
         static int StorageDepth(){return World.Playing?Math.Max(1,GameMain.history.storageLevel):2;}
@@ -16,6 +16,11 @@ namespace FactoryCompass {
             s.BeltTier=lineUi.LineBelt;s.ArmTier=lineUi.LineArm;s.Grid=Stock.AvailableGrid(lineUi.LineGrid,s.Unlocked(GameIds.TeslaTower),s.Unlocked(GameIds.SatelliteSubstation));s.Routing=lineUi.LineRouting;s.Outlet=lineUi.LineOutlet;
             s.Factory=lineUi.FactoryMode;s.Single=lineUi.FactoryMode&&!mallUi.Refill;s.Grade=lineUi.LineGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.LineGrade)).HpMax;s.Spray=lineUi.LineSpray;s.RecipeIds=lineUi.LockedRecipes;s.MachineIds=lineUi.LockedUnits;
             if(s.Single){
+                s.Weights=CurrentWeights;
+                s.AirBridge=lineUi.LineSpec.AirBridge&&allowCouriers.Value&&s.CanDeliver;
+                s.CourierMaxAngle=World.Playing?GameMain.history.dispenserDeliveryMaxAngle:0;
+                s.SprayRecipes=lineUi.LineSpec.SprayRecipes;s.KeepOrder=lineUi.LineSpec.KeepOrder;
+                s.KeepLanes=lineUi.LineSpec.KeepLanes;s.MixedBelts=lineUi.LineSpec.MixedBelts;
                 s.Narrow=lineUi.LineSpec.Narrow;s.SelfSpray=lineUi.LineSpec.SelfSpray;
                 s.Dock=lineUi.LineSpec.Dock;s.DockSide=lineUi.LineSpec.DockSide;s.StationStack=Math.Min(MaxStationStack(),Math.Max(1,lineUi.LineSpec.DockStack));s.DockWarper=lineUi.LineSpec.DockWarper;s.Fractionate=lineUi.LineSpec.Fractionate;s.LoopRecipe=lineUi.LineSpec.LoopRecipe;s.Trade=lineUi.LineSpec.Trade;s.Cluster=lineUi.LineSpec.Cluster;s.Reverse=lineUi.LineSpec.Reverse;
                 s.RowSpan=lineUi.LineSpec.RowSpan;s.SiteWidth=lineUi.LineSpec.SiteWidth;s.SiteHeight=lineUi.LineSpec.SiteHeight;
@@ -38,7 +43,7 @@ namespace FactoryCompass {
                 if(lineUi.ExpandedTarget>0){mallUi.RateTargets[id]=lineUi.ExpandedTarget;lineUi.ExpandedTarget=0;ComputePlan(true);return;}
                 var balance=ReadPlanet();
                 double existing=PlantBalance.At(balance.Make,id);
-                int target=TargetFor(id,false),delta=(int)Math.Ceiling(target-existing);
+                double target=TargetFor(id,false),delta=target-existing;
                 if(delta<=0){Alert("现有设备名义产能已够，建议先检查供料、电网和堵塞。");return;}
                 if(existing<=0){Alert("本星还没有同产物的设备。");return;}
                 lineUi.ExpandedTarget=target;mallUi.RateTargets[id]=delta;borrowLocal=false;ComputePlan(true);

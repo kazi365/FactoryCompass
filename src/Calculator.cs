@@ -83,7 +83,7 @@ namespace FactoryCompass {
         }
         void ToggleUnit() {
             double n;
-            if(Expression.Try(rateField.text,out n)) rateField.text=(lineUi.Seconds?n*60:n/60).ToString("0.############",CultureInfo.InvariantCulture);
+            if(Expression.Try(rateField.text,out n)) rateField.text=RateInput.Show(n*(lineUi.Seconds?60:1),!lineUi.Seconds);
             lineUi.Seconds=!lineUi.Seconds; Dirty();
         }
 

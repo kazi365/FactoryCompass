@@ -37,14 +37,14 @@ namespace FactoryCompass {
             Label(body,"目标产量",36,137,130,29,13,Mute);
             Right(body,World.Playing?"科技与背包":"主菜单试算",169,137,151,29,12,Ghost);
             Options(body,196,170,124,39,new[]{"每分","每秒"},lineUi.Seconds?1:0,delegate(int i){if(lineUi.Seconds!=(i==1)){ToggleUnit();Schedule();}},13);
-            Tile(body,36,224,284,1,LineC);
-            Title(body,"设备等级",36,232,132,30,14);
+            if(!WeightControls()){
+            Title(body,"设备等级",36,285,132,30,14);
             if(lineUi.CalcBelt!=0||lineUi.CalcArm!=0||planner.ByType.Count!=0||planner.ByProduct.Count!=0)
-                ButtonAt(body,"全部自动",237,231,83,28,delegate{
+                ButtonAt(body,"全部自动",237,285,83,28,delegate{
                 lineUi.CalcBelt=lineUi.CalcArm=0;planner.ByType.Clear();planner.ByProduct.Clear();planner.Tier=4;Schedule();
             },5,12);
             var families=WorkTypes.Where(type=>theoretical.Steps.Values.Any(l=>l.Formula.Type==type)).ToList();
-            float gap=Math.Min(57,254f/(families.Count+2)),y=268;
+            float gap=Math.Min(57,207f/(families.Count+2)),y=317;
             float h=Math.Min(33,gap-5);
             foreach(var value in families){
                 int type=value,kind=ProductionKind(type),id;
@@ -59,6 +59,7 @@ namespace FactoryCompass {
             }
             ChoiceRow("传送带",Stock.Belts,y,lineUi.CalcBelt,k=>{lineUi.CalcBelt=k;Schedule();},false,h);y+=gap;
             ChoiceRow("分拣器",Stock.Arms,y,lineUi.CalcArm,k=>{lineUi.CalcArm=k;Schedule();},false,h);y+=gap;
+            }
             const float upper=527;
             Tile(body,36,upper,284,1,LineC);
             float sy=upper+12;
@@ -73,7 +74,9 @@ namespace FactoryCompass {
                 Label(body,"开启增产后可选择效果与自喷环",36,sy+44,286,29,12,Mute);
                 return;
             }
-            Label(body,"效果",36,sy+39,66,31,13,Mute);
+            if(planner.Spray==1&&!speedOnly)
+                ButtonAt(body,autoSpray.Value?"分层 ✓":"全链",36,sy+39,67,31,()=>{autoSpray.Value=!autoSpray.Value;Schedule();},autoSpray.Value?1:0,12);
+            else Label(body,"效果",36,sy+39,66,31,13,Mute);
             ChoiceList(body,110,sy+39,210,31,new[]{"额外产出","生产加速"},planner.Spray-1,delegate(int k){
                 if(k==0&&speedOnly){Alert("该循环配方不支持额外产出，可选择生产加速");return;}
                 int grade=lineUi.CalcGrade;
@@ -93,6 +96,7 @@ namespace FactoryCompass {
             }
         }
         void ResetControls(){
+            preset.Value=0;editingWeights=false;referenceMetrics=null;autoSpray.Value=true;
             desk.Inside.Clear();desk.Before=desk.BeforeInside=null;lineUi.RouteTab=0;lineUi.RouteScale=1;
             lineUi.Folded.Clear();Top("route");Defaults();lineUi.CoatFeed=false;lineUi.StationMode=lineUi.DockSide=lineUi.DockStack=lineUi.LoopRecipe=lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=0;
             lineUi.DockWarper=lineUi.Fractionate=false;
@@ -435,15 +439,14 @@ namespace FactoryCompass {
         }
         void Summary(double goal){
             var r=lineUi.Displayed.Pick;
-            int last=r.Units[lineUi.Product].Count,total=r.Units.Values.Sum(x=>x.Count);
+            int total=r.Units.Values.Sum(x=>x.Count);
             double rate=r.Trial.Rate[lineUi.Product];bool slow=rate+.01<lineUi.PreviewModel.PerMinute;
             Metric(358,r.SpecialLine||rate>lineUi.PreviewModel.PerMinute+.01?"满载预估 / 分":"预计出货 / 分",Num(Math.Round(rate,2)),slow?Gold:Teal);
-            Metric(507,"成品 / 总设备",last+" / "+total+" 台",Ice);
-            PartsMetric(673,Stock.Belts,r,"传送带");
-            PartsMetric(807,Stock.Arms,r,"分拣器");
-            Metric(951,"设备功率",Num(Math.Round(r.Power,2))+" MW",Ice);
-            string note=!lineUi.Displayed.Complete?"正在计算布局…":"占地 "+r.Area+" 格    ·    原料 "+r.NetInlets.Count+" 种    ·    建造用料 "+r.Parts+" 件";
-            if(Math.Abs(goal-lineUi.PreviewModel.PerMinute)>.00001)note+="    按 "+lineUi.PreviewModel.PerMinute+" / 分取整";
+            Metric(507,"占地",Num(r.Area)+" 格",Ice);
+            Metric(655,"建造用料",Num(r.Parts)+" 件",Ice);
+            Metric(803,"设备功率",Num(r.Power)+" MW",Ice);
+            Metric(951,"折算原矿 / 分",Num(r.Raw),Teal);
+            string note=Comparison(r,goal);
             Label(body,note,358,563,399,39,12,Mute);
             bool limited=World.Playing&&!World.Fits(r.LargestPage);
             string tip=limited?"本档上限 "+World.Limit+" 件，可多选外接料":

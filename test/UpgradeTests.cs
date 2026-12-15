@@ -9,8 +9,13 @@ public static partial class ChainTests {
         var p=Warper();var s=Inventory(p);
         s.Factory=s.Single=true;s.Mode=1;s.Tier=3;s.Dock=1;s.StationStack=1;s.BeltTier=3;
         foreach(int lanes in new[]{2,4}){
-            int goal=1800*lanes;
+            int full=1800*lanes;
+            var parallel=GetOne(p,s,1101,full).Pick;
+            A(parallel.Pilers==0&&parallel.Discharge.Count==lanes&&parallel.Trial.Rate[1101]>=full-1e-6,"full lanes remain independent");
+            int goal=1440*lanes;
+            s.Routing=3;
             var pick=GetOne(p,s,1101,goal).Pick;
+            s.Routing=0;
             var bp=RoundTrip(pick.Layouts.Pages.Single());
             Layout.Validate(bp);GridCheck(bp);TransportGraph(bp,pick);
             int west=bp.buildings.Count(b=>b.inputObj!=null&&Layout.Tower(b.inputObj.itemId));
@@ -19,12 +24,12 @@ public static partial class ChainTests {
             A(Math.Abs(pick.Trial.Rate[1101]-goal)<1e-4,"merged inlet accepts full throughput");
             Console.WriteLine("StationStack=1 iron {0}/min west={1}, east={2}, pilers={3}, area={4}, trial={5:F2}",goal,west,east,pick.Pilers,pick.Area,pick.Trial.Rate[1101]);
         }
-        var low=s.Fresh();low.InGame=true;low.Bag=id=>id==GameIds.Piler?4:5000;
-        A(GetOne(p,low,1101,7200).Pick.Discharge.Count==2,"four pilers support two pairs only");
+        var low=s.Fresh();low.Routing=3;low.InGame=true;low.Bag=id=>id==GameIds.Piler?4:5000;
+        A(GetOne(p,low,1101,5760).Pick.Discharge.Count==2,"four pilers support two pairs only");
         low.Bag=id=>id==GameIds.Splitter?2:5000;
-        A(GetOne(p,low,1101,7200).Pick.Discharge.Count==2,"reserve third splitter for 4:1");
+        A(GetOne(p,low,1101,5760).Pick.Discharge.Count==2,"reserve third splitter for 4:1");
         low.Bag=id=>id==GameIds.Splitter?3:id==GameIds.Piler?6:5000;
-        A(GetOne(p,low,1101,7200).Pick.Discharge.Count==1,"exact 4:1 stock");
+        A(GetOne(p,low,1101,5760).Pick.Discharge.Count==1,"exact 4:1 stock");
         var locked=s.Fresh();locked.Unlocked=id=>id!=GameIds.Splitter;
         A(GetOne(p,locked,1101,3600).Pick.Pilers==0,"locked junction fallback");
     }
@@ -110,13 +115,22 @@ public static partial class ChainTests {
         double quantum=RecipeSearch.MachineWork(p,chem,1123,60);
         A(quantum==3600&&fast==4800&&slow==7200,"rank same recipe ticks by 2x, 1.5x, 1x machine speeds");
         var s=Inventory(p);s.Factory=s.Single=true;s.Mode=1;s.Tier=3;
-        var single=GetOne(p,s,1203,120).Pick;
+        var single=DiagnosticSingle(p,s,1203,120);
+        var published=GetOne(p,s,1203,120).Pick;
+        AssertPublished(published,s);
         s.Limit=300;
-        var motor=GetOne(p,s,1203,120).Pick;
+        var winner=GetOne(p,s,1203,120).Pick;
+        AssertPublished(winner,s);
+        var motor=winner.Single?winner:DiagnosticSingle(p,s,1203,120);
         A(motor.Single && motor.Parts<=300 && motor.Docks==0 && motor.Trial.Fulfilment>=.999999,
             "automatic motor line fits cap 300 without requesting stations");
         s.Limit=200;
         var split=GetOne(p,s,1203,120).Pick;
+        AssertPublished(split,s);
+        // The historical compact motor blueprint backpressures in v0.3.0.
+        // Isolate shortlist site and cap behavior using a synthetic safe trial.
+        if(!AutoPlan.Safe(single.Trial))A(published.Modular,"blocked single cannot be published");
+        single.Trial=new FactoryCompass.FlowResult();
         var choices=new[]{single,split};
         A(RecipeSearch.Shortlist(choices,s).Single()==split,"cap applies per page");
         s.Limit=0;
@@ -218,9 +232,12 @@ public static partial class ChainTests {
         A(tree.Steps[1109].Formula.Id==9&&tree.Extra[1104]==60&&tree.Supply[1006]==240,"dual output preview");
         A(chosen.Pick.Layouts.Pages.Single().buildings.Any(b=>b.recipeId==9),"recipe in blueprint");
         p=Warper();s=Inventory(p);s.Factory=s.Single=true;s.Mode=1;s.Tier=3;s.Dock=1;s.StationStack=4;
-        var fast=GetOne(p,s,1101,7200);
+        var reserved=s.Fresh();reserved.Routing=3;reserved.BeltTier=3;
+        var fast=GetOne(p,reserved,1101,5760);
         A(fast.Forecasts>0&&fast.Forecasts<fast.Tested&&fast.Pick.Trial.Seconds>0,"shortlist requires complete forecast");
-        A(fast.Pick.Discharge.Count==1&&fast.Pick.Pilers==6&&fast.Pick.FeedSplitters==0,"two levels of east stacking");
+        A(fast.Pick.Discharge.Count==1&&fast.Pick.Pilers==6&&fast.Pick.FeedSplitters==3,"80% inbound load and two levels of east stacking");
+        var fullIn=GetOne(p,s,1101,7200).Pick;
+        A(fullIn.FeedSplitters==0&&fullIn.Discharge.Count==4&&fullIn.Pilers==0,"no chained splitter or saturated merge at 100% load");
         var iron=RoundTrip(fast.Pick.Layouts.Pages.Single());
         GridCheck(iron);TransportGraph(iron,fast.Pick);
         A(iron.buildings.Count(b=>b.outputObj!=null&&Layout.Tower(b.outputObj.itemId))==1,"one tower receiver");
@@ -237,7 +254,7 @@ public static partial class ChainTests {
         var locked=s.Fresh();locked.Unlocked=id=>id!=GameIds.Piler;
         A(GetOne(p,locked,1101,7200).Pick.Pilers==0,"locked piler fallback");
         var fixedGrade=s.Fresh();fixedGrade.BeltTier=3;
-        A(GetOne(p,fixedGrade,1203,120).Pick.Layouts.Pages.Single().buildings.All(b=>!Stock.Belts.Contains(b.itemId)||b.itemId==2003),"manual belt pin");
+        A(GetOne(p,fixedGrade,1203,120).Pick.Layouts.Pages.SelectMany(page=>page.buildings).All(b=>!Stock.Belts.Contains(b.itemId)||b.itemId==2003),"manual belt pin");
         p.Add(new Formula{Id=740,Type=4,Ticks=120,In=new[]{1208},Qty=new[]{2},Out=new[]{1122,1120},Yield=new[]{2,2}});
         var anti=GetOne(p,s,1122,30).Pick.Layouts.Pages.Single().buildings;
         var collider=anti.First(b=>b.itemId==GameIds.ParticleCollider);

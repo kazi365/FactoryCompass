@@ -44,6 +44,11 @@ class SpecTests {
         factory.DockStack=4;factory.DockWarper=true;factory.Fractionate=true;factory.LoopRecipe=58;
         var v8=PlanSpec.Parse(factory.Encode());
         if(!v8.Encode().StartsWith("FC8|")||v8.DockStack!=4||!v8.DockWarper||!v8.Fractionate||v8.LoopRecipe!=58||v8.Encode()!=factory.Encode())throw new Exception("FC8");
+        factory.Rates[6001]=.125;
+        factory.SprayRecipes=new HashSet<int>{7,12};factory.KeepOrder=true;factory.MixedBelts=true;
+        var v9=PlanSpec.Parse(factory.Encode());
+        if(v9.Rates[6001]!=.125||!v9.SprayRecipes.SetEquals(factory.SprayRecipes)||!v9.KeepOrder||!v9.MixedBelts||
+           v9.Encode()!=factory.Encode())throw new Exception("FC9");
         bool refusedGrade=false;try{PlanSpec.Parse(line.Replace("|2|2|19|3|","|2|5|19|3|"));}catch(InvalidDataException){refusedGrade=true;}
         if(!refusedGrade)throw new Exception("invalid grade");
         Console.WriteLine("Settings roundtrip, bounds, signature and non-overwrite checks OK");

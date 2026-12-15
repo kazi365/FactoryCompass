@@ -38,7 +38,7 @@ namespace FactoryCompass {
             ToProduct(id);
             if(rate>.001&&rate<1000000){
                 lineUi.Seconds=false;
-                rateField.text=rate.ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture);
+                rateField.text=RateInput.Show(rate,false);
                 Alert("已带入名义缺口，外来供货、停机和喷涂需另行核对。");
             }else Alert("未估出名义缺口，请核对供料和运力。");
         }

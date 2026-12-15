@@ -5,10 +5,10 @@ namespace FactoryCompass {
     public sealed partial class Assistant {
 
         static int StackFor(int id){return Math.Max(1,LDB.items.Select(id).StackSize);}
-        int TargetFor(int id,bool stock){
+        double TargetFor(int id,bool stock){
             int n;
             if(stock)return mallUi.ShelfTargets.TryGetValue(id,out n)?n:StackFor(id);
-            return mallUi.RateTargets.TryGetValue(id,out n)?n:targets[goalIndex];
+            double rate;return mallUi.RateTargets.TryGetValue(id,out rate)?rate:targets[goalIndex];
         }
         void EditTarget(){
             Section(mallUi.Refill?"设置成品箱上限":"设置每分钟产量");
@@ -17,16 +17,16 @@ namespace FactoryCompass {
             int step=StackFor(mallUi.EditingGoal),cap=mallUi.Refill?step*30*StorageDepth():10000;
             string tip=mallUi.Refill?"每格 "+step+" 件，按整格向上取整。满箱停产，取走就补。":"按该建筑每分钟的总产量自动安排设备。";
             Center(body,tip,72,325,760,54,16,Mute);
-            Center(body,"可输入 1 至 "+cap+" 的整数，也可以输入算式。",76,378,752,41,15,Blue);
+            Center(body,mallUi.Refill?"可输入 1 至 "+cap+" 的整数，也可以输入算式。":"支持小数和算式，目标不超过 10,000 件 / 分。",76,378,752,41,15,Blue);
             Rule();
             ButtonAt(body,"取消",32,519,144,46,Back,0,16);
             ButtonAt(body,"应用",662,516,210,52,delegate{
                 double value;
-                if(!Expression.Try(goalField.text,out value)||!(value>=1&&value<=cap)||Math.Truncate(value)!=value){
-                    Alert("请输入范围内的整数。");return;
+                if(mallUi.Refill?(!Expression.Try(goalField.text,out value)||!(value>=1&&value<=cap)||Math.Truncate(value)!=value):!RateInput.Try(goalField.text,false,out value)){
+                    Alert(mallUi.Refill?"请输入范围内的整数。":"请输入有效产量。");return;
                 }
                 if(mallUi.Refill)mallUi.ShelfTargets[mallUi.EditingGoal]=(int)Math.Ceiling(value/step)*step;
-                else mallUi.RateTargets[mallUi.EditingGoal]=(int)value;
+                else mallUi.RateTargets[mallUi.EditingGoal]=value;
                 ComputePlan();Back();
             },2,18);
         }
@@ -43,14 +43,14 @@ namespace FactoryCompass {
             var items=mallUi.Basket.OrderBy(q=>q.Key).ToArray();
             Rows(body,"goals",32,123,840,lineUi.FactoryMode?80:320,items.Length,37,(host,i)=>{
                 int id=items[i].Key;
-                int n=TargetFor(id,mallUi.Refill),actual;
+                int actual;double n=TargetFor(id,mallUi.Refill);
                 var row=Round(host,0,0,host.sizeDelta.x,34,RowTone(i),5);
                 Icon(row,id,8,5,24);Label(row,World.Name(id),41,0,233,34,13,Ice);
                 string detail=mallUi.Refill?"每格 "+StackFor(id)+" 件":"总目标";
                 if(mallUi.Refill&&sheets!=null&&sheets.Shelf.TryGetValue(id,out actual)&&actual!=n)detail="分箱后共 "+actual+" 件";
                 Label(row,detail,281,0,190,34,13,Mute);
                 ButtonAt(row,n+(mallUi.Refill?" 件":" / 分")+"    ›",633,2,180,30,delegate{
-                    mallUi.EditingGoal=id;goalField.text=n.ToString();Go(Page.EditTarget);
+                    mallUi.EditingGoal=id;goalField.text=RateInput.Show(n,false);Go(Page.EditTarget);
                 },1,15);
             });
             bool pending=shopSearch!=null||sheets!=null&&sheets.Trial==null&&chain!=null&&goalFailure=="";

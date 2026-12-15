@@ -39,7 +39,8 @@ namespace FactoryCompass
                     (Docks>0?"配置对端塔、补运输工具并通电。":"接通电网。");
             }
         }
-        internal int SpecialProduct, SpecialTarget;
+        internal int SpecialProduct;
+        internal double SpecialTarget;
         internal bool SpecialLine { get { return IsFractionator || LoopRecipe > 0; } }
         public readonly Dictionary<int, double> Reuse = new Dictionary<int, double>();
         public readonly Dictionary<int, double> Surplus = new Dictionary<int, double>();
@@ -84,7 +85,7 @@ namespace FactoryCompass
             var whole = new Layout(inventory).FactoryLine(plan, set);
             set.Append(whole, 0);
             set.ReadUnits(plan);
-            set.Flights.Add("");
+            if (set.Flights.Count == 0) set.Flights.Add("");
             set.Missing = set.Layouts.Short = inventory.Miss;
             set.Audit(plan, inventory);
             if(set.IntegratedMall){
@@ -129,7 +130,7 @@ namespace FactoryCompass
 
             public int Begin, End;
             public Route Next, Twin;
-            public int Join;
+            public int Join, Deck;
             public bool Cross;
         }
 
@@ -138,9 +139,9 @@ namespace FactoryCompass
         sealed class Circuit
         {
             public int Id;
-            public double Rate;
+            public double Rate, Peak;
             public bool External, Finish, Byproduct, Trunk, Stacked;
-            public int X, Side;
+            public int X, Side, PackedInputs;
             public List<Route> Sources = new List<Route>(), Sinks = new List<Route>();
             public List<Route> Segments;
         }
@@ -280,7 +281,7 @@ namespace FactoryCompass
                     Row = band,
                     Port = j < 3 ? j : j - (sixInputs ? 3 : 2),
                     Rate = load * recipe.Qty[index] / (stage.Gain * recipe.Amount(stage.Id)),
-                    Spray = s.Spray == 2 || s.Spray == 1 && recipe.Productive
+                    Spray = s.Applies(recipe)
                 };
                 if (inputRoute.Spray)
                 {
@@ -312,6 +313,14 @@ namespace FactoryCompass
                 {
                     double left = stage.Final;
                     double exitRate = bandwidth;
+                    // Keep full-width, single-level and direct-link shapes in
+                    // the search. The packing shape divides evenly before
+                    // rounding machines so every branch can retain headroom.
+                    if (PackingShape && !sixInputs && left > bandwidth && left <= 4 * bandwidth &&
+                        (left <= 1.8 * bandwidth || left > 2 * bandwidth))
+                        // Four full belts cannot fit a four-stack trunk with
+                        // reserve. Use a fifth, independent overflow path.
+                        exitRate = left / (left <= 1.8 * bandwidth ? 2 : left <= 3.6 * bandwidth ? 4 : 5);
                     if(s.IntegratedMall){
                         int arm=s.Fresh().Take(Stock.Arms);
                         exitRate=Math.Min(bandwidth,ArmTransport.Rate(s,arm,1));
@@ -384,6 +393,7 @@ namespace FactoryCompass
                         if (amount < 1e-7 || rows.Count > 160 || cursor > 480)
                             throw new InvalidOperationException("一体图过大，请多选几种外接料");
                         AddBand(stage, units, path, amount);
+                        path.Peak += groupCapacity;
                         remain -= amount;
                     }
                 }
@@ -497,7 +507,10 @@ namespace FactoryCompass
                 throw new InvalidOperationException("产线过宽，请选择更多外接材料或提升设备等级");
             foreach (var link in joinsDirect)
                 LinkRows(link);
+            foreach (var link in localTransfers)
+                LinkShared(link);
             ink = coatCount > 0;
+            if (s.AirBridge) TryCourier();
             margin = ink ? 10 : 5;
             drugLeft = -5;
             drugRight = rightEdge + 5;
@@ -541,7 +554,7 @@ namespace FactoryCompass
                     if (step == 0)
                         throw new InvalidDataException("进料带重叠");
                     for (int i = priorRoute.Y + step; i != route.Y; i += step)
-                        last = FeedCell(last, priorRoute.Join, i);
+                        last = FeedCell(last, priorRoute.Join, i, priorRoute.Deck);
                 }
 
                 var cells = new Dictionary<int, BlueprintBuilding>();
@@ -560,6 +573,15 @@ namespace FactoryCompass
                             int dist = Math.Abs(end - x);
                             if (Math.Abs(end - (incoming ? 0 : ink ? rightEdge : route.Row.Width)) >= margin + 3 && dist >= 2)
                                 z = Math.Min(outer == reach + 1 ? .5f : 1f, dist == 2 ? .5f : 1f);
+                        }
+                        else if (bend != null && bend.Deck > 0)
+                        {
+                            // Stay flat at the turn and climb at most half a
+                            // level per cell. Every inner crossing is at least
+                            // a full level above its ground lane.
+                            int dist = Math.Abs(bend.Join - x);
+                            float bridge = Math.Min(1f, (outer - reach) * .5f);
+                            z = Math.Max(bridge, bend.Deck - .5f * Math.Max(0, dist - 1));
                         }
                         else if (bend != null && bend.Cross)
                             z = Math.Min(outer == reach + 1 ? .5f : 1f, Lift(x, bend.Join, bend.Dir));
@@ -586,7 +608,7 @@ namespace FactoryCompass
             if (path.Finish)
             {
                 if (!path.Byproduct)
-                    products.Add(new ExitLane { Tail = last, Item = path.Id, Rate = path.Rate });
+                    products.Add(new ExitLane { Tail = last, Item = path.Id, Rate = path.Rate, Peak = path.Peak });
                 else
                 {
                     one.SideOutlets[last.index] = path.Id;
@@ -699,16 +721,18 @@ namespace FactoryCompass
             one.PlainBottles = doseCount / Math.Max(1, s.Doses);
             // Game adds floor(doses*bonus+.1) uses per coated bottle.
             // One of those charges is consumed upstream to coat the bottle.
-            int netDoses = s.Doses + (int)(s.Doses * s.Bonus + .1) - 1;
-            one.Bottles = s.SelfSpray ? doseCount / Math.Max(1, netDoses) : one.PlainBottles;
+            one.Bottles = doseCount / s.NetDoses;
             if (one.Bottles > bandwidth)
-                one.Constraints.Add("增产剂超过单带运力");
+                throw new InvalidOperationException("增产剂超过单带运力");
             var needed = rows.SelectMany(b => b.Positions).Where(r => r.Spray).ToList();
             int top = needed.Max(r => r.Y) + 3;
             var link = (BlueprintBuilding)null;
             int bottomRow = rows.Min(b => b.Y - b.Bottom) + 1;
             int lastRow = needed.Where(r => r.Dir < 0).Select(r => r.Y).DefaultIfEmpty(top).Min() - 1;
             bool left = needed.Any(r => r.Dir == 1), right = needed.Any(r => r.Dir < 0);
+            // With per-stage coating the highest sprayed input may sit below
+            // entire unsprayed rows. Cross the factory beyond the last row.
+            if (left && right) top = rows.Max(b => b.Y + b.Top) + 3;
             if (left)
             {
                 int yEnd = right ? top : needed.Max(r => r.Y) + 1;
@@ -835,7 +859,10 @@ namespace FactoryCompass
 
         void DescribeLine(BlueprintData blueprint, Need finalStage, List<Circuit> feeds)
         {
-            string input = string.Join("、", feeds.GroupBy(c => c.Id).Select(g => s.Name(g.Key) + (g.Count() > 1 ? "×" + g.Count() : "")).ToArray());
+            string input = string.Join("、", feeds.GroupBy(c => c.Id).Select(g => {
+                int n = g.Sum(c => Math.Max(1, c.PackedInputs));
+                return s.Name(g.Key) + (n > 1 ? "×" + n : "");
+            }).ToArray());
             string paint = ink ? one.DrugInlet + "药带接 " + s.Name(one.Drug) + "，约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
             blueprint.shortDesc = "一体 " + s.Name(finalStage.Id) + " " + finalStage.Final.ToString("0.##") + "/分";
             string network = one.FeedSplitters == 0 ? "" : "线内分流器 ×" + one.FeedSplitters + "、集装机 ×" + one.FeedPilers + "。";
@@ -849,6 +876,7 @@ namespace FactoryCompass
                     + (one.TowerOut&&one.Pilers>0?"成品集装 "+one.RawOutlets+" 路合为 "+one.Discharge.Count+" 个入塔口。":"")
                     + network + (ink ? (s.DockSide == 2 ? paint : "含增产剂进料。") : "");
             string detail = ChainSheets.Latitude(blueprint.dragBoxSize_y) + "。" + TowerHint(blueprint);
+            if (one.Couriers > 0) detail += one.Flights[0];
             if (ink && s.SelfSpray)
                 detail += "内置药带自喷环 " + one.PlainBottles.ToString("0.##") + "→" + one.Bottles.ToString("0.##") + " 瓶/分。";
             foreach (var reuse in one.Reuse)
@@ -899,6 +927,7 @@ namespace FactoryCompass
             else Outlets();
             Coating();
             Docks();
+            StretchLines();
             if (parts.Count > 12500)
                 throw new InvalidOperationException(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品");
             GridPower();

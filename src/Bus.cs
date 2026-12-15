@@ -958,11 +958,16 @@ namespace FactoryCompass
                 right = Math.Max(right, x);
                 bottom = Math.Min(bottom, y);
                 top = Math.Max(top, y);
+                if (Stock.Belts.Contains(piece.itemId))
+                {
+                    ReserveBelt(blocked, piece);
+                    continue;
+                }
                 if (Stock.Arms.Contains((int)piece.itemId))
                 {
                     float fromX = piece.localOffset_x, fromY = piece.localOffset_y, toX = piece.localOffset_x2, toY = piece.localOffset_y2;
                     for (int step = 0; step <= 12; step++)
-                        blocked.Add(1000 * (int)Math.Round(fromX + (toX - fromX) * step / 12) + (int)Math.Round(fromY + (toY - fromY) * step / 12));
+                        blocked.Add(GridKey((int)Math.Round(fromX + (toX - fromX) * step / 12), (int)Math.Round(fromY + (toY - fromY) * step / 12)));
                     target.Add(new[] { (fromX + toX) * .5f, (fromY + toY) * .5f });
                 }
                 else
@@ -977,7 +982,7 @@ namespace FactoryCompass
                     int paddingY = paddingX > 1 && piece.itemId != GameIds.Refinery ? 2 : pad;
                     for (int i = x - paddingX; i <= x + paddingX; i++)
                         for (int j = y - paddingY; j <= y + paddingY; j++)
-                            blocked.Add(i * 1000 + j);
+                            blocked.Add(GridKey(i, j));
                 }
             }
 
@@ -985,7 +990,7 @@ namespace FactoryCompass
             for (int x = left - 1; x <= right + 1; x++)
                 for (int y = bottom; y <= top; y++)
                 {
-                    if (blocked.Contains(1000 * x + y))
+                    if (blocked.Contains(GridKey(x, y)))
                         continue;
                     var site = new List<int>
                     {

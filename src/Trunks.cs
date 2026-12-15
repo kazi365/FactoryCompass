@@ -107,15 +107,18 @@ namespace FactoryCompass
             int availablePilers = s.InGame ? Math.Max(0, s.Left(Piler)) : int.MaxValue;
             if ((s.Routing == 0 || s.Routing == 3) && s.Unlocked(Piler))
             {
-                // Pair saturated intermediate belts only. Each goes through its
-                // own piler before the merge. The far end reopens two feed lanes.
+                if (PackingShape && !paths.Any(p => !p.External && !p.Finish && p.Rate <= bandwidth * .9 + 1e-7 &&
+                    p.Peak > bandwidth * .9 + 1e-7))
+                    SelectPackedTrees(ref availableSplitters, ref availablePilers);
+                // Match equal demand and reserve 10% even at the rounded
+                // installed capacity. Saturated lanes remain independent.
                 foreach (var group in paths.Where(p => !p.Byproduct &&
                     !p.External &&
                     !p.Finish &&
                     p.Sources.Count == 1 &&
                     p.Sinks.Count == 1 &&
-                    p.Rate >= bandwidth - 1e-5)
-                    .GroupBy(p => p.Id).ToArray())
+                    p.Rate > bandwidth * .5 && p.Peak <= bandwidth * .9 + 1e-7)
+                    .GroupBy(p => new { p.Id, Rate = Math.Round(p.Rate, 6) }).ToArray())
                 {
                     var lanes = group.ToArray();
                     for (int i = 0; i + 1 < lanes.Length && availableSplitters >= 2 && availablePilers >= 2; i += 2)
@@ -144,8 +147,8 @@ namespace FactoryCompass
                 // A binary splitter cascade at a fully occupied four-stack
                 // port periodically starves its last branch. A straight
                 // manifold keeps the original single port and all four layers.
-                if(s.Routing==0&&circuit.External&&circuit.Sinks.Count>=3&&
-                    limit>bandwidth*3&&circuit.Rate>=limit-.001)continue;
+                if(circuit.External&&circuit.Sinks.Count>=3&&
+                    limit>bandwidth*3&&circuit.Rate>limit*.9)continue;
                 if (cost > availableSplitters || circuit.Rate > limit + 1e-6)
                     continue;
                 circuit.Trunk = true;
@@ -157,7 +160,7 @@ namespace FactoryCompass
         {
             internal Route A, B;
             internal Circuit Net;
-            internal int Side, X, Min, Max, Edge;
+            internal int Side, X, Z, Min, Max, Edge;
             internal int Branches { get { return Net.Trunk ? Net.Segments.Count : 2; } }
             internal bool Overlap(Corridor c)
             {
@@ -166,7 +169,7 @@ namespace FactoryCompass
 
             internal bool Crosses(int x, int y)
             {
-                return Min < y && Max > y && Side * x > Side * X;
+                return Z == 0 && Min < y && Max > y && Side * x > Side * X;
             }
         }
 
@@ -221,18 +224,20 @@ namespace FactoryCompass
                             Max = Math.Max(fromRoute.Y, toRoute.Y),
                             Side = sign
                         };
+                        if (circuit.PackedInputs > 0 && circuit.External)
+                            corridor.Max = ordered[0].Y + ordered[0].Top;
                         int edge = sign < 0 ? 0 : ink ? rightEdge : ordered
                             .Where(u => u.Y + u.Top >= corridor.Min && u.Y - u.Bottom <= corridor.Max).Max(u => u.Width);
-                        int extra = circuit.Trunk ? 2 : 0;
+                        int extra = SetExtraClearance(circuit);
                         int lane = edge + margin + extra;
                         var near = used.Concat(trial).Where(corridor.Overlap).OrderBy(u => u.X * sign).ToArray();
                         foreach (var neighbor in near)
                         {
                             int other = neighbor.X * sign;
                             int gap = 4 + (circuit.Trunk || neighbor.Net.Trunk ? 1 : 0);
-                            if (lane <= other - gap - (neighbor.Net.Stacked ? 4 : 0))
+                            if (lane <= other - gap - StackSpace(neighbor.Net))
                                 break;
-                            lane = Math.Max(lane, other + gap + (circuit.Stacked ? 4 : 0));
+                            lane = Math.Max(lane, other + gap + StackSpace(circuit));
                         }
 
                         corridor.Edge = edge;
@@ -276,14 +281,17 @@ namespace FactoryCompass
                 }
             }
 
-            int west = -PackSide(used, -1);
-            int east = PackSide(used, 1);
+            int west = -LayerSide(used, -1, PackSide(used, -1));
+            foreach (var c in paths.Where(p => p.PackedInputs > 0 && p.External))
+                west = Math.Min(west, c.X - (c.PackedInputs == 4 ? 12 : 6));
+            int east = LayerSide(used, 1, PackSide(used, 1));
             foreach (var corridor in used)
             {
                 if (corridor.Net.Trunk)
                     continue;
                 var fromRoute = corridor.A;
                 fromRoute.Next = corridor.B;
+                fromRoute.Deck = corridor.Z;
                 fromRoute.Join = fromRoute.End = corridor.B.Begin = corridor.X;
                 fromRoute.Cross = used.Any(z => corridor.Overlap(z) && (z.Crosses(corridor.X, corridor.A.Y) || z.Crosses(corridor.X, corridor.B.Y)));
             }
@@ -295,6 +303,92 @@ namespace FactoryCompass
                 if (circuit.Finish)
                     circuit.Segments.Last().End = east;
             }
+        }
+
+        static bool ClearDeck(Corridor[] inner, int x, int z, int sign)
+        {
+            foreach (var n in inner)
+            {
+                int gap = x - sign * n.X;
+                if (n.Net.Trunk)
+                {
+                    if (Math.Abs(gap) < 5) return false;
+                }
+                else if (n.Z == z)
+                {
+                    if (Math.Abs(gap) < (z == 3 ? 5 : 4)) return false;
+                }
+                // A level-3 approach needs five cells to clear a level-2
+                // crossing. A shared turn column is clear at both elevations.
+                else if (z == 3 && n.Z == 2 && gap > 0 && gap < 5 ||
+                    z == 2 && n.Z == 3 && gap < 0 && gap > -5) return false;
+            }
+            return true;
+        }
+
+        // Preserve the 2-D packing as a feasible fallback. Placing in order
+        // from the inmost column out and moving only towards the machines
+        // guarantees a ground placement for all remaining runs. Leave piler
+        // banks, splitter stubs and the protected sprayer strip untouched.
+        int LayerSide(List<Corridor> all, int sign, int originalEdge)
+        {
+            if (s.KeepLanes) return originalEdge;
+            var side = all.Where(c => c.Side == sign).OrderBy(c => c.X * sign).ToList();
+            if (side.Count < 2 || side.Any(c => c.Net.Stacked || c.Net.PackedInputs > 0)) return originalEdge;
+            var rowsWithBelts = new HashSet<int>(paths.SelectMany(p => p.Segments).Select(r => r.Y));
+            var old = side.Select(c => c.X).ToArray();
+            int edge = LayerPass(side, sign, rowsWithBelts, false);
+            // Reserving enough run-up for z=3 at the second ground column
+            // can collapse three lanes onto that column. Compare complete
+            // envelopes, since on a sparse side the shorter ramp wins.
+            if (side.Count >= 4)
+            {
+                var xs = side.Select(c => c.X).ToArray();
+                var zs = side.Select(c => c.Z).ToArray();
+                for (int i = 0; i < side.Count; ++i) { side[i].X = old[i]; side[i].Z = 0; }
+                int stacked = LayerPass(side, sign, rowsWithBelts, true);
+                if (stacked > edge || stacked == edge && sign * side.Sum(c => c.X) >= sign * xs.Sum())
+                {
+                    for (int i = 0; i < side.Count; ++i) { side[i].X = xs[i]; side[i].Z = zs[i]; }
+                }
+                else edge = stacked;
+            }
+            if (side.Where((c, i) => c.X != old[i]).Any()) one.Repacked = true;
+            return edge;
+        }
+
+        int LayerPass(List<Corridor> side, int sign, HashSet<int> rowsWithBelts, bool aligned)
+        {
+            int reach = ink ? 7 : 2;
+            int bound = sign > 0 ? rightEdge + (ink ? 8 : 3) : 0;
+            for (int i = 0; i < side.Count; ++i)
+            {
+                var c = side[i];
+                int old = sign * c.X, best = old;
+                if (!c.Net.Trunk)
+                {
+                    var overlap = side.Take(i).Where(c.Overlap).ToArray();
+                    for (int z = 0; z <= 3; ++z)
+                    {
+                        // Horizontal bridges travel at z=1. Reuse that level
+                        // only when no branch crosses the open interval.
+                        if (z == 1 && rowsWithBelts.Any(y => c.Min < y && y < c.Max)) continue;
+                        // Two cells per level plus a flat lead before turning.
+                        int climb = aligned && z == 2 ? 3 : z;
+                        int first = c.Edge + Math.Max(margin, reach + 2 * climb + 1);
+                        for (int x = first; x < best; ++x)
+                        {
+                            if (!ClearDeck(overlap, x, z, sign)) continue;
+                            best = x;
+                            c.Z = z;
+                            break;
+                        }
+                    }
+                    c.X = sign * best;
+                }
+                bound = Math.Max(bound, LaneEdge(best, c.Net.Trunk));
+            }
+            return bound;
         }
 
         // Positive distance to the actual inlet/outlet, including the last
@@ -320,14 +414,14 @@ namespace FactoryCompass
             var placed = new List<Corridor>();
             foreach (var c in side.OrderBy(u => u.Min).ThenByDescending(u => u.Max))
             {
-                int lane = c.Edge + margin + (c.Net.Trunk ? 2 : 0);
+                int lane = c.Edge + margin + SetExtraClearance(c.Net);
                 foreach (var neighbor in placed.Where(c.Overlap).OrderBy(u => lanes[u]))
                 {
                     int other = lanes[neighbor];
                     int gap = 4 + (c.Net.Trunk || neighbor.Net.Trunk ? 1 : 0);
-                    if (lane <= other - gap - (neighbor.Net.Stacked ? 4 : 0))
+                    if (lane <= other - gap - StackSpace(neighbor.Net))
                         break;
-                    lane = Math.Max(lane, other + gap + (c.Net.Stacked ? 4 : 0));
+                    lane = Math.Max(lane, other + gap + StackSpace(c.Net));
                 }
                 lanes[c] = lane;
                 placed.Add(c);
@@ -376,8 +470,9 @@ namespace FactoryCompass
         }
 
         // The inner end remains flat under the sorters. A branch can bridge
-        // earlier columns but must descend before the device's port stub.
-        BlueprintBuilding Branch(Circuit circuit, Route route, BlueprintBuilding link)
+        // earlier columns. A cross splitter takes that bridge directly on
+        // its upper floor, avoiding a descent and an immediate climb.
+        BlueprintBuilding Branch(Circuit circuit, Route route, BlueprintBuilding link, bool upper = false)
         {
             int sign = circuit.Side, near = sign < 0 ? 0 : ink ? rightEdge : route.Row.Width;
             int turn = circuit.X - (circuit.Stacked && route.Out ? sign * 3 : 0);
@@ -387,7 +482,7 @@ namespace FactoryCompass
             for (int x = from;; x += route.Dir)
             {
                 int reach = sign * (x - near) - (ink ? 7 : 2);
-                float height = reach <= 0 ? 0 : Math.Min(reach == 1 ? .5f : 1f, Lift(x, turn, sign));
+                float height = reach <= 0 ? 0 : Math.Min(reach == 1 ? .5f : 1f, upper ? 1 : Lift(x, turn, sign));
                 link = FeedCell(link, x, route.Y, height);
                 cells[x] = link;
                 if (x == to)
@@ -449,6 +544,7 @@ namespace FactoryCompass
 
         void RouteTrunk(Circuit circuit)
         {
+            if (circuit.PackedInputs > 0) { PackedTrunk(circuit); return; }
             var segments = circuit.Segments;
             int x = circuit.X, port = circuit.Side > 0 ? 3 : 1;
             BlueprintBuilding last = null;
@@ -491,6 +587,14 @@ namespace FactoryCompass
                 }
 
                 var tap = Transfer(Splitter, x, y, route.Id);
+                // In this orientation N/S are on the ground and E/W are
+                // raised. Keep west-edge makeup, priority and piler stubs flat.
+                bool upper = i > 0 && !circuit.Byproduct && !circuit.Stacked && ElevatedPorts;
+                if (upper)
+                {
+                    tap.modelIndex = CrossSplit;
+                    tap.yaw = tap.yaw2 = 90;
+                }
                 Port(tap, i == 0 ? 3 : 0, last);
                 if (circuit.Byproduct && route.Out)
                 {
@@ -500,9 +604,9 @@ namespace FactoryCompass
                 }
 
                 if (route.Out)
-                    Port(tap, port, Branch(circuit, route, null));
+                    Port(tap, port, Branch(circuit, route, null, upper), upper ? 1 : 0);
                 else
-                    Branch(circuit, route, Port(tap, port));
+                    Branch(circuit, route, Port(tap, port, null, upper ? 1 : 0), upper);
                 last = Port(tap, 2);
             }
         }

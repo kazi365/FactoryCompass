@@ -30,17 +30,27 @@ namespace FactoryCompass {
         public double RefBelts,RefForks,RefPiles,RefDirect,RefArea;
         public Dictionary<int,int> Trade=new Dictionary<int,int>();
         public int Variant,LabDepth=1,BoxDepth=1,Spray;
+        internal OptimizeWeights Weights=OptimizeWeights.Balanced;
+        internal bool AutoSpray;
+        // null means the manual all-productive setting. An explicit set
+        // travels with the chosen recipes when a page is split or replayed.
+        internal HashSet<int> SprayRecipes;
+        internal bool Applies(Formula f){
+            return Spray==2||Spray==1&&f.Productive&&(SprayRecipes==null||SprayRecipes.Contains(f.Id));
+        }
+        internal int NetDoses {get{return Math.Max(1,Doses+(SelfSpray?(int)(Doses*Bonus+.1)-1:0));}}
         public double Bonus=.25,Acc=1,Power=2.5;
         public Dictionary<int,int> MachineIds=new Dictionary<int,int>(),RecipeIds=new Dictionary<int,int>();
         public Func<int,int> Pattern=id=>0;
-        public double Gain(Formula f){return Spray==1&&f.Productive?1+Bonus:1;}
+        public double Gain(Formula f){return Spray==1&&Applies(f)?1+Bonus:1;}
         public double Speed(Formula f){return Spray==2?1+Acc:1;}
-        public double Draw(Formula f){return Spray==2||Spray==1&&f.Productive?Power:1;}
+        public double Draw(Formula f){return Applies(f)?Power:1;}
         public Dictionary<int,int> Limits=new Dictionary<int,int>();
         public Dictionary<int,double> Rates=new Dictionary<int,double>();
         public Func<int,int> Stack=id=>100;
         public int Startup(bool send){return Math.Min(10,Math.Max(1,(int)Math.Ceiling((send?3:4)*48.0/(Math.Max(.1,CourierSpeed)*Math.Max(1,Carry)))));}
         public double CourierSpeed=6;
+        internal double CourierMaxAngle;
         public int Carry=8;
         public int Shape; // automatic, one row, facing rows, expandable
         public int Feed; // 0 auto, 1 ore processing, 2 direct components

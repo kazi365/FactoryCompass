@@ -8,12 +8,12 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
-[assembly: System.Reflection.AssemblyVersion("0.2.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.1")]
+[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.3.0")]
 
 namespace FactoryCompass {
-    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.2.1")]
+    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.3.0")]
     [BepInProcess("DSPGAME.exe")]
     public sealed partial class Assistant:BaseUnityPlugin {
         ConfigEntry<KeyCode> toggle;
@@ -32,6 +32,7 @@ namespace FactoryCompass {
             recentItems=Config.Bind("Personal","RecentProducts","","最近选过的产品");
             saved=Config.Bind("Personal","Favorites","","收藏的本地蓝图编号");
             stars=new HashSet<string>(saved.Value.Split(new[]{','},StringSplitOptions.RemoveEmptyEntries));
+            InitWeights();
             InitUpdater(); Logger.LogInfo("Factory Compass loaded. Toggle "+toggle.Value+" / waiting for game database.");
         }
         void Update() {

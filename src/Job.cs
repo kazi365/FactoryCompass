@@ -47,12 +47,12 @@ namespace FactoryCompass {
             var selected=new Dictionary<int,int>(lineUi.LockedRecipes);
             if(sheets.Modular)
                 foreach(var part in sheets.Units)selected[part.Key]=part.Value.First().Recipe;
-            return new PlanSpec{SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
+            return new PlanSpec{AirBridge=extra.AirBridge,SprayRecipes=extra.SprayRecipes,KeepOrder=extra.KeepOrder,KeepLanes=extra.KeepLanes,MixedBelts=extra.MixedBelts,SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
                 Tier=mallUi.MallTier,Mode=sheets.IntegratedMall&&shopMode==3?2:mallUi.MallMode,Shape=mallUi.MallShape,Feed=sheets.IntegratedMall?Math.Min(2,shopMode):mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
                 BeltTier=lineUi.LineBelt,ArmTier=lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single||sheets.Modular?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=lineUi.LockedUnits,
                 Recipes=selected,
                 UsePlanet=borrowLocal&&canBorrow,Refill=mallUi.Refill,Choice=sheets.Key,Orders=mallUi.Basket,
-                Limits=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,true)),Rates=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,false)),
+                Limits=mallUi.Basket.Keys.ToDictionary(i=>i,i=>(int)TargetFor(i,true)),Rates=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,false)),
                 Buy=buy,Confirmed=mallUi.Confirmed};
         }
         static string Revision(ChainSheets set,string spec){
@@ -62,8 +62,14 @@ namespace FactoryCompass {
             return PlanSpec.Hash(spec+"\n"+string.Join("\n",set.Layouts.Pages.Select(p=>
                 p.ToBase64String().Split('"')[1]+" "+p.desc).ToArray())+"\n"+string.Join("\n",set.Flights.ToArray()));
         }
-        void BeginJob(){
-            if(sheets==null)return;
+        void BeginJob(){TryBeginJob();}
+        bool TryBeginJob(){
+            if(sheets==null)return false;
+            if(lineUi.FactoryMode&&!mallUi.Refill&&(sheets.Single||sheets.Modular)&&
+                (!AutoPlan.Safe(sheets.Trial)||sheets.Trial.Seconds<=0||sheets.TransportBound<.999999||
+                    sheets.Layouts.Pages.Any(bp=>!ChainSheets.FitsPage(bp,lineUi.ActiveStock)))){
+                Alert("产量、物流或场地核验未通过，已拦截建造。");return false;
+            }
             string spec=CurrentSpec().Encode(),key=Revision(sheets,spec);
             bool keep=hasJob&&job.Key==key&&job.World==Location()&&Here(job.Session);
             if(!keep){
@@ -75,6 +81,7 @@ namespace FactoryCompass {
             if(savedRevision!=""&&savedRevision!=key)Alert("与保存时的配置或图纸有变化，已单独记录进度。");
             else if(job.Done.Count>0)Alert("已完成 "+job.Done.Count+" / "+sheets.Layouts.Pages.Count+" 张。");
             else if(sheets.Constraints.Count>0)Alert(sheets.Constraints[0]);
+            return true;
         }
         void ResumeJob(){
             if(!hasJob)return;

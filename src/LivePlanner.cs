@@ -26,10 +26,7 @@ namespace FactoryCompass {
             lock(lineUi.PendingLock){lineUi.PendingResult=null;lineUi.PendingModel=null;}
         }
         bool Goal(out double value){
-            double n;value=0;
-            if(!Expression.Try(rateField.text,out n)||n<=0)return false;
-            value=n*(lineUi.Seconds?60:1);
-            return value<=10000.0000001;
+            return RateInput.Try(rateField.text,lineUi.Seconds,out value);
         }
         // Freeze game objects into plain numeric values before dispatching the search.
         static void FreezeStock(Stock s){
@@ -49,11 +46,15 @@ namespace FactoryCompass {
             s.Stack=i=>stacks.ContainsKey(i)?stacks[i]:1;
             s.Bag=i=>counts.ContainsKey(i)?counts[i]:0;
         }
-        AutoPlan Capture(int rate){
+        AutoPlan Capture(double rate){
             var s=Snapshot(1,0);s.Factory=true;s.Single=true;s.Grade=lineUi.CalcGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.CalcGrade)).HpMax;s.ExternalSender=false;
             s.Grid=lineUi.CalcGrid;s.Routing=lineUi.CalcRouting;s.Outlet=lineUi.CalcOutlet;s.BeltTier=lineUi.CalcBelt;s.ArmTier=lineUi.CalcArm;s.Spray=planner.Spray;
             s.Feed=0;s.LabDepth=LabDepth();s.BoxDepth=StorageDepth();
             s.Acc=planner.Acc;s.Bonus=planner.Bonus;s.Power=planner.Power;
+            s.Weights=CurrentWeights;
+            s.AirBridge=allowCouriers.Value&&s.CanDeliver;
+            s.CourierMaxAngle=World.Playing?GameMain.history.dispenserDeliveryMaxAngle:0;
+            s.AutoSpray=autoSpray.Value&&s.Spray==1;
             FreezeStock(s);
             if(s.Spray>0&&!s.Unlocked(GameIds.Proliferator(lineUi.CalcGrade)))throw new InvalidOperationException("该等级增产剂尚未解锁，请切换等级");
             foreach(int id in planner.Recipes.Keys){
@@ -114,7 +115,7 @@ namespace FactoryCompass {
                 try{
                     int id=lineUi.CurrentDesign;
                     ReadSupply();
-                    var model=Capture(Math.Max(1,(int)Math.Ceiling(requested-1e-8)));
+                    var model=Capture(requested);
                     var search=new RecipeSearch(model,desk.Local,desk.Inside);
                     lineUi.PreviewModel=model;
                     ThreadPool.QueueUserWorkItem(delegate(object state){
@@ -139,11 +140,12 @@ namespace FactoryCompass {
                 }
             }
         }
-        bool HasLayout {get{return lineUi.Displayed!=null&&lineUi.Displayed.Pick!=null&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
+        bool HasLayout {get{return lineUi.Displayed!=null&&lineUi.Displayed.Pick!=null&&AutoPlan.Safe(lineUi.Displayed.Pick.Trial)&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
         PlanSpec PreviewSpec(){
             var model=lineUi.PreviewModel;var s=lineUi.Displayed.Equipment;var chosen=lineUi.Displayed.Pick;
             return new PlanSpec{Factory=true,Orders=new Dictionary<int,int>{{lineUi.Product,1}},
-                Rates=new Dictionary<int,int>{{lineUi.Product,model.PerMinute}},Limits=new Dictionary<int,int>{{lineUi.Product,StackFor(lineUi.Product)}},
+                Rates=new Dictionary<int,double>{{lineUi.Product,model.PerMinute}},
+                AirBridge=s.AirBridge,SprayRecipes=s.SprayRecipes,KeepOrder=s.KeepOrder,KeepLanes=s.KeepLanes,MixedBelts=s.MixedBelts,Limits=new Dictionary<int,int>{{lineUi.Product,StackFor(lineUi.Product)}},
                 SelfSpray=s.SelfSpray,Narrow=s.Narrow,Dock=s.Dock,DockSide=s.DockSide,DockStack=s.StationStack,DockWarper=s.DockWarper,Fractionate=s.Fractionate,LoopRecipe=s.LoopRecipe,Trade=s.Trade,Cluster=s.Cluster,Reverse=s.Reverse,RowSpan=s.RowSpan,SiteWidth=s.SiteWidth,SiteHeight=s.SiteHeight,
                 Choice=chosen.Key,Mode=s.Mode,Feed=s.Feed,Variant=chosen.Variant,Height=chosen.Variant>=10?1:0,
                 Machines=s.MachineIds,Recipes=s.RecipeIds,Buy=model.Outside,
@@ -173,7 +175,7 @@ namespace FactoryCompass {
             lineUi.ActiveStock=lineUi.Displayed.Equipment;chain=model.Chain;sheets=best;
             if(plan)Go(Page.Goals);
             else{
-                BeginJob();
+                if(!TryBeginJob())return;
                 // Reuse the native paste flow, including all tech, site and
                 // blueprint checks. The player chooses the position in game.
                 if(build&&World.Playing&&sheets.Single&&sheets.Constraints.Count==0)

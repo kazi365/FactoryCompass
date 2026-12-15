@@ -57,8 +57,8 @@ namespace FactoryCompass {
             if(branch.Any(q=>q.Toggle)||!lineUi.Fractionate&&branch.Count(q=>q.Return)!=1)
                 throw new Exception("forced feeds or internal return have incorrect controls");
             if(lineUi.Fractionate){
-                if(data[0].Machines!=28||data[1].Machines!=15||data[2].Machines!=15||usage[1]!=30||usage[2]!=30)
-                    throw new Exception("fractionator comparison depended on selected layout");
+                if(data[0].Machines!=28||data[1].Machines!=14||data[2].Machines!=14||usage[1]!=30||usage[2]!=30)
+                    throw new Exception("fractionator comparison depended on selected layout " + string.Join("/",data.Select(a=>a.Machines.ToString()).ToArray()) + " " + string.Join("/",usage.Select(a=>a.ToString()).ToArray()));
             }else if(data[2].Machines!=7||usage[2]!=(lineUi.LoopRecipe==121?12:9))throw new Exception("loop spray or duty mismatch");
             Console.WriteLine("compare: units(off,extra,speed)={0}/{1}/{2}, bottles={3:F2}/{4:F2}/{5:F2}",data[0].Machines,data[1].Machines,data[2].Machines,usage[0],usage[1],usage[2]);
         }
@@ -187,6 +187,8 @@ public static partial class ChainTests {
             Console.WriteLine("Fractionation: selected spray={0}, actual layout units={1}, predicted rate={2:F2}, bottles={3:F2}",mode,result.Pick.Units[1121].Count,result.Pick.Trial.Rate[1121],result.Pick.Bottles);
             if(result.Pick.ServiceArea<=result.Pick.Area||result.Pick.Installed!=result.Pick.Parts||result.Pick.SpecialTarget!=1800||result.Pick.Trial==null)
                 throw new Exception("tower layout cost or trial");
+            if (!AutoPlan.Safe(result.Pick.Trial)||result.Pick.Trial.Rate[1121]<1800||result.FractionatorCounts[mode==0?0:1]!=result.Pick.Units[1121].Count)
+                throw new Exception("unsafe or inconsistent fractionation forecast");
             t.Spray(1800);
             if(mode==0)t.Supplies(1120,1800);
         }

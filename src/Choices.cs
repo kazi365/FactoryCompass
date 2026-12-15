@@ -13,7 +13,7 @@ namespace FactoryCompass {
         public double FillMinutes;
         // Normalize site comparisons. One service square on each side of
         // each page. Six connection belts per input, or an external supply row.
-        void EstimateSpecial(int product,int target){
+        void EstimateSpecial(int product,double target){
             SpecialProduct=product;
             SpecialTarget=target;
             int inputs=TowerIn?0:Layouts.Pages.SelectMany(bp=>bp.buildings).Count(b=>

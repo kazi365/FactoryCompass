@@ -19,7 +19,8 @@ namespace FactoryCompass {
             internal Stock ActiveStock;
             internal bool FactoryMode;
             internal int LineBelt, LineArm, LineOutlet, LineRouting, LineGrid;
-            internal int ExpandedTarget, LineSpray, LineGrade = 3, LabCap, PlanVariant, CalcGrade = 3;
+            internal double ExpandedTarget;
+            internal int LineSpray, LineGrade = 3, LabCap, PlanVariant, CalcGrade = 3;
             internal Dictionary<int, int> LockedUnits = new Dictionary<int, int>(), LockedRecipes = new Dictionary<int, int>();
             internal PlanSpec LineSpec = new PlanSpec();
             internal BlueprintData Enlarged, Editing;
@@ -58,7 +59,8 @@ namespace FactoryCompass {
             internal Dictionary<int, int> Parked;
             internal bool ParkedExternal, ParkedRefill, ParkedBorrow;
             internal int ParkedGoal;
-            internal Dictionary<int, int> ParkedShelf, ParkedRates;
+            internal Dictionary<int, int> ParkedShelf;
+            internal Dictionary<int,double> ParkedRates;
             internal HashSet<int> ParkedBuy, ParkedConfirmed;
             internal string ParkedPlace;
             internal WeakReference ParkedSession;
@@ -68,7 +70,8 @@ namespace FactoryCompass {
             internal Draft Draft;
             internal bool ExternalSender, Refill = true;
             internal List<ChainSheets> Choices = new List<ChainSheets>();
-            internal Dictionary<int, int> ShelfTargets = new Dictionary<int, int>(), RateTargets = new Dictionary<int, int>();
+            internal Dictionary<int, int> ShelfTargets = new Dictionary<int, int>();
+            internal Dictionary<int,double> RateTargets = new Dictionary<int,double>();
             internal HashSet<int> Confirmed = new HashSet<int>();
             internal int EditingGoal;
         }

@@ -12,7 +12,8 @@ namespace FactoryCompass {
     }
     internal sealed partial class Layout {
         sealed class ExitLane {
-            public BlueprintBuilding Tail;public int Item;public double Rate;
+            public BlueprintBuilding Tail;public int Item;public double Rate,Peak;
+            public double Load {get{return Math.Max(Rate,Peak);}}
             public int X{get{return (int)Tail.localOffset_x;}}
             public int Y{get{return (int)Tail.localOffset_y;}}
         }
@@ -22,27 +23,31 @@ namespace FactoryCompass {
         static readonly int[] AxisX={0,1,0,-1},AxisY={1,0,-1,0};
         // Normal flat splitter (N,E,S,W). Piler faces east, with its low input to the west.
         // The belt owns the connection. Its short port segment is distinct from the first grid cell.
-        BlueprintBuilding Port(BlueprintBuilding node,int direction,BlueprintBuilding last=null){
+        BlueprintBuilding Port(BlueprintBuilding node,int direction,BlueprintBuilding last=null,int level=0){
             int dx=AxisX[direction],dy=AxisY[direction];
             int x=(int)node.localOffset_x,y=(int)node.localOffset_y;
-            int slot=node.itemId==Piler?(last==null?0:1):direction;
+            int slot=node.itemId==Piler?(last==null?0:1):0;
+            if(node.itemId==Splitter){
+                while(slot<4&&(PortFace(node,slot)!=direction||PortLevel(node,slot)!=level))slot++;
+                if(slot==4)throw new InvalidDataException("分流器没有对应方向或高度的端口");
+            }
             float yaw=((direction+(last==null?0:2))%4)*90;
-            var stub=Piece(s.Take(Stock.Belts),x+dx*.199f,y+dy*.199f,yaw);
+            var stub=Piece(s.Take(Stock.Belts),x+dx*.199f,y+dy*.199f,yaw,level);
             stub.inputToSlot=1;
             if(last!=null){
-                if(last.outputObj!=null||last.localOffset_x!=x+dx||last.localOffset_y!=y+dy)throw new InvalidDataException("进带端口不匹配");
+                if(last.outputObj!=null||last.localOffset_x!=x+dx||last.localOffset_y!=y+dy||last.localOffset_z!=level)throw new InvalidDataException("进带端口不匹配");
                 last.yaw=last.yaw2=yaw;last.outputObj=stub;last.outputToSlot=1;last.tempOutputObjIdx=stub.index;
                 stub.outputObj=node;stub.outputToSlot=slot;stub.tempOutputObjIdx=node.index;
                 return stub;
             }
             stub.inputObj=node;stub.inputFromSlot=slot;stub.tempInputObjIdx=node.index;
-            var first=FeedCell(null,x+dx,y+dy);
+            var first=FeedCell(null,x+dx,y+dy,level);
             first.yaw=first.yaw2=yaw;stub.outputObj=first;stub.outputToSlot=1;stub.tempOutputObjIdx=first.index;
             return first;
         }
         BlueprintBuilding JunctionAt(int id,int x,int y){
             var unit=Piece(s.Take(new[]{id}),x,y,id==Piler?90:0);
-            if(id==Splitter){unit.modelIndex=38;unit.parameters=new int[6];one.Splitters++;}
+            if(id==Splitter){unit.modelIndex=FlatSplit;unit.parameters=new int[6];one.Splitters++;}
             else one.Pilers++;
             return unit;
         }
@@ -53,12 +58,19 @@ namespace FactoryCompass {
         void Divide(ExitLane lane){
             int x=lane.X+2,y=lane.Y;
             var unit=JunctionAt(Splitter,x,y);
+            // Two free eastbound exits can share the same footprint. A tower
+            // still needs two different ground approaches.
+            bool vertical=ElevatedPorts&&s.Dock==0;
+            if(vertical){
+                unit.modelIndex=ParallelSplit;
+                unit.yaw=unit.yaw2=90;
+            }
             Port(unit,3,FeedCell(lane.Tail,x-1,y));
             var straight=Port(unit,1);
-            var side=FeedCell(Port(unit,0),x,y+2);
+            var side=vertical?Port(unit,1,null,1):FeedCell(Port(unit,0),x,y+2);
             for(int k=1;k<=3;k++){
                 if(k>1)straight=FeedCell(straight,x+k,y);
-                side=FeedCell(side,x+k,y+2);
+                if(!vertical||k>1)side=FeedCell(side,x+k,vertical?y:y+2,vertical?1:0);
             }
             SendOut(straight,lane.Item,lane.Rate/2);SendOut(side,lane.Item,lane.Rate/2);
         }
@@ -101,13 +113,16 @@ namespace FactoryCompass {
                 for(int i=0;i<lanes.Length;i++){
                     var lane=lanes[i];
                     if(s.Outlet==1){Divide(lane);continue;}
-                    bool pair=i+1<lanes.Length;
-                    bool auto=s.Outlet==3&&pair&&lane.Rate>=bandwidth-.001&&lanes[i+1].Rate>=bandwidth-.001&&
+                    // Check each two-way merge before forming a four-stack.
+                    // Rejecting a saturated pair preserves both outlet belts.
+                    bool pair=i+1<lanes.Length&&lane.Load+lanes[i+1].Load<=1.8*bandwidth+1e-7;
+                    bool auto=s.Outlet==3&&pair&&lane.Rate>bandwidth*.5&&lanes[i+1].Rate>bandwidth*.5&&
                         s.Unlocked(Piler)&&s.Unlocked(Splitter)&&(!s.InGame||s.Left(Piler)>=2&&s.Left(Splitter)>=1);
                     if((s.Outlet==2||auto)&&pair){
                         bool dock=s.Dock!=0&&s.DockSide!=1;
                         bool four=dock&&i+3<lanes.Length&&s.Unlocked(Piler)&&s.Unlocked(Splitter)&&
-                            lanes.Skip(i).Take(4).All(t=>t.Rate>=bandwidth-.001)&&
+                            lanes[i+2].Load+lanes[i+3].Load<=1.8*bandwidth+1e-7&&
+                            lanes.Skip(i).Take(4).All(t=>t.Rate>bandwidth*.5)&&
                             (!s.InGame||s.Left(Piler)>=6&&s.Left(Splitter)>=3);
                         var merged=Merge(lane,lanes[++i],dock);
                         if(four){
@@ -132,31 +147,42 @@ namespace FactoryCompass {
                 var m=input?b.outputObj:b.inputObj;
                 if(m==null||!Junction(m.itemId))continue;
                 int slot=input?b.outputToSlot:b.inputFromSlot;
-                int rotation=((int)Math.Round(m.yaw/90)+4)%4;
-                int dir=(rotation+(m.itemId==Splitter?slot:input?2:0))%4;
+                int dir=PortFace(m,slot);
                 if(!Stock.Belts.Contains(b.itemId)||slot<0||slot>3||!ports[m.index].Add(slot)||
+                    Math.Abs(b.localOffset_z-m.localOffset_z-PortLevel(m,slot))>.001f||
                     Math.Abs(b.localOffset_x-m.localOffset_x-.199f*AxisX[dir])>.04f||
                     Math.Abs(b.localOffset_y-m.localOffset_y-.199f*AxisY[dir])>.04f||
                     m.itemId==Piler&&slot!=(input?1:0))throw new InvalidDataException("集装机或分流器端口冲突");
                 if(input)ins.Add(m.index);else outs.Add(m.index);
             }
-            // The flat splitter's unused mouth still occupies the adjoining
-            // ground cell. An unrelated through belt there fails native paste.
-            var clearance=new HashSet<int>();
+            // A port owns the adjacent cell at its own elevation even if
+            // unused. A through belt one half-level away still clips it.
+            var clearance=new Dictionary<int,int>();
             foreach(var m in machines.Values){
                 if(ports[m.index].Count!=(m.itemId==Piler?2:3)||!ins.Contains(m.index)||!outs.Contains(m.index))
                     throw new InvalidDataException("集装机或分流器缺少进出带");
                 if(m.itemId!=Splitter)continue;
                 for(int slot=0;slot<4;slot++){
                     if(ports[m.index].Contains(slot))continue;
-                    int dir=((int)Math.Round(m.yaw/90)+4+slot)%4;
-                    clearance.Add(GridKey((int)m.localOffset_x+AxisX[dir],(int)m.localOffset_y+AxisY[dir]));
+                    int dir=PortFace(m,slot),mask;
+                    int key=GridKey((int)m.localOffset_x+AxisX[dir],(int)m.localOffset_y+AxisY[dir]);
+                    clearance.TryGetValue(key,out mask);
+                    clearance[key]=mask|(7<<(2*PortLevel(m,slot)));
                 }
             }
             if(clearance.Count>0)foreach(var b in data.buildings){
-                if(b.localOffset_z!=0||b.localOffset_x!=(int)b.localOffset_x||b.localOffset_y!=(int)b.localOffset_y)continue;
-                if(clearance.Contains(GridKey((int)b.localOffset_x,(int)b.localOffset_y))&&Stock.Belts.Contains(b.itemId))
+                if(b.localOffset_z>1.501f||!Stock.Belts.Contains(b.itemId))continue;
+                var n=b.outputObj;
+                int steps=n!=null&&Stock.Belts.Contains(n.itemId)&&
+                    Math.Max(Math.Abs(b.localOffset_x-n.localOffset_x),Math.Abs(b.localOffset_y-n.localOffset_y))>1.001f?3:1;
+                for(int i=0;i<steps;i++){
+                    float x=i==0?b.localOffset_x:b.localOffset_x+(n.localOffset_x-b.localOffset_x)*i/steps;
+                    float y=i==0?b.localOffset_y:b.localOffset_y+(n.localOffset_y-b.localOffset_y)*i/steps;
+                    int mask;
+                    if(x!=(int)x||y!=(int)y||!clearance.TryGetValue(GridKey((int)x,(int)y),out mask))continue;
+                    if((mask&(2<<(int)Math.Round(2*b.localOffset_z)))!=0)
                     throw new InvalidDataException("传送带占用分流器空口");
+                }
             }
         }
     }

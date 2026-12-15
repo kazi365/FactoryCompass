@@ -76,3 +76,30 @@ pwsh -NoProfile -File test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Case
 - `met` 还要求模拟满足率至少 0.999999。取判断前的浮点结果。失败计为未达标。多页按各工序可持续供给比例的最小值计算。默认时间窗沿用原有普通图口径，额外长链试算不参与排名或达标判定。
 - `area` 为各页外接矩形格数之和。`parts` 包括带、分拣器、供电设施等全部蓝图实体。`belts` 是其中的传送带件数，`lowBelts` 统计一、二级带。`MW` 仅为生产设备额定功率。`ports` 统计接入物流塔的带口，含副产物。`ms` 只计规划搜索时间，含预筛及仿真，不含读库、写文件、校验及游戏建造。
 - `tested` 计入生成的候选图，`forecasts` 是新版本完整模拟数，包含缺料重试、分馏另一种喷涂状态以及长链复测。拆页并联的同构副本复用容量结果。旧版不提供该计数。供电波动、仓满与船队航程均留给现场验收。
+
+
+## 0.3.0 的规划与测量
+
+原版快照与上文相同。在项目根目录运行脚本，`$fixture` 指向同一份 `vanilla.tsv`，`$results` 指向全新的空目录。每次脚本单独运行 PowerShell 进程，避免复用已加载的程序集。`$game` 指向本机游戏目录，离线阶段只读取托管库。
+
+```powershell
+New-Item -ItemType Directory -Path $results -Force
+pwsh -NoProfile -File test/OptimizationChecks.ps1 -GameRoot $game -Fixture $fixture
+pwsh -NoProfile -File test/GeometryChecks.ps1 -GameRoot $game -Fixture $fixture -Blueprints "$results\examples"
+foreach ($name in 'Balanced','Compact','Economy','Resources','Manual') {
+    $argsForMode = if ($name -eq 'Manual') { @('-Preset','Balanced') } else { @('-Preset',$name,'-AutoSpray') }
+    foreach ($round in 1..3) {
+        $export = if ($round -eq 1) { @('-Blueprints',"$results\$name") } else { @() }
+        pwsh -NoProfile -File test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Csv "$results\$name-$round.csv" @argsForMode @export
+        if ($LASTEXITCODE -or @(Import-Csv "$results\$name-$round.csv" | Where-Object met -eq 1).Count -ne 168) { throw "$name $round" }
+    }
+    pwsh -NoProfile -File test/LayoutStats.ps1 -GameRoot $game -Folder "$results\$name" -Csv "$results\stats-$name.csv"
+}
+```
+
+- 基准用 `Standard`，不自动假设未知珍奇矿存在。17 个压力案例沿用固定三级机器、四叠塔口等原始约束。`Manual` 是均衡权重、关闭增产的对照组。`AutoSpray` 允许候选比较不喷和三级增产，未强制喷涂。计算器中需选择三级增产剂、额外产出和分层。
+- `ms` 记录单个目标选出最终方案的耗时，含物理布局、候选仿真和发布前检查。比较每轮 168 行之和的三轮中位数。`processMs` 只计工艺搜索，初次调用含 JIT，5 个显式指定环路的案例绕过普通候选搜索。`candidates` 是送往布局的工艺数，必要时另试原路线。
+- `raw` 为每分钟外接净流按相同原矿价格折算之和，`inputs` 列可复算。向 `-Source` 传入旧版 0.2.1 的 src 时，需保留旁边对应版本的 test。复跑以旧版解算器和新版价格表记录基线原矿、阻塞和等待，旧版多页统计可能缺少子页阻塞。
+- `waiting` 是第 60 秒以后设备的输入不足次数，`steadyWaiting` 仅计末段采样窗口。等待期间仍输出达标的方案可以保留。连续生产必须有完整测量结果，产量达标且两种阻塞均为零。出图假定入料和取料畅通，塔间运力充足。分馏属于期望流量模型。实际运行必须另测。
+- `outside` 按 1 减去所有页的 `blockW × blockH` 之和除以总面积。单页单机的边界仍按 3 × 3 计算。请保留原口径。`LayoutChecks` 单独要求 8 例全部不拆页，本版会对其中 6 例拆页，2 例禁塔时拒绝，无法通过这项旧约束。
+- 原生槽位核实、隔离沙盒和原生预检见 [NativePreflight.md](NativePreflight.md)。请勿把测试插件装入日常游戏或发行包。

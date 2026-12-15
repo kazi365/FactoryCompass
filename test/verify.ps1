@@ -14,13 +14,14 @@ foreach($name in 'Tests','SpecTests'){
 }
 Get-ChildItem -LiteralPath $mg -Filter 'Unity*.dll'|ForEach-Object {try{$null=[Reflection.Assembly]::LoadFrom($_.FullName)}catch{}}
 $null=[Reflection.Assembly]::LoadFrom("$mg\Assembly-CSharp.dll")
-$units='GameIds','Planner','MallPlan','Bus','Compact','Layout','Priority','SupplyChain','ChainSheets','Choices','TrialFlow','Special','AutoPlan','RecipeSearch','ShopRows','ShopPlanner','Single','Outlets','Recovery','GridPower','Trunks','PairRows','Stations','EditLine','ArmTransport','FlowAudit','Fractionator','SelfLoop','FractionFlow','TowerModules'|ForEach-Object {Join-Path $src "$_.cs"}
+$units='GameIds','Planner','MallPlan','Bus','Compact','Layout','Priority','SupplyChain','ChainSheets','Choices','TrialFlow','Special','AutoPlan','RecipeSearch','ShopRows','ShopPlanner','Single','Outlets','Recovery','GridPower','Trunks','PairRows','Stations','EditLine','ArmTransport','FlowAudit','Fractionator','SelfLoop','FractionFlow','TowerModules','Objectives','StretchLines','PackedTrunk','ProcessSearch','Geometry','CourierLinks'|ForEach-Object {Join-Path $src "$_.cs"}
 $file=Join-Path $PSScriptRoot 'LayoutTests.dll'
-& $csc /nologo /codepage:65001 /noconfig /nostdlib+ /target:library @refs "/out:$file" @units "$PSScriptRoot\MallTests.cs" "$PSScriptRoot\BusTests.cs" "$PSScriptRoot\ChainTests.cs" "$PSScriptRoot\OutputTests.cs" "$PSScriptRoot\NetworkTests.cs" "$PSScriptRoot\UpgradeTests.cs"
+& $csc /nologo /codepage:65001 /noconfig /nostdlib+ /target:library @refs "/out:$file" @units "$PSScriptRoot\MallTests.cs" "$PSScriptRoot\BusTests.cs" "$PSScriptRoot\ChainTests.cs" "$PSScriptRoot\OutputTests.cs" "$PSScriptRoot\NetworkTests.cs" "$PSScriptRoot\UpgradeTests.cs" "$PSScriptRoot\CourierTests.cs"
 if($LASTEXITCODE){throw 'compile layout tests'}
 $null=[Reflection.Assembly]::LoadFrom($file)
 [MallTests]::Run()
 [BusTests]::Run()
+[ChainTests]::CourierTests()
 [ChainTests]::UpgradeTests()
 [ChainTests]::Run()
 

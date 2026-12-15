@@ -8,14 +8,14 @@ namespace FactoryCompass
     public sealed partial class ChainSheets
     {
         public bool IsFractionator;
-        public static ChainSheets FractionateOne(Stock source, int targetRate)
+        public static ChainSheets FractionateOne(Stock source, double targetRate)
         {
             var set=BuildFractionateOne(source,targetRate);
             set.Trial=set.Forecast(null,source);
             return set;
         }
 
-        internal static ChainSheets BuildFractionateOne(Stock source, int targetRate)
+        internal static ChainSheets BuildFractionateOne(Stock source, double targetRate)
         {
             var s = source.Fresh();
             var set = new ChainSheets { Joined = true, Variant = s.Variant, IsFractionator = true };
@@ -64,7 +64,7 @@ namespace FactoryCompass
             return stub;
         }
 
-        internal Draft FractionatorLine(ChainSheets set, int targetRate, out double totalOutput, out int totalUnits)
+        internal Draft FractionatorLine(ChainSheets set, double targetRate, out double totalOutput, out int totalUnits)
         {
             one = set;
             if (!s.Unlocked(GameIds.Fractionator))

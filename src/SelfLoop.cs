@@ -13,14 +13,14 @@ namespace FactoryCompass
             return speed > 1 && machineId == GameIds.Refinery ? .9 : 1;
         }
 
-        public static ChainSheets LoopOne(Planner recipes, Stock source, Formula formula, int product, int targetRate, Func<int, int> family)
+        public static ChainSheets LoopOne(Planner recipes, Stock source, Formula formula, int product, double targetRate, Func<int, int> family)
         {
             var set=BuildLoopOne(recipes,source,formula,product,targetRate,family);
             set.Trial=set.Forecast(null,source);
             return set;
         }
 
-        internal static ChainSheets BuildLoopOne(Planner recipes, Stock source, Formula formula, int product, int targetRate, Func<int, int> family)
+        internal static ChainSheets BuildLoopOne(Planner recipes, Stock source, Formula formula, int product, double targetRate, Func<int, int> family)
         {
             var s = source.Fresh();
             var set = new ChainSheets { Joined = true, Variant = s.Variant, LoopRecipe = formula.Id };
@@ -73,7 +73,7 @@ namespace FactoryCompass
             }
         }
 
-        internal Draft SelfLoopLine(Planner recipes, ChainSheets set, Formula formula, int product, int targetRate, Func<int, int> family,
+        internal Draft SelfLoopLine(Planner recipes, ChainSheets set, Formula formula, int product, double targetRate, Func<int, int> family,
             out double totalOutput, out int totalUnits, out int chosenMachine, out double unitMw)
         {
             one = set;
@@ -355,7 +355,7 @@ namespace FactoryCompass
                 int netDoses = s.Doses + (int)(s.Doses * s.Bonus + .1) - 1;
                 one.Bottles = s.SelfSpray ? totalDoses / Math.Max(1, netDoses) : one.PlainBottles;
                 if (one.Bottles > bandwidth)
-                    one.Constraints.Add("增产剂超过单带运力");
+                    throw new InvalidOperationException("增产剂超过单带运力");
                 int yMin = -(numRows - 1) * rowPitch - bottomExtent - 3;
                 int yMax = sprayerYs.Max() + 1;
                 BlueprintBuilding dLink = null;

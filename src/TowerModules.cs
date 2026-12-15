@@ -98,11 +98,11 @@ namespace FactoryCompass {
                         int missing=s.InGame?page.Layouts.Bill.Sum(p=>Math.Max(0,p.Value*banks-s.Bag(p.Key))):0;
                         if(best!=null&&best.Pick.Trial.Fulfilment>=.999999&&missing>=best.Missing)continue;
                         set.ModuleTrials++;
-                        page.Trial=page.Forecast(sub,probe,stop);
-                        bool full=page.Trial.Fulfilment>=.999999;
+                        page.Trial=page.Forecast(sub,probe,stop,false,0,true);
+                        bool full=AutoPlan.Safe(page.Trial)&&page.TransportBound>=.999999;
                         if(v==0&&!full&&local.Routing==0&&page.FeedSplitters>0)retrySerial=true;
-                        if(group.Length>1&&(!full||group.Any(stage=>
-                            PlantBalance.At(page.Trial.Delivered,stage.Id)*banks<stage.Rate*(1-1e-6))))continue;
+                        if(!full||group.Length>1&&group.Any(stage=>
+                            PlantBalance.At(page.Trial.Delivered,stage.Id)*banks<stage.Rate*(1-1e-6)))continue;
                         if(best!=null){
                             double diff=page.Trial.Fulfilment-best.Pick.Trial.Fulfilment;
                             if(diff< -1e-6||diff<=1e-6&&missing>=best.Missing)continue;
@@ -208,6 +208,11 @@ namespace FactoryCompass {
                         if(exports.ContainsKey(id))made=Math.Min(made,stage.Rate*best.Trial.Rate[id]/exports[id]);
                         set.Trial.Delivered[id]=made;
                     }
+                    set.Trial.Blocked+=best.Trial.Blocked*banks;
+                    set.Trial.SideBlocked+=best.Trial.SideBlocked*banks;
+                    set.Trial.Waiting+=best.Trial.Waiting*banks;
+                    set.Trial.SteadyWaiting+=best.Trial.SteadyWaiting*banks;
+                    foreach(var lost in best.Trial.Lost)Plan.Add(set.Trial.Lost,lost.Key,lost.Value*banks);
                     set.Trial.Nodes+=best.Trial.Nodes*banks;
                     set.Trial.Seconds=Math.Max(set.Trial.Seconds,best.Trial.Seconds);
                     set.Power+=best.Power*banks;set.Docks+=best.Docks*banks;

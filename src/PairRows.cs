@@ -4,6 +4,7 @@ using System.Linq;
 namespace FactoryCompass {
     internal sealed partial class Layout {
         readonly List<Circuit> joinsDirect=new List<Circuit>();
+        readonly List<Circuit> localTransfers=new List<Circuit>();
         // Every circuit runs a vertical belt from its highest to its lowest
         // row, and overlapping runs each take another side column. Shorten
         // the runs with adjacent swaps while every producer stays above all
@@ -56,43 +57,150 @@ namespace FactoryCompass {
                 }
                 if(!moved)break;
             }
+            // Keep alternate shapes on the original search surface. A bounded
+            // insertion can cross a plateau where no single swap improves span.
+            if(s.Variant%2==0 && n<=64)
+                MoveStageBlocks(ordered,nets,feeds,id);
+        }
+
+        // Use row cuts to estimate simultaneous side corridors. One active
+        // interval costs a four-cell pitch, split across the two banks. Include
+        // the actual machine envelope at each cut, not just the sum of spans.
+        void MoveStageBlocks(List<Band> order,List<Route[]> nets,HashSet<long> feeds,Dictionary<Band,int> id){
+            int n=order.Count;
+            int width=order.Max(b=>b.Width),height=order.Sum(b=>b.Top+b.Bottom+1);
+            int marginWidth=coatCount>0?20:10;
+            var cuts=new int[n+1];
+            var positions=new int[n];
+            var centers=new int[n];
+            Func<List<Band>,long> estimate=trial=>{
+                int head=height;
+                Array.Clear(cuts,0,cuts.Length);
+                for(int i=0;i<n;i++){
+                    var b=trial[i];int index=id[b];
+                    positions[index]=i;centers[index]=head-b.Top;
+                    head-=b.Top+b.Bottom+1;
+                }
+                int length=0,moment=0;
+                foreach(var pins in nets){
+                    int top=int.MinValue,bottom=int.MaxValue,left=n,right=0;
+                    foreach(var r in pins){
+                        int index=id[r.Row],p=positions[index],cy=centers[index]+r.Dy;
+                        left=Math.Min(left,p);right=Math.Max(right,p);
+                        top=Math.Max(top,cy);bottom=Math.Min(bottom,cy);
+                    }
+                    cuts[left]++;cuts[right+1]--;
+                    length+=top-bottom;
+                    foreach(var r in pins)
+                        moment+=Math.Abs(2*(centers[id[r.Row]]+r.Dy)-top-bottom);
+                }
+                int active=0,west=0,east=width;
+                for(int i=0;i<n;i++){
+                    active+=cuts[i];
+                    west=Math.Max(west,4*(active/2));
+                    east=Math.Max(east,(coatCount>0?width:trial[i].Width)+4*((active+1)/2));
+                }
+                return 16L*height*(west+east+marginWidth)+32L*length+moment;
+            };
+            long best=estimate(order);
+            var stages=order.Select(b=>b.N).Distinct().ToList();
+            int budget=128;
+            foreach(var stage in stages){
+                var block=order.Where(b=>b.N==stage).ToList();
+                var others=order.Where(b=>b.N!=stage).ToList();
+                int lo=0,hi=others.Count;
+                for(int j=0;j<others.Count;j++){
+                    var next=others[j];
+                    foreach(var member in block){
+                        if(feeds.Contains((long)id[next]*4096+id[member]))lo=Math.Max(lo,j+1);
+                        if(feeds.Contains((long)id[member]*4096+id[next]))hi=Math.Min(hi,j);
+                    }
+                }
+                if(hi<lo)continue;
+                int original=order.IndexOf(block[0]);
+                var candidates=Enumerable.Range(lo,hi-lo+1).OrderBy(j=>Math.Abs(j-original))
+                    .Take(6).Concat(new[]{lo,hi}).Distinct();
+                foreach(int position in candidates){
+                    if(--budget<0)return;
+                    var trial=new List<Band>(others);
+                    trial.InsertRange(position,block);
+                    long cost=estimate(trial);
+                    if(cost<best){order.Clear();order.AddRange(trial);best=cost;}
+                }
+            }
         }
         void PairRows(List<Band> ordered){
             var reserved=new HashSet<Band>();
             // 1:1 transfer is safe only if each pair has the same throughput.
             foreach(var p in paths.Where(p=>!p.External&&!p.Finish&&p.Sources.Count==1&&p.Sinks.Count==1).ToArray()){
                 var a=p.Sources[0].Row;var b=p.Sinks[0].Row;
-                if(a.N.Kind>1||b.N.Kind>1||b.N.Recipe.In.Length!=1||a.N.Recipe.In.Length>3||
+                if(a.N.Kind>1||b.N.Kind>1||b.N.Recipe.In.Length>3||a.N.Recipe.In.Length>3||
                    a.N.Recipe.Out.Length>1||b.N.Recipe.Out.Length>1||p.Sinks[0].Spray||
-                   reserved.Contains(a)||reserved.Contains(b)||a.Jobs.Count!=b.Jobs.Count||
+                   reserved.Contains(a)||reserved.Contains(b)||
                    a.Jobs.Any(q=>q.FixedMachine!=a.Jobs[0].FixedMachine)||b.Jobs.Any(q=>q.FixedMachine!=b.Jobs[0].FixedMachine))continue;
+                bool same=a.Jobs.Count==b.Jobs.Count;
+                if(s.KeepOrder&&(!same||b.N.Recipe.In.Length!=1))continue;
+                // The south face keeps the product and up to two other inputs.
+                // Reserve those ports before attaching supplementary sorters.
+                int slot=1;
+                foreach(var r in b.Positions.Where(r=>!r.Out&&r!=p.Sinks[0])){
+                    r.Port=slot++;r.Dy=-(2+r.Port);b.Bottom=Math.Max(b.Bottom,-r.Dy);
+                }
                 a.Bottom=2;b.Top=1;
-                a.Positions.Remove(p.Sources[0]);b.Positions.Remove(p.Sinks[0]);
-                reserved.Add(a);reserved.Add(b);paths.Remove(p);joinsDirect.Add(p);
+                if(same){
+                    a.Positions.Remove(p.Sources[0]);b.Positions.Remove(p.Sinks[0]);
+                    joinsDirect.Add(p);
+                }else{
+                    // A pile sorter cannot share a drop/pick node with its
+                    // opposite number, even on two distinct machine faces.
+                    p.Sinks[0].Dy=2;p.Sinks[0].Port=a.Width>b.Width?1:2;
+                    p.Sources[0].Shared=p.Sinks[0].Shared=true;
+                    localTransfers.Add(p);
+                }
+                reserved.Add(a);reserved.Add(b);paths.Remove(p);
                 ordered.Remove(a);ordered.Insert(ordered.IndexOf(b),a);
             }
             // Two facing half rows use the same belt cells and one coater per
             // material. The opposite port order keeps every arm within reach.
             foreach(var a in ordered.ToArray()){
-                int n=a.Jobs.Count/2,k=a.N.Recipe.In.Length;
-                if(reserved.Contains(a)||a.N.Kind>1||a.N.Recipe.Out.Length!=1||k>2||
-                    n<2||a.Jobs.Count%2!=0||a.Jobs.Any(q=>q.FixedMachine!=a.Jobs[0].FixedMachine))continue;
+                int total=a.Jobs.Count,n=(total+1)/2,k=a.N.Recipe.In.Length;
+                if(reserved.Contains(a)||a.N.Kind>1||a.N.Recipe.Out.Length!=1||k>3||
+                    n<2||s.KeepOrder&&(total%2!=0||k>2)||a.Jobs.Any(q=>q.FixedMachine!=a.Jobs[0].FixedMachine))continue;
                 var exit=a.Positions.First(r=>r.Out);
                 var path=paths.FirstOrDefault(p=>p.Sources.Contains(exit));
-                if(path==null||!path.Finish||path.Sources.Count!=1)continue;
-                var b=new Band{N=a.N,Jobs=a.Jobs.Skip(n).ToList(),Pitch=a.Pitch,Top=k+1,Bottom=2,Width=(n-1)*a.Pitch};
-                a.Jobs=a.Jobs.Take(n).ToList();a.Width=b.Width;a.Top=2;a.Bottom=1;
+                if(path==null||path.Byproduct||s.KeepOrder&&!path.Finish||path.Sources.Count!=1)continue;
+                var b=new Band{N=a.N,Jobs=a.Jobs.Skip(n).ToList(),Pitch=a.Pitch,Top=k+1,Bottom=2,Width=(total-n-1)*a.Pitch};
+                a.Jobs=a.Jobs.Take(n).ToList();a.Width=(n-1)*a.Pitch;a.Top=2;a.Bottom=1;
                 ordered.Insert(ordered.IndexOf(a)+1,b);rows.Add(b);
-                exit.Dy=2;exit.Rate/=2;
-                var other=new Route{Id=exit.Id,Row=b,Dy=-2,Rate=exit.Rate,Out=true};
+                exit.Dy=2;
+                var other=new Route{Id=exit.Id,Row=b,Dy=-2,Rate=exit.Rate*(total-n)/total,Out=true};
+                exit.Rate-=other.Rate;
                 path.Sources.Add(other);b.Positions.Add(other);
                 foreach(var r in a.Positions.Where(r=>!r.Out)){
-                    r.Dy=-r.Dy;r.Rate/=2;
-                    r.Twin=new Route{Id=r.Id,Shared=true,Row=b,Dy=3+k+r.Dy,Rate=r.Rate,Port=k==1?1:1-r.Port};
+                    r.Dy=-r.Dy;
+                    r.Twin=new Route{Id=r.Id,Shared=true,Row=b,Dy=3+k+r.Dy,Rate=r.Rate*(total-n)/total,
+                        Port=r.Port==2?2:1-r.Port};
+                    r.Rate-=r.Twin.Rate;
                     b.Positions.Add(r.Twin);
                 }
                 one.Paired++;
             }
+        }
+        // The greater producer count starts on the far side. At every pickup
+        // the fraction of producers already passed is at least the fraction of
+        // consumers already encountered. A single belt joins unequal rows.
+        void LinkShared(Circuit path){
+            var from=path.Sources[0];var to=path.Sinks[0];
+            if(from.Y!=to.Y)throw new System.IO.InvalidDataException("共带排未对齐");
+            var cells=new Dictionary<int,BlueprintBuilding>();
+            int high=Math.Max(from.Row.Width,to.Row.Width)+2;
+            int step=from.Row.Width>to.Row.Width?-1:1;
+            BlueprintBuilding last=null;
+            for(int x=step<0?high:-2;x>=-2&&x<=high;x+=step){
+                last=FeedCell(last,x,from.Y);cells[x]=last;
+            }
+            Attach(from,cells);Attach(to,cells);
+            one.Paired++;
         }
         void LinkRows(Circuit path){
             var a=path.Sources[0].Row;var b=path.Sinks[0].Row;

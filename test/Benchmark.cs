@@ -78,7 +78,7 @@ public static partial class ChainTests {
         yield return new Scenario("flow-1610",1610,6);
         yield return new Scenario("flow-2014",2014,6);
     }
-    public static void Benchmark(string file,string dest,string folder,string pattern,string preference,bool layoutChecks){
+    public static void Benchmark(string file,string dest,string folder,string pattern,string preference,bool layoutChecks,string preset,bool autoSpray){
         Stock basic;var p=Vanilla(file,out basic);
 #if FC020
         p.Preference=(RoutePreference)Enum.Parse(typeof(RoutePreference),preference,true);
@@ -89,7 +89,7 @@ public static partial class ChainTests {
         int total=0,ok=0,pass=0;
         using(var log=new StreamWriter(dest,false,new System.Text.UTF8Encoding(true))){
             log.AutoFlush=true;
-            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate,preference,width,noStations");
+            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate,preference,width,noStations,preset,raw,blocked,sideBlocked,waiting,processMs,candidates,coaters,bottles,inputs,steadyWaiting");
             var scenarios=layoutChecks?LayoutCases():Scenarios(p);
             foreach(var sc in scenarios.Where(v=>Regex.IsMatch(v.Name,pattern))){
                 var s=basic.Fresh();int id=sc.Id;
@@ -98,18 +98,33 @@ public static partial class ChainTests {
                 if(sc.Tower){s.Dock=1;s.StationStack=4;s.Tier=3;}
                 if(sc.Special==115)s.Fractionate=true;
                 else s.LoopRecipe=sc.Special;
+#if FC030
+                s.Weights=OptimizeWeights.Presets[Array.IndexOf(new[]{"Balanced","Compact","Economy","Resources"},preset)];
+                s.AutoSpray=autoSpray;
+#endif
                 var task=new AutoPlan{Recipes=p,Product=id,PerMinute=sc.Rate,Stock=s,Family=i=>i,
                     Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};
                 var t=Stopwatch.StartNew();
                 AutoPlan.Result r=null;AutoPlan model=task;ChainSheets q=null;
                 string why="",late="";int forecasts=0;
+                double processMs=0,raw=0;
+                int candidates=0;
                 try {
-                    if(sc.Special==0)new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
+                    var search=new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>());
+                    if(sc.Special==0)search.Run(
                         ()=>false,(m,x)=>{if(x.Complete){model=m;r=x;}});
                     else task.Run(()=>false,x=>{if(x.Complete)r=x;});
                     t.Stop();
                     if(r==null||r.Pick==null)throw new Exception(r==null?"no result":r.Problem);
                     q=r.Pick;
+#if FC020
+                    raw=RawValuation.Total(p,q.NetInlets);
+#endif
+#if FC030
+                    processMs=search.ProcessMs;candidates=search.CandidateCount;
+                    A(AutoPlan.Safe(q.Trial)&&q.Trial.Seconds>0,"failed steady state");
+                    A(Math.Abs(raw-q.Raw)<1e-6,"raw mismatch");
+#endif
                     if(pattern!=".")Console.WriteLine("{0} belt {1} arm {2} v {3} cluster {4} route {5} rate {6:0.##} split {7}",sc.Name,r.Equipment.BeltTier,r.Equipment.ArmTier,r.Equipment.Variant,r.Equipment.Cluster,r.Equipment.Routing,q.Trial.Rate[id],q.FeedSplitters);
                     A(q.Trial!=null&&q.Trial.Rate.ContainsKey(id),"no forecast");
 #if FC020
@@ -182,7 +197,20 @@ public static partial class ChainTests {
                     pieces.Count(b=>b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)),pieces.Count(b=>Layout.Tower(b.itemId)),
                     pieces.Count(b=>b.itemId==2040),recipe,q==null?"":string.Join(" / ",q.Constraints.ToArray()),forecasts,
                     q==null?0:q.Trial.Seconds,q==null?"":string.Join(" ",q.Trial.Lost.OrderByDescending(v=>v.Value).Take(3).Select(v=>s.Name(v.Key)).ToArray()),late,
-                    preference,sc.Width,sc.NoStations?1:0}.Select(Cell).ToArray()));
+                    preference,sc.Width,sc.NoStations?1:0,preset,Math.Round(raw,8),
+                    q==null?-1:q.Trial.Blocked,q==null?-1:q.Trial.SideBlocked,q==null?-1:q.Trial.Waiting,
+                    Math.Round(processMs,4),candidates,q==null?0:q.Coaters,q==null?0:q.Bottles,
+#if FC020
+                    q==null?"":string.Join(" ",q.NetInlets.Select(x=>x.Key+"="+x.Value.ToString("R",CultureInfo.InvariantCulture)).ToArray())
+#else
+                    ""
+#endif
+#if FC030
+                    ,q==null?-1:q.Trial.SteadyWaiting
+#else
+                    ,""
+#endif
+                }.Select(Cell).ToArray()));
                 if(layoutChecks)Console.WriteLine("{0}: {1} {2}",sc.Name,met?"OK":"FAILED",success?"rate="+q.Trial.Rate[id]:why);
                 else if(total%25==0||!success)Console.WriteLine("{0}: {1} {2}",total,sc.Name,why);
             }

@@ -1,0 +1,216 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace FactoryCompass {
+    internal sealed partial class RecipeSearch {
+        // Each search has its own prices and state. In particular, a recipe or
+        // a machine selected for one rate must never become a pin at the next.
+        readonly Dictionary<int,double> unitCost=new Dictionary<int,double>();
+        double Unit(int id){
+            double result;
+            if(!unitCost.TryGetValue(id,out result))
+                unitCost[id]=result=RawValuation.Total(root.Recipes,new Dictionary<int,double>{{id,1}});
+            return result;
+        }
+        bool AutomaticCoating {get{
+            var s=root.Stock;
+            return s.AutoSpray&&s.Single&&s.Spray!=2&&s.Bonus>0&&s.Doses>0&&
+                s.Unlocked(GameIds.SprayCoater)&&s.Unlocked(GameIds.Proliferator(s.Grade));
+        }}
+
+        // Compute a marginal saving per dose, using this branch's actual
+        // ingredients. Exclude cheap operations whose extra yield costs more
+        // in bottles than it saves. Re-expand the complete bill of materials
+        // for every mask, since a downstream change can round off an upstream
+        // machine, turn an import into an export, or remove a local feed.
+        IEnumerable<Option> Coatings(Option o){
+            var s=o.Model.Stock;
+            double price=Unit(GameIds.Proliferator(s.Grade))/s.NetDoses;
+            var costs=new Dictionary<int,double>();
+            var savings=new Dictionary<int,double>();
+            for(int i=o.Demand.Order.Count-1;i>=0;i--){
+                var n=o.Demand.Order[i];var f=n.Recipe;
+                if(f==null){costs[n.Id]=Unit(n.Id);continue;}
+                double raw=0;int units=0;
+                for(int j=0;j<f.In.Length;j++){
+                    raw+=costs[f.In[j]]*f.Qty[j];units+=f.Qty[j];
+                }
+                costs[n.Id]=raw/f.Amount(n.Id);
+                if(f.Productive&&units>0)savings[f.Id]=raw*s.Bonus/units-price;
+            }
+            if(savings.Count==0)yield break;
+            var positive=savings.Where(k=>k.Value>0).OrderByDescending(k=>k.Value).ToArray();
+            int previous=0;
+            foreach(int count in new[]{(positive.Length+1)/2,positive.Length,savings.Count}){
+                if(count==previous)continue;
+                previous=count;
+                var stock=s.Fresh();stock.Spray=1;
+                stock.SprayRecipes=count==savings.Count?null:new HashSet<int>(positive.Take(count).Select(k=>k.Key));
+                var v=o.Copy(stock);
+                v.Demand=Demand(v.Model);
+                v.Feeds=Inputs(v.Demand);
+                // A previously balanced coproduct may need an inlet after
+                // spraying. Recheck all automatic boundaries, even those
+                // which had no net import in the original graph.
+                v.Auto=new HashSet<int>(v.Model.Outside.Except(root.Outside));
+                v.Auto.IntersectWith(v.Feeds.Keys);
+                if(v.Auto.Any(id=>!Covers(id,v.Feeds[id])))continue;
+                Assess(v);
+                yield return v;
+            }
+        }
+
+        struct Plant {
+            internal int Id,Missing;
+            internal double Area,Parts,MW;
+            internal double Cost(OptimizeWeights w,Objective lower){
+                return Area*w.Area/lower.Area+Parts*w.Parts/lower.Parts+MW*w.Power/Math.Max(1e-9,lower.Power);
+            }
+        }
+        static readonly int[] pitches={4,4,6,8,10,8};
+        // Pre-layout area and parts are estimates. Count integral machines,
+        // sorter arms, input and output lanes, row ends, and coater positions.
+        // The final ranking reads only measured pages, bill and net inlets.
+        static Plant[] Choices(Need n,SupplyChain chain,Stock s){
+            var f=n.Recipe;
+            int pinned;
+            var pool=Stock.Pools[n.Kind];
+            if(s.Tier>0)pinned=pool[Math.Min(s.Tier,pool.Length)-1];
+            else if(!s.MachineIds.TryGetValue(n.Id,out pinned)||!pool.Contains(pinned))pinned=0;
+            var choices=new List<Plant>(pool.Length);
+            double work=n.Rate*f.Ticks/(3600.0*n.Gain*n.Speed*f.Amount(n.Id));
+            int pitch=pitches[n.Kind],lanes=f.In.Length+f.Out.Length;
+            int width=s.RowSpan>=12?s.RowSpan:60;
+            int depth=n.Kind<2?4+lanes:n.Kind==2?6+lanes:7+lanes;
+            foreach(var m in chain.Data.Machines[f.Type]){
+                if(m.Speed<=0||pinned!=0&&m.Id!=pinned||!pool.Contains(m.Id)||!s.Unlocked(m.Id))continue;
+                int count=Math.Max(1,(int)Math.Ceiling(work/m.Speed-1e-9));
+                int floor=n.Kind==2&&f.In.Length==6?Math.Max(1,s.LabDepth):1;
+                int bases=(count+floor-1)/floor,run=Math.Max(1,width/pitch),rows=(bases+run-1)/run;
+                int coats=s.Applies(f)?rows*f.In.Length:0;
+                choices.Add(new Plant{Id=m.Id,MW=m.MW*n.Draw*count,
+                    Area=(pitch*bases+rows*6)*depth+coats*4,
+                    Parts=count+bases*lanes+(pitch*(bases-rows)+rows*7)*lanes+coats*3,
+                    Missing=s.InGame?Math.Max(0,count-s.Bag(m.Id)):0});
+            }
+            return choices.ToArray();
+        }
+
+        static readonly OptimizeWeights leastPower=new OptimizeWeights(0,0,1,0);
+        static readonly OptimizeWeights leastSpace=new OptimizeWeights(1,1,0,0);
+
+        // Fixing the recipes, boundary and spray mask fixes the exact rates.
+        // With additive cost estimates the sum of each stage's lower bound
+        // is a global lower bound for that objective. A linear scalarization
+        // can then be minimized independently over the integer stage choices.
+        // Three directions sample the non-dominated equipment combinations
+        // without enumerating every combination of tiers in a long chain.
+        void Equipment(Option o,List<Option> dest){
+            var s=o.Model.Stock;
+            double raw=0;
+            foreach(var feed in o.Feeds)raw+=Unit(feed.Key)*feed.Value;
+            if(o.Demand==null){
+                // Closed loops use specialized rate, priming and ring solvers.
+                // Reserve their physical evaluation independently of this proxy.
+                o.Estimate=new Objective(1,1,1,raw);dest.Add(o);return;
+            }
+            var stages=o.Demand.Steps.ToArray();
+            var choices=new Plant[stages.Length][];
+            double area=0,parts=0,mw=0,doses=0;
+            for(int i=0;i<stages.Length;i++){
+                var n=stages[i];var f=n.Recipe;
+                if(s.Applies(f))doses+=n.Rate*f.Qty.Sum()/(n.Gain*f.Amount(n.Id));
+                var machines=choices[i]=Choices(n,o.Demand,s);
+                if(machines.Length==0)return;
+                area+=machines.Min(m=>m.Area);parts+=machines.Min(m=>m.Parts);mw+=machines.Min(m=>m.MW);
+            }
+            if(doses>0)raw+=Unit(GameIds.Proliferator(s.Grade))*doses/s.NetDoses;
+            var lower=new Objective(area,parts,mw,raw);
+            var visited=new List<int[]>();
+            foreach(var w in new[]{s.Weights,leastPower,leastSpace}){
+                area=parts=mw=0;
+                int missing=0;
+                var ids=new int[stages.Length];
+                for(int i=0;i<stages.Length;i++){
+                    Plant best=choices[i][0];
+                    for(int j=1;j<choices[i].Length;j++){
+                        var m=choices[i][j];
+                        if(m.Missing>best.Missing)continue;
+                        double delta=m.Cost(w,lower)-best.Cost(w,lower);
+                        if(m.Missing<best.Missing||delta<0||delta==0&&
+                            (m.MW<best.MW||m.MW==best.MW&&m.Area<best.Area))best=m;
+                    }
+                    ids[i]=best.Id;area+=best.Area;parts+=best.Parts;mw+=best.MW;missing+=best.Missing;
+                }
+                if(visited.Any(t=>t.SequenceEqual(ids)))continue;
+                visited.Add(ids);
+                var stock=s.Fresh();
+                stock.MachineIds=new Dictionary<int,int>(s.MachineIds);
+                if(s.Tier==0)for(int i=0;i<ids.Length;i++)stock.MachineIds[stages[i].Id]=ids[i];
+                var v=o.Copy(stock);
+                v.Estimate=new Objective(area,parts,mw,raw);v.Missing=missing;
+                dest.Add(v);
+            }
+        }
+
+        static bool Dominates(Objective a,Objective b){
+            return a.Area<=b.Area&&a.Parts<=b.Parts&&a.Power<=b.Power&&a.Raw<=b.Raw&&
+                (a.Area<b.Area||a.Parts<b.Parts||a.Power<b.Power||a.Raw<b.Raw);
+        }
+        // Eligibility is evaluated before any soft score. The standard
+        // profile must not silently assume a new, unverified rare deposit.
+        // When all inputs can be covered locally, preserve that guarantee.
+        List<Option> Available(List<Option> options){
+            var group=options;
+            if(root.Recipes.Preference==RoutePreference.Rare){
+                int most=group.Max(x=>x.Rare);
+                group=group.Where(x=>x.Rare==most).ToList();
+            }
+            int uncertain=group.Min(x=>x.Uncertain);
+            group=group.Where(x=>x.Uncertain==uncertain).ToList();
+            if(root.Recipes.Preference==RoutePreference.Standard){
+                int unknown=group.Min(x=>x.Unknown);
+                group=group.Where(x=>x.Unknown==unknown).ToList();
+            }
+            if(group.Any(x=>x.Gap<1e-7))group=group.Where(x=>x.Gap<1e-7).ToList();
+            return group;
+        }
+        List<Option> Frontier(Func<bool> stop){
+            var all=new List<Option>();
+            var feasible=Available(options);
+            foreach(var o in feasible){
+                if(stop())throw new OperationCanceledException();
+                Equipment(o,all);
+                if(AutomaticCoating&&o.Demand!=null)
+                    foreach(var painted in Coatings(o))Equipment(painted,all);
+            }
+            if(all.Count==0)return new List<Option>{options.First()};
+            var regular=all.Where(x=>x.Demand!=null).ToList();
+            var chosen=new List<Option>();
+            if(regular.Count>0){
+                int missing=regular.Min(x=>x.Missing);
+                var affordable=regular.Where(x=>x.Missing==missing).ToList();
+                var min=Objective.Min(affordable.Select(x=>x.Estimate));
+                foreach(var o in regular)o.Score=o.Estimate.Score(root.Stock.Weights,min);
+                var ranked=regular.OrderBy(x=>x.Missing).ThenBy(x=>x.Score)
+                    .ThenBy(x=>x.Gap).ThenBy(x=>x.DefaultCost).ToList();
+                // Only compare with earlier points. A later point cannot
+                // dominate an earlier one with strictly lower weighted cost.
+                var front=new List<Option>();
+                foreach(var x in ranked)
+                    if(x.Missing==missing&&!front.Any(y=>Dominates(y.Estimate,x.Estimate)))front.Add(x);
+                chosen.Add(front[0]);
+                chosen.Add(front.OrderBy(x=>x.Estimate.Raw).First());
+                chosen.Add(front.OrderBy(x=>x.Estimate.Power).First());
+                chosen.Add(front.OrderBy(x=>x.Estimate.Score(leastSpace,min)).First());
+                chosen=chosen.Distinct().Concat(front).Distinct().Take(4).ToList();
+            }
+            chosen.AddRange(all.Where(x=>x.Demand==null));
+            // In a live save the unpinned plan can mix machine tiers using
+            // inventory left by earlier rows. Keep it as a shortage fallback.
+            if(root.Stock.InGame&&!chosen.Contains(options[0]))chosen.Add(options[0]);
+            return chosen.Take(5).ToList();
+        }
+    }
+}
