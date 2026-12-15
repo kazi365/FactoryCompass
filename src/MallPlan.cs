@@ -24,8 +24,8 @@ namespace FactoryCompass {
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
         internal bool MixedBelts,ShortDock;
-        // Keep the plain level order of production rows (fallback search).
-        internal bool KeepOrder;
+        // Restore the unoptimized template independently of the transport grades.
+        internal bool KeepOrder, KeepLanes;
         public int RefRun,RefPitch,RefCount;
         public double RefBelts,RefForks,RefPiles,RefDirect,RefArea;
         public Dictionary<int,int> Trade=new Dictionary<int,int>();

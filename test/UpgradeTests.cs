@@ -111,8 +111,10 @@ public static partial class ChainTests {
         A(quantum==3600&&fast==4800&&slow==7200,"rank same recipe ticks by 2x, 1.5x, 1x machine speeds");
         var s=Inventory(p);s.Factory=s.Single=true;s.Mode=1;s.Tier=3;
         var single=GetOne(p,s,1203,120).Pick;
-        // Shorter belts fit this single line into 281 parts; keep the cap
-        // well below it so the comparison still needs a split candidate.
+        s.Limit=300;
+        var motor=GetOne(p,s,1203,120).Pick;
+        A(motor.Single && motor.Parts<=300 && motor.Docks==0 && motor.Trial.Fulfilment>=.999999,
+            "automatic motor line fits cap 300 without requesting stations");
         s.Limit=200;
         var split=GetOne(p,s,1203,120).Pick;
         var choices=new[]{single,split};
@@ -186,6 +188,8 @@ public static partial class ChainTests {
     }
 
     public static void UpgradeTests(){
+        A(Layout.LaneEdge(21,false)==25 && Layout.LaneEdge(21,true)==26,
+            "a trunk taking the outermost column needs an extra cell");
         FractionEdges();
         ShopEdges();
         SearchEdges();

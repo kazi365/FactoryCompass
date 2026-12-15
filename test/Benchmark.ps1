@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$GameRoot,[Parameter(Mandatory)][string]$Fixture,
       [Parameter(Mandatory)][string]$Csv,[string]$Blueprints='', [string]$CasePattern='.',
       [ValidateSet('Standard','Rare','Economy')][string]$Preference='Standard',
-      [string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'))
+      [string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),[switch]$LayoutChecks)
 $ErrorActionPreference='Stop'
 $mg=Join-Path $GameRoot 'DSPGAME_Data\Managed'
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -19,7 +19,7 @@ try {
     & $csc $defines /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ @refs "/out:$file" @units @tests
     if($LASTEXITCODE){throw 'compile benchmark'}
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
-    [ChainTests]::Benchmark([IO.Path]::GetFullPath($Fixture),[IO.Path]::GetFullPath($Csv),$Blueprints,$CasePattern,$Preference)
+    [ChainTests]::Benchmark([IO.Path]::GetFullPath($Fixture),[IO.Path]::GetFullPath($Csv),$Blueprints,$CasePattern,$Preference,$LayoutChecks.IsPresent)
 } finally {
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
 }

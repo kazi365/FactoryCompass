@@ -38,7 +38,8 @@ public static partial class ChainTests {
     sealed class Scenario {
         public string Name;
         public int Id,Rate,Special,Cap,Height;
-        public bool Tower;
+        public bool Tower,NoStations;
+        public int Width;
         public Scenario(string n,int id,int rate,bool tower=false,int special=0,int cap=0,int height=0){
             Name=n;Id=id;Rate=rate;Tower=tower;Special=special;Cap=cap;Height=height;
         }
@@ -64,7 +65,20 @@ public static partial class ChainTests {
         yield return new Scenario("white",6006,30,true,0,1200);
         yield return new Scenario("rocket",1503,60,true,0,900);
     }
-    public static void Benchmark(string file,string dest,string folder,string pattern,string preference){
+    // Run separately so the historical 151 + 17 scenarios stay comparable.
+    static IEnumerable<Scenario> LayoutCases(){
+        foreach(bool locked in new[]{false,true}){
+            string suffix=locked?"-locked":"";
+            yield return new Scenario("site-2311-80x100"+suffix,2311,6){Width=80,Height=100,NoStations=locked};
+            yield return new Scenario("site-2311-79x97"+suffix,2311,6){Width=79,Height=97,NoStations=locked};
+        }
+        // The optimized pass has valid geometry here, but exceeds the cap.
+        yield return new Scenario("site-2311-cap",2311,6){Width=80,Cap=2535};
+        yield return new Scenario("site-2103-131x153",2103,6){Width=131,Height=153};
+        yield return new Scenario("flow-1610",1610,6);
+        yield return new Scenario("flow-2014",2014,6);
+    }
+    public static void Benchmark(string file,string dest,string folder,string pattern,string preference,bool layoutChecks){
         Stock basic;var p=Vanilla(file,out basic);
 #if FC020
         p.Preference=(RoutePreference)Enum.Parse(typeof(RoutePreference),preference,true);
@@ -75,10 +89,12 @@ public static partial class ChainTests {
         int total=0,ok=0,pass=0;
         using(var log=new StreamWriter(dest,false,new System.Text.UTF8Encoding(true))){
             log.AutoFlush=true;
-            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate");
-            foreach(var sc in Scenarios(p).Where(v=>Regex.IsMatch(v.Name,pattern))){
+            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate,preference,width,noStations");
+            var scenarios=layoutChecks?LayoutCases():Scenarios(p);
+            foreach(var sc in scenarios.Where(v=>Regex.IsMatch(v.Name,pattern))){
                 var s=basic.Fresh();int id=sc.Id;
-                s.Limit=sc.Cap;s.SiteHeight=sc.Height;
+                s.Limit=sc.Cap;s.SiteHeight=sc.Height;s.SiteWidth=sc.Width;
+                if(sc.NoStations)s.Unlocked=x=>x!=GameIds.PLS&&x!=GameIds.ILS&&basic.Unlocked(x);
                 if(sc.Tower){s.Dock=1;s.StationStack=4;s.Tier=3;}
                 if(sc.Special==115)s.Fractionate=true;
                 else s.LoopRecipe=sc.Special;
@@ -126,6 +142,10 @@ public static partial class ChainTests {
                         A(balance.Values.All(v=>Math.Abs(v)<1e-5),"tree inputs/outputs fail material balance");
                     }
 #endif
+                    if(layoutChecks){
+                        A(q.Layouts.Pages.Count==1,"expected one page before tower split");
+                        A(!q.Layouts.Pages[0].buildings.Any(x=>Layout.Tower(x.itemId)),"unexpected station");
+                    }
                     int j=0;
                     foreach(var b in q.Layouts.Pages){
                         Layout.Validate(b);
@@ -142,6 +162,7 @@ public static partial class ChainTests {
                             foreach(var f in a.Where(z=>z.itemId==2314))
                                 A(a.Count(z=>z.outputObj==f&&z.outputToSlot==1)==1&&a.Count(z=>z.inputObj==f&&(z.inputFromSlot==0||z.inputFromSlot==2))==2,"fraction ports");
                         }
+                        if(sc.Width>0&&b.dragBoxSize_x>sc.Width)throw new Exception("超出场地宽度");
                         if(sc.Cap>0&&b.buildings.Length>sc.Cap)throw new Exception("超过件数上限");
                         if(b.dragBoxSize_y>(sc.Height>0?sc.Height:156))throw new Exception("超出纬线或场地高度");
                         if(folder!="")File.WriteAllText(Path.Combine(folder,sc.Name+"-"+(++j)+".txt"),b.ToBase64String());
@@ -160,10 +181,13 @@ public static partial class ChainTests {
                     q==null?0:Math.Round(q.Trial.Fulfilment,8),met?1:0,Math.Round(t.Elapsed.TotalMilliseconds,2),r==null?0:r.Tested,
                     pieces.Count(b=>b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)),pieces.Count(b=>Layout.Tower(b.itemId)),
                     pieces.Count(b=>b.itemId==2040),recipe,q==null?"":string.Join(" / ",q.Constraints.ToArray()),forecasts,
-                    q==null?0:q.Trial.Seconds,q==null?"":string.Join(" ",q.Trial.Lost.OrderByDescending(v=>v.Value).Take(3).Select(v=>s.Name(v.Key)).ToArray()),late}.Select(Cell).ToArray()));
-                if(total%25==0||!success)Console.WriteLine("{0}: {1} {2}",total,sc.Name,why);
+                    q==null?0:q.Trial.Seconds,q==null?"":string.Join(" ",q.Trial.Lost.OrderByDescending(v=>v.Value).Take(3).Select(v=>s.Name(v.Key)).ToArray()),late,
+                    preference,sc.Width,sc.NoStations?1:0}.Select(Cell).ToArray()));
+                if(layoutChecks)Console.WriteLine("{0}: {1} {2}",sc.Name,met?"OK":"FAILED",success?"rate="+q.Trial.Rate[id]:why);
+                else if(total%25==0||!success)Console.WriteLine("{0}: {1} {2}",total,sc.Name,why);
             }
         }
         Console.WriteLine("Total {0} valid {1} target {2}",total,ok,pass);
+        if(layoutChecks&&(total==0||pass!=total))throw new InvalidOperationException("Layout regression: "+pass+"/"+total);
     }
 }

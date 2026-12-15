@@ -18,7 +18,7 @@ public static class LayoutStats {
                 var bp=new BlueprintData();
                 string name=Path.GetFileNameWithoutExtension(file);
                 if(bp.FromBase64String(File.ReadAllText(file))!=BlueprintDataIOError.OK)throw new InvalidDataException(name+": unreadable blueprint");
-                var b=bp.buildings;var m=b.Where(x=>x.recipeId>0).ToArray();
+                var b=bp.buildings;var m=b.Where(x=>x.recipeId>0||x.itemId==GameIds.Fractionator).ToArray();
                 int W=bp.dragBoxSize_x,H=bp.dragBoxSize_y;
                 int lanes=b.Count(x=>Stock.Belts.Contains(x.itemId));
                 int lifted=b.Count(x=>Stock.Belts.Contains(x.itemId)&&x.localOffset_z>.1f);

@@ -495,6 +495,7 @@ public static partial class ChainTests {
             var q=GetOne(p,s,1201,720).Pick;var b=RoundTrip(q.Layouts.Pages.Single());
             GridCheck(b);TransportGraph(b,q);
             A(q.Trial.Rate[1201]>=719.99&&q.Discharge.Count==2,"parallel lanes");
+            if(mode==0)A(q.Linked>0&&q.Parts<200,"retry direct links after the stacked lead loses");
             A(mode==3?q.FeedPilers==2&&q.FeedSplitters==2&&q.Packed.Contains(1101):q.FeedPilers==0,"pile saturated iron only, compare direct alternatives");
             q.ReadPorts(b);A(q.RawOutlets==2&&q.Splitters==0&&q.Pilers==0,"restore separates internal routing");
             s.Outlet=1;s.Routing=3;

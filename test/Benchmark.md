@@ -32,9 +32,32 @@ pwsh -NoProfile -File test/verify.ps1 -GameRoot $game
 python test/CompareBenchmark.py before.csv after.csv --out comparison
 ```
 
-比较脚本也接受多份 CSV，按命令行顺序输出每一阶段汇总，首尾两份用于逐项对比。单项调试可加 `-CasePattern '^cap300$'`，只生成该用例，不能拿部分数据跑总表。每次启动独立的 PowerShell 进程，避免在同一进程内加载冲突的 DLL。
+比较脚本也接受多份 CSV，按命令行顺序输出每一阶段汇总，首尾两份用于逐项对比。默认逐个检查 168 个用例。前面任一版本校验通过或模拟达标，末版却失去该结果时，脚本在写完报告后返回非零退出码。新增达标项不能抵消退步。仅需查看历史差异时可加 `--report-only`。请为各路线分别比较，新 CSV 会检查路线、场地宽度和禁用塔设置，旧 CSV 缺少路线列时需自行确认路线相同。单项调试可加 `-CasePattern '^cap300$'`，只生成该用例，不能拿部分数据跑总表。每次启动独立的 PowerShell 进程，避免在同一进程内加载冲突的 DLL。
 
 `-Blueprints` 保存的蓝图可以用 `test/LayoutStats.ps1` 统计占地和带量。只有游戏托管库、没有完整游戏时的运行方法，以及 improve-layout 的对比记录，见 [布局测试方案](LayoutTesting.md)。
+
+## 单页回退和逐项检查
+
+把 `$oldSrc` 指向待比较版本的 src 目录。下列命令在 PowerShell 7 下使用同一组游戏托管库和本地快照，分别检查三个路线。若已有同口径的基准 CSV，可直接用比较脚本。
+
+```powershell
+New-Item -ItemType Directory -Force outputs | Out-Null
+python test/test_compare_benchmark.py
+if ($LASTEXITCODE) { throw 'comparison self-test failed' }
+pwsh -NoProfile -File test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -LayoutChecks -Csv outputs/layout-checks.csv
+if ($LASTEXITCODE) { throw 'layout checks failed' }
+foreach ($route in 'Standard','Rare','Economy') {
+    foreach ($stage in 'before','after') {
+        $src = if ($stage -eq 'before') { $oldSrc } else { 'src' }
+        pwsh -NoProfile -File test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Source $src -Preference $route -Csv "outputs/$stage-$route.csv"
+        if ($LASTEXITCODE) { throw "benchmark failed $stage $route" }
+    }
+    python test/CompareBenchmark.py "outputs/before-$route.csv" "outputs/after-$route.csv" --out "outputs/check-$route"
+    if ($LASTEXITCODE) { throw "regression detected $route" }
+}
+```
+
+`-LayoutChecks` 单独运行 8 个固定场景，覆盖场地 80×100、79×97、131×153、塔未解锁、单页 2,535 件边界和 1610、2014 的吞吐。每张必须单页、无塔、通过原有校验且达标。它的 CSV 不与 168 项全量基准混用。
 
 ## 切换路线进行预览核对
 
