@@ -46,6 +46,31 @@ public static partial class ChainTests
         Console.WriteLine("{0} geometry and round trips OK in {1}", count, Path.GetFileName(folder));
     }
 
+    static void OpenEndChecks()
+    {
+        foreach (bool outlet in new[] {false, true})
+        foreach (bool crossed in new[] {false, true})
+        {
+            var line = new[] {0f, 0f, .5f, 1f, 1f, .5f, 0f, 0f}.Select((z,i) => new BlueprintBuilding {
+                itemId = GameIds.BeltI, index = i, localOffset_x = i, localOffset_z = z, localOffset_z2 = z
+            }).ToList();
+            for (int i = 1; i < line.Count; ++i) line[i - 1].outputObj = line[i];
+            line[outlet ? line.Count - 1 : 0].parameters = new[] {1103, 180};
+            if (crossed)
+            {
+                // The crossing falls between two nodes of a stretched belt.
+                var end = new BlueprintBuilding {index = 9, itemId = GameIds.BeltI, localOffset_x = 3, localOffset_y = .5f};
+                line.Add(new BlueprintBuilding {index = 8, itemId = GameIds.BeltI, localOffset_x = 3, localOffset_y = -1, outputObj = end});
+                line.Add(end);
+            }
+            var page = new BlueprintData {buildings = line.ToArray()};
+            A(Layout.GroundOpenEnds(page) == (crossed ? 0 : 4), "lower only an empty approach");
+            A(crossed ? line[3].localOffset_z == 1 && line[4].localOffset_z2 == 1 :
+                line.All(b => b.localOffset_z == 0 && b.localOffset_z2 == 0), "preserve crossing clearance");
+            A(Layout.GroundOpenEnds(page) == 0, "grounding is idempotent");
+        }
+    }
+
     static void MixedTrunks(Planner planner, Stock basic, string folder)
     {
         // Switching on v5 for existing lanes must not turn a 360+240
@@ -103,6 +128,7 @@ public static partial class ChainTests
         Stock basic;
         var planner = Vanilla(fixture, out basic);
         if (folder != "") Directory.CreateDirectory(folder);
+        OpenEndChecks();
         Layout.CheckBankLimits(basic);
         MixedTrunks(planner, basic, folder);
         foreach (int product in new[] {1101, 1301, 2040, 2302})

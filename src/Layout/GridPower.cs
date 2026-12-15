@@ -46,7 +46,7 @@ namespace FactoryCompass {
                     throw new System.IO.InvalidDataException("供电设施覆盖了传送带");
             }
         }
-        void GridPower(int generator=0,int reserveX=0,int reserveY=0){
+        void GridPower(int generator=0,int reserveX=0,int reserveY=0,bool steelEnds=false){
             var floor=new HashSet<int>();var high=new HashSet<int>();
             var targets=new List<float[]>();
             int l=999,r=-999,bottom=999,top=-999;
@@ -79,10 +79,18 @@ namespace FactoryCompass {
                     for(int i=x-px-h;i<=x+px+h;i++)for(int j=y-py-h;j<=y+py+h;j++)high.Add(GridKey(i,j));
                 }
             }
+            if(steelEnds){
+                // Keep the exposed output clear for a straight extension,
+                // including the unoccupied side cell of the last furnace.
+                foreach(int index in one.Discharge.Keys){
+                    var port=parts[index];
+                    for(int x=(int)port.localOffset_x+1;x<=r+2;x++)floor.Add(GridKey(x,(int)port.localOffset_y));
+                }
+            }
             if(s.IntegratedMall)foreach(var tail in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&
                 v.outputObj==null&&v.yaw==90&&v.localOffset_z<.1f))
                 floor.Add(GridKey((int)Math.Ceiling(tail.localOffset_x)+1,(int)tail.localOffset_y));
-            if(shortShop)foreach(var head in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&v.parameters.Length>1)){
+            if(shortShop)foreach(var head in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&v.parameters.Length>1&&(!steelEnds||!one.Discharge.ContainsKey(v.index)))){
                 int y=(int)head.localOffset_y;
                 for(int x=l-2;x<(int)head.localOffset_x;x++)floor.Add(GridKey(x,y));
             }
@@ -126,6 +134,7 @@ namespace FactoryCompass {
                     // when an ordinary tower covers the same small group.
                     int value=count*100-(p.Id==GameIds.SatelliteSubstation&&tower?135:0)
                         -(p.X<l||p.X>r||p.Y<bottom||p.Y>top?50:0);
+                    if(steelEnds&&(p.X<l||p.X>r||p.Y<bottom||p.Y>top))value-=100000;
                     if(grid==2&&p.Id==GameIds.SatelliteSubstation)value+=1000000;
                     else if(s.InGame&&s.Left(p.Id)<=0)value-=1000000;
                     if(value<=score)continue;

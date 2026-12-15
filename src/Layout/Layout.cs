@@ -56,6 +56,10 @@ namespace FactoryCompass {
             b.inputObj=from.B; b.tempInputObjIdx=from.B.index; b.inputFromSlot=from.Slot; b.inputToSlot=1;
             b.outputObj=to.B; b.tempOutputObjIdx=to.B.index; b.outputToSlot=to.Slot;
             b.filterId=filter;
+            // DSP CheckBuildConditions discounts 0.3 cells before rounding
+            // a building-to-building trip. In particular the staggered arc
+            // furnace sockets are ~1.52 cells apart but take a one-cell trip.
+            if(from.B.itemId==GameIds.ArcSmelter&&to.B.itemId==GameIds.ArcSmelter)span-=.3;
             b.parameters=new[]{Math.Min(3,Math.Max(1,(int)Math.Round(span)))};
         }
         BlueprintBuilding Machine(Request q,int x,int y) {

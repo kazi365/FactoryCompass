@@ -43,6 +43,9 @@ namespace FactoryCompass
             float dx = b.localOffset_x2 - b.localOffset_x;
             float dy = b.localOffset_y2 - b.localOffset_y;
             double distance = Math.Sqrt(dx * dx + dy * dy);
+            if (b.inputObj.itemId == GameIds.ArcSmelter && b.outputObj.itemId == GameIds.ArcSmelter &&
+                distance < 1.451)
+                throw new InvalidDataException("熔炉直连分拣器的两端过近");
             if (!(distance >= .899 && distance <= 3.481) || b.parameters == null || b.parameters.Length == 0 ||
                 b.parameters[0] < 1 || b.parameters[0] > 3 ||
                 !SorterSlot(b.inputObj, b.inputFromSlot) || !SorterSlot(b.outputObj, b.outputToSlot))
@@ -69,6 +72,61 @@ namespace FactoryCompass
             }
         }
 
+        // Once all routes are known, remove a straight rise and fall on a
+        // free end only if no other belt projects onto its full footprint.
+        // Turns, machine taps and device stubs delimit the free approach.
+        internal static int GroundOpenEnds(BlueprintData page)
+        {
+            var parts = page.buildings;
+            if (!parts.Any(b => Stock.Belts.Contains(b.itemId) && b.localOffset_z > 0)) return 0;
+            var previous = new BlueprintBuilding[parts.Length];
+            var taps = new HashSet<int>();
+            var space = new BeltSpace(parts.Length);
+            foreach (var b in parts)
+            {
+                if (Stock.Arms.Contains(b.itemId))
+                {
+                    taps.Add(b.inputObj.index);
+                    taps.Add(b.outputObj.index);
+                }
+                if (!Stock.Belts.Contains(b.itemId)) continue;
+                space.Check(b);
+                var next = b.outputObj;
+                if (next == null || !Stock.Belts.Contains(next.itemId)) continue;
+                if (previous[next.index] != null) return 0;
+                previous[next.index] = b;
+            }
+            int lowered = 0;
+            var ramp = new List<BlueprintBuilding>();
+            foreach (var end in parts)
+            {
+                if (!Stock.Belts.Contains(end.itemId) || end.parameters == null || end.parameters.Length < 2 ||
+                    end.parameters[0] <= 0 || end.localOffset_z != 0 || end.inputObj != null) continue;
+                bool reverse = end.outputObj == null;
+                if (!reverse && previous[end.index] != null) continue;
+                ramp.Clear();
+                var a = end;
+                int dx = 0, dy = 0;
+                while (a != null && !taps.Contains(a.index))
+                {
+                    var b = reverse ? previous[a.index] : a.outputObj;
+                    if (b == null || !Stock.Belts.Contains(b.itemId) || b.inputObj != null || b.localOffset_z > 1) break;
+                    int x = Math.Sign(b.localOffset_x - a.localOffset_x), y = Math.Sign(b.localOffset_y - a.localOffset_y);
+                    if (a == end) { dx = x; dy = y; }
+                    if (x != dx || y != dy || space.Crossed(a, b)) break;
+                    if (b.localOffset_z > 0) ramp.Add(b);
+                    else if (ramp.Count > 0)
+                    {
+                        foreach (var cell in ramp) cell.localOffset_z = cell.localOffset_z2 = 0;
+                        lowered += ramp.Count;
+                        break;
+                    }
+                    a = b;
+                }
+            }
+            return lowered;
+        }
+
         // Record the open edge as well as the node. Otherwise a 1.5-cell
         // straight span can pass through a perpendicular belt between nodes.
         // The half-cell raster and quarter-level bits are exact for straight
@@ -83,7 +141,10 @@ namespace FactoryCompass
             {
                 // Mix X before combining so grid diagonals don't all get
                 // identical hashes from the default long comparer.
-                uint u = (uint)Math.Round(x * 512), v = (uint)Math.Round(y * 512);
+                // A floating-point cast directly to uint can saturate all
+                // negative coordinates at zero on newer runtimes.
+                uint u = unchecked((uint)(int)Math.Round(x * 512));
+                uint v = unchecked((uint)(int)Math.Round(y * 512));
                 return ((long)unchecked(u * 2654435761U) << 32) | v;
             }
 
@@ -130,6 +191,22 @@ namespace FactoryCompass
                 if ((old & (127UL << level)) != 0)
                     throw new InvalidDataException("传送带净空不足 @" + x + "," + y + "," + z);
                 occupied[key] = old | (8UL << level);
+            }
+
+            // Each mark owns one bit per occupied level. Inspect the whole
+            // edge, including the half-cell samples of stretched belts.
+            internal bool Crossed(BlueprintBuilding a, BlueprintBuilding b)
+            {
+                float dx = b.localOffset_x - a.localOffset_x, dy = b.localOffset_y - a.localOffset_y;
+                int steps = (int)Math.Round(2 * Math.Max(Math.Abs(dx), Math.Abs(dy)));
+                if (steps < 2) return true;
+                for (int i = 0; i <= steps; i++)
+                {
+                    ulong levels;
+                    if (!occupied.TryGetValue(Key(a.localOffset_x + dx * i / steps, a.localOffset_y + dy * i / steps), out levels)
+                        || (levels & (levels - 1)) != 0) return true;
+                }
+                return false;
             }
 
             internal void Check(BlueprintBuilding b)

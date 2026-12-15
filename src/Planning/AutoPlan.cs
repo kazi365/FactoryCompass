@@ -260,6 +260,7 @@ namespace FactoryCompass
                 if(Probes==null||!Probes.Checked.Contains(q.Layouts)){
                     foreach(var page in q.Layouts.Pages){
                         if(canceled())return;
+                        if(!q.SpecialLine&&!q.IntegratedMall)Layout.GroundOpenEnds(page);
                         Layout.Validate(page);Layout.ValidatePowerClearance(page);
                         var copy=new BlueprintData();
                         if(copy.FromBase64String(page.ToBase64String())!=BlueprintDataIOError.OK||
