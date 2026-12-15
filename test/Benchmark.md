@@ -34,6 +34,8 @@ python test/CompareBenchmark.py before.csv after.csv --out comparison
 
 比较脚本也接受多份 CSV，按命令行顺序输出每一阶段汇总，首尾两份用于逐项对比。单项调试可加 `-CasePattern '^cap300$'`，只生成该用例，不能拿部分数据跑总表。每次启动独立的 PowerShell 进程，避免在同一进程内加载冲突的 DLL。
 
+`-Blueprints` 保存的蓝图可以用 `test/LayoutStats.ps1` 统计占地和带量。只有游戏托管库、没有完整游戏时的运行方法，以及 improve-layout 的对比记录，见 [布局测试方案](LayoutTesting.md)。
+
 ## 切换路线进行预览核对
 
 默认路线为 `Standard`。在 0.2.1 源码上，可以用相同快照补跑 `-Preference Rare` 和 `-Preference Economy`。例如只复测基础集时运行下列命令。为每种偏好保留单独的输出文件。
