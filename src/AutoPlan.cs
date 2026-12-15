@@ -20,6 +20,19 @@ namespace FactoryCompass
     {
         internal const string LayoutProblem = "当前组合无法自动排布，请更换布局、外接中间品或调整目标。";
         internal string LayoutDetail { get; private set; }
+        internal Action<string> Trace;
+        void TraceChoice(string step, Result result)
+        {
+            if (Trace == null) return;
+            var q = result.Pick;
+            if (q == null) { Trace(step+" rejected "+result.Problem); return; }
+            var b = q.Layouts.Pages[0];
+            Trace(string.Format("{0} pages={1} first={2}x{3} largest={4} FitsPage={5} TransportBound={6:R} Safe={7} rate={8:R} backpressure={9} fatal={10} side={11}",
+                step,q.Layouts.Pages.Count,b.dragBoxSize_x,b.dragBoxSize_y,q.LargestPage,
+                q.Layouts.Pages.All(bp=>ChainSheets.FitsPage(bp,Stock)),q.TransportBound,
+                Safe(q.Trial),PlantBalance.At(q.Trial.Rate,Product),q.Trial.Backpressure,
+                q.Trial.FatalBlocked,q.Trial.SteadySideBlocked));
+        }
 
         // Keep the failing geometry for diagnostics without exposing internal port/slot names.
         internal string DescribeFailure(Exception ex)
@@ -55,8 +68,13 @@ namespace FactoryCompass
         // as a building. A candidate that meets the target gets no extra
         // credit for unused output capacity.
         internal static bool Safe(FlowResult trial) {
-            return trial!=null && trial.Fulfilment>=1-1e-10 &&
-                trial.Blocked==0 && trial.SideBlocked==0;
+            return trial!=null && trial.Fulfilment>=FlowResult.Target && !trial.HasFatalStop;
+        }
+
+        // A zero-second analytical screen can rank a candidate but cannot
+        // authorize publication, editing or construction.
+        internal static bool Verified(ChainSheets q) {
+            return q!=null && Safe(q.Trial) && q.Trial.Seconds>0 && q.TransportBound>=.999999;
         }
 
         // Analytical screens and rejected attempts may guide a retry, but
@@ -70,7 +88,7 @@ namespace FactoryCompass
             // Legacy staged malls refill finite product bins. Their normal
             // end-of-batch stops have no bearing on continuous-line safety.
             bool batch=all.Any(q=>q.Level.Count>0)&&all.All(q=>!q.Single&&!q.Modular);
-            Func<ChainSheets,int> risk=q=>batch||Safe(q.Trial)?0:q.Trial.Blocked==0&&q.Trial.SideBlocked==0?1:2;
+            Func<ChainSheets,int> risk=q=>batch||Safe(q.Trial)?0:q.Trial.HasFatalStop?2:1;
             // Normalize only against comparable feasible plans. A tiny,
             // starved candidate cannot distort the scale of any objective.
             var ranked=all.OrderBy(over).ThenBy(risk).ThenByDescending(q=>Safe(q.Trial)?1:Math.Min(1,q.Trial.Fulfilment))
@@ -88,11 +106,12 @@ namespace FactoryCompass
             var q=result.Pick;
             if(q!=null&&Stock.Single){
                 double outputRate;
-                if(!Safe(q.Trial)||!(q.TransportBound>=.999999)||q.Trial.Seconds<=0||
-                    !q.Trial.Rate.TryGetValue(Product,out outputRate)||!(outputRate>=PerMinute*(1-1e-10))||
+                if(!Verified(q)||
+                    !q.Trial.Rate.TryGetValue(Product,out outputRate)||!(outputRate>=PerMinute*FlowResult.Target)||
                     q.Layouts.Pages.Any(bp=>!ChainSheets.FitsPage(bp,Stock))){
+                    TraceChoice("Publish veto",result);
                     if(result.Complete)output(new Result{Complete=true,Tested=result.Tested,Forecasts=result.Forecasts,
-                        Problem="未找到符合场地、产量与零堵塞要求的方案，请调整供料或设备。"});
+                        Problem="未找到符合场地、产量与出料要求的方案，请调整供料或设备。"});
                     return;
                 }
                 foreach(var page in q.Layouts.Pages){
@@ -106,6 +125,7 @@ namespace FactoryCompass
                 }
                 q.Raw=RawValuation.Total(Recipes,q.NetInlets);
             }
+            TraceChoice("Publish",result);
             output(result);
         }
 
@@ -184,15 +204,17 @@ namespace FactoryCompass
         internal Result SolveOne(int size, Func<bool> stop)
         {
             var first = SearchSingle(size, stop, false);
+            TraceChoice("SolveOne", first);
             if (stop()) throw new OperationCanceledException();
-            if (first.Pick != null && first.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(first.Pick.Layouts.Pages[0], Stock))
+            if (first.Pick != null && Safe(first.Pick.Trial) && first.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(first.Pick.Layouts.Pages[0], Stock))
                 return first;
 
             var original = SearchSingle(size, stop, true);
+            TraceChoice("KeepOrder+KeepLanes", original);
             if (stop()) throw new OperationCanceledException();
             if (first.Pick == null && original.Pick == null)
                 throw new InvalidOperationException(first.Problem);
-            bool fits = original.Pick != null && ChainSheets.FitsPage(original.Pick.Layouts.Pages[0], Stock);
+            bool fits = original.Pick != null && Safe(original.Pick.Trial) && original.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(original.Pick.Layouts.Pages[0], Stock);
             var chosen = fits || first.Pick == null ? original : first;
             chosen.Tested = first.Tested + original.Tested;
             chosen.Forecasts = first.Forecasts + original.Forecasts;
@@ -361,7 +383,7 @@ namespace FactoryCompass
             }
             foreach(var q in priority.Concat(ranked).Distinct().Take(k))simulate(q);
             var best=BestSingle(full);
-            if(!Safe(best.Trial)){
+            if(!Safe(best.Trial)||best.TransportBound<.999999){
                 // Fallback for dynamic starvation. Keep a separate, bounded
                 // budget for the fastest safe grade and unshared transports.
                 int direct=Stock.Routing==0?1:Stock.Routing;
@@ -380,14 +402,30 @@ namespace FactoryCompass
                 }
                 // First try the shorter corridors. Only replay templates that
                 // actually moved a lane (or failed geometry) if still starved.
-                // A saturated upstream store will usually remain full
-                // after changing row order. Test serial, fast and original
-                // geometry first, then let modules isolate the excess stage.
-                if(best.Trial.Blocked>0&&ChainSheets.MaySplit(Stock))
+                // Only shorten the retry list for an irreversible failure.
+                if(best.Trial.HasFatalStop&&ChainSheets.MaySplit(Stock))
                     alternatives=alternatives.Take(2).Concat(alternatives.Where(opt=>opt[1]==arms.Max()).Take(2)).ToList();
+                // The uniform retry bank disables mixed belts. In the
+                // original geometry, first measure the short serial rows
+                // with the original grades, even when they were screened
+                // out of the first shortlist. Transit times affect sharing.
+                if(original && Stock.BeltTier==0){
+                    foreach(int shape in new[]{2,5}){
+                        probe(fast,arms[0],shape,direct);
+                        var mixed=candidates.FirstOrDefault(q=>{
+                            var st=settings[q];
+                            return st.MixedBelts && st.Variant==shape && st.Cluster==Stock.Cluster &&
+                                st.Routing==direct && st.BeltTier==fast && st.ArmTier==arms[0];
+                        });
+                        if(mixed==null||!ChainSheets.FitsPage(mixed.Layouts.Pages[0],Stock)||mixed.TransportBound<.999999)continue;
+                        simulate(mixed);
+                        if(Safe(mixed.Trial)){best=mixed;break;}
+                    }
+                }
                 var retry = new List<int[]>();
                 foreach (int bank in new[] { plainRows, plainLanes })
                 {
+                    if (Safe(best.Trial)&&best.TransportBound>=.999999) break;
                     if (bank == plainLanes && (original || retry.Count == 0))
                         break;
                     // Spend at most one more shortlist on old lanes. Try a
@@ -401,19 +439,19 @@ namespace FactoryCompass
                         int previous = candidates.Count;
                         probe(opt[0], opt[1], bank + opt[2], opt[3]);
                         var q = previous == candidates.Count ? null : candidates.Last();
-                        if (!original && bank == plainRows && (q == null || q.Repacked || q.Trial.Seconds==0&&best.Trial.Blocked>0))
+                        if (!original && bank == plainRows && (q == null || q.Repacked || q.Trial.Seconds==0&&best.Trial.HasFatalStop))
                             retry.Add(opt);
                         if (q == null) continue;
                         simulate(q);
-                        if (Safe(q.Trial) && ChainSheets.FitsPage(q.Layouts.Pages[0], Stock))
+                        if (Safe(q.Trial) && q.TransportBound>=.999999 && ChainSheets.FitsPage(q.Layouts.Pages[0], Stock))
                             break;
                     }
                     best = BestSingle(full);
-                    if (Safe(best.Trial)) break;
+                    if (Safe(best.Trial)&&best.TransportBound>=.999999) break;
                 }
             }
             if(Stock.PreferHistory&&Stock.RefCount>0&&!Stock.Narrow){
-                var close=PreferFitting(full).Where(c=>Safe(c.Trial)&&c.Missing<=best.Missing&&c.Constraints.Count<=best.Constraints.Count&&
+                var close=PreferFitting(full).Where(c=>Safe(c.Trial)&&c.TransportBound>=.999999&&c.Missing<=best.Missing&&c.Constraints.Count<=best.Constraints.Count&&
                     c.Trial.Fulfilment>=best.Trial.Fulfilment-1e-6&&c.Area<=best.Area*1.25&&c.Parts<=best.Parts*1.2&&
                     (Stock.Limit<=0||c.Parts<=Stock.Limit||best.Parts>Stock.Limit));
                 best=close.OrderBy(HistoryDistance).ThenByDescending(c=>settings[c].PreferHistory).FirstOrDefault()??best;
@@ -421,11 +459,11 @@ namespace FactoryCompass
             int forecasts=full.Count;
             // The raw single-page result is also used in diagnostics.
             // Re-measure the best rejected line for a meaningful explanation.
-            if(!stop()&&best.Trial.Blocked>0&&!ChainSheets.MaySplit(Stock)){
+            if(!stop()&&best.Trial.HasFatalStop&&!ChainSheets.MaySplit(Stock)){
                 best.Trial=best.Forecast(Chain,settings[best],stop);
                 forecasts++;
             }
-            if(!stop()&&best.Trial.Fulfilment<.999999&&Chain.Stages>2&&!ChainSheets.MaySplit(Stock)){
+            if(!stop()&&best.Trial.Fulfilment<FlowResult.Target&&Chain.Stages>2&&!ChainSheets.MaySplit(Stock)){
                 var late=best.Forecast(Chain,settings[best],stop,false,3600);
                 best.Trial.LateRate=late.Rate[Product];
                 forecasts++;
@@ -611,7 +649,7 @@ namespace FactoryCompass
                         if(!canPage||Chain==null&&!(ex is MachineBudgetExceeded))throw;
                     }
                     if(canceled())return;
-                    if(regular!=null&&regular.Pick.TransportBound>=.999999&&Safe(regular.Pick.Trial)&&ChainSheets.FitsPage(regular.Pick.Layouts.Pages[0],Stock)){
+                    if(regular!=null&&Verified(regular.Pick)&&ChainSheets.FitsPage(regular.Pick.Layouts.Pages[0],Stock)){
                         output(regular);return;
                     }
                     if(!canPage){
@@ -620,6 +658,7 @@ namespace FactoryCompass
                     }
                     if(Chain==null)Chain=new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false,true);
                     Stock chosen;
+                    if(Trace!=null)Trace("Split");
                     var group=ChainSheets.Modules(Chain,Stock,canceled,out chosen);
                     if(!canceled())output(new Result{Pick=group,Equipment=chosen,Complete=true,
                         Tested=group.ModuleCandidates+(regular==null?0:regular.Tested),Forecasts=group.ModuleTrials+(regular==null?0:regular.Forecasts)});

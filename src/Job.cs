@@ -66,7 +66,7 @@ namespace FactoryCompass {
         bool TryBeginJob(){
             if(sheets==null)return false;
             if(lineUi.FactoryMode&&!mallUi.Refill&&(sheets.Single||sheets.Modular)&&
-                (!AutoPlan.Safe(sheets.Trial)||sheets.Trial.Seconds<=0||sheets.TransportBound<.999999||
+                (!AutoPlan.Verified(sheets)||
                     sheets.Layouts.Pages.Any(bp=>!ChainSheets.FitsPage(bp,lineUi.ActiveStock)))){
                 Alert("产量、物流或场地核验未通过，已拦截建造。");return false;
             }

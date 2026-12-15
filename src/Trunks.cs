@@ -162,6 +162,14 @@ namespace FactoryCompass
             internal Circuit Net;
             internal int Side, X, Z, Min, Max, Edge;
             internal int Branches { get { return Net.Trunk ? Net.Segments.Count : 2; } }
+            // A piler bank is an obstacle on every deck. In side-local
+            // coordinates the two merge stages reach inwards by 4/10
+            // cells including the port stubs. The west makeup bank also
+            // projects outwards, with its fan-out facing the machines.
+            internal bool Bank { get { return Net.Stacked || Net.PackedInputs > 0; } }
+            internal int BankReach { get { return Math.Max(SetExtraClearance(Net), StackSpace(Net)); } }
+            internal int InnerLimit { get { return X * Side - BankReach - 5; } }
+            internal int OuterLimit { get { return X * Side + (Net.External ? BankReach : 0) + 5; } }
             internal bool Overlap(Corridor c)
             {
                 return Side == c.Side && Min <= c.Max && Max >= c.Min;
@@ -310,7 +318,11 @@ namespace FactoryCompass
             foreach (var n in inner)
             {
                 int gap = x - sign * n.X;
-                if (n.Net.Trunk)
+                if (n.Bank)
+                {
+                    if (x > n.InnerLimit && x < n.OuterLimit) return false;
+                }
+                else if (n.Net.Trunk)
                 {
                     if (Math.Abs(gap) < 5) return false;
                 }
@@ -334,7 +346,7 @@ namespace FactoryCompass
         {
             if (s.KeepLanes) return originalEdge;
             var side = all.Where(c => c.Side == sign).OrderBy(c => c.X * sign).ToList();
-            if (side.Count < 2 || side.Any(c => c.Net.Stacked || c.Net.PackedInputs > 0)) return originalEdge;
+            if (side.Count < 2 || side.All(c => c.Net.Trunk || c.Bank)) return originalEdge;
             var rowsWithBelts = new HashSet<int>(paths.SelectMany(p => p.Segments).Select(r => r.Y));
             var old = side.Select(c => c.X).ToArray();
             int edge = LayerPass(side, sign, rowsWithBelts, false);
@@ -365,9 +377,16 @@ namespace FactoryCompass
             {
                 var c = side[i];
                 int old = sign * c.X, best = old;
-                if (!c.Net.Trunk)
+                if (!c.Net.Trunk && !c.Bank)
                 {
-                    var overlap = side.Take(i).Where(c.Overlap).ToArray();
+                    // Include fixed banks on both sides of this run, even
+                    // before we visit their columns. Keep the original side
+                    // of each bank so no new ramp traverses its machinery.
+                    var overlap = side.Where((n, j) => (j < i || n.Bank) && c.Overlap(n)).ToArray();
+                    int start = c.Edge + margin;
+                    foreach (var bank in overlap)
+                        if (bank.Bank && sign * bank.X <= old)
+                            start = Math.Max(start, bank.OuterLimit);
                     for (int z = 0; z <= 3; ++z)
                     {
                         // Horizontal bridges travel at z=1. Reuse that level
@@ -375,7 +394,7 @@ namespace FactoryCompass
                         if (z == 1 && rowsWithBelts.Any(y => c.Min < y && y < c.Max)) continue;
                         // Two cells per level plus a flat lead before turning.
                         int climb = aligned && z == 2 ? 3 : z;
-                        int first = c.Edge + Math.Max(margin, reach + 2 * climb + 1);
+                        int first = Math.Max(start, c.Edge + reach + 2 * climb + 1);
                         for (int x = first; x < best; ++x)
                         {
                             if (!ClearDeck(overlap, x, z, sign)) continue;

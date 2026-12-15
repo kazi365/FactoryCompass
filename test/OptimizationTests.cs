@@ -17,8 +17,12 @@ public static partial class ChainTests {
         Eq(.3+.25*2+.2*2+.25,a.Score(OptimizeWeights.Balanced,min));
         Eq(1,new Objective().Score(custom,new Objective()));
         var safe=Candidate(20,120,1);safe.Raw=200;safe.Power=100;
-        var blocked=Candidate(1,1,1);blocked.Trial.Blocked=1;
-        var side=Candidate(1,1,1);side.Trial.SideBlocked=1;
+        safe.Trial.Backpressure=120;
+        A(AutoPlan.Safe(safe.Trial),"meeting the target permits main-lane backpressure");
+        A(AutoPlan.Safe(Candidate(1,1,1-1e-10).Trial)&&!AutoPlan.Safe(Candidate(1,1,1-2e-10).Trial),
+            "steady fulfilment tolerance");
+        var blocked=Candidate(1,1,1);blocked.Trial.FatalBlocked=1;
+        var side=Candidate(1,1,1);side.Trial.SteadySideBlocked=1;
         var starved=Candidate(1,1,.999998);starved.Trial.Waiting=100;
         var missing=Candidate(1,1,1,1);var oversized=Candidate(2,121,1);
         A(!AutoPlan.Safe(blocked.Trial)&&!AutoPlan.Safe(side.Trial)&&!AutoPlan.Safe(starved.Trial),"throughput veto");
@@ -90,8 +94,8 @@ public static partial class ChainTests {
                 var copy=RoundTrip(page);Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
                 GridCheck(copy);TransportGraph(copy,q);
             }
-            Console.WriteLine("1804 {0}: area={1} parts={2} MW={3:F4} raw={4:F4} rate={5:F5} blocked={6}/{7}",
-                names[picks.Count],q.Area,q.Parts,q.Power,q.Raw,trial.Rate[product],trial.Blocked,trial.SideBlocked);
+            Console.WriteLine("1804 {0}: area={1} parts={2} MW={3:F4} raw={4:F4} rate={5:F5} fatal/side={6}/{7}",
+                names[picks.Count],q.Area,q.Parts,q.Power,q.Raw,trial.Rate[product],trial.FatalBlocked,trial.SteadySideBlocked);
             picks.Add(q);
         }
         A(picks.Count==4&&picks.Select(q=>q.Metrics).Distinct().Count()==4,"four distinct plans");

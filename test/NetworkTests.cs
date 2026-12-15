@@ -98,13 +98,24 @@ public static partial class ChainTests {
     }
     static ChainSheets GeometryOne(Planner p,Stock s,int id,int rate,bool lockedArm=false){
         if(lockedArm){
-            // These historical grade-II fixtures visibly backpressure. Retain
-            // their geometry tests, assert that no unsafe plan is returned,
-            // and require recovery when automatic sorter choice is restored.
+            // The belt recipe meets its target on grade II. The other
+            // locked fixtures have a real 25% transport shortfall.
             var single=DiagnosticSingle(p,s,id,rate);
-            A(single.Trial.Blocked>0&&!AutoPlan.Safe(single.Trial),"expected backpressure on locked sorter "+id);
-            var rejected=PlanNetwork(p,s,id,rate);
-            A(rejected!=null&&rejected.Complete&&rejected.Pick==null&&rejected.Problem.Length>0,"blocked locked sorter published "+id);
+            var fixedGrade=PlanNetwork(p,s,id,rate);
+            if(id==GameIds.BeltI){
+                A(single.Trial.Backpressure>0&&AutoPlan.Safe(single.Trial)&&single.Trial.Rate[id]>=rate-1e-8,
+                    "locked sorter handles the requested belt rate");
+                A(fixedGrade!=null&&fixedGrade.Complete&&fixedGrade.Pick!=null&&fixedGrade.Pick.Single,
+                    "lock-compatible belt line must be published without splitting");
+                AssertPublished(fixedGrade.Pick,s);
+                A(fixedGrade.Pick.Layouts.Pages.Single().buildings.Where(b=>Stock.Arms.Contains(b.itemId))
+                    .All(b=>b.itemId==GameIds.SorterII),"locked grade preserved");
+            }else{
+                A(single.Trial.FatalBlocked>0&&single.Trial.Fulfilment<1&&single.TransportBound<1&&
+                    !AutoPlan.Safe(single.Trial),"locked sorter cannot meet demand "+id);
+                A(fixedGrade!=null&&fixedGrade.Complete&&fixedGrade.Pick==null&&fixedGrade.Problem.Length>0,
+                    "undersupplied locked sorter published "+id);
+            }
             var automatic=s.Fresh();automatic.ArmTier=0;
             GetOne(p,automatic,id,rate);
             return single;
@@ -115,7 +126,7 @@ public static partial class ChainTests {
         if(!q.Modular)return q;
         var geometry=DiagnosticSingle(p,s,id,rate);
         if(geometry.Trial.Fulfilment<.999999&&s.ArmTier==0&&s.BeltTier==0){
-            // Blocked candidates stop early in the production search. A
+            // Side-blocked candidates may stop early in the search. A
             // geometry test still needs a full fixed-window measurement.
             var fast=s.Fresh();fast.ArmTier=fast.BeltTier=3;
             geometry=DiagnosticSingle(p,fast,id,rate);
@@ -143,6 +154,23 @@ public static partial class ChainTests {
     static void TransportTests(){
         var p=Warper();
         var s=Inventory(p);s.Single=s.Factory=true;s.Mode=1;s.BeltTier=3;s.ArmTier=1;
+        // One 180/min smelter can idle behind a 90/min output arm. The
+        // same physical line fails at 91/min. Only the final 60 seconds
+        // count, even when early rejection is enabled.
+        var line=s.Fresh();line.Tier=3;line.ArmTier=3;
+        foreach(int goal in new[]{90,91}){
+            var graph=Build(p,line,Basket(1101),goal);
+            var page=ChainSheets.One(graph,line);
+            var outlet=page.Layouts.Pages.Single().buildings.Single(b=>Stock.Arms.Contains(b.itemId)&&b.filterId==1101);
+            outlet.itemId=GameIds.SorterI;
+            var flow=page.Forecast(graph,line,()=>false,false,0,true);
+            Eq(90,flow.Rate[1101]);
+            A(flow.Seconds==240&&flow.SteadySideBlocked==0,"warm-up must not prune the candidate");
+            if(goal==90)A(flow.Backpressure==60&&flow.FatalBlocked==0&&AutoPlan.Safe(flow),
+                "rounded final capacity may idle when demand is met");
+            else A(flow.FatalBlocked==60&&flow.Backpressure==0&&!AutoPlan.Safe(flow),
+                "final outlet bottleneck must veto a real shortfall");
+        }
         foreach(int span in new[]{2,3}){
             double cap=90.0/span;
             var arms=Layout.SpanFixture(s.Fresh(),span,cap*1.7);
@@ -162,23 +190,26 @@ public static partial class ChainTests {
         var bp=q.Layouts.Pages[0];
         A(q.SideOutlets.Count==1,"byproduct has separate exit");
         var good=q.Forecast(chain,s);
-        A(good.Rate[1114]>359.9&&good.Vented[1120]>719.9&&good.SideBlocked==0,"two goods at design rate");
+        A(good.Rate[1114]>359.9&&good.Vented[1120]>719.9&&good.SteadySideBlocked==0&&AutoPlan.Safe(good),"two goods at design rate");
         var sides=bp.buildings.Where(b=>Stock.Arms.Contains(b.itemId)&&b.filterId==1120).ToList();
         A(sides.Count==3,"each machine discharges hydrogen");
         foreach(var arm in sides)arm.itemId=2011;
         q.Audit(chain,s);
         var slow=q.Forecast(chain,s);
-        A(slow.SideBlocked>0&&slow.Blocked>=slow.SideBlocked&&slow.Rate[1114]<100,"slow side inserter blocks main yield");
+        A(slow.SteadySideBlocked>0&&slow.FatalBlocked>=slow.SteadySideBlocked&&!AutoPlan.Safe(slow)&&slow.Rate[1114]<100,"slow side inserter blocks main yield");
+        var pruned=q.Forecast(chain,s,()=>false,false,0,true);
+        A(pruned.Seconds==slow.Seconds-60+1&&pruned.SteadySideBlocked>0&&pruned.FatalBlocked>0&&
+            !AutoPlan.Safe(pruned),"prune blocked side discharge only inside the measured window");
         A(q.Constraints.Any(x=>x.Contains("副产物")&&x.Contains("分拣不足")),"inserter audit");
         foreach(var arm in sides)arm.itemId=2014;
         var end=bp.buildings[q.SideOutlets.Keys.Single()];end.itemId=2001;
         q.Audit(chain,s);
         var belt=q.Forecast(chain,s);
-        A(belt.SideBlocked>0&&Math.Abs(belt.Rate[1114]-180)<.1&&Math.Abs(belt.Vented[1120]-360)<.1,"belt backpressure");
+        A(belt.SteadySideBlocked>0&&belt.FatalBlocked>=belt.SteadySideBlocked&&!AutoPlan.Safe(belt)&&Math.Abs(belt.Rate[1114]-180)<.1&&Math.Abs(belt.Vented[1120]-360)<.1,"belt backpressure");
         A(q.Constraints.Any(x=>x.Contains("副产物")&&x.Contains("出料带不足"))&&!q.Constraints.Any(x=>x.Contains("分拣不足")),"belt audit updates");
         s.StackOutput=2;q.Audit(chain,s);
         A(q.Forecast(chain,s).Rate[1114]>=359.99&&!q.Constraints.Any(x=>x.Contains("出料带不足")),"output research only on stack-fed belt");
-        Console.WriteLine("Span 2/3 plus stack tech OK. Synthetic dual-output main {0:F1}, restricted arm {1:F1}, restricted belt {2:F1}, side blocks {3}",good.Rate[1114],slow.Rate[1114],belt.Rate[1114],belt.SideBlocked);
+        Console.WriteLine("Span 2/3 plus stack tech OK. Synthetic dual-output main {0:F1}, restricted arm {1:F1}, restricted belt {2:F1}, side blocks {3}",good.Rate[1114],slow.Rate[1114],belt.Rate[1114],belt.SteadySideBlocked);
     }
     static void IntegrationTests(){
         var p=Warper();
@@ -320,7 +351,7 @@ public static partial class ChainTests {
             var copy=RoundTrip(bp);Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
             GridCheck(copy);TransportGraph(copy,q);
             var flow=q.Forecast(c,s);
-            encodings.Add(bp.ToBase64String()+"|"+flow.Rate[product].ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+flow.SideBlocked);
+            encodings.Add(bp.ToBase64String()+"|"+flow.Rate[product].ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+flow.SteadySideBlocked);
             var original=s.Fresh();original.KeepLanes=original.KeepOrder=true;
             var legacy=ChainSheets.One(c,original);
             var page=legacy.Layouts.Pages.Single();

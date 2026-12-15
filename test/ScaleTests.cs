@@ -41,9 +41,9 @@ public static partial class ChainTests {
         }
         var labs=q.Layouts.Pages.SelectMany(bp=>bp.buildings).Where(Lab).ToArray();
         A(labs.Length==q.Units.Values.SelectMany(x=>x).Count(job=>job.Kind==2),name+" installed count");
-        Console.WriteLine("PASS {0} pages={1} parts={2} labs={3} bases={4} levels={5} rate={6:F4} blocked={7}/{8}",
+        Console.WriteLine("PASS {0} pages={1} parts={2} labs={3} bases={4} levels={5} rate={6:F4} fatal={7} side={8} backpressure={9}",
             name,pageNumber,q.Parts,labs.Length,labs.Count(b=>b.localOffset_z==0),labs.Length==0?0:1+labs.Max(b=>b.localOffset_z)/3,
-            q.Trial.Rate[product],q.Trial.Blocked,q.Trial.SideBlocked);
+            q.Trial.Rate[product],q.Trial.FatalBlocked,q.Trial.SteadySideBlocked,q.Trial.Backpressure);
         return q;
     }
 

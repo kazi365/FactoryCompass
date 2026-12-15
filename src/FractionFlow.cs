@@ -38,7 +38,7 @@ namespace FactoryCompass {
             internal Pass Return,Collector;
             internal double MakeUp,Throughput,Outlet,Probability,Returning,Pending;
             internal int Delay;
-            internal double Step(int second,FlowResult result){
+            internal double Step(int second,int measureFrom,FlowResult result){
                 // Priority input is the return. Makeup fills only unoccupied
                 // capacity. A full product lane holds hydrogen upstream.
                 double sent=Math.Min(Pending,Outlet);
@@ -49,7 +49,7 @@ namespace FactoryCompass {
                     double available=hop.Shift(feed);
                     double potential=available*hop.Utilization*Probability;
                     double converted=Math.Min(potential,Math.Max(0,Outlet*2-Pending));
-                    if(converted+1e-8<potential)result.Blocked++;
+                    if(second>measureFrom&&converted+1e-8<potential)result.FatalBlocked++;
                     Pending+=converted;
                     feed=available-converted;
                 }
@@ -127,19 +127,20 @@ namespace FactoryCompass {
             if(count==0||count!=a.Count(b=>b.itemId==GameIds.Fractionator))throw new InvalidDataException("分馏回路不完整");
             const int product=GameIds.Deuterium,window=180;
             var flow=new FlowResult{Seconds=1200,Nodes=count};
+            int measureFrom=flow.Seconds-window;
             double made=0,measured=0;
             for(int second=1;second<=flow.Seconds;second++){
                 if((second&15)==0&&cancel!=null&&cancel())throw new OperationCanceledException();
                 double sent=0;
-                foreach(var ring in rings)sent+=ring.Step(second,flow);
+                foreach(var ring in rings)sent+=ring.Step(second,measureFrom,flow);
                 made+=sent;
                 if(made>=1&&!flow.First.ContainsKey(product))flow.First[product]=second;
-                if(second>flow.Seconds-window)measured+=sent;
+                if(second>measureFrom)measured+=sent;
             }
             flow.Made[product]=made;flow.Upper[product]=Capacity[product];
             flow.Delivered[product]=flow.Rate[product]=60*measured/window;
             flow.Fulfilment=Math.Min(1,flow.Rate[product]/SpecialTarget);
-            if(flow.Fulfilment<.999999)flow.Worst=product;
+            if(flow.Fulfilment<FlowResult.Target)flow.Worst=product;
             return flow;
         }
     }

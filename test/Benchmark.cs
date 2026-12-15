@@ -89,7 +89,7 @@ public static partial class ChainTests {
         int total=0,ok=0,pass=0;
         using(var log=new StreamWriter(dest,false,new System.Text.UTF8Encoding(true))){
             log.AutoFlush=true;
-            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate,preference,width,noStations,preset,raw,blocked,sideBlocked,waiting,processMs,candidates,coaters,bottles,inputs,steadyWaiting");
+            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate,preference,width,noStations,preset,raw,blocked,sideBlocked,waiting,processMs,candidates,coaters,bottles,inputs,steadyWaiting,backpressure,fatalBlocked,steadySideBlocked");
             var scenarios=layoutChecks?LayoutCases():Scenarios(p);
             foreach(var sc in scenarios.Where(v=>Regex.IsMatch(v.Name,pattern))){
                 var s=basic.Fresh();int id=sc.Id;
@@ -104,6 +104,9 @@ public static partial class ChainTests {
 #endif
                 var task=new AutoPlan{Recipes=p,Product=id,PerMinute=sc.Rate,Stock=s,Family=i=>i,
                     Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};
+#if FC030
+                if(layoutChecks)task.Trace=line=>Console.WriteLine(sc.Name+" "+line);
+#endif
                 var t=Stopwatch.StartNew();
                 AutoPlan.Result r=null;AutoPlan model=task;ChainSheets q=null;
                 string why="",late="";int forecasts=0;
@@ -186,14 +189,18 @@ public static partial class ChainTests {
                 t.Stop();
                 var pieces=q==null?new BlueprintBuilding[0]:q.Layouts.Pages.SelectMany(b=>b.buildings).ToArray();
                 bool success=why=="";
+#if FC030
+                bool met=success&&AutoPlan.Safe(q.Trial);
+#else
                 bool met=success&&q.Trial.Fulfilment>=.999999;
+#endif
                 if(success)ok++;if(met)pass++;total++;
                 int recipe=q==null?0:q.SpecialLine?(q.IsFractionator?115:q.LoopRecipe):model.Chain.Nodes[id].Recipe.Id;
                 log.WriteLine(string.Join(",",new object[]{sc.Name,id,s.Name(id),sc.Rate,sc.Cap,sc.Height,success?1:0,why,
                     q==null?0:q.Layouts.Pages.Count,q==null?0:q.Layouts.Pages.Max(b=>b.buildings.Length),q==null?0:q.Area,
                     pieces.Length,pieces.Count(b=>Stock.Belts.Contains(b.itemId)),pieces.Count(b=>b.itemId==2001||b.itemId==2002),
                     q==null?0:Math.Round(q.Power,5),q==null?0:Math.Round(PlantBalance.At(q.Trial.Rate,id),5),
-                    q==null?0:Math.Round(q.Trial.Fulfilment,8),met?1:0,Math.Round(t.Elapsed.TotalMilliseconds,2),r==null?0:r.Tested,
+                    q==null?"0":q.Trial.Fulfilment.ToString("R",CultureInfo.InvariantCulture),met?1:0,Math.Round(t.Elapsed.TotalMilliseconds,2),r==null?0:r.Tested,
                     pieces.Count(b=>b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)),pieces.Count(b=>Layout.Tower(b.itemId)),
                     pieces.Count(b=>b.itemId==2040),recipe,q==null?"":string.Join(" / ",q.Constraints.ToArray()),forecasts,
                     q==null?0:q.Trial.Seconds,q==null?"":string.Join(" ",q.Trial.Lost.OrderByDescending(v=>v.Value).Take(3).Select(v=>s.Name(v.Key)).ToArray()),late,
@@ -206,9 +213,10 @@ public static partial class ChainTests {
                     ""
 #endif
 #if FC030
-                    ,q==null?-1:q.Trial.SteadyWaiting
+                    ,q==null?-1:q.Trial.SteadyWaiting,q==null?-1:q.Trial.Backpressure,
+                    q==null?-1:q.Trial.FatalBlocked,q==null?-1:q.Trial.SteadySideBlocked
 #else
-                    ,""
+                    ,"","","",""
 #endif
                 }.Select(Cell).ToArray()));
                 if(layoutChecks)Console.WriteLine("{0}: {1} {2}",sc.Name,met?"OK":"FAILED",success?"rate="+q.Trial.Rate[id]:why);

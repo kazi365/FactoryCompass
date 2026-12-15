@@ -121,16 +121,20 @@ public static partial class ChainTests {
         s.Limit=300;
         var winner=GetOne(p,s,1203,120).Pick;
         AssertPublished(winner,s);
-        var motor=winner.Single?winner:DiagnosticSingle(p,s,1203,120);
-        A(motor.Single && motor.Parts<=300 && motor.Docks==0 && motor.Trial.Fulfilment>=.999999,
+        A(winner.Single && winner.Parts<=300 && winner.Docks==0 && AutoPlan.Safe(winner.Trial),
             "automatic motor line fits cap 300 without requesting stations");
         s.Limit=200;
         var split=GetOne(p,s,1203,120).Pick;
         AssertPublished(split,s);
-        // The historical compact motor blueprint backpressures in v0.3.0.
-        // Isolate shortlist site and cap behavior using a synthetic safe trial.
-        if(!AutoPlan.Safe(single.Trial))A(published.Modular,"blocked single cannot be published");
-        single.Trial=new FactoryCompass.FlowResult();
+        // Preserve the actual spare upstream capacity through the
+        // ranking, publication and page-limit tests.
+        A(single.Trial.Backpressure>0&&AutoPlan.Safe(single.Trial)&&single.Trial.FatalBlocked==0,
+            "full upstream belts with sufficient motor output");
+        A(published.Single&&published.Docks==0&&published.Trial.Backpressure>0&&
+            published.Trial.Seconds==single.Trial.Seconds&&published.Trial.Rate[1203]>=120-1e-8,
+            "do not prune a balanced motor line or replace it with towers");
+        A(split.Modular&&split.Trial.Backpressure>0&&split.Trial.FatalBlocked==0&&split.Trial.SteadySideBlocked==0,
+            "preserve nonfatal pressure across tower pages");
         var choices=new[]{single,split};
         A(RecipeSearch.Shortlist(choices,s).Single()==split,"cap applies per page");
         s.Limit=0;
@@ -195,6 +199,13 @@ public static partial class ChainTests {
         A(actual<ideal&&actual>=1400&&Math.Abs(actual-longRing.Capacity[1121])<1e-5,"derated long ring sizes correctly");
         A(repacked>actual&&Math.Abs(repacked-2*7200*ChainSheets.FractionYield(4,n/2,.01))<1e-5,
             "each piler bank resets its own segment");
+        // Keep all 22 fractionators and reduce the product collector to
+        // 360/min. Even a lower delivery target must not hide an outlet jam.
+        foreach(var k in longRing.Discharge.Keys)longRing.Layouts.Pages.Single().buildings[k].itemId=GameIds.BeltI;
+        longRing.SpecialTarget=300;
+        var capped=longRing.Forecast(null,s);
+        A(capped.Rate[1121]>=300&&capped.Fulfilment==1&&capped.FatalBlocked>0&&
+            capped.Backpressure==0&&!AutoPlan.Safe(capped),"blocked deuterium outlet overrides fulfilled demand");
         s.Variant=0;
         var boundary=ChainSheets.FractionateOne(s,1420);
         A(boundary.Units[1121].Count>n&&boundary.Trial.Rate[1121]>=1420,"add capacity near crossover");
@@ -282,7 +293,10 @@ public static partial class ChainTests {
         var hydrogen=ring.Layouts.Pages.Single().buildings.First(b=>b.outputObj!=null&&b.outputObj.itemId==GameIds.Fractionator);
         hydrogen.itemId=2001;
         A(ring.Forecast(null,frac).Rate[1121]<normal*.5,"slower recirculation lowers actual output");
-        ring.Discharge.Clear();Eq(0,ring.Forecast(null,frac).Rate[1121]);
+        ring.Discharge.Clear();
+        var sealedRing=ring.Forecast(null,frac);
+        Eq(0,sealedRing.Rate[1121]);
+        A(sealedRing.FatalBlocked>0&&!AutoPlan.Safe(sealedRing),"closed fractionator outlet");
         p.Add(new Formula{Id=58,Type=5,Ticks=240,In=new[]{1114,1120},Qty=new[]{1,2},Out=new[]{1120,1109},Yield=new[]{3,1}});
         p.Add(new Formula{Id=121,Type=5,Ticks=240,In=new[]{1114,1120,1006},Qty=new[]{2,1,1},Out=new[]{1114},Yield=new[]{3}});
         foreach(var id in new[]{58,121}){

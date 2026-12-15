@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using FactoryCompass;
 
@@ -45,11 +46,65 @@ public static partial class ChainTests
         Console.WriteLine("{0} geometry and round trips OK in {1}", count, Path.GetFileName(folder));
     }
 
+    static void MixedTrunks(Planner planner, Stock basic, string folder)
+    {
+        // Switching on v5 for existing lanes must not turn a 360+240
+        // exit into two 300/min exits, nor merge two saturated lanes.
+        foreach (int variant in new[] {2, 5})
+        foreach (int rate in new[] {600, 720})
+        {
+            var s = basic.Fresh();
+            s.Tier = s.BeltTier = 1; s.ArmTier = 3; s.Variant = variant;
+            var plan = Build(planner, s, Basket(1101), rate);
+            var line = ChainSheets.One(plan, s);
+            var inputs = line.Layouts.Pages.Single().buildings.Where(b => Stock.Belts.Contains(b.itemId) &&
+                b.parameters.Length >= 2 && b.parameters[0] == 1001).Select(b => b.parameters[1]).OrderBy(x => x);
+            bool split = variant == 2 && rate == 600;
+            A(inputs.SequenceEqual(split ? new[] {300, 300} : new[] {rate - 360, 360}) &&
+                line.FeedPilers == (split ? 2 : 0) && AutoPlan.Safe(line.Forecast(plan, s)), "packed exit diversity");
+        }
+        // A two-lane west merge shares a side with decks 2/3. The other
+        // case has a four-lane east tree with an elevated run outside it.
+        foreach (int product in new[] {2302, 2030})
+        {
+            bool four = product == 2030;
+            int sign = four ? 1 : -1, rate = four ? 240 : 300;
+            var s = basic.Fresh();
+            s.Tier = 2; s.BeltTier = 1; s.ArmTier = 4; s.Variant = 5;
+            var plan = Build(planner, s, Basket(product), rate, null, 1120, 1121, 1208);
+            var q = ChainSheets.One(plan, s);
+            var page = RoundTrip(q.Layouts.Pages.Single());
+            Layout.ValidatePowerClearance(page);
+            TransportGraph(page, q);
+            GridCheck(page);
+            q.Layouts.Pages[0] = page;
+            var flow = q.Forecast(plan, s, null, true, 720);
+            A(ChainSheets.FitsPage(page, s) && q.TransportBound >= .999999 && AutoPlan.Safe(flow) &&
+                flow.Rate[product] >= rate - 1e-8, "mixed bank flow");
+            float edge = page.buildings.Where(b => b.recipeId > 0).Max(b => sign * b.localOffset_x);
+            var lanes = page.buildings.Where(b => Stock.Belts.Contains(b.itemId) && b.outputObj != null &&
+                b.outputObj.localOffset_x == b.localOffset_x && b.outputObj.localOffset_y != b.localOffset_y &&
+                b.localOffset_z == b.outputObj.localOffset_z && sign * b.localOffset_x > edge).ToArray();
+            var bank = lanes.Where(b => flow.Load[b.index].Limit == (four ? 4 : 2) * 360).ToArray();
+            A(bank.Length > 0 && q.FeedPilers >= (four ? 6 : 2), "missing packed trunk");
+            float outer = bank.Max(b => sign * b.localOffset_x);
+            var shared = lanes.GroupBy(b => sign * b.localOffset_x).Any(g => g.Key >= outer + 5 &&
+                g.Any(b => b.localOffset_z == 0) && g.Any(b => b.localOffset_z == (four ? 2 : 3) &&
+                    b.localOffset_y >= bank.Min(v => v.localOffset_y) && b.localOffset_y <= bank.Max(v => v.localOffset_y)));
+            A(shared, "no shared 3D column overlapping the packed trunk on its own side");
+            Console.WriteLine("Mixed {0} x{1}, {2}x{3}, {4} pilers, {5:F6}/min, fatal {6}, backpressure {7}",
+                product, rate, page.dragBoxSize_x, page.dragBoxSize_y, q.FeedPilers, flow.Rate[product], flow.FatalBlocked, flow.Backpressure);
+            if (folder != "") File.WriteAllText(Path.Combine(folder, "mixed-" + product + "-" + rate + ".txt"), page.ToBase64String());
+        }
+    }
+
     public static void GeometryChecks(string fixture, string folder)
     {
         Stock basic;
         var planner = Vanilla(fixture, out basic);
         if (folder != "") Directory.CreateDirectory(folder);
+        Layout.CheckBankLimits(basic);
+        MixedTrunks(planner, basic, folder);
         foreach (int product in new[] {1101, 1301, 2040, 2302})
         {
             var s = basic.Fresh();
@@ -68,7 +123,7 @@ public static partial class ChainTests
             GridCheck(page);
             q.Layouts.Pages[0] = page;
             var trial = q.Forecast(chain, s);
-            A(trial.Blocked == 0 && trial.SideBlocked == 0 && trial.Fulfilment >= 1 && trial.Rate[product] >= rate,
+            A(AutoPlan.Safe(trial) && trial.Rate[product] >= rate - 1e-8,
                 "incomplete physical forecast for " + product);
             var pieces = page.buildings;
             if (product == 1101 || product == 1301)
@@ -138,8 +193,8 @@ public static partial class ChainTests
                         span.localOffset_y + Math.Sign(span.outputObj.localOffset_y - span.localOffset_y), span.localOffset_z);
                 }, "interior of a stretched belt");
             }
-            Console.WriteLine("{0} x{1}/min, {2} cells, {3} parts, {4:F6}/min, blocked {5}, side {6}",
-                product, rate, q.Area, q.Parts, trial.Rate[product], trial.Blocked, trial.SideBlocked);
+            Console.WriteLine("{0} x{1}/min, {2} cells, {3} parts, {4:F6}/min, fatal {5}, steady side {6}",
+                product, rate, q.Area, q.Parts, trial.Rate[product], trial.FatalBlocked, trial.SteadySideBlocked);
             if (folder != "") File.WriteAllText(Path.Combine(folder, "geometry-" + product + "-" + rate + ".txt"), page.ToBase64String());
         }
         foreach(int product in new[]{1101,1201})
@@ -157,10 +212,36 @@ public static partial class ChainTests
             A(layout.Packed.Contains(1001)&&(product==1101||layout.Packed.Contains(1101)),"missing bank "+product+" "+rate);
             int layers=rate==600?2:4;
             Eq(layers*360,sheet.buildings.Where(q=>Stock.Belts.Contains(q.itemId)).Max(q=>flow.Load[q.index].Limit));
-            Console.WriteLine("Stack {0} x{1}, {2} cells, {3} parts, {4:F6}/min, blocked {5}, side {6}, waits {7}, steady waits {8}, {9} pilers, {10} splitters, {11} MW",
-                product,rate,layout.Area,layout.Parts,flow.Rate[product],flow.Blocked,flow.SideBlocked,flow.Waiting,flow.SteadyWaiting,
+            Console.WriteLine("Stack {0} x{1}, {2} cells, {3} parts, {4:F6}/min, fatal {5}, steady side {6}, waits {7}, steady waits {8}, {9} pilers, {10} splitters, {11} MW",
+                product,rate,layout.Area,layout.Parts,flow.Rate[product],flow.FatalBlocked,flow.SteadySideBlocked,flow.Waiting,flow.SteadyWaiting,
                 layout.FeedPilers,layout.FeedSplitters,layout.Power);
             if(folder!="")File.WriteAllText(Path.Combine(folder,"stack-"+product+"-"+rate+".txt"),sheet.ToBase64String());
+        }
+    }
+}
+
+namespace FactoryCompass
+{
+    internal sealed partial class Layout
+    {
+        internal static void CheckBankLimits(Stock stock)
+        {
+            foreach (int sign in new[] {-1, 1})
+            foreach (bool makeup in new[] {false, true})
+            {
+                var net = new Circuit {Trunk = true, Stacked = true, PackedInputs = 4, External = makeup};
+                var bank = new Corridor {Side = sign, X = 25 * sign, Min = 0, Max = 20, Net = net};
+                int end = makeup ? 40 : 30;
+                for (int z = 0; z <= 3; ++z)
+                    for (int x = 10; x <= end; ++x)
+                        if (ClearDeck(new[] {bank}, x, z, sign) != (x == 10 || x == end))
+                            throw new Exception("incomplete packed-tree clearance");
+                var run = new Corridor {Side = sign, X = 45 * sign, Min = 4, Max = 15, Net = new Circuit()};
+                var layout = new Layout(stock.Fresh()) {margin = 5};
+                layout.LayerPass(new List<Corridor> {bank, run}, sign, new HashSet<int>(), false);
+                if (run.X != sign * end || bank.X != 25 * sign || bank.Z != 0)
+                    throw new Exception("a deck jumped across a fixed piler bank");
+            }
         }
     }
 }

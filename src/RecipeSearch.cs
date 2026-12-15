@@ -236,12 +236,12 @@ namespace FactoryCompass {
             if(valid.Count>0)all=valid;
             else if(stock.Limit>0&&all.Any(q=>q.LargestPage<=stock.Limit))
                 all.RemoveAll(q=>q.LargestPage>stock.Limit);
-            if(all.Any(q=>AutoPlan.Safe(q.Trial)))all.RemoveAll(q=>!AutoPlan.Safe(q.Trial));
+            if(all.Any(q=>AutoPlan.Verified(q)))all.RemoveAll(q=>!AutoPlan.Verified(q));
             double rate=all.Max(q=>Math.Min(1,q.Trial.Fulfilment));
             all.RemoveAll(q=>q.Trial.Fulfilment+1e-6<rate);
             int missing=all.Min(q=>q.Missing);
             all.RemoveAll(q=>q.Missing>missing);
-            if(all.Any(q=>q.Single&&AutoPlan.Safe(q.Trial)))all.RemoveAll(q=>q.Modular);
+            if(all.Any(q=>q.Single&&AutoPlan.Verified(q)))all.RemoveAll(q=>q.Modular);
             return all;
         }
         internal void Run(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
@@ -264,6 +264,7 @@ namespace FactoryCompass {
                     if(stop())return;
                     if(i>=CandidateCount&&eligible.Count>0)break;
                     var o=candidates[i];
+                    o.Model.Trace=root.Trace;
                     o.Model.Run(stop,r=>{
                         if(r.Complete)o.Result=r;
                     });
@@ -274,7 +275,7 @@ namespace FactoryCompass {
                         continue;
                     }
                     var pick=o.Result.Pick;
-                    if(!AutoPlan.Safe(pick.Trial)||!Buildable(pick,root.Stock))continue;
+                    if(!AutoPlan.Verified(pick)||!Buildable(pick,root.Stock))continue;
                     var actual=pick.NetInlets;
                     if(o.Auto.Any(id=>!actual.ContainsKey(id)||!Covers(id,actual[id])))continue;
                     o.Feeds=new Dictionary<int,double>(actual);

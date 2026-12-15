@@ -31,7 +31,7 @@ namespace FactoryCompass {
                     old[b.index]=b.itemId;b.itemId=(short)id;b.modelIndex=(short)stock.Model(id);Changes[b.index]=id;
                 }
                 Layout.Validate(bp);Layout.ValidatePowerClearance(bp);Inspect(chain,stock);
-                if(Single&&(!AutoPlan.Safe(Trial)||TransportBound<.999999))
+                if(Single&&!AutoPlan.Verified(this))
                     throw new InvalidOperationException("替换会导致掉产或堵塞，已恢复原设备");
             }catch{
                 foreach(var pair in old){var b=bp.buildings[pair.Key];b.itemId=(short)pair.Value;b.modelIndex=(short)stock.Model(pair.Value);}

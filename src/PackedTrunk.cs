@@ -11,10 +11,14 @@ namespace FactoryCompass
             get
             {
                 return !s.KeepLanes && !s.IntegratedMall &&
-                    (s.Routing == 3 || s.Routing == 0 && (s.Variant == 2 || s.Variant == 4)) &&
+                    (s.Routing == 3 || s.Routing == 0 && (s.Variant == 2 || s.Variant == 4 || s.Variant == 5)) &&
                     s.Unlocked(Piler) && s.Unlocked(Splitter);
             }
         }
+
+        // Variant 5 only packs equal lanes already present in the graph.
+        // Keep its original full-width product exits as a distinct option.
+        bool DividePackedExits { get { return PackingShape && (s.Routing == 3 || s.Variant != 5); } }
 
         static int SetExtraClearance(Circuit circuit)
         {
@@ -33,7 +37,7 @@ namespace FactoryCompass
             // by material alone is unsafe for unequal downstream loads.
             var groups = paths.Where(p => !p.Finish && !p.Byproduct && !p.Trunk &&
                 p.Sinks.Count == 1 && (p.External ? s.Dock == 0 || s.DockSide == 2 : p.Sources.Count == 1) &&
-                p.Rate > bandwidth * .5 && p.Rate <= bandwidth * .9 + 1e-7)
+                p.Rate > bandwidth * .5 && p.Rate <= bandwidth * .9 + 1e-7 && p.Peak <= bandwidth * .9 + 1e-7)
                 .GroupBy(p => new { p.Id, p.External, Rate = Math.Round(p.Rate, 6) })
                 .OrderBy(g => g.Key.External).ThenByDescending(g => g.Count()).ToArray();
             bool westBank = false;

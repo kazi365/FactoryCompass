@@ -14,7 +14,22 @@ namespace FactoryCompass
         // A separate late sample for lines still filling. Do not replace
         // the fixed benchmark window, inflate fulfilment, or change ranking.
         public double LateRate = -1;
-        public int Worst, Waiting, Blocked, SideBlocked, SteadyWaiting;
+        public int Worst, Waiting, SteadyWaiting;
+        public const double Target = 1 - 1e-10;
+        // Steady-window events only. Side stops are a subset of fatal
+        // stops. Preserve total stop counts for older diagnostics.
+        public int Backpressure, FatalBlocked, SteadySideBlocked;
+        public int Blocked { get { return Backpressure + FatalBlocked; } }
+        public int SideBlocked { get { return SteadySideBlocked; } }
+        internal bool HasFatalStop { get { return FatalBlocked != 0 || SteadySideBlocked != 0; } }
+
+        // Main-output stalls are provisional until delivery has been
+        // measured. Extra integral machines may idle on any stage.
+        internal void FinishWindow(int mainStops)
+        {
+            if (Fulfilment >= Target && !HasFatalStop) Backpressure += mainStops;
+            else FatalBlocked += mainStops;
+        }
         public readonly Dictionary<int, double> Vented = new Dictionary<int, double>();
         public readonly Dictionary<int, double> Made = new Dictionary<int, double>(), Rate = new Dictionary<int, double>(), Lost = new Dictionary<int, double>();
         public readonly Dictionary<int, int> First = new Dictionary<int, int>();
@@ -65,7 +80,7 @@ namespace FactoryCompass
 
         // A cycle produces both goods atomically. Bound the number of
         // completed cycles before withdrawing any of the input materials.
-        static void AdvancePlant(Plant plant, FlowResult result, int second, int measureFrom, int window)
+        static void AdvancePlant(Plant plant, FlowResult result, int second, int measureFrom, int window, ref int mainStops)
         {
             var recipe = plant.Item.Recipe;
             double possible = plant.Cycles;
@@ -82,18 +97,26 @@ namespace FactoryCompass
 
             double yield = recipe.Amount(plant.Item.Id) * plant.Item.Gain;
             double room = (plant.Output.Room - plant.Output.Qty) / yield;
+            bool sideFull = false;
             if (plant.Side != null)
             {
                 double spare = (plant.Side.Room - plant.Side.Qty) / plant.SideYield;
-                if (spare + 1e-8 < Math.Min(possible, room))
-                    result.SideBlocked++;
+                sideFull = spare + 1e-8 < possible;
                 room = Math.Min(room, spare);
             }
 
             if (room + 1e-8 < possible)
             {
                 possible = Math.Max(0, room);
-                result.Blocked++;
+                if (second > measureFrom)
+                {
+                    if (sideFull)
+                    {
+                        result.SteadySideBlocked++;
+                        result.FatalBlocked++;
+                    }
+                    else mainStops++;
+                }
             }
             else if (missingItem > 0 && second > 60)
             {
@@ -596,7 +619,7 @@ namespace FactoryCompass
             if(IntegratedMall)result.Seconds=Math.Min(7200,Math.Max(1800,600000/Math.Max(1,plants.Count)));
             if(duration>result.Seconds&&!refill&&refining==null)result.Seconds=Math.Min(duration,3600);
             int window = result.Seconds > 360 ? 180 : 60;
-            int measureFrom = result.Seconds - window;
+            int measureFrom = result.Seconds - window, mainStops = 0;
             for (int second = 1; second <= result.Seconds; second++)
             {
                 if ((second & 15) == 0 && cancel != null && cancel())
@@ -637,11 +660,11 @@ namespace FactoryCompass
 
                 if (courier != null) courier.Tick(second);
                 foreach (var plant in plants)
-                    AdvancePlant(plant, result, second, measureFrom, window);
+                    AdvancePlant(plant, result, second, measureFrom, window, ref mainStops);
 
-                // A blocked candidate cannot recover eligibility later. Never
-                // expose this truncated sample as a complete forecast.
-                if(rejectBlocked&&(result.Blocked>0||result.SideBlocked>0)){
+                // Only an irreversible side-output failure permits early exit.
+                // An ordinary full buffer says nothing about final delivery.
+                if(rejectBlocked && result.HasFatalStop){
                     result.Fulfilment=0;
                     result.Seconds=second;
                     return result;
@@ -705,6 +728,7 @@ namespace FactoryCompass
                     result.Load[plant.Index] = new LoadInfo(plant.Item.Id, plant.Made * 60 / window, plant.Cycles * 60 * plant.Item.Recipe.Amount(plant.Item.Id) * plant.Item.Gain, -1);
             }
 
+            result.FinishWindow(mainStops);
             if(refining!=null)result.Delivered[SpecialProduct]=result.Rate[SpecialProduct];
             return result;
         }

@@ -144,7 +144,7 @@ namespace FactoryCompass {
                 }
             }
         }
-        bool HasLayout {get{return lineUi.Displayed!=null&&lineUi.Displayed.Pick!=null&&AutoPlan.Safe(lineUi.Displayed.Pick.Trial)&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
+        bool HasLayout {get{return lineUi.Displayed!=null&&AutoPlan.Verified(lineUi.Displayed.Pick)&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
         PlanSpec PreviewSpec(){
             var model=lineUi.PreviewModel;var s=lineUi.Displayed.Equipment;var chosen=lineUi.Displayed.Pick;
             return new PlanSpec{Factory=true,Orders=new Dictionary<int,int>{{lineUi.Product,1}},

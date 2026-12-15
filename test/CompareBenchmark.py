@@ -16,7 +16,14 @@ def read_run(path):
     for r in rows:
         if r["ok"] not in {"0", "1"} or r["met"] not in {"0", "1"} or not math.isfinite(float(r["fulfilment"])):
             raise ValueError(f"{path}: invalid result for {r['case']}")
-        if int(r["met"]) != int(r["ok"] == "1" and float(r["fulfilment"]) >= .999999):
+        # FC020 and earlier CSVs have no steady stop counters. Never
+        # reinterpret their warm-up events using the newer safety gate.
+        measured = r.get("fatalBlocked", "") != ""
+        threshold = 1 - 1e-10 if measured else .999999
+        safe = float(r["fulfilment"]) >= threshold
+        if measured:
+            safe &= int(r["fatalBlocked"]) == 0 and int(r["steadySideBlocked"]) == 0
+        if int(r["met"]) != int(r["ok"] == "1" and safe):
             raise ValueError(f"{path}: inconsistent pass flag for {r['case']}")
     return data
 
@@ -82,6 +89,8 @@ def main():
                 row["前_"+name], row["后_"+name] = x[field], y[field]
                 if field in ("area", "parts", "belts", "MW", "ms"):
                     row["变化_"+name] = round(float(y[field])-float(x[field]),5) if key in common else ""
+            for key_name, title in (("backpressure","正常背压"),("fatalBlocked","致命堵塞"),("steadySideBlocked","稳态副产物堵塞")):
+                row["前_"+title], row["后_"+title] = x.get(key_name,""), y.get(key_name,"")
             row["候选数"] = y.get("tested","")
             row["完整模拟次数"] = y.get("forecasts","")
             row["模拟秒数"] = y.get("simSeconds","")
@@ -102,6 +111,8 @@ def main():
                 item[title+"数量"] = len(sub)
                 for f in ("area","parts","belts","lowBelts","MW","ms"):
                     item[title+"_"+f] = total(sub,f)
+            for field in ("backpressure", "fatalBlocked", "steadySideBlocked"):
+                item[field] = total(valid,field) if valid and valid[0].get(field,"") else ""
             summary.append(item)
             for why, count in Counter(r["reason"] for r in rows if r["ok"]!="1").items():
                 causes.append({"范围":label,"阶段":path.stem,"原因":why,"次数":count})

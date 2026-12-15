@@ -119,13 +119,13 @@ namespace FactoryCompass {
                             if(group.Length>1&&page.Docks!=2)continue;
                         }
                         int missing=s.InGame?page.Layouts.Bill.Sum(p=>Math.Max(0,p.Value*banks-s.Bag(p.Key))):0;
-                        if(best!=null&&best.Pick.Trial.Fulfilment>=.999999&&missing>=best.Missing)continue;
+                        if(best!=null&&AutoPlan.Safe(best.Pick.Trial)&&missing>=best.Missing)continue;
                         set.ModuleTrials++;
                         page.Trial=page.Forecast(sub,probe,stop,false,0,true);
-                        bool full=AutoPlan.Safe(page.Trial)&&page.TransportBound>=.999999;
+                        bool full=AutoPlan.Verified(page);
                         if(v==0&&!full&&local.Routing==0&&page.FeedSplitters>0)retrySerial=true;
                         if(!full||group.Length>1&&group.Any(stage=>
-                            PlantBalance.At(page.Trial.Delivered,stage.Id)*banks<stage.Rate*(1-1e-6)))continue;
+                            PlantBalance.At(page.Trial.Delivered,stage.Id)*banks<stage.Rate*FlowResult.Target))continue;
                         if(best!=null){
                             double diff=page.Trial.Fulfilment-best.Pick.Trial.Fulfilment;
                             if(diff< -1e-6||diff<=1e-6&&missing>=best.Missing)continue;
@@ -239,8 +239,9 @@ namespace FactoryCompass {
                         if(exports.ContainsKey(id))made=Math.Min(made,stage.Rate*best.Trial.Rate[id]/exports[id]);
                         set.Trial.Delivered[id]=made;
                     }
-                    set.Trial.Blocked+=best.Trial.Blocked*banks;
-                    set.Trial.SideBlocked+=best.Trial.SideBlocked*banks;
+                    set.Trial.Backpressure+=best.Trial.Backpressure*banks;
+                    set.Trial.FatalBlocked+=best.Trial.FatalBlocked*banks;
+                    set.Trial.SteadySideBlocked+=best.Trial.SteadySideBlocked*banks;
                     set.Trial.Waiting+=best.Trial.Waiting*banks;
                     set.Trial.SteadyWaiting+=best.Trial.SteadyWaiting*banks;
                     foreach(var lost in best.Trial.Lost)Plan.Add(set.Trial.Lost,lost.Key,lost.Value*banks);
@@ -256,7 +257,7 @@ namespace FactoryCompass {
                     foreach(var p in record.InputRates)Plan.Add(totals,p.Key,p.Value*banks);
                     foreach(var p in exports)Plan.Add(totals,p.Key,-p.Value*banks);
                     foreach(var p in best.Surplus)Plan.Add(totals,p.Key,-p.Value*banks);
-                    if(best.Trial.Fulfilment<.999999)set.Constraints.Add(s.Name(n.Id)+" 模块出货不足，请升级传送带或分拣器");
+                    if(!AutoPlan.Safe(best.Trial))set.Constraints.Add(s.Name(n.Id)+" 模块出货不足，请升级传送带或分拣器");
                     break;
                 }
             }
@@ -298,7 +299,7 @@ namespace FactoryCompass {
             set.Trial.Fulfilment=Math.Min(1,fraction);
             set.Trial.Rate[final.Id]=final.Final*fraction;
             set.Trial.Upper[final.Id]=set.Capacity[final.Id];
-            if(fraction<.999999)set.Trial.Worst=bottleneck.Id;
+            if(fraction<FlowResult.Target)set.Trial.Worst=bottleneck.Id;
             set.Missing=set.Layouts.Short=original.InGame?set.Layouts.Bill.Sum(p=>Math.Max(0,p.Value-original.Bag(p.Key))):0;
             s.Bag=original.Bag;s.Limit=original.Limit;
             set.EstimateSite(belts?set.Layouts.Strips.Sum(r=>r.Feeds.Length):0,0);

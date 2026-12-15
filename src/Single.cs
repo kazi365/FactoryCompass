@@ -320,7 +320,7 @@ namespace FactoryCompass
                     // Keep full-width, single-level and direct-link shapes in
                     // the search. The packing shape divides evenly before
                     // rounding machines so every branch can retain headroom.
-                    if (PackingShape && !sixInputs && left > bandwidth && left <= 4 * bandwidth &&
+                    if (DividePackedExits && !sixInputs && left > bandwidth && left <= 4 * bandwidth &&
                         (left <= 1.8 * bandwidth || left > 2 * bandwidth))
                         // Four full belts cannot fit a four-stack trunk with
                         // reserve. Use a fifth, independent overflow path.
