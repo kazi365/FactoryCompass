@@ -170,7 +170,7 @@ public static void Tick(){
       bp.buildings.Count(t=>t.itemId==2020&&t.modelIndex==40)+","+
       bp.buildings.Count(t=>t.itemId>=2001&&t.itemId<=2003&&t.outputObj!=null&&
         (Math.Abs(t.localOffset_x-t.outputObj.localOffset_x)==1.5f||Math.Abs(t.localOffset_y-t.outputObj.localOffset_y)==1.5f))+","+
-      bp.buildings.Where(t=>t.itemId>=2001&&t.itemId<=2003).Max(t=>t.localOffset_z).ToString(System.Globalization.CultureInfo.InvariantCulture)+"\n");
+      bp.buildings.Where(t=>t.itemId>=2001&&t.itemId<=2003).Select(t=>t.localOffset_z).DefaultIfEmpty(0f).Max().ToString(System.Globalization.CultureInfo.InvariantCulture)+"\n");
   idx++;frame=0;
   if(idx%50==0)Log("NATIVE CHECKED "+idx+" accepted="+passing);
   if(idx==tests.Length){

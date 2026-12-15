@@ -46,7 +46,7 @@ namespace FactoryCompass {
                     throw new System.IO.InvalidDataException("供电设施覆盖了传送带");
             }
         }
-        void GridPower(){
+        void GridPower(int generator=0,int reserveX=0,int reserveY=0){
             var floor=new HashSet<int>();var high=new HashSet<int>();
             var targets=new List<float[]>();
             int l=999,r=-999,bottom=999,top=-999;
@@ -65,13 +65,14 @@ namespace FactoryCompass {
                 }
                 int id=b.itemId;
                 if(Stock.Belts.Contains(id))ReserveBelt(floor,b);
-                if(Tower(id)||b.recipeId>0||id==GameIds.SprayCoater||id==GameIds.Fractionator||id==Piler||id==GameIds.Dispenser)targets.Add(new[]{b.localOffset_x,b.localOffset_y});
+                if(id==generator||Tower(id)||b.recipeId>0||id==GameIds.SprayCoater||id==GameIds.Fractionator||id==Piler||id==GameIds.Dispenser)targets.Add(new[]{b.localOffset_x,b.localOffset_y});
                 // Leave clearance for the fractionator's three short belt stubs.
                 int pad=id==GameIds.Fractionator?2:b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
                 int px=Tower(id)?3:id==GameIds.ParticleCollider?5:id==GameIds.ChemicalPlant||id==GameIds.QuantumChemicalPlant||id==GameIds.Refinery?3:id==GameIds.MatrixLab||id==GameIds.SelfEvolutionLab?2:pad;
                 int py=Tower(id)?3:px>1&&id!=GameIds.Refinery?2:pad;
+                if(id==generator){px=reserveX;py=reserveY;}
                 for(int i=x-px;i<=x+px;i++)for(int j=y-py;j<=y+py;j++)floor.Add(GridKey(i,j));
-                if(wide&&(b.recipeId>0||Tower(id)||id==GameIds.Fractionator||id==GameIds.Dispenser)){
+                if(wide&&(id==generator||b.recipeId>0||Tower(id)||id==GameIds.Fractionator||id==GameIds.Dispenser)){
                     // The satellite canopy is wider than the base, especially
                     // next to labs, chemical plants and particle colliders.
                     int h=px>1||id==GameIds.RecomposingAssembler||id==GameIds.NegentropySmelter?3:2;
@@ -92,7 +93,10 @@ namespace FactoryCompass {
             var chosen=new List<Site>();
             var seen=new bool[targets.Count];int remain=targets.Count;
             var work=new List<int>();
-            for(int x=l-2;x<=r+2;x++)for(int y=bottom-2;y<=top+2;y++){
+            // A lone receiver without a belt has only a one-cell bounding box.
+            // Search outside the reserved footprint even for this smallest case.
+            int margin=generator==0?2:Math.Max(reserveX,reserveY)+(tower?1:4);
+            for(int x=l-margin;x<=r+margin;x++)for(int y=bottom-margin;y<=top+margin;y++){
                 int cell=GridKey(x,y);
                 if(floor.Contains(cell))continue;
                 bool sat=wide&&!high.Contains(cell);

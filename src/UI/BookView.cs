@@ -125,6 +125,7 @@ namespace FactoryCompass {
             return 0;
         }
         void Details() {
+            upgrade=null;
             Section("蓝图详情");
             Entry e=pick;
             if(e==null || error!="") {
@@ -133,8 +134,9 @@ namespace FactoryCompass {
             }
             int icon=e.Product>0?e.Product:e.Parts.Count>0?e.Parts[0].Key:GameIds.SmallStorage;
             Icon(body,icon,28,76,34);
-            Title(body,e.Title,77,65,646,31,19);
-            Label(body,e.Folder,77,97,644,23,12,Mute);
+            Title(body,e.Title,77,65,467,31,19);
+            ButtonAt(body,"批量替换设备档位",553,78,184,34,OpenUpgrade,1,13);
+            Label(body,e.Folder+"  /  "+System.IO.Path.GetFileName(e.Rel),77,97,467,23,12,Mute);
             ButtonAt(body,stars.Contains(e.Key)?"已收藏":"收藏",751,78,125,34,delegate{ToggleStar(e);},stars.Contains(e.Key)?1:0,13);
             var panel=Round(body,26,133,852,110,Panel,7);
             string hint=e.Hint!=""?(e.Role=="供电"?"准备    ":"接入    ")+e.Hint:"共 "+e.Count+" 件建筑，"+e.Parts.Count+" 种设备";

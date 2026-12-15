@@ -29,7 +29,7 @@ $theory=Get-ReviewSlice 'Workbench' 'Plan SpecialTheoretical(' 'void Workbench()
 $source=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ReviewTests.cs.in') -Encoding utf8 -Raw
 $source=$source.Replace('/*ACCEPT*/',$accept).Replace('/*MANIFEST*/',$manifest).Replace('/*LOCAL*/',$local).Replace('/*FEEDS*/',$feeds).Replace('/*THEORY*/',$theory)
 Set-Content -LiteralPath (Join-Path $reviewDir 'Fixture.cs') -Value $source -Encoding utf8
-& $csc /nologo /codepage:65001 /noconfig /nostdlib+ /target:library "/out:$reviewDir\Fixture.dll" @refs @units test\MallTests.cs test\BusTests.cs test\ChainTests.cs test\OutputTests.cs test\NetworkTests.cs "$reviewDir\Fixture.cs"
+& $csc /nologo /codepage:65001 /noconfig /nostdlib+ /target:library "/out:$reviewDir\Fixture.dll" @refs @units $sources.ByName['DiagnosticClosedLoop'] test\MallTests.cs test\BusTests.cs test\ChainTests.cs test\OutputTests.cs test\NetworkTests.cs "$reviewDir\Fixture.cs"
 if($LASTEXITCODE){throw 'Failed to build test fixture'}
 $null=[Reflection.Assembly]::LoadFrom((Join-Path $reviewDir 'Fixture.dll'))
 [ChainTests]::Review()

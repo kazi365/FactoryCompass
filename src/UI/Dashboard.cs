@@ -70,6 +70,7 @@ namespace FactoryCompass {
 
             var recent=RecentProducts().Distinct().Take(6).ToArray();
             Title(body,recent.Length>0?"最近使用":"开局常用",21,218,220,31,18);
+            ButtonAt(body,"发电阵列  ›",632,218,130,30,()=>OpenPower(200),1,13);
             ButtonAt(body,"全部产品  ›",772,218,112,30,delegate{OpenProducts();},5,13);
             if(recent.Length==0)recent=new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI,GameIds.ArcSmelter,GameIds.Dispenser,GameIds.TeslaTower};
             QuickRow(recent,258,39);

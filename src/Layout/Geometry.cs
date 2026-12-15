@@ -56,6 +56,10 @@ namespace FactoryCompass
             // assembler need not exist on an oil refinery or chemical plant.
             switch (item.itemId)
             {
+                case GameIds.ThermalPlant:
+                case GameIds.FusionPlant: return slot >= 0 && slot < 5;
+                case GameIds.ArtificialStar: return slot >= 0 && slot < 4;
+                case GameIds.RayReceiver: return false;
                 case GameIds.ChemicalPlant:
                 case GameIds.QuantumChemicalPlant: return slot >= 0 && slot < 8;
                 case GameIds.Refinery:

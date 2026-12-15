@@ -49,6 +49,12 @@ function Get-FactorySources {
             'PlanningView','Salvage','Skin','SupplyDesk','View','WeightControls',
             'Workbench'
         )
+        $olderModules = $AllowMissing -and $root -ne $current -and
+            (Get-Content -LiteralPath $byName.Assistant -Raw) -match 'AssemblyVersion\("0\.3\.[01]\.0"\)'
+        if (!$olderModules) {
+            $required += @('PowerPlant','PowerView','DiagnosticClosedLoop','ResourceSurvey',
+                'ResourceSurveyLive','ResourceView','BlueprintUpgrade','UpgradeView')
+        }
         foreach ($name in $required) {
             if (!$byName.ContainsKey($name)) { throw "Missing source $name.cs in $root" }
         }

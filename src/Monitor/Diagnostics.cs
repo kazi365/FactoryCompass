@@ -5,100 +5,124 @@ namespace FactoryCompass {
     // Live, read-only observations. Only consecutive observations of the same
     // equipment, item and symptom are displayed. Dense belts may still flow.
     internal sealed class Observation {
-        public int Group,Entity,Item,Product,Value,Hits,Count;
+        public int Group,Entity,Item,Product,Value,Hits,Count,Sample;
+        public Fault Kind;
         public string Note,Tip;
     }
     internal sealed class FactoryScan {
-        readonly Dictionary<int,Observation> history=new Dictionary<int,Observation>();
+        readonly Dictionary<Tuple<int,int,string>,Observation> history=new Dictionary<Tuple<int,int,string>,Observation>();
+        public Diagnosis PowerIssue;
         public List<Observation> Rows=new List<Observation>();
         public int Samples,Workshops,Labs,Stations,Boxes,Paths;
         public bool Partial;
         public PlanetFactory Factory;
         long tick=-1;
         int pathCursor=1;
-        public static double Power(PlanetFactory f,int pc){
-            var s=f.powerSystem;
-            if(s==null||pc<1||pc>=s.consumerCursor||s.consumerPool[pc].id!=pc)return 0;
-            int key=s.consumerPool[pc].networkId;
-            if(key<=0||key>=s.netCursor||s.netPool[key]==null||s.netPool[key].id!=key)return 0;
-            return s.netPool[key].consumerRatio;
+        public static bool HasDeficit(PlanetFactory f,int entity){
+            if(entity<=0||entity>=f.entityCursor||f.entityPool[entity].id!=entity)return false;
+            var net=Network(f,f.entityPool[entity].powerConId);
+            return DiagnosticClosedLoop.MissingJoules(net)>0;
         }
-        void Flag(int k,int entity,int item,int product,string msg,string fix,int value=0){
+        public static double Power(PlanetFactory f,int pc){
+            var net=Network(f,pc);
+            return net==null?0:net.consumerRatio;
+        }
+        static PowerNetwork Network(PlanetFactory f,int pc){
+            var s=f.powerSystem;
+            if(s==null||s.consumerPool==null||s.netPool==null||pc<1||pc>=s.consumerCursor||pc>=s.consumerPool.Length||s.consumerPool[pc].id!=pc)return null;
+            int key=s.consumerPool[pc].networkId;
+            if(key<=0||key>=s.netCursor||key>=s.netPool.Length||s.netPool[key]==null||s.netPool[key].id!=key)return null;
+            return s.netPool[key];
+        }
+        void Flag(int k,int entity,int item,int product,string msg,string fix,int value=0,Fault kind=Fault.Other){
             if(entity<=0||entity>=Factory.entityCursor||Factory.entityPool[entity].id!=entity)return;
+            // One lab can lack several matrices, and a station can lack both
+            // drones and vessels. Count each facility once per symptom.
+            var key=Tuple.Create(entity,item,msg);
             Observation prior;
             int count=1;
-            if(history.TryGetValue(entity,out prior)&&prior.Item==item&&prior.Product==product&&prior.Note==msg)count=prior.Hits+1;
-            history[entity]=new Observation{Entity=entity,Group=k,Item=item,Product=product,Note=msg,Tip=fix,Hits=count,Value=value};
+            if(history.TryGetValue(key,out prior)&&prior.Product==product)
+                count=prior.Hits+(prior.Sample==Samples?0:1);
+            history[key]=new Observation{Entity=entity,Group=k,Item=item,Product=product,Note=msg,
+                Tip=fix,Hits=count,Value=value,Sample=Samples,Kind=kind};
         }
         bool Brownout(int entity,int pc,int product){
             double power=Power(Factory,pc);
-            if(power>.94)return false;
-            Flag(1,entity,product,product,power<.01?"设备没电":"供电不足","检查电网覆盖和发电余量",(int)(power*100));
+            if(power>=DiagnosticClosedLoop.GridThreshold)return false;
+            Flag(1,entity,product,product,power<.01?"设备没电":"供电不足","检查电网覆盖和发电余量",(int)(power*100),Fault.Unpowered);
             return true;
+        }
+        // A starved inlet can be correlated with an empty remote demand slot.
+        // Count individual ILS, not all towers displaying the same warper alert.
+        public Diagnosis MissingWarper(int item){
+            var tr=Factory==null?null:Factory.transport;
+            if(tr==null||tr.stationPool==null)return null;
+            int count=0,first=int.MaxValue;
+            foreach(var alert in history.Values){
+                if(alert.Kind!=Fault.Warper||alert.Hits<3||alert.Entity>=Factory.entityCursor)continue;
+                int slot=Factory.entityPool[alert.Entity].stationId;
+                if(slot<=0||slot>=tr.stationCursor||slot>=tr.stationPool.Length)continue;
+                var tower=tr.stationPool[slot];
+                if(tower==null||tower.entityId!=alert.Entity||tower.storage==null)continue;
+                if(!tower.storage.Any(bin=>bin.itemId==item&&bin.remoteLogic==ELogisticStorage.Demand&&bin.count<=0))continue;
+                first=Math.Min(first,tower.entityId);count++;
+            }
+            return count>0?new Diagnosis(Fault.Warper,first,GameIds.SpaceWarper,count):null;
         }
         public void Read(PlanetFactory f,long now){
             if(f==null||f.factorySystem==null)return;
-            if(f!=Factory||now<tick){Factory=f;history.Clear();Samples=0;pathCursor=1;tick=-1;}
+            if(f!=Factory||now<tick||tick>=0&&now-tick>DiagnosticClosedLoop.MinuteTicks){Factory=f;history.Clear();Samples=0;pathCursor=1;tick=-1;}
             if(tick>=0&&now-tick<60)return;
             tick=now;Samples++;Workshops=Labs=Stations=Boxes=Paths=0;Partial=false;
             var sys=f.factorySystem;
-            var seen=new HashSet<int>();
+            PowerIssue=DiagnosticClosedLoop.Grid(f.powerSystem);
             for(int i=1;i<sys.assemblerCursor;i++) {
                 var a=sys.assemblerPool[i];if(a.id!=i||a.recipeId<=0)continue;
                 var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                 Workshops++;int product=r.Results[0];
-                if(Brownout(a.entityId,a.pcId,product)){seen.Add(a.entityId);continue;}
-                if(a.replicating||a.served==null)continue;
-                for(int j=0;j<r.Items.Length&&j<a.served.Length;j++)if(a.served[j]<r.ItemCounts[j]){
-                    Flag(2,a.entityId,r.Items[j],product,"等原料","检查进料带和分拣器");
-                    seen.Add(a.entityId);break;
+                if(Brownout(a.entityId,a.pcId,product))continue;
+                if(a.replicating)continue;
+                int blocked=DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,a.recipeType);
+                if(blocked>0){
+                    Flag(3,a.entityId,blocked,product,"出料堵机","检查该物品的出料口、下游和仓储",kind:Fault.Blocked);
+                    continue;
                 }
-                if(!seen.Contains(a.entityId)&&a.produced!=null&&a.produced.Any(n=>n>0)){
-                    Flag(3,a.entityId,product,product,"有货停机","检查出料口和成品仓");
-                    seen.Add(a.entityId);
-                }
+                if(a.served==null)continue;
+                for(int j=0;j<r.Items.Length&&j<a.served.Length;j++)if(a.served[j]<r.ItemCounts[j])
+                    Flag(2,a.entityId,r.Items[j],product,"等原料","检查进料带和分拣器",kind:Fault.Input);
             }
             if(sys.labPool!=null)for(int i=1;i<sys.labCursor;i++){
                 var a=sys.labPool[i];if(a.id!=i)continue;
                 if(!a.researchMode&&a.recipeId>0){
                     var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                     Labs++;int product=r.Results[0];
-                    if(Brownout(a.entityId,a.pcId,product)){seen.Add(a.entityId);continue;}
-                    if(a.replicating||a.served==null)continue;
-                    for(int j=0;j<r.Items.Length&&j<a.served.Length;j++)if(a.served[j]<r.ItemCounts[j]){
-                        Flag(2,a.entityId,r.Items[j],product,"等原料","检查研究站进料带和分拣器");
-                        seen.Add(a.entityId);break;
+                    if(Brownout(a.entityId,a.pcId,product))continue;
+                    if(a.replicating)continue;
+                    int blocked=DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,ERecipeType.Research,a.speedOverride);
+                    if(blocked>0){
+                        Flag(3,a.entityId,blocked,product,"研究站出料堵机","检查矩阵出口和下游消耗",kind:Fault.Blocked);
+                        continue;
                     }
-                    if(!seen.Contains(a.entityId)&&a.produced!=null&&a.produced.Any(n=>n>0)){
-                        Flag(3,a.entityId,product,product,"有货停机","检查研究站出料口和成品仓");
-                        seen.Add(a.entityId);
-                    }
+                    if(a.served==null)continue;
+                    for(int j=0;j<r.Items.Length&&j<a.served.Length;j++)if(a.served[j]<r.ItemCounts[j])
+                        Flag(2,a.entityId,r.Items[j],product,"等原料","检查研究站进料带和分拣器",kind:Fault.Input);
                 }else if(a.researchMode&&a.techId>0){
                     Labs++;
-                    if(Brownout(a.entityId,a.pcId,GameIds.MatrixLab)){seen.Add(a.entityId);continue;}
+                    if(Brownout(a.entityId,a.pcId,GameIds.MatrixLab))continue;
                     if(a.replicating||a.matrixServed==null)continue;
-                    var tech=LDB.techs.Select(a.techId);
-                    if(tech==null||tech.Items==null)continue;
-                    for(int j=0;j<tech.Items.Length;j++){
-                        int m=tech.Items[j],idx=m-GameIds.BlueMatrix;
-                        if(idx>=0&&idx<a.matrixServed.Length&&a.matrixServed[idx]<3600){
-                            Flag(2,a.entityId,m,GameIds.MatrixLab,"科研缺矩阵","检查对应矩阵供料和研究站堆叠");
-                            seen.Add(a.entityId);break;
-                        }
-                    }
+                    foreach(int m in DiagnosticClosedLoop.MissingMatrices(LabComponent.matrixIds,LabComponent.matrixPoints,a.matrixServed))
+                        Flag(2,a.entityId,m,GameIds.MatrixLab,"科研缺矩阵","检查对应矩阵供料和研究站堆叠",kind:Fault.Matrix);
                 }
             }
             if(sys.fractionatorPool!=null)for(int i=1;i<sys.fractionatorCursor;i++){
                 var fr=sys.fractionatorPool[i];if(fr.id!=i)continue;
                 Workshops++;
-                if(Brownout(fr.entityId,fr.pcId,GameIds.Deuterium)){seen.Add(fr.entityId);continue;}
+                if(Brownout(fr.entityId,fr.pcId,GameIds.Deuterium))continue;
                 if(fr.isWorking)continue;
                 if(fr.productOutputCount>=fr.productOutputMax){
-                    Flag(3,fr.entityId,GameIds.Deuterium,GameIds.Deuterium,"分馏重氢堵口","检查重氢出料带和成品仓");
-                    seen.Add(fr.entityId);
+                    Flag(3,fr.entityId,GameIds.Deuterium,GameIds.Deuterium,"分馏重氢堵口","检查重氢出料带和成品仓",kind:Fault.Blocked);
                 }else if(fr.fluidInputCount==0){
-                    Flag(2,fr.entityId,GameIds.Hydrogen,GameIds.Deuterium,"分馏缺氢","检查氢进料带和回流循环");
-                    seen.Add(fr.entityId);
+                    Flag(2,fr.entityId,GameIds.Hydrogen,GameIds.Deuterium,"分馏缺氢","检查氢进料带和回流循环",kind:Fault.Input);
                 }
             }
             var ps=f.powerSystem;
@@ -108,8 +132,7 @@ namespace FactoryCompass {
                 if(g.fuelCount==0&&g.fuelHeat<=0){
                     int proto=g.entityId>0&&g.entityId<f.entityCursor?f.entityPool[g.entityId].protoId:GameIds.ThermalPlant;
                     int fuel=g.curFuelId>0?g.curFuelId:proto;
-                    Flag(1,g.entityId,fuel,proto,"发电机缺燃料","检查燃料进料带、分拣器或上游燃料供应");
-                    seen.Add(g.entityId);
+                    Flag(1,g.entityId,fuel,proto,"发电机缺燃料","检查燃料进料带、分拣器或上游燃料供应",kind:Fault.GeneratorFuel);
                 }
             }
             var tr=f.transport;
@@ -117,41 +140,31 @@ namespace FactoryCompass {
             var remoteShipSenders=new HashSet<int>();
             if(tr!=null&&tr.stationPool!=null)for(int i=1;i<tr.stationCursor;i++){
                 var s=tr.stationPool[i];
-                if(s==null||s.id!=i||s.isCollector||s.storage==null||s.idleDroneCount+s.workDroneCount<=0||Power(f,s.pcId)<=.94)continue;
+                if(s==null||s.id!=i||s.isCollector||s.storage==null||s.idleDroneCount+s.workDroneCount<=0||Power(f,s.pcId)<DiagnosticClosedLoop.GridThreshold)continue;
                 for(int j=0;j<s.storage.Length;j++)if(s.storage[j].itemId>0&&s.storage[j].localLogic==ELogisticStorage.Supply)localDroneSenders.Add(s.storage[j].itemId);
             }
             var gt=GameMain.data!=null?GameMain.data.galacticTransport:null;
             if(gt!=null&&gt.stationPool!=null)for(int i=1;i<gt.stationCursor;i++){
                 var s=gt.stationPool[i];
-                if(s==null||s.id!=i||s.storage==null||s.idleShipCount+s.workShipCount<=0)continue;
+                if(s==null||s.gid!=i||s.storage==null||s.idleShipCount+s.workShipCount<=0)continue;
                 for(int j=0;j<s.storage.Length;j++)if(s.storage[j].itemId>0&&s.storage[j].remoteLogic==ELogisticStorage.Supply)remoteShipSenders.Add(s.storage[j].itemId);
             }
             if(tr!=null&&tr.stationPool!=null)for(int i=1;i<tr.stationCursor;i++){
                 var s=tr.stationPool[i];if(s==null||s.id!=i||s.isCollector)continue;
                 Stations++;
                 int proto=s.isVeinCollector?GameIds.MiningMachine:s.isStellar?GameIds.ILS:GameIds.PLS;
-                if(Brownout(s.entityId,s.pcId,proto)){seen.Add(s.entityId);continue;}
-                if(s.isVeinCollector||s.storage==null)continue;
-                bool remote=s.isStellar&&s.storage.Any(st=>st.itemId>0&&st.remoteLogic!=ELogisticStorage.None);
-                if(remote&&s.warperNecessary&&s.warperCount<=0){
-                    Flag(4,s.entityId,GameIds.SpaceWarper,proto,"星际塔缺翘曲器","补充空间翘曲器或设本地翘曲器需求槽");
-                    seen.Add(s.entityId);continue;
-                }
-                for(int j=0;j<s.storage.Length;j++){
-                    var st=s.storage[j];if(st.itemId<=0||st.count>0)continue;
-                    if(st.localLogic==ELogisticStorage.Demand&&s.idleDroneCount+s.workDroneCount==0&&!localDroneSenders.Contains(st.itemId)){
-                        Flag(4,s.entityId,st.itemId,proto,"两端未见运输机","在需求塔或本地供货塔放入运输机");
-                        seen.Add(s.entityId);break;
-                    }
-                    if(s.isStellar&&st.remoteLogic==ELogisticStorage.Demand&&s.idleShipCount+s.workShipCount==0&&!remoteShipSenders.Contains(st.itemId)){
-                        Flag(4,s.entityId,st.itemId,proto,"两端未见运输船","在需求塔或星际供货塔放入运输船");
-                        seen.Add(s.entityId);break;
-                    }
+                if(Brownout(s.entityId,s.pcId,proto))continue;
+                foreach(var missing in DiagnosticClosedLoop.Station(s,localDroneSenders,remoteShipSenders)){
+                    if(missing.Kind==Fault.Warper)
+                        Flag(4,s.entityId,missing.Item,proto,"星际塔缺翘曲器","补充空间翘曲器或设本地翘曲器需求槽",kind:missing.Kind);
+                    else if(missing.Kind==Fault.Drone)
+                        Flag(4,s.entityId,missing.Item,proto,"两端未见运输机","在需求塔或本地供货塔放入运输机",kind:missing.Kind);
+                    else Flag(4,s.entityId,missing.Item,proto,"两端未见运输船","在需求塔或星际供货塔放入运输船",kind:missing.Kind);
                 }
             }
             var senders=new HashSet<int>();
             if(tr!=null)for(int i=1;i<tr.dispenserCursor;i++){
-                var d=tr.dispenserPool[i];if(d!=null&&d.id==i&&d.storageMode==EStorageDeliveryMode.Supply&&d.workCourierCount+d.idleCourierCount>0&&Power(f,d.pcId)>.94)
+                var d=tr.dispenserPool[i];if(d!=null&&d.id==i&&d.storageMode==EStorageDeliveryMode.Supply&&d.workCourierCount+d.idleCourierCount>0&&Power(f,d.pcId)>=DiagnosticClosedLoop.GridThreshold)
                     senders.Add(d.filter);
             }
             if(tr!=null)for(int i=1;i<tr.dispenserCursor;i++){
@@ -164,7 +177,6 @@ namespace FactoryCompass {
                         Flag(4,d.entityId,d.filter,d.filter,"两端未见运输机","选一端放入运输机");
                     else Flag(4,d.entityId,d.filter,d.filter,"需求箱常空","核对在途和上游库存，也可能到货即取",d.workCourierCount);
                 }
-                seen.Add(d.entityId);
             }
             var t=f.cargoTraffic;
             // Scan a bounded rotating window. Keep results until a path is
@@ -179,22 +191,23 @@ namespace FactoryCompass {
                     int key=path.belts[0];if(key<1||key>=t.beltCursor||t.beltPool[key].id!=key)continue;
                     int eid=t.beltPool[key].entityId;
                     int len=Math.Min(10000,Math.Min(path.pathLength,path.buffer.Length)),marks=0;
-                    if(len<60){history.Remove(eid);continue;}
+                    if(len<60){history.Remove(Tuple.Create(eid,0,"带上货物密集"));continue;}
                     Paths++;budget-=len;
                     for(int k=0;k<len;k++)if(path.buffer[k]==CargoPath.kCargoSign)marks++;
                     int percent=Math.Min(100,100*marks*CargoPath.kCargoLength/len);
                     if(percent>=85)Flag(3,eid,0,0,"带上货物密集","看下游是否取货，满带也能正常运行",percent);
-                    else history.Remove(eid);
+                    else history.Remove(Tuple.Create(eid,0,"带上货物密集"));
                 }
                 Partial=remaining>0;
             }
-            foreach(var r in history.Values.ToArray()){
-                int id=r.Entity;
-                if(r.Item>0?!seen.Contains(id):id>=f.entityCursor||f.entityPool[id].id!=id||f.entityPool[id].beltId<=0||t==null)history.Remove(id);
+            foreach(var entry in history.ToArray()){
+                var r=entry.Value;int id=r.Entity;
+                if(r.Item>0?r.Sample!=Samples:id>=f.entityCursor||f.entityPool[id].id!=id||f.entityPool[id].beltId<=0||t==null)
+                    history.Remove(entry.Key);
             }
             Rows=history.Values.Where(o=>o.Hits>=3)
-                .GroupBy(o=>new{o.Group,o.Note,o.Item,o.Product}).Select(g=>{var o=g.OrderByDescending(v=>v.Hits).First();o.Count=g.Count();return o;})
-                .OrderBy(o=>o.Group).ThenByDescending(o=>o.Count).ThenBy(o=>o.Entity).ToList();
+                .GroupBy(o=>new{o.Group,o.Note,o.Item,o.Product}).Select(g=>{var o=g.OrderByDescending(v=>v.Hits).ThenBy(v=>v.Entity).First();o.Count=g.Count();return o;})
+                .OrderBy(o=>o.Group).ThenByDescending(o=>o.Count).ThenBy(o=>o.Entity).ThenBy(o=>o.Item).ThenBy(o=>o.Kind).ToList();
         }
     }
 }

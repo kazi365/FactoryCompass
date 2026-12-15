@@ -19,7 +19,7 @@ namespace FactoryCompass {
         Text foot;
         Action<int> flip;
         enum Page { Home, Choose, LayoutMap, Equipment, Bill, Feed, SuiteBill, Goals, EditTarget, Terrain, Ports, Stages, Monitor, Enlarge, Salvage,
-            Calc, Products, Library, Details, Facilities }
+            Calc, Products, Library, Details, Facilities, Power, Upgrade }
         enum MonitorTab { Diagnostics, Supply, Acceptance, Tech }
         enum PlanTab { Preview, Logistics }
         enum LogisticsDetail { None, Ports, Width, Height, Facilities }
@@ -215,6 +215,8 @@ namespace FactoryCompass {
             bookSearch=InputBox(194,69,457,33,"搜索所有蓝图，试试「黄糖」或「大塔」","",60,delegate(string t){Top("books");pick=null;Dirty();});
             productSearch=InputBox(20,68,342,33,"搜产品名称、简称或编号","",60,delegate(string t){Top("products");Dirty();});
             mallSearch=InputBox(20,68,279,33,"搜建筑名称、简称或编号","",55,delegate(string t){Top("choose");Dirty();});
+            plantTarget=InputBox(132,123,138,35,"200 或算式","200",60,t=>ResetPower());
+            plantLatitude=InputBox(91,264,83,32,"纬度","0",10,t=>ResetPower());
             goalField=InputBox(236,240,432,60,"输入数量或算式","",28,delegate(string t){});
             rateField=InputBox(36,170,151,39,"如 60 × 3","90",60,delegate(string t){ResetLists();if(page==Page.Calc)Schedule(true);else Dirty();});
             rateField.textComponent.fontSize=14;rateField.textComponent.fontStyle=FontStyle.Bold;
@@ -260,6 +262,8 @@ namespace FactoryCompass {
                 FacilityPanel(Border(body,83,74,737,496,Ink,LineC,10),496,sheets,Back);
             }
             else if(IsWorkshop(page)) Mall();
+            else if(page==Page.Power) PowerPanel();
+            else if(page==Page.Upgrade) UpgradePanel();
             else if(page>=Page.Library) Book();
             else Calculator();
             ButtonAt(body,"关闭   "+toggle.Value,w-110,13,90,33,Hide,0,13);
@@ -268,6 +272,8 @@ namespace FactoryCompass {
             Field(mallSearch,page==Page.Choose);
             Field(bookSearch,page==Page.Library);
             Field(productSearch,page==Page.Products);
+            Field(plantTarget,page==Page.Power);
+            Field(plantLatitude,page==Page.Power&&plantKind==3);
             Field(rateField,page==Page.Calc);
             Field(goalField,page==Page.EditTarget);
             ((RectTransform)toast.parent).anchoredPosition=new Vector2((w-W)*.5f,-h-9);

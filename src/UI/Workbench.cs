@@ -452,7 +452,9 @@ namespace FactoryCompass {
             Metric(358,r.SpecialLine||rate>lineUi.PreviewModel.PerMinute+.01?"满载预估 / 分":"预计出货 / 分",Num(Math.Round(rate,2)),slow?Gold:Teal);
             Metric(507,"占地",Num(r.Area)+" 格",Ice);
             Metric(655,"建造用料",Num(r.Parts)+" 件",Ice);
-            Metric(803,"估算总功率",Num(r.TotalMW)+" MW",Ice);
+            Label(body,"总功率",803,509,56,23,12,Mute);
+            ButtonAt(body,"配电方案",861,508,78,24,()=>OpenPower(r.TotalMW),0,12);
+            Label(body,Num(r.TotalMW)+" MW",803,531,141,30,16,Ice,TextAnchor.MiddleLeft,true);
             Metric(951,"折算原矿 / 分",Num(r.Raw),Teal);
             string note=Comparison(r,goal);
             Label(body,FacilityPower(r),358,559,404,22,12,Blue);

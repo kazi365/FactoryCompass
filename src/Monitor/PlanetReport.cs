@@ -18,11 +18,13 @@ namespace FactoryCompass {
         static Report Measure(PlanetFactory f,int item){
             var v=new Report{Item=item,Planet=f.planetId,Name=f.planet.displayName};
             var pool=Stats(f);
-            if(pool==null||pool.productIndices==null||item>=pool.productIndices.Length)return v;
+            if(pool==null||pool.productPool==null||pool.productIndices==null||item<=0||item>=pool.productIndices.Length)return v;
             int ix=pool.productIndices[item];
-            if(ix<=0||ix>=pool.productCursor)return v;
+            if(ix<=0||ix>=pool.productCursor||ix>=pool.productPool.Length)return v;
             var st=pool.productPool[ix];
             if(st==null||st.itemId!=item||st.total==null||st.total.Length<4)return v;
+            // FactoryProductionStat.GameTick updates level 1 every six ticks
+            // over 600 bins. Consumption is in the second half of total[].
             v.Make=st.total[1];v.Use=st.total[1+st.total.Length/2];v.Inventory=st.storageCount;
             return v;
         }
@@ -88,6 +90,7 @@ namespace FactoryCompass {
         void RefreshMonitor(){
             diagnosticsUi.NextSample=Time.unscaledTime+3;diagnosticsUi.WatchList.Clear();
             if(MonitorReady()){
+                ReadScan();
                 foreach(var id in PlanSpec.Parse(job.Spec).Orders.Keys)diagnosticsUi.WatchList.Add(Measure(GameMain.localPlanet.factory,id));
             }
             Dirty();
@@ -101,7 +104,8 @@ namespace FactoryCompass {
             var intent=PlanSpec.Parse(job.Spec);
             if((job.Pages.Single||job.Pages.Modular)&&!job.Pages.IntegratedMall&&!intent.Refill){PlantMonitor(intent);return;}
             Label(body,(job.Pages.IntegratedMall?"一体超市":"已标记 "+job.Done.Count+" / "+job.Pages.Level.Count+" 张")+"    ·    "+(intent.Refill?"看全星库存":"看本星相对建造前的产量变化"),34,69,811,36,14,Blue);
-            Rows(body,"watch",32,116,840,320,diagnosticsUi.WatchList.Count,40,(host,i)=>{
+            DiagnosisBar(PlanetCause(),106,"暂无本星持续异常。");
+            Rows(body,"watch",32,148,840,285,diagnosticsUi.WatchList.Count,40,(host,i)=>{
                 var r=diagnosticsUi.WatchList[i];int id=r.Item;
                 long prior=0;diagnosticsUi.Baseline.TryGetValue(id,out prior);long now=intent.Refill?r.Inventory:r.Make-prior;
                 double goal=intent.Orders[id];
@@ -109,11 +113,10 @@ namespace FactoryCompass {
                 if(!intent.Refill&&intent.Rates.ContainsKey(id))goal=intent.Rates[id];
                 var row=Round(host,0,0,host.sizeDelta.x,37,RowTone(i),5);
                 Icon(row,id,7,6,25);Title(row,World.Name(id),40,0,148,37,15);
-                Label(row,(intent.Refill?"库存 ":"增量 ")+now+" / "+goal+(intent.Refill?" 件":" 每分"),194,0,179,37,13,now>=goal?Teal:Gold);
-                Label(row,"本星共生产 "+r.Make+"    消耗 "+r.Use,379,0,221,37,12,Mute);
-                if(now<goal&&!intent.Refill)ButtonAt(row,"补差额",608,4,97,29,delegate{
-                    ToProduct(id);lineUi.Seconds=false;rateField.text=RateInput.Show(goal-Math.Max(0,now),false);
-                },0,15);
+                string deviation=goal>0?DiagnosticClosedLoop.Deviation(now,goal).ToString("+0.0%;-0.0%;0.0%"):"—";
+                Label(row,"目标 "+Num(goal)+(intent.Refill?"    库存 ":"    增量 ")+now+"   "+deviation,194,0,248,37,13,now>=goal?Teal:Gold);
+                Label(row,"本星产 / 耗  "+r.Make+" / "+r.Use,445,0,159,37,12,Mute);
+                if(now<goal&&!intent.Refill)ButtonAt(row,"补差额",608,4,97,29,()=>Gap(id,goal-Math.Max(0,now)),0,15);
                 ButtonAt(row,"查原因",713,4,100,29,OpenScan,1,15);
             });
             Label(body,"基准为首次打开这套蓝图时的全星产量。旧厂波动、进出口、库存和统计延迟都会影响结果。",35,437,829,49,15,Mute);

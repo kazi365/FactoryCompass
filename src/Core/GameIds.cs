@@ -45,7 +45,10 @@ namespace FactoryCompass {
         internal const int Processor = 1303;
         internal const int QuantumChip = 1305;
         internal const int SmallRocket = 1503;
-        internal const int AntimatterRod = 1803;
+        internal const int Coal = 1006, Graphite = 1109, RefinedOil = 1114, GravitonLens = 1209;
+        internal const int HydrogenRod = 1801, DeuteronRod = 1802;
+        internal const int AntimatterRod = 1803, AnnihilationRod = 1804;
+        internal const int ArtificialStar = 2210, FusionPlant = 2211;
 
         internal const int BeltI = 2001;
         internal const int BeltII = 2002;

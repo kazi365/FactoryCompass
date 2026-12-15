@@ -135,11 +135,13 @@ namespace FactoryCompass {
             tips.Add(string.Join("、",tracks.OrderByDescending(t=>t.Value[0].localOffset_y).Select(t=>s.Name(t.Key)).ToArray()));
         }
         public BlueprintData Finish(List<Request> requests,bool depot) {
+            return FinishIds(requests.Select(q=>q.Product).Distinct().ToArray(),depot,requests.Count);
+        }
+        BlueprintData FinishIds(int[] ids,bool depot,int count){
             int minX=(int)Math.Floor(parts.Min(z=>z.localOffset_x)),minY=(int)Math.Floor(parts.Min(z=>z.localOffset_y));
             foreach(var z in parts) { z.localOffset_x-=minX;z.localOffset_x2-=minX;z.localOffset_y-=minY;z.localOffset_y2-=minY; }
             int w=(int)Math.Ceiling(parts.Max(z=>z.localOffset_x))+1,h=(int)Math.Ceiling(parts.Max(z=>z.localOffset_y))+1;
-            int[] ids=requests.Select(q=>q.Product).Distinct().ToArray();
-            string title=(ids.Length>1?"建筑超市":"定制产线")+" "+s.Name(ids[0])+(ids.Length>1?"等"+ids.Length+"种":" ×"+requests.Count);
+            string title=(ids.Length>1?"建筑超市":"定制产线")+" "+s.Name(ids[0])+(ids.Length>1?"等"+ids.Length+"种":" ×"+count);
             var description=(depot?"原料箱设为需求，成品箱设为供应。请在外部设置对应供货，补充配送运输机。":"从左侧按带首图标进料。各排从下往上，排内从上往下  "+string.Join(" / ",tips.ToArray()))+
                 "\n"+string.Join("、",ids.Select(s.Name).ToArray())+"。成品箱限两格，接通电网再启动。";
             if(description.Length>190) description=description.Substring(0,188)+"…";

@@ -26,10 +26,14 @@ namespace FactoryCompass {
         }
         void ClearSupplyContext(){
             InvalidateLoads();
+            // A monitor shortcut can open a fresh survey before the planner's
+            // first LiveTick for this save. Only keep that current snapshot.
+            bool keepSurvey=SurveyCurrent()&&(lineUi.CalcLocation!=Location()||!Here(lineUi.CalcSession));
+            if(!keepSurvey)surveySnapshot=null;
             desk.Online=false;
             desk.Local=new Dictionary<int,LocalFeed>();
             desk.Before=desk.BeforeInside=null;desk.Return=null;desk.Feeder=0;desk.Split="";
-            lineUi.FocusItem=0;lineUi.RouteTab=0;
+            lineUi.FocusItem=0;lineUi.RouteTab=keepSurvey?1:0;
             Top("supply");
         }
         LocalFeed Local(int id){
@@ -77,6 +81,7 @@ namespace FactoryCompass {
             return feeds;
         }
         void SupplyTab(int index){
+            surveySnapshot=null;
             lineUi.RouteTab=index;
             Top("supply");Dirty();
         }
@@ -147,8 +152,12 @@ namespace FactoryCompass {
             return CurrentPlan(Math.Max(1,Math.Ceiling(goal-1e-8)));
         }
         void LocalSupplies(RectTransform tree){
-            if(World.Playing)ButtonAt(tree,"刷新",199,48,65,28,()=>Schedule(),1,12);
-            Label(tree,desk.Online?"近一分钟  ·  "+desk.TimeLabel:"本星生产统计",13,47,182,30,12,Blue);
+            if(surveySnapshot!=null&&DrawResourceSurvey(tree))return;
+            if(World.Playing){
+                ButtonAt(tree,"资源盘点",118,48,83,28,OpenResourceSurvey,0,12);
+                ButtonAt(tree,"刷新",207,48,57,28,()=>Schedule(),1,12);
+            }
+            Label(tree,desk.Online?"近1分 "+desk.TimeLabel:"本星生产统计",13,47,102,30,12,Blue);
             if(!desk.Online){
                 Center(tree,"进入存档后读取本星产能",10,187,256,40,15,Ice,true);
                 Center(tree,"记录实际产耗、可接余量与缺口",9,228,258,31,12,Mute);

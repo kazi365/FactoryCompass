@@ -10,12 +10,14 @@ namespace FactoryCompass {
             ReadScan();ShowMonitor(MonitorTab.Diagnostics);
         }
         void ReadScan(){
+            if(diagnosticsUi.Scan==null)diagnosticsUi.Scan=new FactoryScan();
             diagnosticsUi.ScanTime=Time.unscaledTime+1.35f;
             var f=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
             if(f==null){if(diagnosticsUi.Scan.Factory!=null){diagnosticsUi.Scan=new FactoryScan();Dirty();}return;}
+            var last=diagnosticsUi.Scan.Factory;
             int prev=diagnosticsUi.Scan.Samples;
             diagnosticsUi.Scan.Read(f,GameMain.gameTick);
-            if(diagnosticsUi.Scan.Samples==prev&&f==diagnosticsUi.Scan.Factory)return;
+            if(diagnosticsUi.Scan.Samples==prev&&last==diagnosticsUi.Scan.Factory)return;
             if(diagnosticsUi.Scan.Samples==1||diagnosticsUi.DiagnosticBalance==null||diagnosticsUi.Scan.Samples%6==0)diagnosticsUi.DiagnosticBalance=ReadPlanet();
             Dirty();
         }
@@ -33,14 +35,71 @@ namespace FactoryCompass {
             if(unit<=0)return r.Tip;
             return "名义缺 "+Num(rate)+" / 分，约 "+Math.Ceiling(rate/unit)+" 台"+World.Name(m.Id);
         }
-        void InspectItem(int id){
-            double rate=Shortage(id);
-            ToProduct(id);
-            if(rate>.001&&rate<1000000){
-                lineUi.Seconds=false;
-                rateField.text=RateInput.Show(rate,false);
-                Alert("已带入名义缺口，外来供货、停机和喷涂需另行核对。");
-            }else Alert("未估出名义缺口，请核对供料和运力。");
+        Diagnosis WithDeficit(Fault kind,int entity,int item,int count,double projected=0){
+            if(kind!=Fault.Input&&kind!=Fault.Matrix)return new Diagnosis(kind,entity,item,count);
+            var stats=Measure(diagnosticsUi.Scan.Factory,item);
+            return DiagnosticClosedLoop.Input(kind,entity,item,count,stats.Make,stats.Use,Shortage(item),projected);
+        }
+        Diagnosis PlanetCause(){
+            var scan=diagnosticsUi.Scan;
+            if(scan==null||scan.Factory==null)return null;
+            return scan.PowerIssue??DiagnosticClosedLoop.Primary(scan.Rows.Where(r=>r.Kind!=Fault.Other)
+                .Select(r=>WithDeficit(r.Kind,r.Entity,r.Item,r.Count)));
+        }
+        Diagnosis LineCause(Acceptance line,double lost){
+            var scan=diagnosticsUi.Scan;
+            if(scan==null||scan.Factory==null)return null;
+            var causes=new List<Diagnosis>();
+            foreach(var s in line.Symptoms){
+                if(s.Kind==Fault.Unpowered&&scan.PowerIssue!=null&&FactoryScan.HasDeficit(scan.Factory,s.Entity))
+                    return scan.PowerIssue;
+                if(s.Kind!=Fault.Input){causes.Add(s);continue;}
+                double need;
+                if(!job.Pages.NetInlets.TryGetValue(s.Item,out need))
+                    job.Pages.Capacity.TryGetValue(s.Item,out need);
+                causes.Add(WithDeficit(s.Kind,s.Entity,s.Item,s.Count,need*lost));
+                // A matching tower is a lead on this planet, not proof that
+                // the observed input belt is physically connected to it.
+                if(scan.Rows.Any(row=>row.Kind==Fault.Warper))causes.Add(scan.MissingWarper(s.Item));
+                foreach(var row in scan.Rows)
+                    if(row.Item==s.Item&&(row.Kind==Fault.Vessel||row.Kind==Fault.Drone))
+                        causes.Add(new Diagnosis(row.Kind,row.Entity,row.Item,row.Count));
+            }
+            return DiagnosticClosedLoop.Primary(causes);
+        }
+        string DiagnosisText(Diagnosis c){
+            string item=c.Item>0?World.Name(c.Item):"";
+            string rate=c.Amount>0?"   ·   "+c.Basis+" "+Num(c.Amount)+" / 分":"";
+            switch(c.Kind){
+                case Fault.Grid:return "本星 "+c.Count+" 个电网缺 "+Num(c.Amount)+" MW   ·   "+c.Basis;
+                case Fault.Unpowered:return c.Count+" 台设备缺电，请核对所在电网和覆盖";
+                case Fault.GeneratorFuel:return c.Count+" 台发电机缺燃料   "+item;
+                case Fault.Vessel:return "本星 "+c.Count+" 座塔等 "+item+"，两端未见运输船";
+                case Fault.Drone:return "本星 "+c.Count+" 座塔等 "+item+"，两端未见运输机";
+                case Fault.Warper:return c.Count+" 座星际塔缺翘曲器";
+                case Fault.Matrix:return c.Count+" 台研究站缺 "+item+rate;
+                case Fault.Blocked:return c.Count+" 台设备堵在 "+item+" 出口，检查下游和仓储";
+                case Fault.Input:return c.Count+" 台设备等 "+item+(rate.Length==0?"，检查进料带和分拣器":rate);
+                default:return "检查 "+item+" 回流带和出口";
+            }
+        }
+        void DiagnosisBar(Diagnosis cause,int y,string empty){
+            if(cause==null){Label(body,empty,36,y,831,34,13,Mute);return;}
+            Label(body,"首要原因   "+DiagnosisText(cause),36,y,538,34,13,Gold);
+            if(cause.Entity>0)ButtonAt(body,"定位设备",582,y,116,34,
+                ()=>MarkEntity(diagnosticsUi.Scan.Factory,cause.Entity),0,13);
+            if(cause.Action==Remedy.AddPower)
+                ButtonAt(body,"一键补电",708,y,161,34,()=>OpenPower(cause.Amount),1,14);
+            else if(cause.Action==Remedy.MakeItem){
+                if(planner.Recipes.ContainsKey(cause.Item))
+                    ButtonAt(body,"一键补产差额",708,y,161,34,()=>Gap(cause.Item,cause.Amount),1,14);
+                else ButtonAt(body,"查看矿源",708,y,161,34,()=>ViewResource(cause.Item),0,14);
+            }
+        }
+        void InspectItem(Observation row){
+            var cause=WithDeficit(row.Kind,row.Entity,row.Item,row.Count);
+            if(cause.Action==Remedy.MakeItem)Gap(cause.Item,cause.Amount);
+            else ToProduct(row.Item);
         }
         void ScanView(){
             Section("工厂诊断",diagnosticsUi.Scan.Factory==null?"只读检查":"本星  ·  采样 "+diagnosticsUi.Scan.Samples+" 次");
@@ -53,13 +112,14 @@ namespace FactoryCompass {
             Options(body,32,75,840,33,new[]{"全部","供电","等料","积货","物流"},diagnosticsUi.DiagnosticTab,
                 delegate(int k){diagnosticsUi.DiagnosticTab=k;Top("scan");Dirty();},16);
             var rows=diagnosticsUi.Scan.Rows.Where(q=>diagnosticsUi.DiagnosticTab==0||q.Group==diagnosticsUi.DiagnosticTab).ToList();
-            Rows(body,"scan",32,122,840,324,rows.Count,46,(host,i)=>{
+            DiagnosisBar(PlanetCause(),114,"本星暂无持续异常。电网缺口按各电网当前缺额求和。");
+            Rows(body,"scan",32,155,840,290,rows.Count,46,(host,i)=>{
                 var r=rows[i];
                 var row=Round(host,0,0,host.sizeDelta.x,43,RowTone(i),5);
                 Icon(row,r.Item==0?GameIds.BeltI:r.Item,9,9,25);
                 string item=r.Item==0?"传送带":World.Name(r.Item);
                 string detail=r.Note+(r.Item==0||r.Group==1&&r.Note=="供电不足"?" "+r.Value+"%":"")+"    × "+r.Count;
-                if(r.Group==2)detail=(r.Product==GameIds.MatrixLab?"科研缺矩阵":World.Name(r.Product)+" 等料")+"    × "+r.Count;
+                if(r.Group==2)detail=(r.Kind==Fault.Matrix?"科研缺矩阵":World.Name(r.Product)+" 等料")+"    × "+r.Count;
                 Title(row,item,45,0,225,22,15);
                 Label(row,detail,278,0,333,22,13,r.Group<=2?Gold:Blue);
                 string dist="";
@@ -72,7 +132,7 @@ namespace FactoryCompass {
                 Label(row,UpgradeTip(r),278,21,326,21,12,Mute);
                 if(r.Entity>0)ButtonAt(row,"定位",614,6,91,31,delegate{MarkEntity(f,r.Entity);},0,15);
                 if(r.Item>0&&planner.Recipes.ContainsKey(r.Item))
-                    ButtonAt(row,"规划产线",713,6,104,31,delegate{InspectItem(r.Item);},1,15);
+                    ButtonAt(row,"规划产线",713,6,104,31,delegate{InspectItem(r);},1,15);
             });
             if(rows.Count==0)Center(body,diagnosticsUi.Scan.Samples<3?"正在采样，连续出现三次才提示…":"本次未发现持续异常",32,237,840,83,18,Teal);
             Label(body,"加工 "+diagnosticsUi.Scan.Workshops+"    研究站 "+diagnosticsUi.Scan.Labs+"    物流塔 "+diagnosticsUi.Scan.Stations+"    需求箱 "+diagnosticsUi.Scan.Boxes+"    "+(diagnosticsUi.Scan.Partial?"轮查":"带路 ")+diagnosticsUi.Scan.Paths+" 条    ·    高密度不一定堵塞",36,449,835,40,14,Mute);
