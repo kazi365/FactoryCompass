@@ -58,6 +58,21 @@
 
 ---
 
+## 源码目录
+
+`src/` 下的代码共用 `FactoryCompass` 命名空间。构建脚本按完整路径排序，递归编译各模块。
+
+| 目录 | 职责 |
+| --- | --- |
+| [Core](src/Core/) | 插件入口、游戏接口、配置、蓝图规格与在线更新 |
+| [Planning](src/Planning/) | 供需链、配方搜索、目标权重、原矿估值与任务调度 |
+| [Layout](src/Layout/) | 产线布局、立体走带、集装分流、塔、供电与几何校验 |
+| [Mall](src/Mall/) | 建筑超市规划、排布与路由 |
+| [Special](src/Special/) | 分馏、自循环、黑雾回收等专用蓝图 |
+| [Simulation](src/Simulation/) | 产线与分馏仿真、运力审计和施工验收 |
+| [Monitor](src/Monitor/) | 工厂诊断、星球报告、蓝图库与地形测量 |
+| [UI](src/UI/) | 界面控件、面板、绘图与蓝图预览 |
+
 ## 自行编译（源码构建）
 
 环境要求：Windows、.NET Framework 4.x（系统自带 `csc.exe`）、《戴森球计划》本体与 BepInEx 5。

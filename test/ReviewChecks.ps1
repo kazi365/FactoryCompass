@@ -6,14 +6,16 @@ $GameRoot=(Resolve-Path -LiteralPath $GameRoot).Path
 $reviewDir=Join-Path $ModRoot 'build\review'
 $null=New-Item -ItemType Directory -Path $reviewDir -Force
 Set-Location -LiteralPath $ModRoot
+. (Join-Path $PSScriptRoot 'ResolveSources.ps1')
+$sources = Get-FactorySources
+$units = $sources.Units
 $mg=Join-Path $GameRoot 'DSPGAME_Data\Managed'
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $refs='mscorlib','System','System.Core','netstandard','Newtonsoft.Json','UnityEngine.CoreModule','Assembly-CSharp'|ForEach-Object {"/r:$mg\$_.dll"}
 Get-ChildItem -LiteralPath $mg -Filter 'Unity*.dll' | ForEach-Object {try{$null=[Reflection.Assembly]::LoadFrom($_.FullName)}catch{}}
 $null=[Reflection.Assembly]::LoadFrom("$mg\Assembly-CSharp.dll")
-$units='GameIds','Planner','MallPlan','Bus','Compact','Layout','Priority','SupplyChain','ChainSheets','Choices','TrialFlow','Special','AutoPlan','RecipeSearch','ShopRows','ShopPlanner','Single','Outlets','Recovery','GridPower','Trunks','PairRows','Stations','EditLine','ArmTransport','FlowAudit','Fractionator','SelfLoop','FractionFlow','TowerModules','Objectives','StretchLines','PackedTrunk','ProcessSearch','Geometry','CourierLinks' | ForEach-Object {"src\$_.cs"}
 function Get-ReviewSlice([string]$sourceName,[string]$begin,[string]$until){
-    $code=Get-Content -LiteralPath "src\$sourceName.cs" -Raw -Encoding utf8
+    $code=Get-Content -LiteralPath $sources.ByName[$sourceName] -Raw -Encoding utf8
     $i=$code.IndexOf($begin,[StringComparison]::Ordinal)
     $j=$code.IndexOf($until,$i+1,[StringComparison]::Ordinal)
     if($i -lt 0 -or $j -lt $i){throw "Cannot identify $sourceName"}

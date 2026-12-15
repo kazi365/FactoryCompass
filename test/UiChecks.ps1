@@ -18,7 +18,8 @@ $geometry = @{
     HintOn=@(); Tick=1..2; Hero=1..4; Pager=3..5
     ChoiceRow=@(2,6); SpanControl=@(1); Metric=@(0); PartsMetric=@(0)
 }
-$files = @(Get-ChildItem -LiteralPath $Source -Filter '*.cs' -File)
+. (Join-Path $PSScriptRoot 'ResolveSources.ps1')
+$files = (Get-FactorySources -Source $Source).Files
 $issues = [System.Collections.Generic.List[string]]::new()
 $coordinates = 0
 $all = foreach ($file in $files) {

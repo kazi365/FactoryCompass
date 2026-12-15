@@ -7,9 +7,9 @@ $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $refs='mscorlib','System','System.Core','netstandard','UnityEngine.CoreModule','Assembly-CSharp'|ForEach-Object {"/r:$mg\$_.dll"}
 Get-ChildItem -LiteralPath $mg -Filter 'Unity*.dll'|ForEach-Object {try{$null=[Reflection.Assembly]::LoadFrom($_.FullName)}catch{}}
 $null=[Reflection.Assembly]::LoadFrom("$mg\Assembly-CSharp.dll")
-$verify=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'verify.ps1') -Raw
-$names=[regex]::Match($verify,'(?m)^\$units=([^|]+)\|').Groups[1].Value.Split(',')
-$units=$names|ForEach-Object {Join-Path $Source ($_.Trim().Trim("'")+'.cs')}|Where-Object {Test-Path -LiteralPath $_}
+. (Join-Path $PSScriptRoot 'ResolveSources.ps1')
+$sources = Get-FactorySources -Source $Source -AllowMissing
+$units = $sources.Units
 $file=Join-Path $PSScriptRoot "LayoutStats-$PID.dll"
 try {
     & $csc /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ @refs "/out:$file" @units (Join-Path $PSScriptRoot 'LayoutStats.cs')

@@ -173,9 +173,10 @@ def icon_bytes():
     return icon
 
 def payloads():
-    source=read(ROOT/"src/Assistant.cs").decode("utf-8-sig")
+    core=ROOT/"src"/"Core"
+    source=read(core/"Assistant.cs").decode("utf-8-sig")
     require('"Factory Compass","'+VERSION+'"' in source, "Plugin version differs")
-    require(('PluginVersion = "'+VERSION+'"') in read(ROOT/"src/Updater.cs").decode("utf-8-sig"), "Updater version differs")
+    require(('PluginVersion = "'+VERSION+'"') in read(core/"Updater.cs").decode("utf-8-sig"), "Updater version differs")
     for binary,channel in ((DLL,"Manual"),(STORE_DLL,"Thunderstore")):
         pwsh("public/inspect-plugin.ps1",binary,"-ExpectedVersion",VERSION,"-Channel",channel)
     plugin,store_plugin=read(DLL),read(STORE_DLL)

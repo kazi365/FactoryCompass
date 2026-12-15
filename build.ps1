@@ -32,7 +32,8 @@ $names = @(
 )
 $refs = @($names | ForEach-Object { $lib = Join-Path $managed "$_.dll"; if (Test-Path -LiteralPath $lib) { "/reference:$lib" } })
 $refs += '/reference:' + (Join-Path $BepInExCore 'BepInEx.dll')
-$src = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter *.cs | ForEach-Object FullName)
+. (Join-Path $PSScriptRoot 'test\ResolveSources.ps1')
+$src = (Get-FactorySources).Files.FullName
 
 $extraArgs = @()
 if ($Public -or $Thunderstore) {

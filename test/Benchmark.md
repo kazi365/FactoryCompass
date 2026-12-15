@@ -23,6 +23,8 @@ New-Item -ItemType File -Path "$copy\export.once"
 
 以项目根目录为工作目录。将 `$game` 指向提供托管库的原版游戏，把 `$oldSrc` 指向待比较的上一版源码目录。基线必须在改算法前留存，也可用旧版源码复核。
 
+[ResolveSources.ps1](ResolveSources.ps1) 递归定位源码，重名文件会报错。当前仓库缺少必需文件时会直接停止。`Benchmark.ps1` 和 `LayoutStats.ps1` 的 `-Source` 也支持 0.2.1 的扁平 `src/`，旧版基准要保留与该目录同级的原版 `test/`。旧版按实际存在的编译单元运行，折算原矿时沿用当前价格。
+
 ```powershell
 $fixture = Join-Path $copy vanilla.tsv
 $common = @{GameRoot=$game; Fixture=$fixture}

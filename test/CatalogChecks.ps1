@@ -1,5 +1,6 @@
 $ErrorActionPreference='Stop'
-$src=Join-Path (Split-Path $PSScriptRoot -Parent) 'src\Blueprints.cs'
+. (Join-Path $PSScriptRoot 'ResolveSources.ps1')
+$src = (Get-FactorySources).ByName['Blueprints']
 $csc=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $parent=[IO.Path]::GetFullPath($PSScriptRoot)
 $dir=Join-Path $parent ('catalog-'+[guid]::NewGuid().ToString('N'))
