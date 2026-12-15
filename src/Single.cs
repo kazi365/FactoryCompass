@@ -440,6 +440,8 @@ namespace FactoryCompass
             var ordered = rows.OrderByDescending(r => r.N.Level)
                 .ThenBy(r => s.PreferHistory ? s.Pattern(r.N.Id) : 0)
                 .ThenBy(r => s.Variant % 2 == 1 ? -r.N.Id : r.N.Id).ToList();
+            if (!s.PreferHistory && !s.KeepOrder)
+                ImproveOrder(ordered);
             if (s.Cluster)
                 PairRows(ordered);
             // The priority merger on the west edge flows south. Move its

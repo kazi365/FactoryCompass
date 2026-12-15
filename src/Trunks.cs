@@ -8,6 +8,7 @@ namespace FactoryCompass
     public sealed partial class ChainSheets
     {
         public int FeedSplitters, FeedPilers, Routing;
+        internal bool Repacked;
         public readonly HashSet<int> Branched = new HashSet<int>(), Packed = new HashSet<int>();
         // Follow only belt ports backwards from marked product tails. An arm
         // terminates the walk, so an intermediate splitter cannot become an outlet
@@ -157,6 +158,7 @@ namespace FactoryCompass
             internal Route A, B;
             internal Circuit Net;
             internal int Side, X, Min, Max, Edge;
+            internal int Branches { get { return Net.Trunk ? Net.Segments.Count : 2; } }
             internal bool Overlap(Corridor c)
             {
                 return Side == c.Side && Min <= c.Max && Max >= c.Min;
@@ -237,8 +239,7 @@ namespace FactoryCompass
                         corridor.X = lane * sign;
                         trial.Add(corridor);
                         int extension = Math.Max(0, lane - (sign > 0 ? rightEdge : 0));
-                        int branch = circuit.Trunk ? segments.Count : 2;
-                        int length = lane * branch - (sign < 0 ? 0 : circuit.Trunk ? segments.Sum(t => t.Row.Width) : fromRoute.Row.Width + toRoute.Row.Width);
+                        int length = lane * corridor.Branches - (sign < 0 ? 0 : circuit.Trunk ? segments.Sum(t => t.Row.Width) : fromRoute.Row.Width + toRoute.Row.Width);
                         cost += length + extension * (s.Variant % 3 == 1 ? 6 : 2);
                         if (circuit.Trunk)
                             break;
@@ -275,10 +276,8 @@ namespace FactoryCompass
                 }
             }
 
-            int west = used.Where(w => w.Side < 0).Select(w => w.X - (w.Net.Trunk ? 5 : 4)).DefaultIfEmpty(ink ? -8 : -3).Min();
-            int east = Math.Max(rightEdge + (ink ? 8 : 3), used
-                .Where(w => w.Side > 0)
-                .Select(w => w.X + (w.Net.Trunk ? 5 : 4)).DefaultIfEmpty(0).Max());
+            int west = -PackSide(used, -1);
+            int east = PackSide(used, 1);
             foreach (var corridor in used)
             {
                 if (corridor.Net.Trunk)
@@ -296,6 +295,55 @@ namespace FactoryCompass
                 if (circuit.Finish)
                     circuit.Segments.Last().End = east;
             }
+        }
+
+        // Positive distance to the actual inlet/outlet, including the last
+        // junction's port stub. A trunk can take over the outermost column.
+        internal static int LaneEdge(int column, bool trunk)
+        {
+            return column + (trunk ? 5 : 4);
+        }
+
+        int PackSide(List<Corridor> used, int sign)
+        {
+            var side = used.Where(u => u.Side == sign).ToList();
+            int border = ink ? 8 : 3;
+            int min = sign > 0 ? rightEdge + border : 0;
+            if (side.Count == 0)
+                return Math.Max(min, border);
+            int before = Math.Max(min, side.Max(u => LaneEdge(u.X * sign, u.Net.Trunk)));
+            if (s.KeepLanes || side.Count < 2)
+                return before;
+
+            // Repack intervals from their lower ends, keeping the chosen side.
+            var lanes = new Dictionary<Corridor, int>();
+            var placed = new List<Corridor>();
+            foreach (var c in side.OrderBy(u => u.Min).ThenByDescending(u => u.Max))
+            {
+                int lane = c.Edge + margin + (c.Net.Trunk ? 2 : 0);
+                foreach (var neighbor in placed.Where(c.Overlap).OrderBy(u => lanes[u]))
+                {
+                    int other = lanes[neighbor];
+                    int gap = 4 + (c.Net.Trunk || neighbor.Net.Trunk ? 1 : 0);
+                    if (lane <= other - gap - (neighbor.Net.Stacked ? 4 : 0))
+                        break;
+                    lane = Math.Max(lane, other + gap + (c.Net.Stacked ? 4 : 0));
+                }
+                lanes[c] = lane;
+                placed.Add(c);
+            }
+
+            int after = Math.Max(min, side.Max(u => LaneEdge(lanes[u], u.Net.Trunk)));
+            if (after > before || after == before && side.Sum(u => (lanes[u] - u.X * sign) * u.Branches) >= 0)
+                return before;
+            foreach (var c in side)
+            {
+                c.X = lanes[c] * sign;
+                if (c.Net.Trunk)
+                    c.Net.X = c.X;
+            }
+            one.Repacked = true;
+            return after;
         }
 
         BlueprintBuilding Transfer(int item, int x, int y, int material)

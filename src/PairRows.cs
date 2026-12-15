@@ -4,6 +4,59 @@ using System.Linq;
 namespace FactoryCompass {
     internal sealed partial class Layout {
         readonly List<Circuit> joinsDirect=new List<Circuit>();
+        // Every circuit runs a vertical belt from its highest to its lowest
+        // row, and overlapping runs each take another side column. Shorten
+        // the runs with adjacent swaps while every producer stays above all
+        // of its consumers, which trunks and the level order rely on.
+        void ImproveOrder(List<Band> ordered){
+            int n=ordered.Count;
+            if(n<3)return;
+            var nets=paths.Select(p=>p.Sources.Concat(p.Sinks).ToArray()).Where(r=>r.Select(q=>q.Row).Distinct().Count()>1).ToList();
+            if(nets.Count==0)return;
+            var touching=new Dictionary<Band,List<int>>();
+            foreach(var band in ordered)touching[band]=new List<int>();
+            for(int k=0;k<nets.Count;k++)
+                foreach(var band in nets[k].Select(q=>q.Row).Distinct())
+                    if(touching.ContainsKey(band))touching[band].Add(k);
+            var feeds=new HashSet<long>();
+            var id=new Dictionary<Band,int>();
+            for(int i=0;i<n;i++)id[ordered[i]]=i;
+            // Per item, not per circuit: SelectTrunks may later merge two lanes
+            // of one item into a stacked trunk that needs every producer of
+            // that item above every consumer.
+            var made=new Dictionary<int,HashSet<Band>>();var used=new Dictionary<int,HashSet<Band>>();
+            foreach(var p in paths){
+                foreach(var a in p.Sources){if(!made.ContainsKey(a.Id))made[a.Id]=new HashSet<Band>();made[a.Id].Add(a.Row);}
+                foreach(var b in p.Sinks){if(!used.ContainsKey(b.Id))used[b.Id]=new HashSet<Band>();used[b.Id].Add(b.Row);}
+            }
+            foreach(var item in made)
+                if(used.ContainsKey(item.Key))
+                    foreach(var a in item.Value)foreach(var b in used[item.Key])
+                        if(id.ContainsKey(a)&&id.ContainsKey(b))feeds.Add((long)id[a]*4096+id[b]);
+            var y=new Dictionary<Band,int>();
+            int top=0;
+            foreach(var band in ordered){y[band]=top-band.Top;top-=band.Top+band.Bottom+1;}
+            Func<int,int> span=k=>{
+                int high=int.MinValue,low=int.MaxValue;
+                foreach(var q in nets[k]){int v=y[q.Row]+q.Dy;if(v>high)high=v;if(v<low)low=v;}
+                return high-low;
+            };
+            for(int pass=0;pass<40;pass++){
+                bool moved=false;
+                for(int i=0;i+1<n;i++){
+                    var a=ordered[i];var b=ordered[i+1];
+                    if(feeds.Contains((long)id[a]*4096+id[b]))continue;
+                    var affected=touching[a].Union(touching[b]).ToList();
+                    if(affected.Count==0)continue;
+                    int before=affected.Sum(span);
+                    int ya=y[a],yb=y[b],head=ya+a.Top;
+                    y[b]=head-b.Top;y[a]=head-(b.Top+b.Bottom+1)-a.Top;
+                    if(affected.Sum(span)<before){ordered[i]=b;ordered[i+1]=a;moved=true;}
+                    else{y[a]=ya;y[b]=yb;}
+                }
+                if(!moved)break;
+            }
+        }
         void PairRows(List<Band> ordered){
             var reserved=new HashSet<Band>();
             // 1:1 transfer is safe only if each pair has the same throughput.

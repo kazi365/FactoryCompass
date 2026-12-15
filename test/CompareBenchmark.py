@@ -1,6 +1,7 @@
 """Compare complete runs of Benchmark.ps1. Uses the Python standard library."""
 import argparse
 import csv
+import math
 from collections import Counter
 from pathlib import Path
 
@@ -13,6 +14,8 @@ def read_run(path):
             or len(rows) != 168 or any(r["case"] != "base-" + r["id"] for r in base)):
         raise ValueError(f"{path}: expected 151 distinct products and 17 stress cases")
     for r in rows:
+        if r["ok"] not in {"0", "1"} or r["met"] not in {"0", "1"} or not math.isfinite(float(r["fulfilment"])):
+            raise ValueError(f"{path}: invalid result for {r['case']}")
         if int(r["met"]) != int(r["ok"] == "1" and float(r["fulfilment"]) >= .999999):
             raise ValueError(f"{path}: inconsistent pass flag for {r['case']}")
     return data
@@ -21,9 +24,21 @@ def check_pair(a, b):
     if a.keys() != b.keys():
         raise ValueError("Different scenarios")
     for key in a:
-        for field in ("id", "goal", "limit", "height"):
-            if a[key][field] != b[key][field]:
+        for field in ("id", "goal", "limit", "height", "width", "noStations", "preference"):
+            # Original 0.2.1 exports lack these three new columns.
+            if field == "preference" and (field not in a[key] or field not in b[key]):
+                continue
+            if a[key].get(field,"0") != b[key].get(field,"0"):
                 raise ValueError(f"Different settings for {key}, {field}")
+
+def regressions(stages):
+    # Keep each earlier success, even if another product gained a pass.
+    final = stages[-1]
+    for key, row in final.items():
+        for field in ("ok", "met"):
+            if row[field] == "0" and any(run[key][field] == "1" for run in stages[:-1]):
+                yield key, field
+                break
 
 def total(rows, field):
     n = sum(float(row[field]) for row in rows)
@@ -39,13 +54,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("runs", nargs="+", type=Path, help="Baseline, optional intermediate CSVs, final CSV")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--report-only", action="store_true",
+                    help="Write historical comparisons without failing on a lost validation or target")
     args = ap.parse_args()
     if len(args.runs) < 2:
         ap.error("At least two complete CSVs are required")
     stages = [read_run(p) for p in args.runs]
     a, b = stages[0], stages[-1]
-    for run in stages[1:]:
-        check_pair(a, run)
+    for run in stages[:-1]:
+        check_pair(run, b)
     args.out.mkdir(parents=True, exist_ok=True)
     summary, causes = [], []
     for base, label in [(True, "原版151"), (False, "压力17")]:
@@ -93,6 +110,12 @@ def main():
               "lost", [k for k in keys if a[k]["met"]>b[k]["met"]])
     save(args.out / "分阶段汇总.csv", summary)
     save(args.out / "失败原因.csv", causes or [{"范围":"全部","阶段":"全部","原因":"无","次数":0}])
+
+    lost = list(regressions(stages))
+    for key, field in lost:
+        print(f"Regression {key} ({b[key]['name']}): {field} 1 -> 0")
+    if lost and not args.report_only:
+        raise SystemExit(f"{len(lost)} scenario(s) regressed. See {args.out}")
 
 if __name__ == "__main__":
     main()
