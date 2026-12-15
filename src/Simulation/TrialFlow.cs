@@ -150,10 +150,35 @@ namespace FactoryCompass
             return SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null);
         }
 
+        // Reuse the same finite inlet in planning, the inspector and after
+        // equipment changes. A full-feed retry must not hide a failed target.
+        internal FlowResult ForecastLine(SupplyChain plan,Stock stock,Func<bool> cancel=null,
+            bool inspect=false,bool rejectBlocked=false){
+            Need steel;
+            if(plan!=null&&Single&&!IntegratedMall&&!SpecialLine&&stock.Spray==0&&stock.Dock==0&&
+                plan.Nodes.TryGetValue(GameIds.Steel,out steel)&&steel.IsFinal&&
+                NetInlets.Count==1&&NetInlets.ContainsKey(GameIds.IronOre))
+                return ForecastSupply(plan,stock,NetInlets,cancel);
+            var reference=Forecast(plan,stock,cancel,inspect,0,rejectBlocked);
+            // A priority merge can fill with outside makeup before the other
+            // ingredients arrive. Then the co-product has nowhere to go and
+            // its producer cannot make the missing ingredient. Full belts alone
+            // miss this start-up deadlock. Reject blocked candidates, retaining
+            // the original benchmark window for ordinary lines and survivors.
+            if(plan!=null&&Single&&!IntegratedMall&&!SpecialLine&&AutoPlan.Safe(reference)&&
+                Reuse.Keys.Any(id=>NetInlets.ContainsKey(id))){
+                var limits=plan.Active.Where(n=>n.Recipe==null&&n.Import>0)
+                    .ToDictionary(n=>n.Id,n=>n.Import);
+                var limited=ForecastSupply(plan,stock,limits,cancel,7200);
+                if(limited.SideBlocked>0&&limited.Fulfilment<FlowResult.Target)return limited;
+            }
+            return reference;
+        }
+
         // A finite source is shared by all of its inlet belts. Unspecified
         // materials retain the full-feed assumption of the benchmark.
         internal FlowResult ForecastSupply(SupplyChain plan, Stock inventory,
-            IDictionary<int, double> supplyPerMinute, Func<bool> cancel = null)
+            IDictionary<int, double> supplyPerMinute, Func<bool> cancel = null, int duration = 0, bool limitExports = false, int sampleSeconds = 0)
         {
             if(!Single || IntegratedMall || SpecialLine || Layouts.Pages.Count!=1)
                 throw new InvalidOperationException("限量供料试算需要单页普通产线");
@@ -166,18 +191,19 @@ namespace FactoryCompass
                 if(entry.Value<0 || double.IsNaN(entry.Value) || double.IsInfinity(entry.Value))
                     throw new ArgumentOutOfRangeException("supplyPerMinute");
             }
-            var sample=SimulateFlow(plan, inventory, cancel, true, 0, false, supplyPerMinute);
+            var sample=SimulateFlow(plan, inventory, cancel, true, duration, false, supplyPerMinute, limitExports, sampleSeconds);
+            if(duration>0)return sample;
             // With a small surplus beyond the first few machines' demand,
             // their input buffers may still be filling in the first window.
             // Confirm a shortfall over a late three-minute sample.
             if(sample.Fulfilment<FlowResult.Target && sample.SteadyWaiting>0 &&
                 !sample.HasFatalStop && sample.Seconds<900)
-                return SimulateFlow(plan, inventory, cancel, true, 900, false, supplyPerMinute);
+                return SimulateFlow(plan, inventory, cancel, true, 900, false, supplyPerMinute, limitExports, sampleSeconds);
             return sample;
         }
 
         FlowResult SimulateFlow(SupplyChain plan, Stock inventory, Func<bool> cancel, bool inspect,
-            int duration, bool rejectBlocked, IDictionary<int, double> supplyPerMinute)
+            int duration, bool rejectBlocked, IDictionary<int, double> supplyPerMinute, bool limitExports = false, int sampleSeconds = 0)
         {
             if(Modular&&Trial!=null)return Trial;
             if(IsFractionator)return ForecastFraction(inventory,cancel);
@@ -226,6 +252,10 @@ namespace FactoryCompass
                 // Final outlets drain every second. Their shared tally is not an extra
                 // belt: each physical output track already has its own throughput limit.
                 double room = stage.IsFinal ? double.PositiveInfinity : Math.Max(30, stage.Input);
+                // Downstream modules withdraw only their requested exports.
+                // A finite receiving buffer lets an overfed branch back up
+                // instead of discarding the stock needed by its neighbours.
+                if(limitExports && stage.IsFinal)room=Math.Max(1,stage.Rate/60);
                 var tank = add(stage.Id, room, 1e6);
                 joins.Add(stage.Id, tank);
                 tank.Source = stage.Recipe == null;
@@ -661,8 +691,12 @@ namespace FactoryCompass
                 result.Seconds = Math.Min(1800, Math.Max(360, 150 * plan.Stages));
             if(refining!=null)result.Seconds=720;
             if(IntegratedMall)result.Seconds=Math.Min(7200,Math.Max(1800,600000/Math.Max(1,plants.Count)));
-            if(duration>result.Seconds&&!refill&&refining==null)result.Seconds=Math.Min(duration,3600);
-            int window = result.Seconds > 360 ? 180 : 60;
+            if(duration>result.Seconds&&!refill&&(refining==null||supplyPerMinute!=null))result.Seconds=Math.Min(duration,supplyPerMinute==null?3600:86400);
+            int window = supplyPerMinute!=null && result.Seconds>3600 ? 600 : result.Seconds > 360 ? 180 : 60;
+            if(supplyPerMinute!=null && sampleSeconds>0){
+                if(sampleSeconds>result.Seconds)throw new ArgumentOutOfRangeException("sampleSeconds");
+                window=sampleSeconds;
+            }
             int measureFrom = result.Seconds - window, mainStops = 0;
             for (int second = 1; second <= result.Seconds; second++)
             {
@@ -737,6 +771,7 @@ namespace FactoryCompass
                 {
                     var tank = joins[stage.Id];
                     double shipped = Math.Max(0, tank.Qty - (!IntegratedMall && stage.Input > 0 ? stage.Input / 60 : 0));
+                    if(limitExports)shipped=Math.Min(shipped,stage.Final/60);
                     tank.Qty -= shipped;
                     result.Made[stage.Id] += shipped;
                     if (second > measureFrom)
@@ -772,6 +807,7 @@ namespace FactoryCompass
                     result.Load[plant.Index] = new LoadInfo(plant.Item.Id, plant.Made * 60 / window, plant.Cycles * 60 * plant.Item.Recipe.Amount(plant.Item.Id) * plant.Item.Gain, -1);
             }
 
+            if(refining!=null)result.Delivered[SpecialProduct]=result.Rate[SpecialProduct];
             if(supplyPerMinute!=null)
             {
                 // A track is one reservoir, but each pickup sees only the
@@ -810,7 +846,6 @@ namespace FactoryCompass
                     }
             }
             result.FinishWindow(mainStops);
-            if(refining!=null)result.Delivered[SpecialProduct]=result.Rate[SpecialProduct];
             return result;
         }
     }

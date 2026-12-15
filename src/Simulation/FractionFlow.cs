@@ -5,6 +5,24 @@ using System.IO;
 
 namespace FactoryCompass {
     public sealed partial class ChainSheets {
+        // Limit only fresh material. The initial refinery seed and the return
+        // stream are internal. Coaters still assume a sufficient drug supply.
+        internal FlowResult ForecastSpecialSupply(Stock stock,IDictionary<int,double> supplyPerMinute,Func<bool> cancel=null,int duration=0){
+            if(!SpecialLine||Layouts.Pages.Count!=1||(!IsFractionator&&refining==null))
+                throw new InvalidOperationException("限量供料试算需要单页分馏或自循环产线");
+            if(supplyPerMinute==null)throw new ArgumentNullException("supplyPerMinute");
+            foreach(var entry in supplyPerMinute){
+                if(entry.Key==Drug||!NetInlets.ContainsKey(entry.Key))
+                    throw new ArgumentException("请指定循环产线的外接原料，增产剂按足量计算","supplyPerMinute");
+                if(entry.Value<0||double.IsNaN(entry.Value)||double.IsInfinity(entry.Value))
+                    throw new ArgumentOutOfRangeException("supplyPerMinute");
+            }
+            // Parallel refinery rows first fill the upstream belt buffers.
+            // A stacked station outlet can retain more than 12 minutes of feed.
+            if(!IsFractionator)return SimulateFlow(refining,stock,cancel,true,duration>0?duration:1800,false,supplyPerMinute);
+            return ForecastFraction(stock,cancel,supplyPerMinute,duration);
+        }
+
         // Conservative occupancy allowance, not a second hydrogen sink.
         // A layer is vacant with probability v after k un-repacked towers.
         // Estimate stranded space by matching holes in two successive cargo
@@ -27,6 +45,9 @@ namespace FactoryCompass {
             readonly double[] flight;
             int cursor;
             internal double Utilization=1;
+            internal int Tower;
+            internal double Input;
+            internal int Delay {get{return flight.Length;}}
             internal Pass(double seconds){flight=new double[Math.Max(1,(int)Math.Ceiling(seconds))];}
             internal double Shift(double value){
                 double old=flight[cursor];flight[cursor]=value;
@@ -38,6 +59,14 @@ namespace FactoryCompass {
             internal Pass Return,Collector;
             internal double MakeUp,Throughput,Outlet,Probability,Returning,Pending;
             internal int Delay;
+            // At exact makeup it takes many circuits to fill a cold return.
+            // Bound the residual transient, then measure actual dispatches.
+            internal int Warmup(){
+                double survival=1;
+                foreach(var hop in Hops)survival*=1-hop.Utilization*Probability;
+                int cycles=(int)Math.Ceiling(Math.Log(1e-12)/Math.Log(survival));
+                return Delay+Collector.Delay+cycles*(1+Return.Delay+Hops.Sum(h=>h.Delay));
+            }
             internal double Step(int second,int measureFrom,FlowResult result){
                 // Priority input is the return. Makeup fills only unoccupied
                 // capacity. A full product lane holds hydrogen upstream.
@@ -47,6 +76,7 @@ namespace FactoryCompass {
                 Returning-=Math.Min(Returning,feed);
                 foreach(var hop in Hops){
                     double available=hop.Shift(feed);
+                    if(second>measureFrom)hop.Input+=available;
                     double potential=available*hop.Utilization*Probability;
                     double converted=Math.Min(potential,Math.Max(0,Outlet*2-Pending));
                     if(second>measureFrom&&converted+1e-8<potential)result.FatalBlocked++;
@@ -58,7 +88,7 @@ namespace FactoryCompass {
             }
         }
         static bool IsConveyor(BlueprintBuilding b){return b!=null&&Stock.Belts.Contains(b.itemId);}
-        FlowResult ForecastFraction(Stock stock,Func<bool> cancel){
+        FlowResult ForecastFraction(Stock stock,Func<bool> cancel,IDictionary<int,double> supplyPerMinute=null,int duration=0){
             var a=Layouts.Pages.Single().buildings;
             var starts=a.Where(b=>IsConveyor(b)&&b.inputObj!=null).ToLookup(b=>b.inputObj);
             var ends=a.Where(b=>IsConveyor(b)&&b.outputObj!=null).ToLookup(b=>b.outputObj);
@@ -93,7 +123,7 @@ namespace FactoryCompass {
                         next=starts[next].Single();
                     }else if(next.itemId==GameIds.Fractionator){
                         if(ends[next].Single().outputToSlot!=1)throw new InvalidDataException("分馏进氢端口错误");
-                        ring.Hops.Add(new Pass(transit));transit=0;
+                        ring.Hops.Add(new Pass(transit){Tower=next.index});transit=0;
                         double travel=0;
                         var tail=starts[next].Single(b=>b.inputFromSlot==0);
                         int remaining=a.Length;
@@ -126,7 +156,16 @@ namespace FactoryCompass {
             int count=rings.Sum(r=>r.Hops.Count);
             if(count==0||count!=a.Count(b=>b.itemId==GameIds.Fractionator))throw new InvalidDataException("分馏回路不完整");
             const int product=GameIds.Deuterium,window=180;
-            var flow=new FlowResult{Seconds=1200,Nodes=count};
+            var flow=new FlowResult{Seconds=Math.Max(1200,Math.Min(duration,86400)),Nodes=count};
+            double hydrogenPerMinute;
+            if(supplyPerMinute!=null&&supplyPerMinute.TryGetValue(GameIds.Hydrogen,out hydrogenPerMinute)){
+                // FractionatorLine creates equal-sized parallel rings. A
+                // single external quota must not be counted once per ring.
+                foreach(var ring in rings){
+                    ring.MakeUp=Math.Min(ring.MakeUp,hydrogenPerMinute/60/rings.Count);
+                    if(duration<=0)flow.Seconds=Math.Max(flow.Seconds,ring.Warmup()+window);
+                }
+            }
             int measureFrom=flow.Seconds-window;
             double made=0,measured=0;
             for(int second=1;second<=flow.Seconds;second++){
@@ -141,6 +180,18 @@ namespace FactoryCompass {
             flow.Delivered[product]=flow.Rate[product]=60*measured/window;
             flow.Fulfilment=Math.Min(1,flow.Rate[product]/SpecialTarget);
             if(flow.Fulfilment<FlowResult.Target)flow.Worst=product;
+            if(supplyPerMinute!=null){
+                flow.Starved=new Dictionary<int,int>();
+                foreach(var ring in rings){
+                    // Later towers naturally see less hydrogen even at full feed.
+                    double expected=ring.Throughput;
+                    foreach(var hop in ring.Hops){
+                        if(flow.Worst==product&&!flow.HasFatalStop&&hop.Input/window+1e-8<expected)
+                            flow.Starved[hop.Tower]=GameIds.Hydrogen;
+                        expected*=1-hop.Utilization*ring.Probability;
+                    }
+                }
+            }
             return flow;
         }
     }

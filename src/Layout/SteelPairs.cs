@@ -4,18 +4,6 @@ using System.Linq;
 
 namespace FactoryCompass {
     public sealed partial class ChainSheets {
-        // Reuse the same finite inlet in planning, the inspector and after
-        // equipment changes. A full-feed retry must not hide a failed target.
-        internal FlowResult ForecastLine(SupplyChain plan,Stock stock,Func<bool> cancel=null,
-            bool inspect=false,bool rejectBlocked=false){
-            Need steel;
-            if(plan!=null&&Single&&!IntegratedMall&&!SpecialLine&&stock.Spray==0&&stock.Dock==0&&
-                plan.Nodes.TryGetValue(GameIds.Steel,out steel)&&steel.IsFinal&&
-                NetInlets.Count==1&&NetInlets.ContainsKey(GameIds.IronOre))
-                return ForecastSupply(plan,stock,NetInlets,cancel);
-            return Forecast(plan,stock,cancel,inspect,0,rejectBlocked);
-        }
-
         // Keep user-entered mine estimates separate from the cached result.
         internal string SteelSupplyHint(SupplyChain plan,Stock stock,double orePerMinute){
             Need steel,ore;

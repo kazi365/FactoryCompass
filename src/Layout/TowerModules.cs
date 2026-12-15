@@ -31,7 +31,115 @@ namespace FactoryCompass {
             internal Dictionary<int,double> Exports;
             internal Need[] Group;
             internal int Missing;
+#if FC_SUPPLY
+            internal SupplyChain Sub;
+            internal int Copies;
+#endif
         }
+
+#if FC_SUPPLY
+        // Keep the chosen subplans only for the offline supply audit. A group
+        // consists of identical serialized copies, each with its own inlets.
+        readonly List<ModulePage> moduleChecks=new List<ModulePage>();
+
+        static void UpdateTransfers(Dictionary<int,double> budget,Dictionary<int,double> target,
+            Dictionary<int,double> previous,Dictionary<int,double> measured,int copies){
+            foreach(var item in target){
+                double before=previous==null?item.Value:Math.Min(item.Value,PlantBalance.At(previous,item.Key));
+                double after=Math.Min(item.Value,PlantBalance.At(measured,item.Key));
+                Plan.Add(budget,item.Key,(after-before)*copies);
+            }
+        }
+
+        internal FlowResult ForecastModuleSupply(SupplyChain plan,Stock inventory,
+            IDictionary<int,double> supplyPerMinute,Func<bool> cancel=null,int duration=0,int sampleSeconds=0){
+            if(!Modular||moduleChecks.Sum(page=>page.Copies)!=Layouts.Pages.Count)
+                throw new InvalidOperationException("需要完整的拆页产线");
+            if(supplyPerMinute==null)throw new ArgumentNullException("supplyPerMinute");
+            var budget=plan.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+            var extra=new Dictionary<int,double>();
+            foreach(var item in supplyPerMinute){
+                if(!budget.ContainsKey(item.Key))throw new ArgumentException("请指定产线的外接原料","supplyPerMinute");
+                if(item.Value<0||double.IsInfinity(item.Value)||double.IsNaN(item.Value))
+                    throw new ArgumentOutOfRangeException("supplyPerMinute");
+                if(item.Value>budget[item.Key])extra[item.Key]=item.Value-budget[item.Key];
+                budget[item.Key]=item.Value;
+            }
+            var demands=new Dictionary<int,double>();
+            foreach(var page in moduleChecks){
+                foreach(var n in page.Sub.Active.Where(n=>n.Recipe==null&&n.Import>0))
+                    Plan.Add(demands,n.Id,n.Import*page.Copies);
+                foreach(var item in page.Exports)Plan.Add(budget,item.Key,item.Value*page.Copies);
+                foreach(var item in page.Pick.Surplus)Plan.Add(budget,item.Key,item.Value*page.Copies);
+            }
+            // Ideal local tower transfers. Split each material's total budget
+            // across all consumers in proportion to their planned net demand.
+            // Replace planned transfers with measured exports, including only
+            // coproducts actually vented. Revisit earlier pages if necessary.
+            var limits=new Dictionary<ModulePage,Dictionary<int,double>>();
+            var flows=new Dictionary<ModulePage,FlowResult>();
+            for(int pass=0;;pass++){
+                bool changed=false;
+                foreach(var page in moduleChecks){
+                    if(cancel!=null&&cancel())throw new OperationCanceledException();
+                    var cap=new Dictionary<int,double>();
+                    foreach(var n in page.Sub.Active.Where(n=>n.Recipe==null&&n.Import>0)){
+                        // Only explicitly supplied external surplus may exceed
+                        // nominal demand. Do not invent extra internal transfers.
+                        double available=Math.Min(demands[n.Id]+PlantBalance.At(extra,n.Id),PlantBalance.At(budget,n.Id));
+                        cap[n.Id]=n.Import*Math.Max(0,available/demands[n.Id]);
+                    }
+                    Dictionary<int,double> previous;
+                    if(limits.TryGetValue(page,out previous)&&cap.All(p=>Math.Abs(p.Value-previous[p.Key])<1e-9))continue;
+                    FlowResult old;
+                    flows.TryGetValue(page,out old);
+                    // Only exported demand drains a shared outlet. Unlimited
+                    // storage here would starve the page's own consumers.
+                    var sample=page.Pick.ForecastSupply(page.Sub,inventory,cap,cancel,duration,page.Exports.Count>1,sampleSeconds);
+                    UpdateTransfers(budget,page.Exports,old==null?null:old.Rate,sample.Rate,page.Copies);
+                    UpdateTransfers(budget,page.Pick.Surplus,old==null?null:old.Vented,sample.Vented,page.Copies);
+                    flows[page]=sample;
+                    limits[page]=cap;
+                    changed=true;
+                }
+                if(!changed)break;
+                if(pass>moduleChecks.Count+32)throw new InvalidOperationException("跨页副产物供料未收敛");
+            }
+            var final=plan.Steps.Single(n=>n.IsFinal);
+            var result=new FlowResult{Seconds=0,Starved=new Dictionary<int,int>()};
+            int offset=0;
+            foreach(var page in moduleChecks){
+                var flow=flows[page];
+                int count=page.Copies;
+                result.Nodes+=flow.Nodes*count;
+                result.Seconds=Math.Max(result.Seconds,flow.Seconds);
+                result.Backpressure+=flow.Backpressure*count;
+                result.FatalBlocked+=flow.FatalBlocked*count;
+                result.SteadySideBlocked+=flow.SteadySideBlocked*count;
+                result.Waiting+=flow.Waiting*count;
+                result.SteadyWaiting+=flow.SteadyWaiting*count;
+                foreach(var lost in flow.Lost)Plan.Add(result.Lost,lost.Key,lost.Value*count);
+                // Stable whole-set building indices in construction order.
+                for(int i=0;i<count;i++){
+                    foreach(var missing in flow.Starved)result.Starved.Add(offset+missing.Key,missing.Value);
+                    offset+=page.Pick.Layouts.Pages[0].buildings.Length;
+                }
+                // Use the same delivery metric as TrialFlow for every outlet.
+                // Gross production can fluctuate as internal buffers drain.
+                foreach(var stage in page.Group)
+                    result.Delivered[stage.Id]=PlantBalance.At(flow.Delivered,stage.Id)*count;
+                if(flow.Fulfilment<result.Fulfilment){
+                    result.Fulfilment=flow.Fulfilment;
+                    result.Worst=flow.Worst;
+                }
+                if(page.Exports.ContainsKey(final.Id)){
+                    result.Rate[final.Id]=flow.Rate[final.Id]*count;
+                    result.Upper[final.Id]=Capacity[final.Id];
+                }
+            }
+            return result;
+        }
+#endif
 
         static IEnumerable<int> ModuleTiers(Stock s,int[] pool,int pinned){
             if(pinned!=0)return new[]{pinned};
@@ -135,6 +243,10 @@ namespace FactoryCompass {
                         if(!belts&&!ModuleOutputs(bp).SetEquals(local.Rates.Keys.Concat(page.Surplus.Keys)))
                             throw new InvalidDataException("塔模块出料与配方不符");
                         best=new ModulePage{Pick=page,Exports=local.Rates,Group=group,Missing=missing};
+#if FC_SUPPLY
+                        best.Sub=sub;
+                        best.Copies=banks;
+#endif
                         if(full&&missing==0)return best;
                         if(full)break;
                     }catch(InvalidOperationException ex){failure=ex.Message;}
@@ -229,6 +341,10 @@ namespace FactoryCompass {
                         set.Layouts.Strips.Add(record);set.Layouts.Delivery.Add(false);set.Flights.Add("");
                         foreach(var b in copy.buildings)AddBill(set.Layouts.Bill,b.itemId,1);
                     }
+#if FC_SUPPLY
+                    best.Layouts.Pages[0]=set.Layouts.Pages.Last();
+                    set.moduleChecks.Insert(0,selection);
+#endif
                     // Count observed internal production and constrain exported
                     // stages by the actual rate arriving at their supply tower.
                     foreach(var stage in selection.Group){

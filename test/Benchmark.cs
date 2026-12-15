@@ -160,6 +160,9 @@ public static partial class ChainTests {
                         A(balance.Values.All(v=>Math.Abs(v)<1e-5),"tree inputs/outputs fail material balance");
                     }
 #endif
+#if FC_SUPPLY
+                    MeasureSupply(sc,model,r,autoSpray?preset:"Manual");
+#endif
                     if(layoutChecks){
                         A(q.Layouts.Pages.Count==1,"expected one page before tower split");
                         A(!q.Layouts.Pages[0].buildings.Any(x=>Layout.Tower(x.itemId)),"unexpected station");
