@@ -50,6 +50,52 @@ public static class ResourceSurveyTests {
         Check(Near(oil.Rate,120)&&Near(oil.Potential,60)&&oil.FreeNodes==1,"oil wells and free seeps");
         Check(pool[5].amount==50000&&miner.veins[2]==7&&serves[1]==.5f,"read-only inputs");
     }
+    static void SteelSupply(){
+        double baseRate=ResourceSurvey.PerMinute(1200000,10000,1);
+        Check(OreSource.Points(270,baseRate)==9&&OreSource.Points(300,baseRate)==10,
+            "steel 90/min vs five fully loaded smelter pairs");
+        Check(OreSource.Points(270,baseRate*1.2)==8&&OreSource.Points(270,0)==0,"mining speed and unavailable data");
+        Check(OreSource.Points(390,baseRate*1.3f)==10,"float boundary at mining tech 1.3");
+        Check(OreSource.AdjustedTarget(90,270,180)==60&&OreSource.AdjustedTarget(90,270,300)==90&&
+              OreSource.AdjustedTarget(90,270,0)==0,"bounded manual replanning");
+        Check(Near(OreSource.AdjustedTarget(90,270,90)/60,.5),"per-second goal");
+        Check(OreSource.OutletRate(1,CargoPath.kCargoLength,1800)==360&&
+              OreSource.OutletRate(2,CargoPath.kCargoLength,1800)==720&&
+              OreSource.OutletRate(5,CargoPath.kCargoLength,1800)==1800,"three outlet belt grades");
+        Check(OreSource.OutletRate(1,CargoPath.kCargoLength,1801)==720&&
+              OreSource.OutletRate(1,CargoPath.kCargoLength,9000)==1440,"miner's automatic outgoing stack");
+        var entities=new EntityData[3];
+        var belts=new BeltComponent[2];
+        entities[2]=new EntityData{id=2,beltId=1};belts[1]=new BeltComponent{id=1,entityId=2,speed=1};
+        Check(ResourceSurveyLive.OutletSpeed(2,entities,belts)==1,"directly attached belt");
+        belts[1].entityId=1;
+        Check(ResourceSurveyLive.OutletSpeed(2,entities,belts)==0&&
+              ResourceSurveyLive.OutletSpeed(0,entities,belts)==0,"recycled and missing belt");
+        var pool=new VeinData[9];
+        for(int i=1;i<=6;i++)pool[i]=new VeinData{id=i,productId=1001,type=EVeinType.Iron,amount=50};
+        pool[7]=new VeinData{id=7,productId=1001,type=EVeinType.Iron,amount=0};
+        var ore=new OreSource();
+        var miner=Sample(EMinerType.Vein,1,2,3,4,5,6,7,8,9);
+        ResourceSurveyLive.CountOre(ore,1001,miner,false,1,1,1,pool,pool.Length);
+        Check(ore.Taps==6&&ore.Miners==1&&Near(ore.DirectRate,180),"six active taps yield only 180/min");
+        var second=Sample(EMinerType.Vein,4,5,6);
+        ResourceSurveyLive.CountOre(ore,1001,second,false,1,1,1,pool,pool.Length);
+        Check(ore.Taps==9&&ore.Direct==2&&Near(ore.DirectRate,270),"overlapping coverage counted per miner");
+        var fast=Sample(EMinerType.Vein,1,2,3,4,5,6);
+        var yellow=new OreSource();
+        ResourceSurveyLive.CountOre(yellow,1001,fast,false,1,3,1,pool,pool.Length);
+        Check(yellow.Limited==1&&Near(yellow.Extraction,540)&&Near(yellow.DirectRate,360),"yellow belt clamped");
+        var green=new OreSource();
+        ResourceSurveyLive.CountOre(green,1001,fast,false,1,3,2,pool,pool.Length);
+        Check(green.Limited==0&&Near(green.DirectRate,540),"green belt sufficient");
+        ResourceSurveyLive.CountOre(green,1001,fast,true,.5,1,2,pool,pool.Length);
+        ResourceSurveyLive.CountOre(green,1001,fast,false,1,1,0,pool,pool.Length);
+        Check(green.Advanced==1&&green.Direct==1&&Near(green.Extraction,810)&&Near(green.DirectRate,540),
+              "no assumed outlet for towers or unattached miners");
+        fast.workstate=EWorkState.Full;
+        ResourceSurveyLive.CountOre(green,1001,fast,false,1,1,2,pool,pool.Length);
+        Check(Near(green.Extraction,810)&&Near(green.DirectRate,540),"stalled mine contributes no instantaneous rate");
+    }
     static void Liquids(){
         foreach(int id in new[]{1000,1116}){
             var ocean=new ResourceSurvey(id,"ocean");
@@ -96,7 +142,7 @@ public static class ResourceSurveyTests {
         Check(!ResourceSurveyLive.Visible(false,false,false,4)&&!ResourceSurveyLive.Visible(false,true,false,4),"unscanned planet hidden");
         Check(!ResourceSurveyLive.Visible(false,false,true,1)&&ResourceSurveyLive.Visible(false,false,true,2),"survey scope");
         Check(!ResourceSurveyLive.Visible(false,true,true,0)&&ResourceSurveyLive.Visible(false,true,true,1),"factory scope");
-        Minerals();Liquids();GasAndSystem();
+        Minerals();SteelSupply();Liquids();GasAndSystem();
         Console.WriteLine("ResourceSurvey {0}/{0} passed",checks);
     }
 }

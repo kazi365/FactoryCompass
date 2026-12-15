@@ -1,0 +1,86 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.IO;
+using FactoryCompass;
+
+public static partial class ChainTests {
+    static Stock SteelStock(Stock vanilla,int belt,int arm,int smelter=2302){
+        var s=vanilla.Fresh();
+        s.Limit=150;s.ArmTier=arm;s.BeltTier=belt;s.Grid=1;s.InGame=true;s.Bag=id=>1000;
+        s.MachineIds=new Dictionary<int,int>{{1101,smelter},{1103,smelter}};
+        s.Unlocked=i=>i<2000||i>=2001&&i<=2000+belt||i>=2011&&i<=2010+arm||
+            i==2201||i==2302||i==smelter;
+        return s;
+    }
+    static AutoPlan.Result SteelRun(Planner p,Stock s,int rate,bool external=false){
+        var plan=new AutoPlan{Recipes=p,Product=1103,PerMinute=rate,Stock=s,Family=i=>i,
+            Outside=new HashSet<int>(external?new[]{1101}:new int[0])};
+        AutoPlan.Result result=null;
+        new RecipeSearch(plan,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
+            ()=>false,(m,r)=>{if(r.Complete)result=r;});
+        A(result!=null,"missing steel result");
+        return result;
+    }
+    static void SteelPage(Planner p,Stock s,int goal,string name,string folder){
+        var result=SteelRun(p,s,goal);
+        var q=result.Pick;
+        A(q!=null&&q.Single&&AutoPlan.Verified(q),name+" single page "+result.Problem);
+        var bp=RoundTrip(q.Layouts.Pages.Single());
+        var units=bp.buildings;
+        int pairs=(goal+19)/20;
+        int arms=s.ArmTier;
+        int belt=s.BeltTier;
+        var ore=units.Where(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]==1001).ToArray();
+        int lines=goal*3>ArmTransport.Belt(GameIds.Belt(belt))?2:1;
+        A(q.NetInlets.Count==1&&q.NetInlets[1001]==3*goal&&ore.Length==lines&&
+            ore.Sum(b=>b.parameters[1])==3*goal&&ore.All(b=>b.parameters[1]<=ArmTransport.Belt(b.itemId)),name+" inlet rates");
+        A(q.Parts<=s.Limit&&ChainSheets.FitsPage(bp,s)&&q.Area<=(3*(pairs-1)+1)*(8+lines),name+" compact bounds");
+        A(units.Count(b=>b.recipeId==1)==pairs&&units.Count(b=>b.recipeId==63)==pairs,name+" paired smelters");
+        A(units.All(b=>s.Unlocked(b.itemId))&&units.Where(b=>Stock.Belts.Contains(b.itemId)).All(b=>b.itemId==GameIds.Belt(belt)),name+" belt tier");
+        var taps=units.Where(b=>Stock.Arms.Contains(b.itemId)).ToArray();
+        A(taps.All(b=>b.itemId==GameIds.Sorter(arms)),name+" arm tier");
+        foreach(var b in units.Where(b=>b.recipeId==1)){
+            var into=taps.Where(a=>a.outputObj==b).ToArray();
+            var transfer=taps.Where(a=>a.inputObj==b).ToArray();
+            A(into.Sum(a=>ArmTransport.Rate(s,a))>=60&&transfer.Sum(a=>ArmTransport.Rate(s,a))>=60,name+" arm rate");
+            A(transfer.Length==(arms==1?2:1)&&transfer.All(a=>ArmTransport.Span(a)==2&&a.filterId==1101&&a.outputObj.recipeId==63),name+" crossed gap");
+        }
+        A(Math.Abs(q.Trial.Rate[1103]-goal)<1e-5&&q.Trial.Starved!=null&&q.Trial.Starved.Count==0,name+" met on requested feed");
+        Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);TransportGraph(bp,q);
+        if(goal==90&&belt==1&&arms==1&&!s.Reverse){
+            var chain=Build(p,s,Basket(1103),90);
+            A(q.SteelSupplyHint(chain,s,180).Contains("2 座铁炉待料")&&
+                q.SteelSupplyHint(chain,s,270).Contains("已达标"),"shortfall message");
+            SteelFlowChecks(p,s,chain,q);
+        }
+        if(!String.IsNullOrEmpty(folder)){
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder,name+".txt"),bp.ToBase64String());
+        }
+        Console.WriteLine(name+" "+bp.dragBoxSize_x+"x"+bp.dragBoxSize_y+" parts="+q.Parts+
+            " ore="+String.Join("+",ore.Select(b=>b.parameters[1].ToString()).ToArray())+" rate="+q.Trial.Rate[1103].ToString("0.##"));
+    }
+
+    public static void SteelChecks(string fixture,string folder){
+        Stock basic;
+        var p=Vanilla(fixture,out basic);
+        foreach(int belt in new[]{1,2,3})
+        foreach(int arm in new[]{1,2,3,4})
+        foreach(int goal in new[]{60,90,120,130})
+            SteelPage(p,SteelStock(basic,belt,arm),goal,"steel-"+goal+"-"+belt+"-"+arm,folder);
+        var turned=SteelStock(basic,1,1);
+        turned.SiteWidth=9;turned.SiteHeight=13;turned.Reverse=true;
+        SteelPage(p,turned,90,"steel-90-turn",folder);
+        var small=SteelStock(basic,2,2);
+        small.SiteWidth=2;small.SiteHeight=2;
+        A(SteelRun(p,small,90).Pick==null,"respect site cap");
+        var external=SteelRun(p,SteelStock(basic,1,1),90,true).Pick;
+        A(external!=null&&external.NetInlets.ContainsKey(1101)&&!external.NetInlets.ContainsKey(1001),"external iron ingots");
+        var automatic=SteelStock(basic,2,2);
+        automatic.BeltTier=automatic.ArmTier=0;automatic.MachineIds.Clear();
+        var mixed=SteelRun(p,automatic,90).Pick;
+        A(mixed!=null&&mixed.Single&&mixed.Area<=117&&AutoPlan.Verified(mixed),"automatic tiers");
+        Console.WriteLine("PASS 49 steel layouts, belt and arm tiers, finite inputs, rotation, site, external and auto");
+    }
+}

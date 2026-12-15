@@ -386,6 +386,10 @@ namespace FactoryCompass {
             }
             Tile(map,12,41,711,1,LineC);
             int h=height-88;
+            if(SteelPreview()){
+                h-=48;
+                SteelBanner(map,bp,height-86);
+            }
             float aspect=bp.dragBoxSize_x/(float)bp.dragBoxSize_y;
             bool list=set.Modular||aspect<2.15f||row.Feeds.Length>6;
             if(list){

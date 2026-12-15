@@ -929,6 +929,7 @@ namespace FactoryCompass
             if (s.BeltTier == 0)
                 s.BeltTier = Array.IndexOf(Stock.Belts, grade) + 1;
             bandwidth = grade == GameIds.BeltI ? 360 : grade == GameIds.BeltII ? 720 : 1800;
+            if(CanPairSteel(plan))return SteelPairs(plan);
             Expand(plan);
             Arrange();
             // A recipe can span several rows. Keep fractional per-port

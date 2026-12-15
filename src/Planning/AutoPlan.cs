@@ -536,7 +536,7 @@ namespace FactoryCompass
                 samples.TryGetValue(q,out saved);
                 if(saved!=null&&saved.Sample!=null)q.Trial=saved.Sample;
                 else{
-                    q.Trial=q.Forecast(Chain,settings[q],stop,false,0,true);
+                    q.Trial=q.ForecastLine(Chain,settings[q],stop,false,true);
                     forecasts++;
                     if(saved!=null)saved.Sample=q.Trial;
                 }
@@ -637,7 +637,7 @@ namespace FactoryCompass
             // The raw single-page result is also used in diagnostics.
             // Re-measure the best rejected line for a meaningful explanation.
             if(!stop()&&best.Trial.HasFatalStop&&!ChainSheets.MaySplit(Stock)){
-                best.Trial=best.Forecast(Chain,settings[best],stop);
+                best.Trial=best.ForecastLine(Chain,settings[best],stop);
                 forecasts++;
             }
             if(!stop()&&best.Trial.Fulfilment<FlowResult.Target&&Chain.Stages>2&&!ChainSheets.MaySplit(Stock)){

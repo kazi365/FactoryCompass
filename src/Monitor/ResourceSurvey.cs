@@ -26,6 +26,32 @@ namespace FactoryCompass {
         }
     }
 
+    // For a new line the planet total is only a reference. The player
+    // supplies the rate actually dedicated to its inlet separately.
+    internal sealed class OreSource {
+        internal int Miners,Advanced,Taps,Direct,Limited;
+        internal double Extraction,DirectRate;
+
+        internal static int Points(double demand,double perPoint){
+            if(demand<=0||perPoint<=0)return 0;
+            return Math.Max(1,(int)Math.Ceiling(demand*(1-1e-7)/perPoint));
+        }
+
+        // Suggestions must not silently raise an existing production goal.
+        internal static double AdjustedTarget(double goal,double requirement,double supply){
+            if(!(goal>0&&requirement>0&&supply>0))return 0;
+            return supply>=requirement?goal:goal*supply/requirement;
+        }
+
+        // CargoPath spacing is in units of motion per tick. MinerComponent
+        // selects the outgoing stack from nominal speed, before power loss.
+        internal static double OutletRate(int beltSpeed,int spacing,double nominal){
+            if(beltSpeed<=0||spacing<=0||nominal<=0)return 0;
+            int stack=Math.Min(4,1+Math.Max(0,(int)(nominal-.01f))/1800);
+            return 3600.0*beltSpeed/spacing*stack;
+        }
+    }
+
     internal sealed class ResourceSurvey {
         internal readonly int Planet;
         internal readonly string Name;

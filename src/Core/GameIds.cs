@@ -18,6 +18,7 @@ namespace FactoryCompass {
 
         internal const int IronIngot = 1101;
         internal const int Magnet = 1102;
+        internal const int Steel = 1103;
         internal const int CopperIngot = 1104;
         internal const int StoneBrick = 1108;
         internal const int Glass = 1110;

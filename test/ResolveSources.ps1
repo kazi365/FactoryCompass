@@ -40,6 +40,7 @@ function Get-FactorySources {
         !($v031 | Where-Object { $byName.ContainsKey($_) })
     if (!$previous) { $units += $v031 }
     if ($root -eq $current -or $byName.ContainsKey('StarterMatrix')) { $units += 'StarterMatrix' }
+    if ($root -eq $current -or $byName.ContainsKey('SteelPairs')) { $units += 'SteelPairs' }
     if (!$legacy) {
         $required = $units + @(
             'Assistant','Industry','PanelState','PlanSpec','Profile','Updater',

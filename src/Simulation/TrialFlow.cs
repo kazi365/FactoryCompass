@@ -37,6 +37,8 @@ namespace FactoryCompass
         public Dictionary<int, double> Delivered = new Dictionary<int, double>();
         public int Nodes;
         public readonly Dictionary<int, LoadInfo> Load = new Dictionary<int, LoadInfo>();
+        // Limited-supply runs only. Blueprint building index -> missing input.
+        internal Dictionary<int, int> Starved;
     }
 
     public sealed partial class ChainSheets
@@ -76,6 +78,7 @@ namespace FactoryCompass
             public double SideYield;
             public double Cycles, Made;
             public int Index;
+            public double[] InputLoss;
         }
 
         // A cycle produces both goods atomically. Bound the number of
@@ -84,14 +87,14 @@ namespace FactoryCompass
         {
             var recipe = plant.Item.Recipe;
             double possible = plant.Cycles;
-            int missingItem = 0;
+            int missing = -1;
             for (int j = 0; j < plant.Input.Length; j++)
             {
                 double inputCycles = plant.Input[j].Qty / recipe.Qty[j];
                 if (inputCycles + 1e-8 < possible)
                 {
                     possible = inputCycles;
-                    missingItem = recipe.In[j];
+                    missing = j;
                 }
             }
 
@@ -118,11 +121,16 @@ namespace FactoryCompass
                     else mainStops++;
                 }
             }
-            else if (missingItem > 0 && second > 60)
+            else if (missing >= 0 && second > 60)
             {
                 result.Waiting++;
-                if(second>measureFrom)result.SteadyWaiting++;
-                Plan.Add(result.Lost, missingItem, 1 - possible / plant.Cycles);
+                double loss = 1 - possible / plant.Cycles;
+                if(second>measureFrom)
+                {
+                    result.SteadyWaiting++;
+                    if(plant.InputLoss!=null)plant.InputLoss[missing]+=loss;
+                }
+                Plan.Add(result.Lost, recipe.In[missing], loss);
             }
 
             for (int j = 0; j < plant.Input.Length; j++)
@@ -138,6 +146,38 @@ namespace FactoryCompass
         }
 
         public FlowResult Forecast(SupplyChain plan, Stock inventory, Func<bool> cancel = null, bool inspect = false, int duration = 0, bool rejectBlocked = false)
+        {
+            return SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null);
+        }
+
+        // A finite source is shared by all of its inlet belts. Unspecified
+        // materials retain the full-feed assumption of the benchmark.
+        internal FlowResult ForecastSupply(SupplyChain plan, Stock inventory,
+            IDictionary<int, double> supplyPerMinute, Func<bool> cancel = null)
+        {
+            if(!Single || IntegratedMall || SpecialLine || Layouts.Pages.Count!=1)
+                throw new InvalidOperationException("限量供料试算需要单页普通产线");
+            if(supplyPerMinute==null)throw new ArgumentNullException("supplyPerMinute");
+            foreach(var entry in supplyPerMinute)
+            {
+                Need input;
+                if(!plan.Nodes.TryGetValue(entry.Key,out input)||input.Recipe!=null||input.Import<=0)
+                    throw new ArgumentException("请指定产线的外接原料","supplyPerMinute");
+                if(entry.Value<0 || double.IsNaN(entry.Value) || double.IsInfinity(entry.Value))
+                    throw new ArgumentOutOfRangeException("supplyPerMinute");
+            }
+            var sample=SimulateFlow(plan, inventory, cancel, true, 0, false, supplyPerMinute);
+            // With a small surplus beyond the first few machines' demand,
+            // their input buffers may still be filling in the first window.
+            // Confirm a shortfall over a late three-minute sample.
+            if(sample.Fulfilment<FlowResult.Target && sample.SteadyWaiting>0 &&
+                !sample.HasFatalStop && sample.Seconds<900)
+                return SimulateFlow(plan, inventory, cancel, true, 900, false, supplyPerMinute);
+            return sample;
+        }
+
+        FlowResult SimulateFlow(SupplyChain plan, Stock inventory, Func<bool> cancel, bool inspect,
+            int duration, bool rejectBlocked, IDictionary<int, double> supplyPerMinute)
         {
             if(Modular&&Trial!=null)return Trial;
             if(IsFractionator)return ForecastFraction(inventory,cancel);
@@ -189,6 +229,9 @@ namespace FactoryCompass
                 var tank = add(stage.Id, room, 1e6);
                 joins.Add(stage.Id, tank);
                 tank.Source = stage.Recipe == null;
+                double supply;
+                if(tank.Source && supplyPerMinute!=null && supplyPerMinute.TryGetValue(stage.Id,out supply))
+                    tank.Rate = supply / 60;
             }
 
             var machines = plan.Steps.GroupBy(n => n.Recipe.Id).ToDictionary(g => g.Key, g => g.First());
@@ -494,6 +537,7 @@ namespace FactoryCompass
                     {
                         Index = piece.index,
                         Item = stage,
+                        InputLoss = supplyPerMinute==null ? null : new double[recipe.In.Length],
                         Cycles = 60 * speed * stage.Speed / recipe.Ticks,
                         Output = add(stage.Id, Math.Max(10, 4 * recipe.Amount(stage.Id)), 1e6),
                         Input = recipe.In.Select((id, j) => add(id, Math.Max(8, 4 * recipe.Qty[j]), 1e6)).ToArray()
@@ -728,6 +772,43 @@ namespace FactoryCompass
                     result.Load[plant.Index] = new LoadInfo(plant.Item.Id, plant.Made * 60 / window, plant.Cycles * 60 * plant.Item.Recipe.Amount(plant.Item.Id) * plant.Item.Gain, -1);
             }
 
+            if(supplyPerMinute!=null)
+            {
+                // A track is one reservoir, but each pickup sees only the
+                // goods not taken farther upstream. Walk the actual links
+                // (including a pickup on the very first tile) in belt order.
+                var pieces=Layouts.Pages[0].buildings;
+                var taken=new Dictionary<int,double>();
+                foreach(var arm in links.Where(x=>x.Index>=0))
+                    Plan.Add(taken,pieces[arm.Index].inputObj.index,result.Load[arm.Index].Rate);
+                foreach(var inlet in links.Where(x=>x.From.Source && supplyPerMinute.ContainsKey(x.From.Id)))
+                {
+                    int first=inlet.To.Start;
+                    Buffer track;
+                    if(!map.TryGetValue(first,out track)||track!=inlet.To)continue;
+                    var cell=pieces[first];
+                    if(!Stock.Belts.Contains(cell.itemId))continue;
+                    double remaining=result.Load[first].Rate;
+                    for(int i=0; i<pieces.Length && cell!=null && Stock.Belts.Contains(cell.itemId); i++,cell=cell.outputObj)
+                    {
+                        var load=result.Load[cell.index];
+                        if(load.Line!=first)break;
+                        load.Rate=remaining;
+                        remaining=Math.Max(0,remaining-PlantBalance.At(taken,cell.index));
+                    }
+                }
+                result.Starved=new Dictionary<int,int>();
+                // Integral machine counts leave legitimate idle capacity. Only
+                // report underfed machines on stages below the required rate.
+                if(result.Fulfilment<FlowResult.Target)
+                    foreach(var plant in plants)
+                    {
+                        if(PlantBalance.At(result.Delivered,plant.Item.Id)+1e-7>=plant.Item.Rate)continue;
+                        double loss=plant.InputLoss.Max();
+                        if(loss>1e-7)
+                            result.Starved[plant.Index]=plant.Item.Recipe.In[Array.IndexOf(plant.InputLoss,loss)];
+                    }
+            }
             result.FinishWindow(mainStops);
             if(refining!=null)result.Delivered[SpecialProduct]=result.Rate[SpecialProduct];
             return result;

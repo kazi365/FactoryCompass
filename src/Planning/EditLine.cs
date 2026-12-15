@@ -16,7 +16,7 @@ namespace FactoryCompass {
             Layouts.Bill=Layouts.Pages.SelectMany(p=>p.buildings).GroupBy(b=>(int)b.itemId).ToDictionary(g=>g.Key,g=>g.Count());
             Layouts.Short=Missing=stock.InGame?Layouts.Bill.Sum(p=>Math.Max(0,p.Value-stock.Bag(p.Key))):0;
             TransportBound=1;Audit(chain,stock);
-            Trial=Forecast(chain,stock,null,true);
+            Trial=ForecastLine(chain,stock,null,true);
         }
         internal void Replace(Dictionary<int,int> changes,SupplyChain chain,Stock stock){
             var bp=Layouts.Pages[0];var old=new Dictionary<int,int>();

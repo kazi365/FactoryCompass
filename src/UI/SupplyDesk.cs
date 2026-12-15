@@ -26,6 +26,7 @@ namespace FactoryCompass {
         }
         void ClearSupplyContext(){
             InvalidateLoads();
+            checkingOre=false;oreInput="";oreSource=null;oreHistory=null;
             // A monitor shortcut can open a fresh survey before the planner's
             // first LiveTick for this save. Only keep that current snapshot.
             bool keepSurvey=SurveyCurrent()&&(lineUi.CalcLocation!=Location()||!Here(lineUi.CalcSession));
@@ -81,6 +82,7 @@ namespace FactoryCompass {
             return feeds;
         }
         void SupplyTab(int index){
+            checkingOre=false;
             surveySnapshot=null;
             lineUi.RouteTab=index;
             Top("supply");Dirty();
@@ -98,7 +100,7 @@ namespace FactoryCompass {
             if(desk.Traced!=pick.Trial){
                 var model=lineUi.PreviewModel;
                 if(!pick.IsFractionator&&pick.LoopRecipe==0&&model.Chain!=null)
-                    desk.Tracks=pick.Forecast(model.Chain,lineUi.Displayed.Equipment,null,true).Load;
+                    desk.Tracks=pick.ForecastLine(model.Chain,lineUi.Displayed.Equipment,null,true).Load;
                 else{
                     desk.Tracks=new Dictionary<int,LoadInfo>();
                     foreach(var b in pick.Layouts.Pages[0].buildings)
@@ -152,6 +154,8 @@ namespace FactoryCompass {
             return CurrentPlan(Math.Max(1,Math.Ceiling(goal-1e-8)));
         }
         void LocalSupplies(RectTransform tree){
+            if(checkingOre&&SteelPreview()){OreCheckPanel(tree);return;}
+            if(lineUi.Product!=GameIds.Steel)checkingOre=false;
             if(surveySnapshot!=null&&DrawResourceSurvey(tree))return;
             if(World.Playing){
                 ButtonAt(tree,"资源盘点",118,48,83,28,OpenResourceSurvey,0,12);
