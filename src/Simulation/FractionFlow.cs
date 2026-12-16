@@ -7,7 +7,8 @@ namespace FactoryCompass {
     public sealed partial class ChainSheets {
         // Limit only fresh material. The initial refinery seed and the return
         // stream are internal. Coaters still assume a sufficient drug supply.
-        internal FlowResult ForecastSpecialSupply(Stock stock,IDictionary<int,double> supplyPerMinute,Func<bool> cancel=null,int duration=0){
+        internal FlowResult ForecastSpecialSupply(Stock stock,IDictionary<int,double> supplyPerMinute,Func<bool> cancel=null,int duration=0,
+            IDictionary<int,double> headRates=null){
             if(!SpecialLine||Layouts.Pages.Count!=1||(!IsFractionator&&refining==null))
                 throw new InvalidOperationException("限量供料试算需要单页分馏或自循环产线");
             if(supplyPerMinute==null)throw new ArgumentNullException("supplyPerMinute");
@@ -19,8 +20,8 @@ namespace FactoryCompass {
             }
             // Parallel refinery rows first fill the upstream belt buffers.
             // A stacked station outlet can retain more than 12 minutes of feed.
-            if(!IsFractionator)return SimulateFlow(refining,stock,cancel,true,duration>0?duration:1800,false,supplyPerMinute);
-            return ForecastFraction(stock,cancel,supplyPerMinute,duration);
+            if(!IsFractionator)return SimulateFlow(refining,stock,cancel,true,duration>0?duration:1800,false,supplyPerMinute,false,0,headRates);
+            return ForecastFraction(stock,cancel,supplyPerMinute,duration,headRates);
         }
 
         // Conservative occupancy allowance, not a second hydrogen sink.
@@ -88,7 +89,8 @@ namespace FactoryCompass {
             }
         }
         static bool IsConveyor(BlueprintBuilding b){return b!=null&&Stock.Belts.Contains(b.itemId);}
-        FlowResult ForecastFraction(Stock stock,Func<bool> cancel,IDictionary<int,double> supplyPerMinute=null,int duration=0){
+        FlowResult ForecastFraction(Stock stock,Func<bool> cancel,IDictionary<int,double> supplyPerMinute=null,int duration=0,
+            IDictionary<int,double> headRates=null){
             var a=Layouts.Pages.Single().buildings;
             var starts=a.Where(b=>IsConveyor(b)&&b.inputObj!=null).ToLookup(b=>b.inputObj);
             var ends=a.Where(b=>IsConveyor(b)&&b.outputObj!=null).ToLookup(b=>b.outputObj);
@@ -104,6 +106,9 @@ namespace FactoryCompass {
                     delay+=180/ArmTransport.Belt(b.itemId);
                     if(b.inputObj!=null&&Layout.Tower(b.inputObj.itemId))
                         ring.MakeUp*=Math.Min(4,Math.Max(1,b.inputObj.parameters[328]));
+                    double head;
+                    if(headRates!=null&&headRates.TryGetValue(b.index,out head))
+                        ring.MakeUp=Math.Min(ring.MakeUp,head/60);
                 }
                 ring.Delay=Math.Max(1,(int)Math.Ceiling(delay));
                 var next=starts[split].Single(b=>b.inputFromSlot==1);
@@ -166,6 +171,8 @@ namespace FactoryCompass {
                     if(duration<=0)flow.Seconds=Math.Max(flow.Seconds,ring.Warmup()+window);
                 }
             }
+            if(duration<=0&&headRates!=null&&headRates.Count>0)
+                foreach(var ring in rings)flow.Seconds=Math.Max(flow.Seconds,ring.Warmup()+window);
             int measureFrom=flow.Seconds-window;
             double made=0,measured=0;
             for(int second=1;second<=flow.Seconds;second++){

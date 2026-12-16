@@ -36,13 +36,46 @@ public static partial class ChainTests{
   }
   A(smelters.Sum(b=>b.recipeId==1?60:b.recipeId==2?40:0)<=ArmTransport.Belt(2001),"yellow ore belt "+note);
  }
- public static string StarterShopChecks(string fixture,string folder){
+ static string WriteShop(ShopPlan plan,int[] ids,string folder,string key){
+  var bp=plan.Layout.Layouts.Pages.Single();
+  var service=plan.Service??plan.Layout.Forecast(plan.Chain,plan.Stock);
+  if(!String.IsNullOrEmpty(folder)){
+   Directory.CreateDirectory(folder);
+   File.WriteAllText(Path.Combine(folder,key+".txt"),bp.ToBase64String());
+  }
+  var belt=bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId)).ToArray();
+  return String.Join(",",new[]{key,String.Join("·",ids.Select(id=>plan.Stock.Name(id)).ToArray()),
+   String.Join(" ",ids.Select(id=>id.ToString()).ToArray()),plan.Stock.Limit.ToString(),"1",bp.buildings.Length.ToString(),
+   bp.dragBoxSize_x.ToString(),bp.dragBoxSize_y.ToString(),belt.Length.ToString(),belt.Count(b=>b.localOffset_z>0).ToString(),
+   service.First.Values.DefaultIfEmpty(-1).Max().ToString(),service.Seconds.ToString(),(ids.Length-service.First.Count).ToString(),
+   service.Fulfilment.ToString("R",System.Globalization.CultureInfo.InvariantCulture),
+   String.Join(" ",ids.Select(id=>id+"="+(service.First.ContainsKey(id)?service.First[id]:-1)).ToArray()),
+   String.Join(" ",plan.Layout.Layouts.Strips.Single().Feeds.Select(id=>id.ToString()).ToArray()),
+   String.Join(" ",bp.buildings.Where(b=>b.recipeId>0).GroupBy(b=>b.recipeId).OrderBy(g=>g.Key).Select(g=>g.Key+"="+g.Count()).ToArray()),
+   plan.External.Count==0?"原矿":"零件"});
+ }
+ static void CheckRefill(ShopPlan plan,int[] ids,int limit,string note){
+  var page=plan.Layout.Layouts.Pages.Single();
+  A(page.buildings.Length<=limit&&page.buildings.Where(b=>Stock.Belts.Contains(b.itemId))
+   .All(b=>b.itemId==GameIds.BeltI&&b.localOffset_z==0),"ground bus "+note);
+  var result=plan.Service;
+  A(result!=null&&result.Fulfilment>=.999999&&result.First.Count==ids.Length&&
+    result.Seconds<=1800,"refill complete "+note);
+  foreach(int id in ids){
+   A(plan.Layout.Shelf[id]==plan.Stock.Limits[id]&&result.Made[id]+1e-6>=plan.Layout.Shelf[id]&&
+     result.First.ContainsKey(id)&&result.First[id]>0&&result.First[id]<=result.Seconds,"shelf "+id+" "+note);
+  }
+ }
+ public static string StarterShopChecks(string fixture,string folder,bool baseline,bool exhaustive,bool largerCap){
+  var rows=new List<string>{"case,name,ids,limit,pages,parts,width,height,belts,raised,first,full,starved,fill,firstByProduct,feeds,recipes,boundary"};
   Stock basic;var p=Vanilla(fixture,out basic);
-  for(int mask=0;mask<32;mask++){
+  if(!exhaustive)for(int mask=0;mask<32;mask++){
    var ids=new[]{2001,2011}.Concat(new[]{2101,2201,2203,2303,2302}.Where((v,i)=>(mask&(1<<i))!=0)).ToArray();
    int limit=mask==31?300:150;
    var s=EarlyShop(p,basic,ids,limit);
    var plan=BuildEarly(p,s,ids,mask==8?6:1);
+   rows.Add(WriteShop(plan,ids,folder,"starter-"+mask));
+   if(baseline)continue;
    CheckBus(plan);
    var bp=plan.Layout.Layouts.Pages.Single();
    var service=plan.Service;
@@ -51,7 +84,12 @@ public static partial class ChainTests{
    CheckStarterFeed(bp,s,note);
    A(plan.Layout.Parts<=limit&&plan.External.Count==0&&plan.Layout.Balanced,note);
    A(iron>=3&&iron<=5&&(!ids.Contains(2303)||iron==5),note);
-   A(bp.buildings.Count(b=>b.recipeId==5)==(mask==8?3:1)&&ShopPlanner.ServedStarter(plan),note);
+   // The number of workshops follows aggregate shelf demand. Only
+   // parallelise the shared gear stage when more than one consumer uses it.
+   int wheels=bp.buildings.Count(b=>b.recipeId==5);
+   A(wheels>=1&&wheels<=plan.Chain.Steps.Count(n=>n.Recipe.In.Contains(1201))+1&&
+       (mask!=8||wheels==3)&&ShopPlanner.ServedStarter(plan),note);
+   CheckRefill(plan,ids,limit,note);
    A(!bp.buildings.Any(b=>b.itemId==2002||b.itemId==2003||b.itemId>=2012&&b.itemId<=2014),note);
    A(service!=null&&service.Fulfilment>=.999999&&service.First.Count==ids.Length&&
        service.First.Values.Max()<=90&&service.Seconds<=820,note);
@@ -59,11 +97,36 @@ public static partial class ChainTests{
    var demand=new ShopDemand(plan.Chain,s.Limits);
    A(row.Feeds.All(ShopPlanner.Raw)&&row.Feeds.Select(i=>demand.Incoming[i]).SequenceEqual(row.InletQuantities),note);
    if(new[]{0,3,8,26,27,31}.Contains(mask))Console.WriteLine(note);
-   if(!String.IsNullOrEmpty(folder)){
-    Directory.CreateDirectory(folder);
-    File.WriteAllText(Path.Combine(folder,"starter-"+mask+".txt"),bp.ToBase64String());
+  }
+  // Include orders missing one or both starter logistics buildings,
+  // and orders with a miner, a lab or both. Stratify across 5-8 shelves.
+  int group=32;
+  var items=new[]{2001,2011,2101,2201,2203,2303,2302,2301,2901};
+  foreach(int size in new[]{5,6,7,8}){
+   var selections=Enumerable.Range(1,511).Select(mask=>items.Where((id,i)=>(mask&(1<<i))!=0).ToArray())
+    .Where(a=>a.Length==size&&(exhaustive||(!a.Contains(2001)||!a.Contains(2011))&&(a.Contains(2301)||a.Contains(2901)))).ToList();
+   int count=exhaustive?selections.Count:Math.Min(selections.Count,size==8?2:10);
+   for(int index=0;index<count;index++){
+    var ids=selections[index*(selections.Count-1)/(count-1)];
+    var s=EarlyShop(p,basic,ids,largerCap||size>6?300:150);
+    var plan=BuildEarly(p,s,ids);
+    string key=exhaustive?"combo-"+(group-32):"starter-"+group;
+    rows.Add(WriteShop(plan,ids,folder,key));
+    if(!baseline){
+     CheckBus(plan);
+     CheckRefill(plan,ids,s.Limit,"variant "+group+" "+ShopStats(plan));
+     var page=plan.Layout.Layouts.Pages.Single();
+     if(plan.External.Count==0)CheckStarterFeed(page,s,"variant "+group);
+     else A(!largerCap&&size==6&&plan.Layout.Constraints.Any(c=>c.Contains("外接"))&&
+       page.desc.Contains("外接"),"explicit component fallback "+group);
+    }
+    group++;
    }
   }
+  if(!String.IsNullOrEmpty(folder))File.WriteAllLines(Path.Combine(folder,"shop.csv"),rows,System.Text.Encoding.UTF8);
+  A(rows.Count==(exhaustive?256:65),"all shop combinations audited");
+  if(baseline)return "Shop layouts exported for comparison";
+  if(exhaustive)return "All 255 five-to-eight-shelf variants passed";
   var four=new[]{2001,2011,2101,2201};
   var components=EarlyShop(p,basic,four,150);components.ShopBoundary=2;
   var supplied=BuildEarly(p,components,four);
@@ -79,6 +142,6 @@ public static partial class ChainTests{
   var preview=BuildEarly(p,budget,seven);
   A(preview.External.Count==0&&preview.Layout.Layouts.Pages.Count==1&&
     preview.Layout.Constraints.Any(x=>x.Contains("当前蓝图上限")),"retain explicit ore preview");
-  return "Starter shop OK (32 subsets, component boundary, external iron, missing recipe, explicit ore budget)";
+  return "Starter shop OK (32 subsets + 32 custom orders, first arrival and full refill by shelf, component boundary, external iron, missing recipe, explicit ore budget)";
  }
 }

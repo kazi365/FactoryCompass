@@ -49,8 +49,11 @@ public static partial class ChainTests {
                 name+" straight extensions free of towers");
         }
         if(goal==180&&belt==1&&s.SiteWidth==0){
-            // Faster sorters may save four parts by aligning both rows.
-            A(q.Area<=(arms==1?243:250)&&q.Parts<=105,name+" compact dual feed");
+            // A one-cell stagger uses one less yellow arm per pair. Keep
+            // the former tight bound in Compact and require alignment otherwise.
+            bool compact=s.Weights.Area>=.42;
+            if(compact) A(q.Area<=243&&q.Parts<=105,name+" compact dual feed");
+            else A(!q.Staggered&&q.Area<=250&&q.Parts<=(arms==1?110:105),name+" aligned dual feed");
             A(ore.Select(b=>b.parameters[1]).OrderBy(x=>x).SequenceEqual(new[]{240,300}),name+" whole pairs per feed");
         }
         var taps=units.Where(b=>Stock.Arms.Contains(b.itemId)).ToArray();
@@ -69,8 +72,12 @@ public static partial class ChainTests {
         Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);TransportGraph(bp,q);
         if(goal==90&&belt==1&&arms==1&&!s.Reverse){
             var chain=Build(p,s,Basket(1103),90);
-            A(q.SteelSupplyHint(chain,s,180).Contains("2 座铁炉待料")&&
-                q.SteelSupplyHint(chain,s,270).Contains("已达标"),"shortfall message");
+            var probe=new SupplyTrial(q,chain,s,GameIds.Steel,90);
+            var port=probe.Ports.Single();
+            var actual=probe.Measure(new Dictionary<SupplyTrial.Port,double>{{port,180}});
+            A(!actual.Met&&actual.Waiting==2&&actual.Stage==GameIds.IronIngot&&actual.Missing==GameIds.IronOre&&
+                Math.Abs(actual.Suggested-60)<1e-6&&Math.Abs(actual.Shortfall-90)<1e-6&&
+                probe.Measure(new Dictionary<SupplyTrial.Port,double>{{port,270}}).Met,"shortfall message");
             SteelFlowChecks(p,s,chain,q);
             var bad=RoundTrip(bp);
             var arm=bad.buildings.First(a=>Stock.Arms.Contains(a.itemId)&&a.filterId==1101);
@@ -103,6 +110,9 @@ public static partial class ChainTests {
         var narrow=SteelStock(basic,1,1);
         narrow.SiteWidth=25;narrow.SiteHeight=10;
         SteelPage(p,narrow,180,"steel-180-narrow",folder);
+        var tight=SteelStock(basic,1,1);
+        tight.Weights=OptimizeWeights.Compact;
+        SteelPage(p,tight,180,"steel-180-compact",folder);
         var area=SteelStock(basic,1,2);
         area.Weights=new OptimizeWeights(100,0,0,0);
         A(SteelRun(p,area,180).Pick.Area<=243,"choose the smaller footprint at full area weight");
@@ -111,10 +121,17 @@ public static partial class ChainTests {
         A(SteelRun(p,small,90).Pick==null,"respect site cap");
         var external=SteelRun(p,SteelStock(basic,1,1),90,true).Pick;
         A(external!=null&&external.NetInlets.ContainsKey(1101)&&!external.NetInlets.ContainsKey(1001),"external iron ingots");
+        var manual=SteelStock(basic,1,1);
+        var externalChain=Build(p,manual,Basket(1103),90,null,1101);
+        var manualProbe=new SupplyTrial(external,externalChain,manual,1103,90);
+        var ingots=manualProbe.Ports.Single();
+        A(ingots.Item==1101&&Math.Abs(manualProbe.Measure(
+            new Dictionary<SupplyTrial.Port,double>{{ingots,135}}).Suggested-45)<1e-5,
+            "allow imported intermediates, not only ore");
         var automatic=SteelStock(basic,2,2);
         automatic.BeltTier=automatic.ArmTier=0;automatic.MachineIds.Clear();
         var mixed=SteelRun(p,automatic,90).Pick;
         A(mixed!=null&&mixed.Single&&mixed.Area<=117&&AutoPlan.Verified(mixed),"automatic tiers");
-        Console.WriteLine("PASS 123 steel layouts, belt and arm tiers, finite inputs, rotation, site, external and auto");
+        Console.WriteLine("PASS 124 steel layouts, belt and arm tiers, finite inputs, rotation, site, external and auto");
     }
 }

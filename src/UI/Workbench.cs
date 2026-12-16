@@ -375,13 +375,18 @@ namespace FactoryCompass {
             int pageIndex=set.Modular?Math.Min(modulePage,layout.Pages.Count-1):0;
             var bp=layout.Pages[pageIndex];var row=layout.Strips[pageIndex];
             int product=set.Modular?bp.icon0:lineUi.Product;
+            bool delivery=SupplyPreview();
             Icon(map,product,12,5,30);Title(map,World.Name(product),50,4,149,34,14);
-            Label(map,(set.BeltCopies?"并行线   ":set.Modular?"塔模块   ":"一体图     ")+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格     "+bp.buildings.Length+" 件",206,5,253,32,13,Mute);
+            Label(map,(set.BeltCopies?"并行线   ":set.Modular?"塔模块   ":"一体图     ")+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格     "+bp.buildings.Length+" 件",206,5,delivery?206:253,32,13,Mute);
             if(set.Modular){
                 Pager(map,pageIndex,layout.Pages.Count,487,4,234,k=>{modulePage=k;Dirty();});
             }else{
                 string outgoing=set.RawOutlets==set.Discharge.Count?set.Discharge.Count+" 条带":set.RawOutlets+" → "+set.Discharge.Count+" 路";
-                Right(map,set.Docks>0&&set.TowerOut&&set.Pilers>0?"入塔口 "+outgoing:set.Docks>0?World.Name(lineUi.Displayed.Equipment.Dock==1?GameIds.PLS:GameIds.ILS)+" × "+set.Docks:set.OutfeedName+"   "+outgoing,462,5,165,31,13,Teal);
+                string ports=set.Docks>0&&set.TowerOut&&set.Pilers>0?"入塔口 "+outgoing:
+                    set.Docks>0?World.Name(lineUi.Displayed.Equipment.Dock==1?GameIds.PLS:GameIds.ILS)+" × "+set.Docks:
+                    set.OutfeedName+"   "+outgoing;
+                Right(map,ports,delivery?414:462,5,delivery?124:165,31,13,Teal);
+                if(delivery)ButtonAt(map,"实供试算",550,6,85,29,OpenSupplyCheck,1,13);
                 ButtonAt(map,"放大编辑",644,6,78,29,lineUi.Displayed.Complete?(Action)(()=>OpenLarge(bp)):null,lineUi.Displayed.Complete?1:4,13);
             }
             Tile(map,12,41,711,1,LineC);

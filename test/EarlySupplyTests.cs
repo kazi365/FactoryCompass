@@ -79,7 +79,27 @@ public static partial class ChainTests {
                     double total=marks.Sum(b=>b.parameters[1]);
                     A(total>=feed.Value-1e-6&&total<feed.Value+marks.Length,"inlet markers disagree with recipe");
                 }
+                // Preview uses the same graph as the planner, without mutating
+                // its trial or treating unused material on a parallel lane as fungible.
+                var trial=new SupplyTrial(q,model.Chain,result.Equipment,id,sc.Rate);
+                var configured=trial.Ports.Where(x=>!x.IsLane).ToDictionary(x=>x,x=>x.Demand);
+                A(configured.Count==net.Count&&configured.Keys.All(x=>x.Count>0&&
+                    Math.Abs(x.Demand-net[x.Item])<1e-6&&Math.Abs(x.Limit-x.Count*cap)<1e-5),
+                    "all raw and externally supplied intermediate inlets");
+                var saved=q.Trial;
                 var full=q.ForecastSupply(model.Chain,result.Equipment,net);
+                var checkedRate=trial.Measure(configured);
+                A(q.Trial==saved&&checkedRate.Suggested<=sc.Rate&&
+                    (checkedRate.Seconds==LongRun?Math.Abs(checkedRate.Rate-sc.Rate)<1e-5:
+                    Math.Abs(checkedRate.Rate-full.Rate[id])<1e-6),
+                    "preview shares physical simulation and confirms a slow warm-up");
+                if(s.BeltTier==1&&s.ArmTier==1){
+                    var stopPort=configured.Keys.OrderBy(x=>x.Item).First();
+                    configured[stopPort]=0;
+                    var stopped=trial.Measure(configured);
+                    A(stopped.Rate==0&&stopped.Waiting>0&&stopped.Stage>0&&stopped.Missing==stopPort.Item,
+                        "identify the first consumer of a missing external input");
+                }
                 peak=CheckMass(sc,full,1);
                 foreach(var b in bp.buildings) {
                     A(s.Unlocked(b.itemId),"locked item "+b.itemId);
@@ -137,7 +157,7 @@ public static partial class ChainTests {
                 }
                 status=bad.Count>0?"failed":"ok";
                 note=String.Join(";",bad.ToArray());
-                if(folder!=""&&s.BeltTier==1&&s.ArmTier==1)
+                if(folder!="")
                     File.WriteAllText(Path.Combine(folder,key+".txt"),bp.ToBase64String());
             } catch(Exception ex){status="invalid";note=ex.Message;}
         }
@@ -148,9 +168,31 @@ public static partial class ChainTests {
         return status=="ok";
     }
 
+    // The same item may enter through a recipe inlet and an independent
+    // coater inlet. Only the first one can limit this simulated recipe.
+    static void DualUseFeed(Planner p,Stock basic){
+        const int product=GameIds.ProliferatorII,ingredient=GameIds.ProliferatorI;
+        foreach(int dock in new[]{0,1,2}){
+            var s=basic.Fresh();
+            s.Spray=1;s.Grade=1;s.Bonus=.125;s.Dock=dock;s.Doses=12;s.BeltTier=3;s.ArmTier=3;
+            var chain=Build(p,s,Basket(product),60,null,ingredient);
+            var q=ChainSheets.One(chain,s);
+            var trial=new SupplyTrial(q,chain,s,product,60);
+            var inlet=trial.Ports.Single(x=>x.Item==ingredient);
+            A(inlet.Count==1&&inlet.Head>=0&&q.Bottles>0&&
+                Math.Abs(inlet.Demand+q.Bottles-q.NetInlets[ingredient])<1e-6,"separate spray consumption");
+            var result=trial.Measure(new Dictionary<SupplyTrial.Port,double>{{inlet,inlet.Demand/2}});
+            A(result.Suggested==30&&result.Missing==ingredient&&result.Stage==product&&
+                Math.Abs(result.Shortfall-inlet.Demand/2)<1e-6,"recipe feed distinct from spray belt");
+            double rate;
+            A(RateInput.Try(RateInput.Show(result.Suggested,true),true,out rate)&&rate==30,"replan in seconds");
+        }
+    }
+
     public static void EarlySupplyChecks(string file,string csv,string folder) {
         Stock basic;
         var p=Vanilla(file,out basic);
+        DualUseFeed(p,basic);
         if(folder!="")Directory.CreateDirectory(folder);
         // Keep expected lockouts separate from failures on feasible lines.
         foreach(int locked in new[]{2001,2011,2302}) {

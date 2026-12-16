@@ -37,6 +37,9 @@ namespace FactoryCompass {
             return copy;
         }
         public static ChainSheets Mall(SupplyChain plan,Stock source){
+            return Mall(plan,source,null);
+        }
+        internal static ChainSheets Mall(SupplyChain plan,Stock source,Func<bool> stop){
             bool ore=ShopPlanner.IsOre(plan);
             if(plan.Active.Any(n=>n.Borrow>1e-7))throw new InvalidOperationException("一体超市不能依赖本星的临时余量");
             var s=source.Fresh();
@@ -47,7 +50,7 @@ namespace FactoryCompass {
             s.Limit=-1;
             var finals=plan.Steps.Where(n=>n.IsFinal).OrderBy(n=>n.Id).ToList();
             var shop=new ChainSheets(s.Facilities){Joined=true,IntegratedMall=true,Bots=s.Mode==2};
-            var bus=new Layout(s).ShopBus(plan,shop);
+            var bus=new Layout(s).ShopBus(plan,shop,source.Limit,stop);
             shop.Append(bus,0);
             shop.ReadUnits(plan);
             shop.EquipShop(plan,s);

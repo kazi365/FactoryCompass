@@ -419,7 +419,7 @@ namespace FactoryCompass
             return false;
         }
 
-        bool Connect(bool through)
+        bool Connect(bool through, bool tight=false)
         {
             var links = new List<Link>();
             foreach (var piece in parts)
@@ -455,9 +455,22 @@ namespace FactoryCompass
                     }
             }
 
-            links.AddRange(free.OrderBy(t => t.Start.B.localOffset_x).ThenBy(t => t.Start.B.localOffset_y).ThenBy(t => t.Start.Slot));
-            if (!Assign(links.ToArray(), locked))
+            var order = free.OrderBy(t => t.Start.B.localOffset_x).ThenBy(t => t.Start.B.localOffset_y).ThenBy(t => t.Start.Slot);
+            // Reserve the contested faces between the two rows before
+            // spending the search budget on unconstrained intake arms.
+            if (tight)
+            {
+                var counts = free.GroupBy(t => new { t.Start.B, Face = t.Start.Slot / 3 })
+                    .ToDictionary(g => g.Key, g => g.Count());
+                links.AddRange(order.OrderBy(t => t.Lane.External)
+                    .ThenByDescending(t => counts[new { t.Start.B, Face = t.Start.Slot / 3 }])
+                    .ThenByDescending(t => t.Source));
+            }
+            else links.AddRange(order);
+            var ports = links.ToArray();
+            if (!Assign(ports, locked))
                 return false;
+            if (tight) TrimTrackEnds(ports, locked);
             foreach (var lane in tracks)
             {
                 int first = lane.Dir > 0 ? lane.Min : lane.Max, last = lane.Dir > 0 ? lane.Max : lane.Min;

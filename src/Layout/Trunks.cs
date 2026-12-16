@@ -307,9 +307,19 @@ namespace FactoryCompass
             foreach (var circuit in paths)
             {
                 if (circuit.External)
-                    circuit.Segments[0].Begin = west;
+                {
+                    var head=circuit.Segments[0];
+                    head.Begin=west;
+                    head.EntryCross=used.Any(c=>c.Side<0 && c.Net!=circuit &&
+                        (c.Crosses(west,head.Y) || (c.Bank||c.Net.Trunk) && c.Min-2<=head.Y && head.Y<=c.Max+2));
+                }
                 if (circuit.Finish)
-                    circuit.Segments.Last().End = east;
+                {
+                    var tail=circuit.Segments.Last();
+                    tail.End=east;
+                    tail.ExitCross=used.Any(c=>c.Side>0 && c.Net!=circuit &&
+                        (c.Crosses(east,tail.Y) || (c.Bank||c.Net.Trunk) && c.Min-2<=tail.Y && tail.Y<=c.Max+2));
+                }
             }
         }
 

@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FactoryCompass · 产线与开局超市对照</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#142d3c;--muted:#506777;--accent:#007465;--orange:#a4421b;--line:#d6e0e4;--blue:#17384b}
+body{margin:0;background:#eff4f5;color:var(--ink);font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,.wrap{max-width:1530px;margin:auto;padding:0 clamp(12px,3vw,50px)}
+header{background:linear-gradient(115deg,#102835,#163e4a);color:#f6fcff;border-top:4px solid #51d8bd}
+header .wrap{display:flex;align-items:center;justify-content:space-between;gap:24px;padding-block:15px}
+header .brand{color:#81ebd2;font-size:12px;letter-spacing:.1em;font-weight:650;white-space:nowrap}
+h1{font-size:clamp(20px,2vw,28px);margin:2px 0 0;letter-spacing:.02em}
+header section{display:flex;gap:clamp(12px,2vw,38px);font-size:13px;color:#c0d7df;text-align:right}
+header strong{font-size:clamp(16px,1.7vw,24px);display:block;color:white;line-height:1.32}
+header small{font-size:12px;color:#a9cbd4}
+nav,.bar,.legend,.ports,.versions,.steps{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+nav{padding:17px 0 11px}
+.steps{gap:4px}
+input,select,button{border:1px solid #c4d1d9;background:white;color:var(--ink);padding:8px 12px;border-radius:7px;font:inherit}
+input{min-width:130px;width:210px}
+button{cursor:pointer;transition:background-color .1s}
+button:not(:disabled):hover{background:#d9f5ed}
+button[aria-pressed=true],button[aria-pressed=true]:hover{background:var(--blue);color:white;border-color:var(--blue)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #16a18f;outline-offset:2px}
+button:disabled{cursor:default;color:#a5b1b9}
+select#item{flex:1;min-width:130px;max-width:550px}
+#count{min-width:66px;text-align:center;color:var(--muted)}
+.bar{justify-content:space-between;padding-bottom:10px;gap:7px}
+.bar h2{font-size:clamp(16px,1.45vw,21px);margin:0;letter-spacing:.01em}
+#delta{font-weight:600;display:flex;gap:14px;flex-wrap:wrap}
+.gain{color:var(--accent)}
+.warn{color:var(--orange)}
+.muted{color:var(--muted)}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+article,.index,details{border:1px solid var(--line);border-radius:11px;background:#fff;overflow:hidden}
+article{border-top:3px solid #91a7b4;box-shadow:0 5px 18px #1c405506}
+article:last-child{border-top-color:#13a68b}
+.versions{padding:10px 16px;justify-content:space-between;gap:4px}
+.versions b{font-size:16px}
+.versions small{color:var(--muted)}
+.flag{font-size:12px;font-weight:600;padding:3px 8px;border-radius:6px;background:#e5f6f2;color:#006357}
+.flag.warn{background:#fff0dd;color:#9c360f}
+figure svg g.labels text{paint-order:stroke;stroke:#102b39;stroke-width:.1}
+.metrics{display:grid;grid-template-columns:1.15fr 1fr 1fr 1fr 1fr 1fr;margin:0 14px 10px;gap:5px}
+.metrics p{margin:0;line-height:1.35;font-size:12px;color:var(--muted)}
+.metrics b{display:block;font-size:clamp(15px,1.35vw,19px);color:var(--ink)}
+figure{margin:0;min-width:0;overflow:auto;background:#102431}
+figure svg{display:block;width:100%;height:clamp(315px,39vh,520px)}
+figure.zoom svg{width:var(--mapw);height:var(--maph);max-width:none}
+.ports{gap:3px 12px;padding:10px 15px 6px;font-size:13px}
+.port{display:flex;gap:4px;align-items:center}
+.port b{display:inline-grid;place-items:center;width:18px;height:18px;font:700 11px sans-serif;border-radius:50%;background:#57d9c2;color:#102431}
+.port b.end{background:#ffc375}
+.extra{padding:0 15px 10px;font-size:13px;color:var(--muted)}
+.extra span{color:var(--ink);font-weight:600}
+.legend{font-size:13px;color:#344e60;gap:8px 15px;padding:12px 0}
+.legend i{display:inline-block;background:var(--c);margin-right:5px;height:10px;width:10px;border-radius:3px}
+.legend b{font-weight:600}
+.legend button{font-size:13px;padding:5px 10px;margin-left:auto}
+.index{margin-bottom:12px}
+.index .bar{padding:13px 16px;justify-content:flex-start}
+.index .bar label{margin-left:auto}
+.index .bar h2{font-size:17px}
+.scroller{max-height:58vh;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+th,td{text-align:right;border-bottom:1px solid #e5ecef;padding:10px 12px}
+th{background:#e3edf1;color:#2f4d5e;position:sticky;top:0;font-weight:600}
+th:first-child,td:first-child{text-align:left}
+td:first-child{max-width:360px;white-space:normal;min-width:145px}
+td small{display:block;color:var(--muted)}
+td a{color:#075b74;text-decoration:none;font-weight:650}
+td a:hover{text-decoration:underline}
+tr[data-key]:hover,tr.selected{background:#eef9f8;cursor:pointer}
+td.gain,td.warn{font-weight:600}
+details{padding:12px 16px;margin:0 0 30px;color:#365161}
+summary{font-weight:600;cursor:pointer}
+details ul{margin:9px 0 0;padding-left:20px}
+#empty{text-align:center;padding:36px}
+[hidden]{display:none!important}
+@media(max-width:860px){header .wrap{flex-wrap:wrap;gap:13px}header section{text-align:left;flex-wrap:wrap}header small{display:none}
+nav input{flex:1}.board{gap:10px}.legend{gap:6px 10px}select#item{min-width:60%}.ports{font-size:12px}.versions b{font-size:14px}}
+@media(max-width:720px){.board{grid-template-columns:1fr}.metrics{gap:3px}figure svg{height:320px}
+nav button{padding:7px 8px}nav input{width:100%;min-width:150px}
+.bar h2{width:100%}#delta{gap:5px 10px;font-size:13px}header section{font-size:12px;gap:18px}.index .bar label{margin-left:0}}
+@media print{body{background:white}nav,.steps,.legend button,.index,details{display:none}.board{grid-template-columns:repeat(2,minmax(0,1fr))}figure svg{height:320px}*{print-color-adjust:exact}}
+</style>
+<header><div class="wrap"><div><div class="brand">FACTORYCOMPASS　 /　离线蓝图审计</div><h1>产线与开局超市对照</h1></div><section id="totals"></section></div></header>
+<main>
+<noscript>请在浏览器启用 JavaScript，或查看同目录的对照 CSV。</noscript>
+<nav>
+<div class="steps" id="tabs">
+<button data-tab="starter">开局 150 件</button><button data-tab="balanced">标准均衡</button><button data-tab="mall">建筑超市</button>
+</div>
+<input id="query" type="search" placeholder="搜索产物、物品 ID 或场景" aria-label="搜索当前组">
+<select id="item" aria-label="场景"></select>
+<div class="steps"><button id="prev" aria-label="上一项">←</button><span id="count" aria-live="polite"></span><button id="next" aria-label="下一项">→</button></div>
+</nav>
+<div id="empty" hidden>当前组没有匹配项。<button id="reset">清空筛选</button></div>
+<section id="detail">
+<div class="bar"><h2 id="title"></h2><div id="delta"></div></div>
+<div class="board"><article id="old"></article><article id="new"></article></div>
+<div class="legend">
+<b>同尺度 · 一格一网</b>
+<span><i style="--c:#5bc5f2"></i>地面带</span><span><i style="--c:#ffb454"></i>高架与坡道</span>
+<span><i style="--c:#8ad4a4"></i>分拣器</span><span><i style="--c:#438576"></i>熔炉</span>
+<span><i style="--c:#406d9e"></i>制造台</span><span><i style="--c:#915cbc"></i>研究站</span>
+<span><i style="--c:#8392a0"></i>储物仓</span><span><i style="--c:#bc8900"></i>供电</span>
+<button id="zoom" aria-pressed="false">放大查看</button>
+</div>
+</section>
+<section class="index"><div class="bar"><h2>逐项对照</h2><span class="muted">点击行切换图纸　·　2facb85 → 新版</span>
+<label for="filter">筛选</label><select id="filter"><option value="">全部结果</option><option value="failed">未通过</option><option value="more">面积或件数增加</option><option value="rise">仍有高架带</option><option value="same">超市 · 进料相同</option><option value="change">超市 · 进料变化</option><option value="target">小型产线降幅未达目标</option></select></div>
+<div class="scroller"><table><thead id="head"></thead><tbody id="tbody"></tbody></table></div></section>
+<details><summary>场景设置、供料口径与读图说明</summary><ul>
+<li>开局组使用一级带、一级分拣器、电弧熔炉、一级制造台、小电杆，研究站最多 3 层，无塔、无增产。设备按档位锁定，配方按可用处理。仅红糖外接氢，其他产品从原矿展开。件数上限 150。仅在生成失败时追加不限件数的参考图，并标明不通过。</li>
+<li>标准均衡组使用 Benchmark 的 Balanced 权重、自动增产、无指定塔、外接氢、重氢和临界光子，不设自定义件数上限。两组目标速率一致，钢材 60 / 90 / 180，蓝糖 45 / 60 / 90，红糖 10，其余均为 6 件/分。</li>
+<li>连续生产从空带开始，按未取整的外料需求连续供料 6 小时，表中列出最后 3 小时的平均产出。增产剂按充足处理。达标采用基准的满供校验和有限供料阈值。堵机栏为致命堵塞与稳态副产物堵塞之和。短时背压另列，不计入致命堵塞。</li>
+<li>超市按各组合的件数上限生成，限容箱装满即停。对照双方使用相同货架清单。若旧图外接零件、新图从原矿生产，表中单列进料变化，不能直接按面积、件数或补货时间判断优劣。列出最后一个货架出首件的时间、各货架首件与全部装满时间。超市补货测试单独统计，不能与连续产线每分钟出货率互换。</li>
+<li>坐标、带速等级、带层、分拣器两端均来自回读后的原版蓝图。轮廓框对应拖框，设备符号表示中心位置，悬停可查看详情。两侧使用同一网格比例。高架数含坡道上的离地带节，拐点数按相连三节传送带的水平转向计数。</li>
+<li>小型产线检查电路板、磁线圈、齿轮、棱镜、金刚石和地基的占地与传送带降幅是否都达到 35%。电动机与处理器检查占地下降 25% 及高架带下降 40%。单页供料与减幅目标分开统计。图表展示离线结果，未测量真实基地实产。</li>
+</ul></details>
+</main>
+<script type="application/json" id="records">/*REPORT_DATA*/</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const {cases,label}=JSON.parse($("records").textContent);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=n=>Number(n).toLocaleString("zh-CN",{maximumFractionDigits:6});
+const group=mode=>cases.filter(row=>row.mode===mode);
+const names={starter:"开局 150 件",balanced:"标准均衡",mall:"建筑超市"};
+function title(c){
+  const r=c.b;
+  return c.mode==="mall"?r.ids.length+" 件套 · "+r.name:r.name+"　"+r.goal+" 件/分";
+}
+function target(c){
+  const {a,b}=c;
+  if(["1301","1202","1201","1111","1112","1131"].includes(a.id))
+    return b.area<=a.area*.65 && b.belts<=a.belts*.65;
+  if(["1203","1303"].includes(a.id))return b.area<=a.area*.75 && b.raised<=a.raised*.6;
+  return null;
+}
+for(const mode of Object.keys(names)){
+ const items=group(mode);
+ if(!items.length){document.querySelector('[data-tab="'+mode+'"]').hidden=true;continue}
+ const count=side=>items.filter(c=>c[side].ok).length;
+ const total=side=>items.reduce((n,c)=>n+c[side].area,0);
+ const summary=mode==="mall"?"原矿进料 "+items.filter(c=>c.a.boundary==="原矿").length+" → "+items.filter(c=>c.b.boundary==="原矿").length+" 组":
+   "占地 "+fmt(total("a"))+" → "+fmt(total("b"))+" 格";
+ $("totals").insertAdjacentHTML("beforeend",'<div>'+names[mode]+(mode==="mall"?" · 单页补货":" · 单页供料")+
+  '<strong>'+count("a")+' → '+count("b")+' / '+items.length+'</strong><small>'+summary+'</small></div>');
+}
+function arrow(x,y,u,v,size,fill){
+ const angle=Math.atan2(v-y,u-x)*180/Math.PI;
+ return '<path transform="translate('+u+' '+v+') rotate('+angle+') scale('+size+')" d="M0 0L-1 -.66L-.78 0L-1 .66Z" fill="'+fill+'"/>';
+}
+function segment(x,y,u,v,color,w){
+ return '<path d="M'+x+' '+y+'L'+u+' '+v+'" stroke="'+color+'" stroke-width="'+w+'" stroke-linecap="round"/>';
+}
+function dot(x,y,r,color,border="none",w=.07){
+ return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'" stroke="'+border+'" stroke-width="'+w+'"/>';
+}
+function text(x,y,value,size,fill="#f3fcff"){
+ return '<text x="'+x+'" y="'+y+'" font-size="'+size+'" font-weight="650" text-anchor="middle" fill="'+fill+'">'+esc(value)+'</text>';
+}
+function rect(x,y,w,h,fill,stroke,rx=.12){
+ return '<rect x="'+(x-w/2)+'" y="'+(y-h/2)+'" width="'+w+'" height="'+h+'" rx="'+rx+'" fill="'+fill+'" stroke="'+stroke+'" stroke-width=".07"/>';
+}
+function tip(label,shape){
+ return '<g><title>'+esc(label)+'</title>'+shape+'</g>';
+}
+// The same viewBox on both sides keeps the size reduction visible. Do not
+// re-fit a compact page independently or stretch the diagram to fill a card.
+function draw(page,W,H,uid,ports,mall){
+ const {w,h,pieces:p}=page;
+ const layers={ground:"",body:"",high:"",arm:"",caption:"",tag:""};
+ const track=(a,b)=>{
+    const [,,x,y,z]=a,[,,u,v,t]=b,up=z>.1||t>.1;
+    const color=up?"#ffb454":"#60c8f2";
+    const current=up?"high":"ground";
+    let geom=segment(x,-y,u,-v,"#0e2230",.54)+segment(x,-y,u,-v,color,.32);
+    const dist=Math.hypot(u-x,v-y);
+    if(dist>.75)geom+=arrow(x,-y,x+.69*(u-x),-y-.69*(v-y),.26,up?"#713307":"#114261");
+    layers[current]+=geom;
+ };
+ for(const a of p){
+    if(a[0]!=="belt")continue;
+    const b=p[a[5]];
+    if(b&&b[0]==="belt")track(a,b);
+    else if(b&&b[0]==="building")track(a,b);
+    const src=p[a[9]];
+    if(src&&src[0]==="building")track(src,a);
+ }
+ const gridId="grid"+uid;
+ const stacks=new Map();
+ for(const a of p){
+   if(a[0]==="machine"||a[0]==="building"){
+      const key=[a[1],a[2],a[3]].join("/");
+      stacks.set(key,(stacks.get(key)||0)+1);
+   }
+ }
+ for(const a of p){
+   const [kind,id,x,y,z,out,name,u,v,src]=a,Y=-y;
+   if(kind==="belt"){
+      const info="传送带 "+(id-2000)+" 级 · 高度 "+fmt(z)+" 格";
+      layers[z>.1?"high":"ground"]+=tip(info,dot(x,Y,.147,z>.1?"#ffb454":"#60c8f2"));
+      if(u){
+        const end=!mall&&out===-1;
+        const n=ports.push({end,name,rate:v});
+        const tag=end?"#ffc375":"#57d9c2";
+        layers.tag+=tip((end?"出口 ":"入口 ")+name+(mall?"":" · "+fmt(v)+"/分"),
+           dot(x,Y,.465,tag,"#102431",.09)+text(x,Y+.19,n,.55,"#102431"));
+      }
+   }else if(kind==="arm"){
+      const machine=k=>p[k]&&p[k][0]==="machine";
+      const direct=machine(src)&&machine(out);
+      const color=direct?"#b3fbd2":"#8ad4a4";
+      const w=direct ? .19 : .14;
+      const info=(machine(src)?p[src][6]:"分拣器")+" → "+(p[out]?p[out][6]:"出口");
+      layers.arm+=tip(info,segment(x,Y,u,-v,"#0e2230",w+.12)+segment(x,Y,u,-v,color,w)
+         +dot(x,Y,.13,color)+arrow(x,Y,u,-v,.39,color));
+   }else if(kind==="pole"){
+      layers.body+=tip(name,dot(x,Y,.35,"#4c4222","#ffda73",.075)+
+       '<path d="M'+(x+.04)+' '+(Y-.27)+'l-.21 .31h.14l-.03 .23l.22-.32h-.15Z" fill="#ffda73"/>');
+   }else if(z===0){
+      const lab=id===2901||id===2902, box=id===2101, smelt=[2302,2315,2319].includes(id);
+      const colors=lab?["#553978","#cf9dff"]:smelt?["#215750","#65cfb8"]:box?["#465665","#b8ccd7"]:
+         kind==="machine"?["#21496c","#88beff"]:["#6d512f","#ffc379"];
+      const levels=stacks.get([id,x,y].join("/"));
+      const r=lab?3.7:box?2.04:kind==="machine"?2.46:1.62;
+      const label=box?"储物仓":name.replace(/\s*Mk\..*/,"").replace("四向分流器","分流");
+      const lines=label.length>3?[label.slice(0,2),label.slice(2)]:[label];
+      if(levels>1)lines.push("× "+levels);
+      const shape=rect(x,Y,r,r,colors[0],colors[1],lab ? .9 : .18);
+      const caption=
+          lines.map((l,i)=>text(x,Y+(i-(lines.length-1)/2)*.69+.2,l,Math.min(.63,(r-.18)/l.length))).join("");
+      layers.body+=shape;
+      layers.caption+='<g class="labels">'+tip(name+" · 设备 "+id+(levels>1?" · "+levels+" 层":""),caption)+'</g>';
+   }
+ }
+ return '<svg role="img" aria-label="'+esc(page.key+" 平面图 "+w+"×"+h+" 格")+'" viewBox="'+
+    [(w-1-W)/2,(1-h-H)/2,W,H].join(" ")+'" xmlns="http://www.w3.org/2000/svg">'+
+    '<defs><pattern id="'+gridId+'" patternUnits="userSpaceOnUse" width="1" height="1" x="-.5" y="-.5"><rect width="1" height="1" fill="none" stroke="#274351" stroke-width=".042"/></pattern></defs>'+
+    '<rect x="'+((w-1-W)/2)+'" y="'+((1-h-H)/2)+'" width="'+W+'" height="'+H+'" fill="url(#'+gridId+')"/>'+
+    '<rect x="-.5" y="'+(.5-h)+'" width="'+w+'" height="'+h+'" fill="#277d8f" fill-opacity=".075" stroke="#658595" stroke-width=".056" stroke-dasharray=".27 .22"/>'+
+    Object.values(layers).join("")+'</svg>';
+}
+function figures(node,caseData,r,isNew){
+ const mall=caseData.mode==="mall";
+ const max=(field)=>Math.max(caseData.a[field],caseData.b[field])+3.2;
+ const W=max("width"),H=max("height"),ports=[];
+ const maps=r.drawings.map((page,i)=>'<figure style="--mapw:'+Math.round(W*34)+'px;--maph:'+Math.round(H*34)+'px"'+
+    (zoom?' class="zoom"':'')+'>'+draw(page,W,H,node.id+i,ports,mall)+'</figure>').join("");
+ const score=(r.ok?"":" warn");
+ const state=r.uncapped?"超限 · 放宽后供参考":r.pages>1?r.pages+" 页":
+    r.ok?mall?"单页补货通过":"单页按量达标":mall?"补货未通过":"未达标";
+ const summary=mall?"最晚首件 "+r.first+" 秒 · 装满 "+(r.full>0?r.full+" 秒":"未完成"):
+    "6 小时按量 "+fmt(r.exact)+" / "+r.goal+" 件/分";
+ const stats=[["尺寸",r.pages===1?r.width+"×"+r.height:r.pages+" 页"],["占地",fmt(r.area)],["件数",fmt(r.parts)],
+   ["带节",r.belts],["高架",r.raised],["拐点",r.turns]];
+ const annotations=ports.map(({end,name,rate},i)=>'<span class="port"><b'+(end?' class="end"':'')+'>'+(i+1)+'</b>'+
+    esc(name)+(end?" 出":mall?" 进":" "+fmt(rate)+"/分")+'</span>').join("");
+ const notes=mall?"<span>"+esc(r.boundary)+"进料</span>　首件（秒）　"+r.firsts.map(([name,seconds])=>esc(name)+" "+esc(seconds)).join(" · "):
+    "实际限料预算（件/分）　"+esc(r.inputs)+"<br>致命与副产物堵机 <span>"+(r.blocked+r.side)+"</span>　背压 <span>"+fmt(r.pressure)+"</span>";
+ node.innerHTML='<div class="versions"><b>'+(isNew?"新版 ":"旧版 ")+'<small>'+esc(isNew?label:"2facb85")+
+   '</small></b><span>'+summary+'</span><span title="'+esc(r.reason||state)+'" class="flag'+score+'">'+state+'</span></div>'+
+   '<div class="metrics">'+stats.map(([k,n])=>'<p>'+k+'<b>'+n+'</b></p>').join("")+'</div>'+maps+
+   '<div class="ports">'+annotations+'</div><div class="extra">'+notes+'</div>';
+}
+let tab="starter",selected="starter-1301-6",visible=[],zoom=false;
+function compare(c,field,label){
+ const n=c.b[field]-c.a[field],pct=c.a[field]&&n?" ("+(Math.abs(n)/c.a[field]*100).toFixed(1)+"%)":"";
+ return '<span class="'+(n<0?'gain':n?'warn':'muted')+'">'+label+(n?(n<0?" −":" +")+fmt(Math.abs(n))+pct:" 持平")+'</span>';
+}
+function table(){
+ const mall=tab==="mall";
+ const columns=mall?["货架 / 上限","尺寸","占地","件数","带节","高架","拐点","最晚首件（秒）","装满（秒）","未出货"] :
+   ["产物 / 目标","尺寸","占地","件数","带节","高架","拐点","6 小时按量","堵机","降幅目标"];
+ $("head").innerHTML="<tr>"+columns.map(h=>"<th>"+h+"</th>").join("")+"</tr>";
+ $("tbody").replaceChildren();
+ for(const c of visible){
+   const r=document.createElement("tr");
+   r.dataset.key=c.key;
+   const pair=(f,display=fmt)=>display(c.a[f])+" → "+display(c.b[f]);
+   const size=a=>a.pages===1?a.width+"×"+a.height:a.pages+" 页";
+   const value=(field,metric=fmt)=>{
+      const diff=c.same?c.b[field]-c.a[field]:0;
+      return '<td class="'+(diff>0?"warn":diff<0?"gain":"")+'">'+pair(field,metric)+'</td>';
+   };
+   const t=target(c);
+   const blocked=a=>a.blocked+a.side;
+   const feed=mall?value("first")+value("full",v=>v>0?fmt(v):"未满")+value("starved"):
+     '<td class="'+(c.b.strict?"":"warn")+'">'+pair("exact")+'</td><td>'+blocked(c.a)+" → "+blocked(c.b)+
+     '</td><td class="'+(t===null?"":t?"gain":"warn")+'">'+(t===null?"—":t?"达标":"未达")+'</td>';
+   r.innerHTML='<td><a href="#'+encodeURIComponent(c.key)+'">'+esc(title(c))+'</a><small>'+esc(c.key)+
+     (mall?' · 限 '+c.b.limit+' 件 · '+esc(c.a.boundary)+(c.same?'':' → '+esc(c.b.boundary)):c.a.uncapped?' · 旧版超限':'')+'</small></td><td>'+size(c.a)+" → "+size(c.b)+'</td>'+
+     ["area","parts","belts","raised","turns"].map(k=>value(k)).join("")+feed;
+   r.onclick=e=>{e.preventDefault();choose(c.key);$("tabs").scrollIntoView({block:"start"})};
+   $("tbody").append(r);
+ }
+}
+function choose(key){
+ const i=Math.max(0,visible.findIndex(c=>c.key===key)),row=visible[i];
+ $("empty").hidden=!!row;$("detail").hidden=!row;
+ $("prev").disabled=i===0;$("next").disabled=i>=visible.length-1;
+ $("count").textContent=(row?i+1:0)+" / "+visible.length;
+ if(!row)return;
+ selected=row.key;$("item").value=selected;
+ $("title").textContent=title(row)+(tab==="mall"?"　上限 "+row.b.limit+" 件":"");
+ $("delta").innerHTML=row.same?compare(row,"area","占地")+compare(row,"belts","带节")+compare(row,"raised","高架"):
+    '<span class="warn">进料变化　'+esc(row.a.boundary)+" → "+esc(row.b.boundary)+"　·　工序范围不同，成本与补货时间不可直接比较</span>";
+ figures($("old"),row,row.a,false);figures($("new"),row,row.b,true);
+ for(const r of $("tbody").rows)r.classList.toggle("selected",r.dataset.key===selected);
+}
+function refresh(){
+ const q=$("query").value.trim().toLowerCase(),filter=$("filter").value;
+ for(const option of $("filter").options)option.hidden=option.value==="target"?tab==="mall":["same","change"].includes(option.value)&&tab!=="mall";
+ for(const t of $("tabs").children)t.setAttribute("aria-pressed",t.dataset.tab===tab);
+ visible=group(tab).filter(c=>{
+   const haystack=[title(c),c.key,...(c.b.ids||[])].join(" ").toLowerCase();
+   if(!haystack.includes(q))return false;
+   if(filter==="failed")return !c.b.ok;
+   if(filter==="more")return c.b.area>c.a.area||c.b.parts>c.a.parts;
+   if(filter==="rise")return c.b.raised>0;
+   if(filter==="same")return c.mode==="mall"&&c.same;
+   if(filter==="change")return !c.same;
+   if(filter==="target")return target(c)===false;
+   return true;
+ });
+ $("item").replaceChildren(...visible.map(c=>new Option(title(c),c.key)));
+ table();choose(selected);
+}
+function clearSearch(){
+ $("query").value="";$("filter").value="";refresh();
+}
+$("query").oninput=refresh;$("filter").onchange=refresh;$("reset").onclick=clearSearch;
+$("item").onchange=e=>choose(e.target.value);
+for(const t of $("tabs").children)t.onclick=()=>{
+ const next=t.dataset.tab;
+ if(tab!==next){
+   selected=next==="mall"?group("mall").slice().reverse().find(c=>c.same&&c.b.boundary==='原矿'&&c.b.ids.length===6)?.key:
+      tab==="mall"?next+"-1203-6":selected.replace(tab+"-",next+"-");
+   tab=next;clearSearch();
+ }
+};
+$("prev").onclick=()=>choose(visible[$("item").selectedIndex-1].key);
+$("next").onclick=()=>choose(visible[$("item").selectedIndex+1].key);
+$("zoom").onclick=()=>{
+ zoom=!zoom;$("zoom").setAttribute("aria-pressed",zoom);$("zoom").textContent=zoom?"恢复全图":"放大查看";
+ for(const f of document.querySelectorAll("figure"))f.classList.toggle("zoom",zoom);
+};
+const initial=cases.find(c=>"#"+c.key===location.hash);
+if(initial){tab=initial.mode;selected=initial.key}
+refresh();
+</script>
+</html>

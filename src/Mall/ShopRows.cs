@@ -549,10 +549,10 @@ namespace FactoryCompass {
             cells.AddRange(sources);cells.AddRange(sinks);
             cells.AddRange(end.Skip(split));return true;
         }
-        internal Draft ShopBus(SupplyChain plan,ChainSheets sheets){
+        internal Draft ShopBus(SupplyChain plan,ChainSheets sheets,int limit,Func<bool> stop){
             if(s.Spray!=0||plan.Steps.Any(n=>n.Kind>1||n.Recipe.Out.Length!=1))
                 throw new InvalidOperationException("超市仅在图内制造、熔炼单产物配方");
-            var starter=FastStarter(plan,sheets);
+            var starter=ShelfRows(plan,sheets,limit,stop)??FastStarter(plan,sheets);
             if(starter!=null)return starter;
             var cells=ShopCells(plan);
             westShop=s.ShopPattern!=Stock.StraightShop&&plan.Active.Count(n=>n.Import>1e-7)>6&&cells.Count>=4;

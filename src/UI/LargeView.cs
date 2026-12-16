@@ -40,6 +40,7 @@ namespace FactoryCompass {
 
         bool CanEdit{get{return HasLayout&&lineUi.Displayed.Complete&&!lineUi.Displayed.Pick.IsFractionator&&lineUi.Displayed.Pick.LoopRecipe==0&&lineUi.Displayed.Pick.Layouts.Pages[0]==lineUi.Enlarged;}}
         void OpenLarge(BlueprintData bp){
+            ClearSupplyTrial();
             lineUi.Enlarged=bp;lineUi.ZoomIndex=0;lineUi.EditorPan=null;lineUi.SavedPan=Vector2.one*.5f;
             if(lineUi.Editing!=bp){
                 lineUi.UndoLine.Clear();lineUi.RedoLine.Clear();lineUi.PickedIndex=-1;lineUi.MaterialTrace=0;

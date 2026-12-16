@@ -8,7 +8,14 @@ namespace FactoryCompass {
         // distances in equatorial grid cells. Leave room for arm pivots and latitude.
         sealed class Site {
             internal int X,Y,Id;
-            internal int[] Covers;
+            internal bool ConnectedTo(List<Site> grid){
+                foreach(var other in grid)if(Connected(other))return true;
+                return false;
+            }
+            internal bool ClearsAll(List<Site> grid){
+                foreach(var other in grid)if(!Clears(other))return false;
+                return true;
+            }
             internal int Distance(Site other){
                 int dx=X-other.X,dy=Y-other.Y;
                 return dx*dx+dy*dy;
@@ -19,6 +26,47 @@ namespace FactoryCompass {
                 return Math.Abs(X-b.X)>=d||Math.Abs(Y-b.Y)>=d;
             }
         }
+        // Column differences encode the number of unserved loads within
+        // reach of each grid cell. A circular footprint contributes one
+        // inclusive Y interval per X, regardless of how many sites it spans.
+        sealed class PowerCoverage {
+            readonly int left,right,bottom,top,height;
+            readonly float radius;
+            internal readonly int[] Delta;
+
+            internal PowerCoverage(int x0,int x1,int y0,int y1,float reach){
+                left=x0;right=x1;bottom=y0;top=y1;radius=reach;
+                height=top-bottom+1;
+                Delta=new int[(right-left+1)*height+1];
+            }
+
+            internal bool Covers(float[] target,int x,int y){
+                float dx=target[0]-x,dy=target[1]-y;
+                return dx*dx+dy*dy<=radius*radius;
+            }
+
+            internal void Change(float[] target,int amount){
+                // Walk away from the target in each direction. The interval
+                // only narrows. Keep the original float comparison at both
+                // endpoints, including targets exactly on the radius.
+                int center=(int)Math.Floor(target[0]);
+                int start=Math.Max(bottom,(int)Math.Floor(target[1]-radius));
+                int end=Math.Min(top,(int)Math.Ceiling(target[1]+radius));
+                for(int step=-1;step<=1;step+=2){
+                    int x=step<0?Math.Min(center,right):Math.Max(center+1,left);
+                    int lo=start,hi=end;
+                    for(;x>=left&&x<=right;x+=step){
+                        while(lo<=hi&&!Covers(target,x,lo))lo++;
+                        if(lo>hi)break;
+                        while(hi>lo&&!Covers(target,x,hi))hi--;
+                        int index=(x-left)*height-bottom;
+                        Delta[index+lo]+=amount;
+                        Delta[index+hi+1]-=amount;
+                    }
+                }
+            }
+        }
+
         static int GridKey(int x,int y){return x*2048+y;}
         // The game permits 1.5-cell belt spans. An integer grid point
         // can sit on the middle of the mesh without being a belt node.
@@ -94,12 +142,14 @@ namespace FactoryCompass {
                     .Select(p=>p.outputObj.index));
                 foreach(var port in parts.Where(p=>Stock.Belts.Contains(p.itemId)&&p.parameters.Length>=2&&p.parameters[0]>0)){
                     int x=(int)port.localOffset_x,y=(int)port.localOffset_y;
-                    if(port.outputObj==null){
-                        for(int i=x+1;i<=r+2;i++)floor.Add(GridKey(i,y));
-                    }else if(port.inputObj==null&&!incoming.Contains(port.index)){
-                        if(port.yaw==90)for(int i=l-2;i<x;i++)floor.Add(GridKey(i,y));
-                        if(port.yaw==0)for(int j=bottom-2;j<y;j++)floor.Add(GridKey(x,j));
-                    }
+                    bool exit=port.outputObj==null;
+                    if(!exit&&(port.inputObj!=null||incoming.Contains(port.index)))continue;
+                    int heading=((int)Math.Round(port.yaw/90)+(exit?4:6))%4;
+                    int dx=AxisX[heading],dy=AxisY[heading];
+                    // Reserve a straight, unobstructed extension even when
+                    // the last tap is inside another group's bounding box.
+                    for(int i=x+dx,j=y+dy;i>=l-2&&i<=r+2&&j>=bottom-2&&j<=top+2;i+=dx,j+=dy)
+                        floor.Add(GridKey(i,j));
                 }
             }
             if(s.IntegratedMall)foreach(var tail in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&
@@ -109,76 +159,104 @@ namespace FactoryCompass {
                 int y=(int)head.localOffset_y;
                 for(int x=l-2;x<(int)head.localOffset_x;x++)floor.Add(GridKey(x,y));
             }
-            if(wide)foreach(int key in floor)
-                for(int dx=-1;dx<=1;dx++)for(int dy=-1;dy<=1;dy++)high.Add(key+GridKey(dx,dy));
-            var options=new List<Site>();
-            var relays=new List<Site>();
-            var chosen=new List<Site>();
-            var seen=new bool[targets.Count];int remain=targets.Count;
-            var work=new List<int>();
             // A lone receiver without a belt has only a one-cell bounding box.
             // Search outside the reserved footprint even for this smallest case.
             int margin=generator==0?2:Math.Max(reserveX,reserveY)+(tower?1:4);
-            for(int x=l-margin;x<=r+margin;x++)for(int y=bottom-margin;y<=top+margin;y++){
-                int cell=GridKey(x,y);
-                if(floor.Contains(cell))continue;
-                bool sat=wide&&!high.Contains(cell);
-                for(int kind=0;kind<=1;kind++){
-                    if(kind==0?!tower:!sat)continue;
-                    var site=new Site{Id=kind==0?GameIds.TeslaTower:GameIds.SatelliteSubstation,X=x,Y=y};
-                    if(kind==0||!tower)relays.Add(site);
-                    if(kind>0&&tower&&(x+y)%2!=0)continue;
-                    work.Clear();
-                    float radius=kind>0?19.4f:s.IntegratedMall?6.25f:7.35f;
-                    for(int k=0;k<targets.Count;k++){
-                        var p=targets[k];float dx=p[0]-x,dy=p[1]-y;
-                        if(dx*dx+dy*dy<=radius*radius)work.Add(k);
-                    }
-                    if(work.Count==0)continue;
-                    site.Covers=work.ToArray();options.Add(site);
-                }
+            int left=l-margin,right=r+margin,low=bottom-margin,upper=top+margin;
+            int height=upper-low+1,area=(right-left+1)*height;
+            var poles=tower?new PowerCoverage(left,right,low,upper,s.IntegratedMall?6.25f:7.35f):null;
+            var satellites=wide?new PowerCoverage(left,right,low,upper,19.4f):null;
+            foreach(var target in targets){
+                if(tower)poles.Change(target,1);
+                if(wide)satellites.Change(target,1);
             }
-            var blocked=new HashSet<Site>();
+
+            // Project the canopy exclusion onto the finite grid instead of
+            // inserting the same 3x3 neighbourhood into a hash set per belt.
+            const byte pole=1,sat=2;
+            var blocked=new byte[area];
+            int halo=wide?1:0;
+            for(int x=left-halo;x<=right+halo;x++)for(int y=low-halo;y<=upper+halo;y++){
+                bool inside=x>=left&&x<=right&&y>=low&&y<=upper;
+                int index=(x-left)*height+y-low,key=GridKey(x,y);
+                if(inside&&wide&&(high.Contains(key)||tower&&(x+y)%2!=0))blocked[index]|=sat;
+                if(!floor.Contains(key))continue;
+                if(inside)blocked[index]|=pole;
+                if(wide)
+                    for(int i=Math.Max(x-1,left);i<=Math.Min(x+1,right);i++)
+                        for(int j=Math.Max(y-1,low);j<=Math.Min(y+1,upper);j++)
+                            blocked[(i-left)*height+j-low]|=sat;
+            }
+
+            var chosen=new List<Site>();
+            var seen=new bool[targets.Count];int remain=targets.Count;
+            var candidate=new Site();
             while(remain>0){
                 Site best=null;int score=Int32.MinValue;
-                foreach(var p in options){
-                    if(blocked.Contains(p)||p.Id==GameIds.SatelliteSubstation&&grid==0&&tower&&s.InGame&&s.Left(GameIds.SatelliteSubstation)<=0)continue;
-                    int count=0;foreach(int k in p.Covers)if(!seen[k])count++;
-                    if(count==0){blocked.Add(p);continue;}
-                    // Compare spare stock first. Avoid paying for a substation
-                    // when an ordinary tower covers the same small group.
-                    int value=count*100-(p.Id==GameIds.SatelliteSubstation&&tower?135:0)
-                        -(p.X<l||p.X>r||p.Y<bottom||p.Y>top?50:0);
-                    if(compactEnds&&(p.X<l||p.X>r||p.Y<bottom||p.Y>top))value-=100000;
-                    if(grid==2&&p.Id==GameIds.SatelliteSubstation)value+=1000000;
-                    else if(s.InGame&&s.Left(p.Id)<=0)value-=1000000;
-                    if(value<=score)continue;
-                    bool ok=true,link=chosen.Count==0;
-                    foreach(var a in chosen){
-                        if(!p.Clears(a)){ok=false;break;}
-                        if(p.Connected(a))link=true;
+                // Taking a piece changes stock only between passes.
+                bool noSat=wide&&s.InGame&&grid!=2&&s.Left(GameIds.SatelliteSubstation)<=0;
+                bool allowSat=wide&&!(grid==0&&tower&&noSat);
+                int poleBias=tower&&s.InGame&&s.Left(GameIds.TeslaTower)<=0?-1000000:0;
+                int satBias=(grid==2?1000000:noSat?-1000000:0)-(tower?135:0);
+                int small=0,large=0,cell=0;
+                // X, Y, then pole before satellite. Keep the first equal
+                // score, including the original connection tie break.
+                for(int x=left;x<=right;x++)for(int y=low;y<=upper;y++,cell++){
+                    if(tower)small+=poles.Delta[cell];
+                    if(allowSat)large+=satellites.Delta[cell];
+                    if(blocked[cell]==(pole|sat))continue;
+                    int edge=x<l||x>r||y<bottom||y>top?(compactEnds?100050:50):0;
+                    for(int kind=0;kind<=1;kind++){
+                        byte mask=kind==0?pole:sat;
+                        int count=kind==0?small:large;
+                        if(count==0||(blocked[cell]&mask)!=0)continue;
+                        int value=count*100+(kind==0?poleBias:satBias)-edge;
+                        if(value<=score)continue;
+                        candidate.X=x;candidate.Y=y;
+                        candidate.Id=kind==0?GameIds.TeslaTower:GameIds.SatelliteSubstation;
+                        bool ok=true,link=chosen.Count==0;
+                        foreach(var a in chosen){
+                            if(!candidate.Clears(a)){ok=false;break;}
+                            if(candidate.Connected(a))link=true;
+                        }
+                        if(!ok){blocked[cell]|=mask;continue;}
+                        if(!link)value-=80;
+                        if(value<=score)continue;
+                        if(best==null)best=new Site();
+                        score=value;best.X=x;best.Y=y;best.Id=candidate.Id;
                     }
-                    if(!ok){blocked.Add(p);continue;}
-                    if(!link)value-=80;
-                    if(value>score){score=value;best=p;}
                 }
                 if(best==null)throw new InvalidOperationException(grid==3?"仅用卫星配电站无法覆盖，试试卫星优先":"没有可覆盖全部设备的供电位置");
                 chosen.Add(best);Piece(s.Take(new[]{best.Id}),best.X,best.Y);
-                foreach(int k in best.Covers)if(!seen[k]){seen[k]=true;remain--;}
+                var reach=best.Id==GameIds.TeslaTower?poles:satellites;
+                for(int k=0;k<targets.Count;k++){
+                    var target=targets[k];
+                    if(seen[k]||!reach.Covers(target,best.X,best.Y))continue;
+                    seen[k]=true;remain--;
+                    if(tower)poles.Change(target,-1);
+                    if(wide)satellites.Change(target,-1);
+                }
             }
             // Join separated clusters. Coverage alone is insufficient: a long
             // return lane can put an otherwise covered piler on a separate grid.
-            var network=new List<Site>{chosen[0]};var rest=chosen.Skip(1).ToList();
+            var network=new List<Site>{chosen[0]};var rest=chosen.GetRange(1,chosen.Count-1);
             while(rest.Count>0){
-                int next=rest.FindIndex(a=>network.Any(a.Connected));
+                int next=-1;
+                for(int i=0;i<rest.Count;i++)if(rest[i].ConnectedTo(network)){next=i;break;}
                 if(next>=0){network.Add(rest[next]);rest.RemoveAt(next);continue;}
                 Site goal=null;int nearest=Int32.MaxValue;
                 foreach(var p in rest)foreach(var n in network)if(n.Distance(p)<nearest){nearest=n.Distance(p);goal=p;}
+                // Enumerate relay positions only when needed. Cells rejected
+                // for lack of coverage can still connect separated clusters.
                 Site bridge=null;
-                foreach(var p in relays){
-                    int d=p.Distance(goal);
-                    if(d>=nearest||!network.Any(p.Connected)||!chosen.All(p.Clears))continue;
-                    bridge=p;nearest=d;
+                candidate.Id=tower?GameIds.TeslaTower:GameIds.SatelliteSubstation;
+                for(int x=left;x<=right;x++)for(int y=low;y<=upper;y++){
+                    if((blocked[(x-left)*height+y-low]&(tower?pole:sat))!=0)continue;
+                    candidate.X=x;candidate.Y=y;
+                    int d=candidate.Distance(goal);
+                    if(d>=nearest||!candidate.ConnectedTo(network)||!candidate.ClearsAll(chosen))continue;
+                    if(bridge==null)bridge=new Site{Id=candidate.Id};
+                    bridge.X=x;bridge.Y=y;nearest=d;
                 }
                 if(bridge==null)throw new InvalidOperationException(grid==3?"卫星配电站之间缺少空位，试试卫星优先":"两段供电网间缺少接力位置");
                 network.Add(bridge);chosen.Add(bridge);Piece(s.Take(new[]{bridge.Id}),bridge.X,bridge.Y);

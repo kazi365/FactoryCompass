@@ -12,8 +12,7 @@ namespace FactoryCompass {
 
         OreSource oreSource;
         Report oreHistory;
-        bool checkingOre;
-        string oreInput="",oreTime="";
+        string oreTime="";
 
         // This is a rate check for an ordinary steel line. Never infer how
         // much of a planet's ore reaches the selected blueprint from totals.
@@ -64,9 +63,8 @@ namespace FactoryCompass {
             string speed=lanes>0?"矿带 "+lanes+" 路，最慢 "+CompactRate(belt/60)+"/秒":"";
             speed+=ArmNote("进矿",oreArm,stock)+ArmNote("铁块",ingotArm,stock);
             Tile(map,12,top,711,1,LineC);
-            Label(map,demand+points+(per>0?" 点":""),16,top+2,585,22,12,Ice);
-            Label(map,speed,16,top+23,585,22,12,Blue);
-            ButtonAt(map,"矿源试算",614,top+8,106,32,OpenOreCheck,1,13);
+            Label(map,demand+points+(per>0?" 点":""),16,top+2,698,22,12,Ice);
+            Label(map,speed,16,top+23,698,22,12,Blue);
         }
 
         static string ArmNote(string material,BlueprintBuilding arm,Stock stock){
@@ -74,78 +72,205 @@ namespace FactoryCompass {
                 CompactRate(ArmTransport.Rate(stock,arm)/60)+"/秒";
         }
 
-        void OpenOreCheck(){
+        // The selected port and entered rates belong to this preview only.
+        // Clear them on inventory, session, configuration and editing changes.
+        SupplyTrial supplyTrial;
+        SupplyTrial.Port supplyPort;
+        readonly Dictionary<SupplyTrial.Port,string> supplyFields=new Dictionary<SupplyTrial.Port,string>();
+        SupplyRun supplyRun;
+
+        sealed class SupplyRun {
+            internal volatile bool Canceled,Ready;
+            internal bool Replan;
+            internal SupplyTrial.Estimate Answer;
+            internal Exception Error;
+            internal void Execute(SupplyTrial trial,Dictionary<SupplyTrial.Port,double> entries){
+                try{Answer=trial.Measure(entries,()=>Canceled);}
+                catch(OperationCanceledException){Canceled=true;}
+                catch(Exception e){Error=e;}
+                finally{Ready=true;}
+            }
+        }
+
+        bool SupplyPreview(){
+            return HasLayout&&lineUi.Displayed.Complete&&lineUi.Displayed.Equipment!=null&&
+                SupplyTrial.Available(lineUi.Displayed.Pick,lineUi.PreviewModel.Chain);
+        }
+
+        bool CheckingSupply(){
+            return supplyTrial!=null&&SupplyPreview()&&supplyTrial.Pick==lineUi.Displayed.Pick&&
+                lineUi.RouteTab==1&&!lineUi.HideRoute;
+        }
+
+        void ClearSupplyTrial(){
+            if(supplyRun!=null)supplyRun.Canceled=true;
+            supplyRun=null;supplyTrial=null;supplyPort=null;supplyFields.Clear();
+            oreSource=null;oreHistory=null;
+        }
+
+        void OpenSupplyCheck(){
+            if(!SupplyPreview())return;
+            if(!CheckingSupply()){
+                ClearSupplyTrial();
+                var m=lineUi.PreviewModel;
+                supplyTrial=new SupplyTrial(lineUi.Displayed.Pick,m.Chain,lineUi.Displayed.Equipment,m.Product,m.PerMinute);
+                supplyPort=supplyTrial.Ports.FirstOrDefault(p=>p.Item==lineUi.FocusItem)??supplyTrial.Ports[0];
+                Top("deliveries");
+            }
             surveySnapshot=null;
             lineUi.RouteTab=1;lineUi.HideRoute=false;
-            if(!checkingOre)oreInput="";
-            checkingOre=true;
+            SelectDelivery(supplyPort);
+        }
+
+        void SelectDelivery(SupplyTrial.Port port){
+            if(!CheckingSupply()||!supplyTrial.Ports.Contains(port))return;
+            supplyPort=port;
             var here=World.Playing?GameMain.localPlanet:null;
-            oreSource=here==null?null:ResourceSurveyLive.ReadOre(here,GameIds.IronOre,GameMain.history.miningSpeedScale);
-            oreHistory=oreSource==null?null:Measure(here.factory,GameIds.IronOre);
+            int item=port.Item;
+            bool solid=LDB.veins.dataArray.Any(v=>v!=null&&v.MiningItem==item&&(EVeinType)v.ID!=EVeinType.Oil);
+            oreSource=here==null||!solid?null:ResourceSurveyLive.ReadOre(here,item,GameMain.history.miningSpeedScale);
+            oreHistory=here!=null&&here.factory!=null&&Stats(here.factory)!=null?Measure(here.factory,item):null;
             oreTime=DateTime.Now.ToString("HH:mm:ss");
             Dirty();
         }
 
-        void OreCheckPanel(RectTransform tree){
-            var q=lineUi.Displayed.Pick;
-            double need=q.NetInlets[GameIds.IronOre],per=CurrentPointRate();
-            Label(tree,"铁矿供料核对",12,46,119,31,14,Ice);
-            ButtonAt(tree,"刷新",147,47,54,29,OpenOreCheck,1,12);
-            ButtonAt(tree,"返回",208,47,55,29,()=>SupplyTab(1),0,12);
-            Label(tree,"目标需矿 "+CompactRate(need)+"/分    ·    "+oreTime,13,81,251,25,13,Blue);
-            if(per>0)Label(tree,"普通矿机满电 "+CompactRate(per)+"/分/点，需 "+
-                OreSource.Points(need,per)+" 点",13,105,251,24,12,Ice);
-            Tile(tree,13,137,251,1,LineC);
+        static string SupplyResult(SupplyTrial.Estimate e){
+            string status="预计 "+CompactRate(e.Rate)+" / 目标 "+CompactRate(e.Target)+" 件/分";
+            if(e.Met)status+="\n预计达标，末端可间歇待料。";
+            else if(e.Waiting>0)
+                status+="\n"+World.Name(e.Stage)+"工序 "+e.Waiting+" 台待料\n缺 "+World.Name(e.Missing)+
+                    (e.Shortfall>1e-7?" "+CompactRate(e.Shortfall)+"/分":"");
+            else status+="\n检查进带、分拣器跨距和出货。";
+            if(e.SideBlocked)status+="\n副产物出口有积压。";
+            else if(e.OverCapacity)status+="\n已按各路带宽限流。";
+            else if(e.Seconds==21600)status+="\n已复核 6 小时供料。";
+            return status;
+        }
+
+        void ApplySupplyTarget(SupplyRun run,Text result){
+            if(!CheckingSupply()||run==null||run!=supplyRun||run.Canceled)return;
+            if(!run.Ready){run.Replan=true;result.text="试算完毕后按实供重算…";return;}
+            if(run.Answer==null)return;
+            var e=run.Answer;
+            if(e.Suggested>=e.Target){
+                result.text=e.SideBlocked?"请检查副产物出口。":"预计达到原目标，无需调低。";return;
+            }
+            if(e.Suggested<1e-6){result.text="预计产出过低，请补足原料后再重算。";return;}
+            // Only the production rate changes. The editor owns conversion
+            // to items/second, validation and invalidation of the old plan.
+            rateField.text=RateInput.Show(e.Suggested,lineUi.Seconds);
+        }
+
+        System.Collections.IEnumerator DeliverSupply(SupplyRun run,SupplyTrial trial,
+            Dictionary<SupplyTrial.Port,double> rates,Text result){
+            // No per-keystroke long simulation on the Unity thread.
+            yield return new WaitForSecondsRealtime(.12f);
+            if(run.Canceled||!result||!CheckingSupply())yield break;
+            System.Threading.ThreadPool.QueueUserWorkItem(_=>run.Execute(trial,rates));
+            while(!run.Ready){
+                if(run.Canceled||!result||!CheckingSupply()||!visible||page!=Page.Calc){
+                    run.Canceled=true;yield break;
+                }
+                yield return null;
+            }
+            if(run.Canceled||supplyRun!=run||!result||!CheckingSupply()||!visible||page!=Page.Calc)yield break;
+            if(run.Error!=null){
+                Logger.LogWarning("Supply estimate failed. "+run.Error);
+                result.text="试算失败，请重新生成蓝图后再试。";
+                yield break;
+            }
+            result.text=SupplyResult(run.Answer);
+            if(run.Replan)ApplySupplyTarget(run,result);
+        }
+
+        void UpdateDelivery(Text result,Dictionary<SupplyTrial.Port,Text> labels){
+            if(supplyRun!=null)supplyRun.Canceled=true;
+            supplyRun=null;
+            var rates=new Dictionary<SupplyTrial.Port,double>();
+            foreach(var entry in supplyFields){
+                double amount;
+                if(Expression.Try(entry.Value,out amount)&&amount>=0)rates.Add(entry.Key,amount);
+            }
+            foreach(var pair in labels)
+                if(pair.Value)pair.Value.text=DeliveryValue(pair.Key);
+            if(rates.Count!=supplyFields.Count){result.text="请输入非负到带量或算式，断料填 0。";return;}
+            if(rates.Count==0){result.text="填写一项或多项实际到带量。\n未填的进料口按充足供料试算。";return;}
+            result.text="按带速和分拣器跨距试算中…";
+            supplyRun=new SupplyRun();
+            StartCoroutine(DeliverSupply(supplyRun,supplyTrial,rates,result));
+        }
+
+        string DeliveryValue(SupplyTrial.Port port){
+            string text;double amount;
+            if(!supplyFields.TryGetValue(port,out text))return "—";
+            return Expression.Try(text,out amount)&&amount>=0?CompactRate(amount):"请检查";
+        }
+
+        void SupplyCheckPanel(RectTransform tree){
+            var selected=supplyPort;
+            var trial=supplyTrial;
+            Label(tree,"到带量 / 分",12,46,96,30,14,Ice);
+            ButtonAt(tree,"刷新",103,47,49,28,OpenSupplyCheck,1,12);
+            ButtonAt(tree,"清空",158,47,49,28,()=>{supplyFields.Clear();Dirty();},0,12);
+            ButtonAt(tree,"返回",213,47,50,28,()=>SupplyTab(1),0,12);
+            var labels=new Dictionary<SupplyTrial.Port,Text>();
+            Rows(tree,"deliveries",11,83,254,116,trial.Ports.Count,29,(row,i)=>{
+                var port=trial.Ports[i];float w=row.sizeDelta.x;
+                var r=Round(row,0,0,w,27,port==selected?Selected:RowTone(i),4);
+                Icon(r,port.Item,4,3,20);
+                string lane=port.IsLane?"  第 "+port.Number+" 路":port.Count>1?"  合计":"";
+                Label(r,World.Name(port.Item)+lane,29,0,w-92,27,12,Ice);
+                labels[port]=Label(r,DeliveryValue(port),w-62,0,54,27,12,Teal,TextAnchor.MiddleRight);
+                ActionOn(r,()=>SelectDelivery(port));
+            },false);
+            string demand=selected.IsLane?"带口标注 ":"目标需求 ";
+            Label(tree,demand+CompactRate(selected.Demand)+"/分"+(selected.Limit>0?
+                "   ·   带宽 "+CompactRate(selected.Limit)+"/分":""),13,202,251,24,12,Blue);
+            string hint=selected.Count<=1?"本星产耗只作参考，请填写本线实收量。":
+                selected.IsLane?"黄圈为所选带口，按分路填会清除合计。":"按合计填会清除该原料的分路限量。";
+            Label(tree,hint,13,226,251,23,12,Mute);
+            Tile(tree,13,253,251,1,LineC);
             if(oreSource!=null){
                 var a=oreSource;
-                Label(tree,"本星小矿机 "+a.Miners+" 台    大矿机 "+a.Advanced+" 台",13,146,251,24,13,Ice);
-                Label(tree,"共采 "+a.Taps+" 点（重叠按台计）",13,170,251,23,12,Mute);
-                Label(tree,"机端估算 "+CompactRate(a.Extraction)+"/分，含供电影响",13,193,251,23,12,Ice);
-                Label(tree,"小矿机直出 "+a.Direct+" 台，约 "+CompactRate(a.DirectRate)+"/分",13,216,251,23,12,Ice);
-                Label(tree,a.Limited>0?a.Limited+" 台直出带低于额定采速，建议升带":"只计直连首段，合流后还需核对带速",
-                    13,239,251,23,12,a.Limited>0?Gold:Mute);
-                var h=oreHistory;
-                Label(tree,"全星近 1 分钟   产 "+CompactRate(h.Make)+"   耗 "+CompactRate(h.Use),13,267,251,24,12,Blue);
-                double spare=Math.Max(0,h.Make-h.Use);
-                double gap=Math.Max(0,need-spare);
-                Label(tree,"仅按净余 "+CompactRate(spare)+"/分，还需 "+CompactRate(gap)+"/分",
-                    13,291,251,23,12,gap>0?Gold:Teal);
-            }else Center(tree,"进入有矿机的星球后刷新\n查看本星采矿、带速与产耗",12,171,251,87,13,Mute);
-            Label(tree,"全星净余不代表本线实送量。多路进矿\n请按各带头标注分配，注意共用带分流。",13,317,251,47,12,Mute);
-            Tile(tree,13,373,251,1,LineC);
-            Label(tree,"本线带头实送铁矿 / 分（多路合计）",13,381,251,25,12,Ice);
-            const string prompt="输入本线每分钟实际供矿量，再点试算。";
-            var result=Label(tree,prompt,14,455,248,77,13,Blue);
-            // Keep the input local to this panel. Results are invalidated on
-            // edits or redraws and the simulation runs only when requested.
-            var input=InputBox(14,412,168,33,"如 180 或 6 × 30",oreInput,36,t=>{
-                oreInput=t;result.text=prompt;
+                double per=CurrentPointRate();
+                Label(tree,"普通矿机满电 "+CompactRate(per)+"/分/点，需 "+
+                    OreSource.Points(selected.Demand,per)+" 点",13,258,251,22,12,Ice);
+                Label(tree,"小矿机 "+a.Miners+" 台，大矿机 "+a.Advanced+" 台，估采 "+CompactRate(a.Extraction)+"/分",
+                    13,280,251,22,12,Ice);
+                Label(tree,"小矿机直出约 "+CompactRate(a.DirectRate)+"/分"+
+                    (a.Limited>0?"，"+a.Limited+" 台带速不足":"，仅计首段"),13,302,251,22,12,a.Limited>0?Gold:Mute);
+            }else{
+                Label(tree,"填每分钟送至带头的数量，可用算式。\n合流或分流后请分别核对实际带速。\n本星总量未扣其他线路分走的份额。",
+                    13,255,251,69,12,Mute);
+            }
+            if(oreHistory!=null)
+                Label(tree,"本星近 1 分钟  产 "+CompactRate(oreHistory.Make)+"  耗 "+CompactRate(oreHistory.Use)+
+                    "   "+oreTime,13,323,251,23,12,Blue);
+            else Label(tree,"暂无本星产耗记录，可直接输入。",13,323,251,23,12,Mute);
+            Tile(tree,13,350,251,1,LineC);
+            string title=World.Name(selected.Item)+(selected.IsLane?" 第 "+selected.Number+" 路":selected.Count>1?" 合计":"");
+            Label(tree,title+" 实收 / 分",13,353,251,24,13,Ice);
+            var result=Label(tree,"",14,440,248,86,13,Blue);
+            string initial;
+            supplyFields.TryGetValue(selected,out initial);
+            var input=InputBox(14,382,177,33,"如 180 或 6 × 30",initial??"",36,t=>{
+                if(!CheckingSupply()||trial!=supplyTrial||supplyPort!=selected)return;
+                if(String.IsNullOrWhiteSpace(t))supplyFields.Remove(selected);
+                else{
+                    foreach(var p in trial.Ports)
+                        if(p.Item==selected.Item&&p.IsLane!=selected.IsLane)supplyFields.Remove(p);
+                    supplyFields[selected]=t;
+                }
+                UpdateDelivery(result,labels);
             });
             var frame=(RectTransform)input.transform.parent;
             frame.SetParent(tree,false);
-            frame.anchoredPosition=new Vector2(13,-411);
-            ButtonAt(tree,"试算",191,412,72,33,()=>{
-                if(!SteelPreview()||lineUi.Displayed.Pick!=q)return;
-                double amount;
-                if(!Expression.Try(input.text,out amount)||amount<0){
-                    result.text="请输入非负供矿量或算式。";return;
-                }
-                result.text=q.SteelSupplyHint(lineUi.PreviewModel.Chain,lineUi.Displayed.Equipment,amount);
-            },2,13);
-            ButtonAt(tree,"按供矿量重算",14,531,248,32,()=>{
-                if(!SteelPreview()||lineUi.Displayed.Pick!=q)return;
-                double amount,goal;
-                if(!Goal(out goal)||!Expression.Try(input.text,out amount)||amount<=0){
-                    result.text="请输入正数供矿量后重算。";return;
-                }
-                double next=OreSource.AdjustedTarget(goal,need,amount);
-                if(next>=goal){result.text="供矿达到原目标，无需调低。";return;}
-                if(next<1e-6){result.text="供矿量过低，请先补足矿源。";return;}
-                // Use the same change handler as the main rate editor. Do
-                // not alter its units, equipment choices or supply boundary.
-                rateField.text=RateInput.Show(next,lineUi.Seconds);
-            },1,13);
-            Label(tree,"仅下调钢材目标，保留单位与设备设置。",13,565,251,26,12,Mute);
+            frame.anchoredPosition=new Vector2(13,-381);
+            ButtonAt(tree,"清除",199,382,64,33,()=>{input.text="";},0,13);
+            Label(tree,"自动试算，未填原料及喷涂用药按足量。",13,418,251,23,12,Mute);
+            ButtonAt(tree,"按实供重算",14,531,248,32,()=>ApplySupplyTarget(supplyRun,result),1,13);
+            Label(tree,"仅下调目标，保留单位与设备设置。",13,565,251,26,12,Mute);
+            UpdateDelivery(result,labels);
         }
 
         bool SurveyCurrent(){

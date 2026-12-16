@@ -75,7 +75,7 @@ namespace FactoryCompass
             public Need Item;
             public Buffer[] Input;
             public Buffer Output, Side;
-            public double SideYield;
+            public double Yield, SideYield;
             public double Cycles, Made;
             public int Index;
             public double[] InputLoss;
@@ -83,7 +83,7 @@ namespace FactoryCompass
 
         // A cycle produces both goods atomically. Bound the number of
         // completed cycles before withdrawing any of the input materials.
-        static void AdvancePlant(Plant plant, FlowResult result, int second, int measureFrom, int window, ref int mainStops)
+        static void AdvancePlant(Plant plant, FlowResult result, int second, int measureFrom, int window, ref int mainStops, bool passOnly)
         {
             var recipe = plant.Item.Recipe;
             double possible = plant.Cycles;
@@ -98,7 +98,7 @@ namespace FactoryCompass
                 }
             }
 
-            double yield = recipe.Amount(plant.Item.Id) * plant.Item.Gain;
+            double yield = plant.Yield;
             double room = (plant.Output.Room - plant.Output.Qty) / yield;
             bool sideFull = false;
             if (plant.Side != null)
@@ -121,7 +121,7 @@ namespace FactoryCompass
                     else mainStops++;
                 }
             }
-            else if (missing >= 0 && second > 60)
+            else if (!passOnly && missing >= 0 && second > 60)
             {
                 result.Waiting++;
                 double loss = 1 - possible / plant.Cycles;
@@ -138,7 +138,7 @@ namespace FactoryCompass
             plant.Output.Qty += possible * yield;
             if (plant.Side != null)
                 plant.Side.Qty += possible * plant.SideYield;
-            if (second > measureFrom)
+            if (!passOnly && second > measureFrom)
             {
                 plant.Made += possible * yield;
                 Plan.Add(result.Delivered, plant.Item.Id, possible * yield * (60.0 / window));
@@ -178,7 +178,22 @@ namespace FactoryCompass
         // A finite source is shared by all of its inlet belts. Unspecified
         // materials retain the full-feed assumption of the benchmark.
         internal FlowResult ForecastSupply(SupplyChain plan, Stock inventory,
-            IDictionary<int, double> supplyPerMinute, Func<bool> cancel = null, int duration = 0, bool limitExports = false, int sampleSeconds = 0)
+            IDictionary<int, double> supplyPerMinute, Func<bool> cancel = null, int duration = 0, bool limitExports = false, int sampleSeconds = 0,
+            IDictionary<int,double> headRates = null)
+        {
+            CheckSupply(plan,supplyPerMinute);
+            var sample=SimulateFlow(plan, inventory, cancel, true, duration, false, supplyPerMinute, limitExports, sampleSeconds, headRates);
+            if(duration>0)return sample;
+            // With a small surplus beyond the first few machines' demand,
+            // their input buffers may still be filling in the first window.
+            // Confirm a shortfall over a late three-minute sample.
+            if(sample.Fulfilment<FlowResult.Target && sample.SteadyWaiting>0 &&
+                !sample.HasFatalStop && sample.Seconds<900)
+                return SimulateFlow(plan, inventory, cancel, true, 900, false, supplyPerMinute, limitExports, sampleSeconds, headRates);
+            return sample;
+        }
+
+        void CheckSupply(SupplyChain plan, IDictionary<int,double> supplyPerMinute)
         {
             if(!Single || IntegratedMall || SpecialLine || Layouts.Pages.Count!=1)
                 throw new InvalidOperationException("限量供料试算需要单页普通产线");
@@ -191,19 +206,36 @@ namespace FactoryCompass
                 if(entry.Value<0 || double.IsNaN(entry.Value) || double.IsInfinity(entry.Value))
                     throw new ArgumentOutOfRangeException("supplyPerMinute");
             }
-            var sample=SimulateFlow(plan, inventory, cancel, true, duration, false, supplyPerMinute, limitExports, sampleSeconds);
-            if(duration>0)return sample;
-            // With a small surplus beyond the first few machines' demand,
-            // their input buffers may still be filling in the first window.
-            // Confirm a shortfall over a late three-minute sample.
-            if(sample.Fulfilment<FlowResult.Target && sample.SteadyWaiting>0 &&
-                !sample.HasFatalStop && sample.Seconds<900)
-                return SimulateFlow(plan, inventory, cancel, true, 900, false, supplyPerMinute, limitExports, sampleSeconds);
-            return sample;
+        }
+
+        // Search gate only. Keep the same material routing and observation
+        // window as ForecastSupply, but do not build a per-device report.
+        internal bool PassSupply(SupplyChain plan, Stock stock, IDictionary<int,double> feed,
+            Func<bool> stop, int id, double rate)
+        {
+            CheckSupply(plan,feed);
+            const int seconds = 6 * 60 * 60;
+            var sample = SimulateFlow(plan,stock,stop,true,seconds,false,feed,false,seconds/2,null,true);
+            return AutoPlan.Safe(sample) && PlantBalance.At(sample.Rate,id) >= rate * FlowResult.Target;
+        }
+
+        static bool SameContents(Buffer[] cells, double[] previous)
+        {
+            for (int i = 0; i < cells.Length; i++)
+                if (cells[i].Qty != previous[i]) return false;
+            return true;
+        }
+
+        static double Ship(Buffer tank, double reserved, double maximum)
+        {
+            double shipped = Math.Min(Math.Max(0, tank.Qty - reserved), maximum);
+            tank.Qty -= shipped;
+            return shipped;
         }
 
         FlowResult SimulateFlow(SupplyChain plan, Stock inventory, Func<bool> cancel, bool inspect,
-            int duration, bool rejectBlocked, IDictionary<int, double> supplyPerMinute, bool limitExports = false, int sampleSeconds = 0)
+            int duration, bool rejectBlocked, IDictionary<int, double> supplyPerMinute, bool limitExports = false, int sampleSeconds = 0,
+            IDictionary<int,double> headRates = null, bool passOnly = false)
         {
             if(Modular&&Trial!=null)return Trial;
             if(IsFractionator)return ForecastFraction(inventory,cancel);
@@ -370,7 +402,12 @@ namespace FactoryCompass
                     {
                         var source = joins[cell.parameters[0]];
                         track.Id = source.Id;
-                        links.Add(new FeedLink { From = source, To = track, Speed = track.Rate, Share = PlantBalance.At(pageDemand, source.Id), Rank = -5, Wait = 1 });
+                        // A local delivery limit belongs to the inlet transfer,
+                        // not the belt itself or the other inlets of this material.
+                        double speed = track.Rate, head;
+                        if (source.Source && headRates != null && headRates.TryGetValue(cell.index,out head))
+                            speed = Math.Min(speed, head / 60);
+                        links.Add(new FeedLink { From = source, To = track, Speed = speed, Share = PlantBalance.At(pageDemand, source.Id), Rank = -5, Wait = 1 });
                     }
                 }
 
@@ -567,7 +604,8 @@ namespace FactoryCompass
                     {
                         Index = piece.index,
                         Item = stage,
-                        InputLoss = supplyPerMinute==null ? null : new double[recipe.In.Length],
+                        InputLoss = supplyPerMinute==null || passOnly ? null : new double[recipe.In.Length],
+                        Yield = recipe.Amount(stage.Id) * stage.Gain,
                         Cycles = 60 * speed * stage.Speed / recipe.Ticks,
                         Output = add(stage.Id, Math.Max(10, 4 * recipe.Amount(stage.Id)), 1e6),
                         Input = recipe.In.Select((id, j) => add(id, Math.Max(8, 4 * recipe.Qty[j]), 1e6)).ToArray()
@@ -658,7 +696,7 @@ namespace FactoryCompass
             }
 
             result.Nodes = plants.Count;
-            var active = plan.Active.ToList();
+            var borrowers = plan.Active.Where(stage => stage.Borrow > 0).ToArray();
             var sink = plan.Steps.Where(n => n.IsFinal).ToList();
             var shared = links.Where(l => joins.Values.Contains(l.From) && !l.From.Source).GroupBy(l => l.From).Where(g => g.Count() > 1).ToArray();
             foreach (var group in shared)
@@ -669,7 +707,7 @@ namespace FactoryCompass
                         link.Speed = Math.Min(link.Speed, desired * link.Share / all);
             }
 
-            var ordered = links.OrderBy(x => x.Rank).ToList();
+            var ordered = links.OrderBy(x => x.Rank).ToArray();
             if(refill){
                 // An assembler can stock a building and feed an upgrade on
                 // the same tick. Iteration order must not make the shelf
@@ -698,23 +736,49 @@ namespace FactoryCompass
                 window=sampleSeconds;
             }
             int measureFrom = result.Seconds - window, mainStops = 0;
+            var cells = buffers.ToArray();
+            var units = plants.ToArray();
+            var terminal = passOnly && sink.Count == 1 ? sink[0] : null;
+            var outlet = terminal == null ? null : joins[terminal.Id];
+            double reserved = terminal != null && terminal.Input > 0 ? terminal.Input / 60 : 0;
+            double rateSum = 0, increment = 0;
+            // After all waits expire, quantities are the entire state of a
+            // non-courier line. Sent resets each tick and vents are emptied.
+            // Probe every 32 ticks. No epsilon: tiny drift can starve a tail.
+            var previous = outlet != null && courier == null ? new double[cells.Length] : null;
+            int lastWait = previous == null || ordered.Length == 0 ? 0 : ordered.Max(l => l.Wait);
+            bool steady = false;
             for (int second = 1; second <= result.Seconds; second++)
             {
                 if ((second & 15) == 0 && cancel != null && cancel())
                     throw new OperationCanceledException();
-                foreach (var buffer in buffers)
+                if (steady)
+                {
+                    if (second <= measureFrom) continue;
+                    // A warm-up fixed point must run the first measured tick
+                    // for main/side blockage. The decision needs only whether
+                    // a stop occurred. Add each sample in original FP order.
+                    if (second > measureFrom + 1)
+                    {
+                        rateSum += increment;
+                        continue;
+                    }
+                }
+                bool probe = previous != null && !steady && (second & 31) == 0 && second >= lastWait;
+                if (probe)
+                    for (int i = 0; i < cells.Length; i++) previous[i] = cells[i].Qty;
+                foreach (var buffer in cells)
                 {
                     buffer.Sent = 0;
                     if (buffer.Source)
                         buffer.Qty = buffer.Room;
                 }
 
-                foreach (var stage in active)
-                    if (stage.Borrow > 0)
-                    {
-                        var buffer = joins[stage.Id];
-                        buffer.Qty = Math.Min(buffer.Room, buffer.Qty + stage.Borrow / 60);
-                    }
+                foreach (var stage in borrowers)
+                {
+                    var buffer = joins[stage.Id];
+                    buffer.Qty = Math.Min(buffer.Room, buffer.Qty + stage.Borrow / 60);
+                }
 
                 foreach (var link in ordered)
                     if (second >= link.Wait)
@@ -729,7 +793,7 @@ namespace FactoryCompass
                             rate=Math.Min(rate,available-Math.Max(0,reserve));
                         }
                         double sent = link.From.Move(link.To, rate);
-                        if (inspect && second > measureFrom)
+                        if (inspect && !passOnly && second > measureFrom)
                         {
                             link.Flow += sent;
                             link.From.Flow += sent;
@@ -737,8 +801,8 @@ namespace FactoryCompass
                     }
 
                 if (courier != null) courier.Tick(second);
-                foreach (var plant in plants)
-                    AdvancePlant(plant, result, second, measureFrom, window, ref mainStops);
+                foreach (var plant in units)
+                    AdvancePlant(plant, result, second, measureFrom, window, ref mainStops, passOnly);
 
                 // Only an irreversible side-output failure permits early exit.
                 // An ordinary full buffer says nothing about final delivery.
@@ -750,7 +814,7 @@ namespace FactoryCompass
 
                 foreach (var side in byproductSinks)
                 {
-                    if (second > measureFrom)
+                    if (!passOnly && second > measureFrom)
                         Plan.Add(result.Vented, side.Key, side.Value.Qty * 60 / window);
                     side.Value.Qty = 0;
                 }
@@ -767,12 +831,22 @@ namespace FactoryCompass
                     if(full){result.Seconds=second;break;}
                     continue;
                 }
+                if (outlet != null)
+                {
+                    double sent = Ship(outlet, reserved, double.PositiveInfinity);
+                    if (second > measureFrom)
+                    {
+                        increment = sent * (60.0 / window);
+                        rateSum += increment;
+                    }
+                    if (probe) steady = SameContents(cells,previous);
+                    continue;
+                }
                 foreach (var stage in sink)
                 {
                     var tank = joins[stage.Id];
-                    double shipped = Math.Max(0, tank.Qty - (!IntegratedMall && stage.Input > 0 ? stage.Input / 60 : 0));
-                    if(limitExports)shipped=Math.Min(shipped,stage.Final/60);
-                    tank.Qty -= shipped;
+                    double shipped = Ship(tank, !IntegratedMall && stage.Input > 0 ? stage.Input / 60 : 0,
+                        limitExports ? stage.Final / 60 : double.PositiveInfinity);
                     result.Made[stage.Id] += shipped;
                     if (second > measureFrom)
                         result.Rate[stage.Id] += shipped * (60.0 / window);
@@ -781,6 +855,7 @@ namespace FactoryCompass
                 }
             }
 
+            if (outlet != null) result.Rate[terminal.Id] = rateSum;
             foreach (var stage in sink)
             {
                 if(refill)result.Rate[stage.Id]=result.Made[stage.Id]*60/result.Seconds;
@@ -792,6 +867,11 @@ namespace FactoryCompass
                 }
             }
 
+            if (passOnly)
+            {
+                result.FinishWindow(mainStops);
+                return result;
+            }
             if (inspect)
             {
                 foreach (var entry in map)
@@ -817,7 +897,8 @@ namespace FactoryCompass
                 var taken=new Dictionary<int,double>();
                 foreach(var arm in links.Where(x=>x.Index>=0))
                     Plan.Add(taken,pieces[arm.Index].inputObj.index,result.Load[arm.Index].Rate);
-                foreach(var inlet in links.Where(x=>x.From.Source && supplyPerMinute.ContainsKey(x.From.Id)))
+                foreach(var inlet in links.Where(x=>x.From.Source && (supplyPerMinute.ContainsKey(x.From.Id) ||
+                    headRates!=null && headRates.ContainsKey(x.To.Start))))
                 {
                     int first=inlet.To.Start;
                     Buffer track;

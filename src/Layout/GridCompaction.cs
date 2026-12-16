@@ -39,7 +39,34 @@ namespace FactoryCompass
         internal ChainSheets CompactFinal(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts)
         {
             var plan = model.Chain;
-            if (plan == null || SpecialLine || IntegratedMall || !AutoPlan.Verified(this)) return this;
+            if (plan == null || Planar || SpecialLine || IntegratedMall || !AutoPlan.Verified(this)) return this;
+            var baseline=CheckFit(model,equipment,stop,ref forecasts,false);
+            if(Modular || equipment.Dock!=0 || equipment.Cluster || !plan.Steps.Any(n=>n.Kind==1 && n.Machines.Count>=2))
+                return baseline;
+            // A tighter pitch can change the partition between lanes. Retain
+            // the first verified envelope if the new split has worse flow.
+            var dense=CheckFit(model,equipment,stop,ref forecasts,true);
+            if(!baseline.Improves(dense) || dense.LargestPage>baseline.LargestPage)return baseline;
+            // A change of pitch can move a trunk above a second row. A few
+            // shorter ground runs should not buy more elevated sections.
+            if(RaisedBelts(dense)<=RaisedBelts(baseline))return dense;
+            // CheckFit has already proved the finite supply of any replacement.
+            // The uncompressed original may still fail at its annotated rate.
+            if(baseline!=this)return baseline;
+            var inputs=plan.Active.Where(n=>n.Recipe==null && n.Import>1e-8).ToDictionary(n=>n.Id,n=>n.Import);
+            forecasts++;
+            return baseline.PassSupply(plan,equipment,inputs,stop,model.Product,model.PerMinute) ? baseline : dense;
+        }
+
+        static int RaisedBelts(ChainSheets q)
+        {
+            return q.Layouts.Pages.Sum(p=>p.buildings.Count(b=>
+                b.localOffset_z>0 && Stock.Belts.Contains(b.itemId)));
+        }
+
+        ChainSheets CheckFit(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts, bool dense)
+        {
+            var plan=model.Chain;
             try
             {
                 ChainSheets next;
@@ -54,7 +81,7 @@ namespace FactoryCompass
                 }
                 else
                 {
-                    next = CompactVerified(plan, equipment, stop, false, ref forecasts);
+                    next = CompactVerified(plan, equipment, stop, false, ref forecasts, dense);
                     if (next == this) return this;
                     var page = next.Layouts.Pages.Single();
                     var copy = new BlueprintData();
@@ -71,9 +98,9 @@ namespace FactoryCompass
                 // full finite-supply audit. Short windows can sit on a
                 // favourable phase of a split, hiding an underfed tail.
                 const int duration = SupplyWindow;
-                var limited = next.Modular ?
-                    next.ForecastModuleSupply(plan,equipment,inputs,stop,duration,duration/2) :
-                    next.ForecastSupply(plan,equipment,inputs,stop,duration,false,duration/2);
+                if (!next.Modular)
+                    return next.PassSupply(plan,equipment,inputs,stop,model.Product,model.PerMinute) ? next : this;
+                var limited = next.ForecastModuleSupply(plan,equipment,inputs,stop,duration,duration/2);
                 if (!AutoPlan.Safe(limited) || PlantBalance.At(limited.Rate,model.Product) <
                     model.PerMinute * FlowResult.Target) return this;
                 return next;
@@ -95,13 +122,13 @@ namespace FactoryCompass
         // The original is owned by the search/cache. Never move its buildings
         // in place. Only the winning topology gets this additional simulation.
         internal ChainSheets CompactVerified(SupplyChain plan, Stock stock, Func<bool> stop,
-            bool module, ref int forecasts)
+            bool module, ref int forecasts, bool dense=false)
         {
             if (!AutoPlan.Verified(this) || !Single || IntegratedMall || SpecialLine) return this;
             if (stop()) throw new OperationCanceledException();
             try
             {
-                var candidate = One(plan, stock, true);
+                var candidate = One(plan, stock, true, dense);
                 if (!Improves(candidate)) return this;
                 var page = candidate.Layouts.Pages.Single();
                 if (!FitsPage(page, stock) || stock.Narrow && page.dragBoxSize_y > Layouts.Pages[0].dragBoxSize_y)

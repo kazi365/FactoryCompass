@@ -21,6 +21,8 @@ namespace FactoryCompass {
         internal readonly Dictionary<SearchOption,Probe> Normal=new Dictionary<SearchOption,Probe>();
         internal readonly Dictionary<SearchOption,Probe> Original=new Dictionary<SearchOption,Probe>();
         internal readonly HashSet<Draft> Checked=new HashSet<Draft>();
+        internal readonly Layout.PowerMemo Coverage = new Layout.PowerMemo();
+        internal List<ChainSheets> Planar;
         internal ChainSheets Module;
         internal Stock ModuleStock;
         internal int Parts;
@@ -94,11 +96,12 @@ namespace FactoryCompass {
         }
 
         internal sealed class Front {
-            readonly Option[] rows;
+            Option[] rows;
+            readonly Option[] reference;
             readonly Dictionary<OptimizeWeights,Option> floors;
             internal int Count {get{return rows.Length;}}
-            // Keep original scores for selection. A tighter belt run must not
-            // indirectly switch the player to a larger or costlier process.
+            // Packed pages belong to this front, never to the mutable
+            // per-process probe bank. Cache hits only rank measured graphs.
             readonly Dictionary<Draft,ChainSheets> fitted = new Dictionary<Draft,ChainSheets>();
             internal bool Contains(ChainSheets pick){
                 return fitted.ContainsValue(pick)||rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);
@@ -114,8 +117,14 @@ namespace FactoryCompass {
                         after=before.CompactFinal(option.Model,option.Result.Equipment,stop,ref count);
                     fitted.Add(before.Layouts,after);
                 }
+                var unique=rows.OrderBy(x=>Page(x).Layouts.Pages.Count)
+                    .ThenBy(x=>Page(x).Readability).ThenBy(x=>Page(x).FeedSplitters)
+                    .GroupBy(x=>new { Page(x).Metrics, Page(x).Staggered }).Select(g=>g.First()).ToList();
+                rows=unique.Where(x=>!unique.Any(y=>Page(y).Staggered==Page(x).Staggered &&
+                    Dominates(Page(y).Metrics,Page(x).Metrics))).ToArray();
                 return count;
             }
+            ChainSheets Page(Option o){return fitted[o.Result.Pick.Layouts];}
             internal Front(IEnumerable<Option> source,Dictionary<OptimizeWeights,Option> floors){
                 var points=source.ToList();
                 int missing=points.Min(x=>x.Result.Pick.Missing);
@@ -125,12 +134,12 @@ namespace FactoryCompass {
                 // Store one verified fallback per preset. A point dominated in
                 // four dimensions may still be preferable under its page cap.
                 this.floors=floors.Where(p=>points.Contains(p.Value)).ToDictionary(p=>p.Key,p=>p.Value);
-                // Select only after all hard constraints. Equal cost vectors
-                // use the same deterministic tie-breaks as AutoPlan.Rank.
-                var unique=points.OrderBy(x=>x.Result.Pick.Layouts.Pages.Count)
+                // Defer Pareto pruning until the actual packed metrics are known.
+                rows=points.GroupBy(x=>x.Result.Pick.Layouts).Select(g=>g.First()).ToArray();
+                var prior=points.OrderBy(x=>x.Result.Pick.Layouts.Pages.Count)
                     .ThenBy(x=>x.Result.Pick.FeedSplitters).GroupBy(x=>x.Result.Pick.Metrics)
                     .Select(g=>g.First()).ToList();
-                rows=unique.Where(x=>!unique.Any(y=>Dominates(y.Result.Pick.Metrics,x.Result.Pick.Metrics))).ToArray();
+                reference=prior.Where(x=>!prior.Any(y=>Dominates(y.Result.Pick.Metrics,x.Result.Pick.Metrics))).ToArray();
             }
             internal void IncludeIn(List<Option> candidates){candidates.AddRange(rows);}
             static Stock Preview(Stock original,OptimizeWeights weights){
@@ -148,23 +157,61 @@ namespace FactoryCompass {
             }
             internal bool Select(Stock stock,int tested,int forecasts,Action<AutoPlan,AutoPlan.Result> publish){
                 var w=stock.Weights;
-                var candidates=rows.Select(x=>x.Result.Pick);
-                Option fallback=null;
+                // The original winner gives an upper bound on the costs of
+                // changing process. Rank *real* packed pages inside that bound.
+                var baseline=reference.AsEnumerable();
                 foreach(var pair in floors){
                     var a=pair.Key;
                     if(a.Area!=w.Area||a.Parts!=w.Parts||a.Power!=w.Power||a.Raw!=w.Raw)continue;
                     var prior=pair.Value.Result.Pick;
-                    var comparable=candidates.Where(x=>NoWorse(x.Metrics,prior.Metrics)&&
-                        x.Layouts.Pages.Count<=prior.Layouts.Pages.Count&&x.Docks<=prior.Docks&&
-                        x.LargestPage<=prior.LargestPage&&x.Trial.Backpressure<=prior.Trial.Backpressure).ToList();
-                    if(comparable.Count>0)candidates=comparable;
-                    else fallback=pair.Value;
+                    var comparable=baseline.Where(o=>{
+                        var x=o.Result.Pick;
+                        return (w.Area>=.42||prior.Staggered||!x.Staggered) && NoWorse(x.Metrics,prior.Metrics)&&
+                            x.Layouts.Pages.Count<=prior.Layouts.Pages.Count&&x.Docks<=prior.Docks&&
+                            x.LargestPage<=prior.LargestPage&&x.Trial.Backpressure<=prior.Trial.Backpressure;
+                    }).ToList();
+                    baseline=comparable.Count>0 ? comparable : new List<Option>{pair.Value};
                     break;
                 }
-                var pick=fallback==null?AutoPlan.Recommend(candidates,stock.Limit,w):fallback.Result.Pick;
-                var choice=fallback??rows.First(x=>x.Result.Pick==pick);
-                ChainSheets after;
-                if(fitted.TryGetValue(pick.Layouts,out after))pick=after;
+                var initial=AutoPlan.Recommend(baseline.Select(o=>o.Result.Pick),stock.Limit,w);
+                var anchor=baseline.First(o=>o.Result.Pick==initial);
+                var guard=Page(anchor);
+                // A very small block can skew area/part normalization enough to
+                // defeat a resource preset. Protect substantial savings before
+                // breaking ties on shape. Never trade an extra page or tower.
+                if(w.Area<.42 && (guard.Planar || (guard.Linked>0 && anchor.Model.Chain.Stages==2)) && guard.Layouts.Pages.Count==1){
+                    var peers=rows.Where(o=>{
+                        var x=Page(o);
+                        return x.Layouts.Pages.Count==1 && x.Docks<=guard.Docks && !x.Staggered &&
+                            x.Raw<=guard.Raw+1e-7 && x.Trial.Backpressure<=guard.Trial.Backpressure;
+                    }).ToList();
+                    if(peers.Count>0){
+                        var resource=w.Raw>.5;
+                        var economical=peers.Where(o=>Page(o).Power<=guard.Power*1.1).ToList();
+                        var minRaw=economical.Select(o=>Page(o).Raw).DefaultIfEmpty(guard.Raw).Min();
+                        if(resource && minRaw<.8*guard.Raw){
+                            // Within one percent of the raw floor, save power.
+                            anchor=economical.Where(o=>Page(o).Raw<=minRaw*1.01).OrderBy(o=>Page(o).Power).First();
+                        }else{
+                            // Prefer an efficient machine tier on similarly
+                            // sized blocks, or at equal feed in resource mode.
+                            anchor=peers.Where(o=>{
+                                var x=Page(o);
+                                return x.Planar==guard.Planar && x.Power*1.5<guard.Power &&
+                                    (resource || (x.Area<=guard.Area*1.6 && x.Parts<=guard.Parts*2));
+                            }).OrderBy(o=>Page(o).Power).FirstOrDefault()??anchor;
+                        }
+                        guard=Page(anchor);
+                    }
+                }
+                var options=rows.Where(o=>{
+                    var x=Page(o);
+                    return (w.Area>=.42||guard.Staggered||!x.Staggered) && NoWorse(x.Metrics,guard.Metrics)&&
+                        x.Layouts.Pages.Count<=guard.Layouts.Pages.Count&&x.Docks<=guard.Docks&&
+                        x.LargestPage<=guard.LargestPage;
+                }).Concat(new[]{anchor}).Distinct().ToList();
+                var pick=AutoPlan.Rank(options.Select(Page).ToList(),stock.Limit,stock.Narrow,w,true).First();
+                var choice=options.First(o=>Page(o)==pick);
                 var r=choice.Result;
                 var m=choice.Model;
                 // The graph is read-only until Detach. Never write current

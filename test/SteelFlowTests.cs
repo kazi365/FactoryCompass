@@ -65,6 +65,27 @@ public static partial class ChainTests {
         A(dual.Single&&Math.Abs(WithOre(dual,larger,yellow,390).Rate[steel]-130)<1e-6&&
             Math.Abs(WithOre(dual,larger,yellow,360).Rate[steel]-120)<1e-6,
             "two inlet belts share one supply budget");
+        var probeLanes=new SupplyTrial(dual,larger,yellow,steel,130);
+        var lanes=probeLanes.Ports.Where(x=>x.IsLane).OrderBy(x=>x.Demand).ToArray();
+        var total=probeLanes.Ports.Single(x=>!x.IsLane);
+        A(lanes.Length==2&&lanes.All(x=>x.Limit==360)&&total.Count==2&&total.Limit==720,
+            "deterministic aggregate and individual delivery points");
+        var caps=new Dictionary<SupplyTrial.Port,double>{{lanes[0],390},{lanes[1],0}};
+        var skew=probeLanes.Measure(caps);
+        A(!skew.Met&&skew.OverCapacity&&Math.Abs(skew.Rate-60)<1e-5&&skew.Missing==ore,
+            "excess feed on one belt cannot reach a disconnected row");
+        caps[lanes[0]]=150;caps[lanes[1]]=240;
+        A(probeLanes.Measure(caps).Met,"balanced feed can serve both rows");
+        caps.Add(total,390);
+        bool conflict=false;
+        try{probeLanes.Measure(caps);}catch(ArgumentException){conflict=true;}
+        A(conflict,"do not double-count aggregate and lane rates");
+        foreach(double bad in new[]{-1,double.NaN,double.PositiveInfinity}){
+            bool rejected=false;
+            try{probeLanes.Measure(new Dictionary<SupplyTrial.Port,double>{{lanes[0],bad}});}
+            catch(ArgumentOutOfRangeException){rejected=true;}
+            A(rejected,"reject invalid per-belt delivery");
+        }
         var longRow=Build(p,yellow,Basket(steel),181);
         var warmed=WithOre(ChainSheets.One(longRow,yellow),longRow,yellow,543);
         A(Math.Abs(warmed.Rate[steel]-181)<1e-6&&warmed.Starved.Count==0,

@@ -41,12 +41,14 @@ namespace FactoryCompass
             return height <= 44 ? "中低纬可试放，中心约 38°" : "赤道带 · 中心 ±" + latitude + "°";
         }
 
+        internal bool Planar, Staggered;
+        internal int FloorArm;
         public int Paired, Linked, Docks;
         public int Drug, Coaters;
         public double Bottles, PlainBottles;
         public bool Turned, Reversed, TowerIn, TowerOut;
-        internal string Inlet { get { return TowerIn ? "物流塔" : Turned ? (Reversed ? "下方" : "上方") : Reversed ? "右侧" : "左侧"; } }
-        internal string Outlet { get { return TowerOut ? "物流塔" : Turned ? (Reversed ? "上方" : "下方") : Reversed ? "左侧" : "右侧"; } }
+        internal string Inlet { get { return TowerIn ? "物流塔" : Planar ? "原料带头" : Turned ? (Reversed ? "下方" : "上方") : Reversed ? "右侧" : "左侧"; } }
+        internal string Outlet { get { return TowerOut ? "物流塔" : Planar ? "成品带尾" : Turned ? (Reversed ? "上方" : "下方") : Reversed ? "左侧" : "右侧"; } }
         internal string DrugInlet { get { return TowerIn ? "物流塔" : Turned ? (Reversed ? "右侧" : "左侧") : Reversed ? "上方" : "下方"; } }
         internal string ConnectionHint {
             get {
@@ -63,7 +65,12 @@ namespace FactoryCompass
         public readonly Dictionary<int, int> Discharge = new Dictionary<int, int>();
         public static ChainSheets One(SupplyChain plan, Stock source)
         {
-            try { return One(plan, source, false); }
+            return One(plan, source, null);
+        }
+
+        internal static ChainSheets One(SupplyChain plan, Stock source, Layout.PowerMemo memo)
+        {
+            try { return One(plan, source, false, false, memo); }
             catch (SiteTooSmall)
             {
                 // The uncompressed envelope can exceed a width/height
@@ -77,19 +84,19 @@ namespace FactoryCompass
             }
         }
 
-        internal static ChainSheets One(SupplyChain plan, Stock source, bool compact)
+        internal static ChainSheets One(SupplyChain plan, Stock source, bool compact, bool dense=false, Layout.PowerMemo memo=null)
         {
             bool stackToTower=source.Dock>0&&source.DockSide!=1&&source.Outlet==0&&
                 source.Unlocked(GameIds.Piler)&&source.Unlocked(GameIds.Splitter);
             if (source.Outlet != 3&&!stackToTower)
-                return AssembleOne(plan, source.Fresh(), false, compact);
+                return AssembleOne(plan, source.Fresh(), false, compact, null, dense, memo);
             // An optional merge must never prevent construction because it costs
             // extra belts, poles, or exceeds the player's blueprint allowance.
             try
             {
                 var attempt=source.Fresh();
                 if(stackToTower)attempt.Outlet=3;
-                var merged = AssembleOne(plan, attempt, false, compact);
+                var merged = AssembleOne(plan, attempt, false, compact, null, dense, memo);
                 if (merged.Pilers == 0 || merged.Missing == 0 && (source.Limit <= 0 || merged.Parts <= source.Limit))
                     return merged;
             }
@@ -102,10 +109,10 @@ namespace FactoryCompass
 
             var plain = source.Fresh();
             plain.Outlet = 0;
-            return AssembleOne(plan, plain, false, compact);
+            return AssembleOne(plan, plain, false, compact, null, dense, memo);
         }
 
-        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false, bool compact=false)
+        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false, bool compact=false, FloorPlan floor=null, bool dense=false, Layout.PowerMemo memo=null)
         {
             var set = new ChainSheets(inventory.Facilities)
             {
@@ -113,8 +120,8 @@ namespace FactoryCompass
                 Joined = true,
                 Variant = inventory.Variant
             };
-            var layout = new Layout(inventory);
-            var whole = compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set, compact);
+            var layout = new Layout(inventory) { Coverage = memo };
+            var whole = floor != null ? layout.FloorLine(floor,set) : compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set, compact, dense);
             set.Append(whole, 0);
             set.ReadUnits(plan);
             if (set.Flights.Count == 0) set.Flights.Add("");
@@ -164,7 +171,7 @@ namespace FactoryCompass
             public int Begin, End;
             public Route Next, Twin;
             public int Join, Deck;
-            public bool Cross;
+            public bool Cross, EntryCross, ExitCross;
         }
 
         // A single item follows one continuous directed path past producers and
@@ -187,8 +194,10 @@ namespace FactoryCompass
         double doseCount;
         bool ink;
         ChainSheets one;
-        static int Pitch(int kind)
+        bool denseSmelting, routeFreeEnds;
+        int Pitch(int kind)
         {
+            if (denseSmelting && kind == 1) return 3;
             return new[]
             {
                 4,
@@ -408,7 +417,7 @@ namespace FactoryCompass
                     // the smallest possible pitch as a lower bound. The
                     // routed, powered and rotated result must still fit.
                     int allowance = compact ? pitch + 1 : pitch + 7;
-                    int step = compact && stage.Kind != 0 ? pitch - 1 : pitch;
+                    int step = compact && stage.Kind != 0 ? Math.Max(3,pitch - 1) : pitch;
                     int room = s.SiteWidth - allowance - (s.Spray > 0 ? 12 : 0);
                     columns = Math.Min(columns, 1 + Math.Max(0, room) / step);
                 }
@@ -624,7 +633,10 @@ namespace FactoryCompass
                         {
                             int end = incoming ? route.Begin : route.End;
                             int dist = Math.Abs(end - x);
-                            if (Math.Abs(end - (incoming ? 0 : ink ? rightEdge : route.Row.Width)) >= margin + 3 && dist >= 2)
+                            // The available length only limits the ramp.
+                            // Raise a free end solely for a projected crossing.
+                            if ((!routeFreeEnds || (incoming ? route.EntryCross : route.ExitCross)) &&
+                                Math.Abs(end - (incoming ? 0 : ink ? rightEdge : route.Row.Width)) >= margin + 3 && dist >= 2)
                                 z = Math.Min(outer == reach + 1 ? .5f : 1f, dist == 2 ? .5f : 1f);
                         }
                         else if (bend != null && bend.Deck > 0)
@@ -952,7 +964,7 @@ namespace FactoryCompass
                 blueprint.desc = blueprint.desc.Substring(0, 184) + "…";
         }
 
-        internal Draft FactoryLine(SupplyChain plan, ChainSheets set, bool compact=false)
+        internal Draft FactoryLine(SupplyChain plan, ChainSheets set, bool compact=false, bool dense=false)
         {
             one = set;
             var trial = s.Fresh();
@@ -960,7 +972,13 @@ namespace FactoryCompass
             if (s.BeltTier == 0)
                 s.BeltTier = Array.IndexOf(Stock.Belts, grade) + 1;
             bandwidth = grade == GameIds.BeltI ? 360 : grade == GameIds.BeltII ? 720 : 1800;
-            if(CanPairSteel(plan))return SteelPairs(plan);
+            if(CanPairStages(plan))return MatchedPairs(plan);
+            // Near a saturated full belt, keep the original lane partition
+            // so changing the pitch cannot also change its startup inventory.
+            denseSmelting = dense && compact && !plan.Active.Any(n=>n.Recipe==null&&n.Import>=.99*bandwidth);
+            // Preserve the reference rows for stock/route diagnostics. The
+            // compact routing pass can now inspect all crossing intervals.
+            routeFreeEnds=dense;
             Expand(plan, compact);
             Arrange();
             // A recipe can span several rows. Keep fractional per-port
@@ -994,7 +1012,8 @@ namespace FactoryCompass
             StretchLines();
             if (parts.Count > LayoutLimits.PageParts)
                 throw new InvalidOperationException(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品");
-            GridPower(compactEnds:compact);
+            if (compact || Coverage==null || shortShop || s.IntegratedMall) GridPower(compactEnds:compact);
+            else Coverage.Apply(this);
             var finalStage = plan.Steps.First(n => n.IsFinal);
             var jobs = rows.Where(r => r.N.IsFinal).SelectMany(b => b.Jobs).ToList();
             return FinishLine(jobs, finalStage, paths.Where(c => c.External)

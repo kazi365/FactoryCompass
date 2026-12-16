@@ -226,7 +226,7 @@ namespace FactoryCompass
             return Rank(all.ToList(),limit,false,weights??OptimizeWeights.Balanced).First();
         }
 
-        static List<ChainSheets> Rank(List<ChainSheets> all,int limit,bool narrow,OptimizeWeights weights) {
+        internal static List<ChainSheets> Rank(List<ChainSheets> all,int limit,bool narrow,OptimizeWeights weights,bool readable=false) {
             Func<ChainSheets,bool> over=q=>limit>0&&q.LargestPage>limit;
             // Legacy staged malls refill finite product bins. Their normal
             // end-of-batch stops have no bearing on continuous-line safety.
@@ -241,7 +241,10 @@ namespace FactoryCompass
             if(eligible.Count==0)eligible=all;
             int missing=eligible.Min(q=>q.Missing);
             var minima=Objective.Min(eligible.Where(q=>q.Missing==missing).Select(q=>q.Metrics));
-            return ranked.ThenBy(q=>batch?q.Layouts.Pages.Count:0).ThenBy(q=>q.Metrics.Score(weights,minima)).ThenBy(q=>q.Layouts.Pages.Count)
+            bool aligned=weights.Area<.42 && eligible.Any(q=>!q.Staggered && q.Missing==missing && !over(q));
+            ranked=ranked.ThenBy(q=>aligned && q.Staggered?1:0);
+            return ranked.ThenBy(q=>batch?q.Layouts.Pages.Count:0).ThenBy(q=>q.Metrics.Score(weights,minima)+
+                (readable && q.Trial!=null && q.Trial.Seconds>0 && !batch ? (weights.Area+weights.Parts)*q.Readability : 0)).ThenBy(q=>q.Layouts.Pages.Count)
                 .ThenBy(q=>q.Parts).ThenBy(q=>q.Area).ThenBy(q=>q.FeedSplitters).ThenBy(q=>q.Power).ToList();
         }
 
@@ -347,9 +350,55 @@ namespace FactoryCompass
         }
 
         // A row swap can save belt length yet miss the selected rectangle.
-        // Exhaust the original single-page template before opening tower pages.
+        // Sample each embedding only once per manufacturing process. The
+        // inventory snapshot is immutable for the lifetime of this probe bank.
+        List<ChainSheets> FloorChoices(Func<bool> stop)
+        {
+            if (Probes!=null && Probes.Planar!=null) return Probes.Planar;
+            var choices=new List<ChainSheets>();
+            if (Probes!=null) Probes.Planar=choices;
+            var setup=Stock.Fresh();
+            // At a two-cell direct handoff choose the lowest unlocked arm
+            // that can carry one machine's demand through one socket.
+            if(setup.ArmTier==0 && !setup.InGame && setup.Spray==0 && setup.Dock==0 && Chain.Steps.Count()<=9){
+                double peak=Chain.Steps.Select(n=>n.Rate*Math.Max(1,n.Recipe.Qty.DefaultIfEmpty(1).Max()/
+                    (double)n.Recipe.Amount(n.Id))/(n.Kind==2 ? 1 : Math.Max(1,n.Machines.Count))).DefaultIfEmpty(0).Max();
+                for(int tier=1;tier<=Stock.Arms.Length;tier++){
+                    int id=Stock.Arms[tier-1];
+                    if(setup.Unlocked(id)&&ArmTransport.Rate(setup,id,2)+1e-7>=peak){setup.ArmTier=tier;break;}
+                }
+            }
+            foreach(var map in FloorPlan.Search(Chain,setup,stop))
+            {
+                if(stop())throw new OperationCanceledException();
+                try
+                {
+                    var page=ChainSheets.AssembleOne(Chain,setup.Fresh(),false,false,map);
+                    page.FloorArm=setup.ArmTier;
+                    if(!ChainSheets.FitsPage(page.Layouts.Pages.Single(),Stock)||page.TransportBound<.999999)continue;
+                    page.Raw=RawValuation.Total(Recipes,page.NetInlets);
+                    if(choices.Any(p=>p.Area<=page.Area && p.Parts<=page.Parts && p.Missing<=page.Missing))continue;
+                    page.Trial=page.ForecastLine(Chain,setup,stop,false,true);
+                    if(!Verified(page))continue;
+                    // A multi-tap inlet, or an intermediate shared by two
+                    // consumers, can be safe at saturation but starve its tail.
+                    if(map.Lanes.Any(l=>l.Taps.Count(t=>!t.Supply)>1) ||
+                        map.Links.GroupBy(l=>l.From).Any(g=>g.Count()>1)){
+                        var feed=Chain.Active.Where(n=>n.Recipe==null&&n.Import>1e-8).ToDictionary(n=>n.Id,n=>n.Import);
+                        if(!page.PassSupply(Chain,setup,feed,stop,Product,PerMinute))continue;
+                    }
+                    choices.Add(page);
+                }
+                catch(InvalidOperationException ex){if(Trace!=null)Trace("Floor "+ex.Message);}
+                catch(System.IO.InvalidDataException ex){if(Trace!=null)Trace("Floor "+ex.Message);}
+            }
+            return choices;
+        }
+
         internal Result SolveOne(int size, Func<bool> stop)
         {
+            var planar=FloorChoices(stop);
+            Result fallback=null;
             if(Product==GameIds.BlueMatrix && (Stock.Limit>0&&Stock.Limit<=300 || ChainSheets.MayRepeat(Stock))
                 && Layout.CanPackBlue(Chain,Stock)){
                 try{
@@ -359,12 +408,33 @@ namespace FactoryCompass
                     if(ChainSheets.FitsPage(packed.Layouts.Pages[0],Stock)&&packed.TransportBound>=.999999){
                         packed.Trial=packed.Forecast(Chain,stock,stop);
                         if(Verified(packed))
-                            return new Result{Pick=packed,Equipment=Stock.Fresh(),Complete=true,Tested=1,Forecasts=1};
+                            fallback=new Result{Pick=packed,Equipment=Stock.Fresh(),Complete=true,Tested=1,Forecasts=1};
                     }
                 }catch(InvalidOperationException ex){if(Trace!=null)Trace("Blue "+ex.Message);}
                 catch(System.IO.InvalidDataException ex){if(Trace!=null)Trace("Blue "+ex.Message);}
             }
-            var first = FitSingle(SearchSingle(size, stop, false),stop);
+            // A small all-direct block has already been measured. There is
+            // no intervening conveyor for a row-order probe to shorten.
+            if(planar.Count>0 && !Stock.Narrow && Chain.Stages<=4 &&
+                planar.Any(p=>p.Missing==0 && p.Constraints.Count==0 && p.Linked>=Chain.Stages-1 &&
+                    p.Parts<=32 && p.Area<=100 && p.Layouts.Pages[0].buildings.All(b=>b.localOffset_z==0)) &&
+                Chain.Steps.All(n=>n.Machines.Count==1)){
+                var block=Rank(planar,Stock.Limit,Stock.Narrow,Stock.Weights,true).First();
+                var transport=Stock.Fresh();transport.ArmTier=block.FloorArm;
+                return new Result{Pick=block,Equipment=transport,Complete=true,
+                    Tested=planar.Count,Forecasts=planar.Count};
+            }
+            var first = fallback ?? FitSingle(SearchSingle(size, stop, false),stop);
+            if(planar.Count>0){
+                var pool=new List<ChainSheets>(planar);
+                if(first.Pick!=null)pool.Add(first.Pick);
+                var winner=Rank(PreferFitting(pool),Stock.Limit,Stock.Narrow,Stock.Weights,true).First();
+                if(winner.Planar){
+                    first.Pick=winner;first.Equipment=Stock.Fresh();first.Equipment.ArmTier=winner.FloorArm;
+                    first.Complete=true;first.Problem=null;
+                }
+                first.Tested+=planar.Count;first.Forecasts+=planar.Count;
+            }
             TraceChoice("SolveOne", first);
             if (stop()) throw new OperationCanceledException();
             if (first.Pick != null && Safe(first.Pick.Trial) && first.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(first.Pick.Layouts.Pages[0], Stock))
@@ -415,7 +485,7 @@ namespace FactoryCompass
                 var state = option.Apply(Stock, original);
                 try
                 {
-                    var result = ChainSheets.One(Chain, state);
+                    var result = ChainSheets.One(Chain, state, Probes==null ? null : Probes.Coverage);
                     if (stop())
                         return;
                     // Shortlist only. Never publish an analytical estimate.

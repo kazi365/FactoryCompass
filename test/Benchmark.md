@@ -236,6 +236,8 @@ foreach ($name in 'Balanced','Compact','Economy','Resources','Manual') {
 
 ## 跨产线紧凑布局对照
 
+此节记录提交 `2facb85` 的历史对照。最新数据见下节。
+
 对照组为 `73b5a91`。每组使用相同 168 个场景，合计 670 个常规产线、140 个拆页方案和 30 个分馏或炼油回路。Manual 使用均衡权重，关闭自动增产。占地按各页拖框的宽乘高求和。高架带按 `LayoutStats.ps1` 的 raised 列统计。各列从旧版指向新版。
 
 | 模式 | 满供达标 | 6 小时按量达标 | 总占地（格） | 总件数 | 高架带（节） |
@@ -263,4 +265,39 @@ foreach ($folder in $old,$new) {
         ./test/LayoutStats.ps1 -GameRoot $game -Folder "$folder/$name-pages" -Csv "$folder/$name-stats.csv"
     }
 }
+~~~
+
+
+## 二维布局与货架补货对照
+
+旧版为 `2facb85`。两版使用同一份原版配方快照，五组并行。Manual 使用 Balanced 权重，关闭自动喷涂。下表的总占地为各页包围盒格数之和。按量供料从空带启动，按未取整的标注量持续输入 6 小时，统计后 3 小时。满供与按量供料分别计数。
+
+| 组别 | 满供 | 按量供料 | 占地 | 件数 | 传送带 | 高架段 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Balanced | 168/168 | 147 → 149 | 499817 → 490066 | 156398 → 153758 | 134005 → 131413 | 24437 → 23805 |
+| Compact | 168/168 | 152 → 155 | 470759 → 459185 | 146053 → 143207 | 125852 → 123064 | 24003 → 23397 |
+| Economy | 168/168 | 149 → 153 | 554580 → 543309 | 177288 → 174342 | 150000 → 147115 | 26588 → 25846 |
+| Resources | 168/168 | 142 → 143 | 569905 → 558666 | 180083 → 177378 | 155297 → 152624 | 32195 → 31616 |
+| Manual | 168/168 | 153 → 154 | 509443 → 500363 | 163502 → 160867 | 137432 → 134842 | 20502 → 19812 |
+| 合计 | 840/840 | 743 → 754 | 2604504 → 2551589 | 823324 → 809552 | 702586 → 689058 | 127725 → 124476 |
+
+- 原已达标的项目没有掉项。224 项占地缩小，250 项件数下降。逐项比较面积、件数、页数、带数及原料折价均无增加。仍未通过按量供料的 86 项中，27 项延长至 24 小时达标，53 项在全部进料增加 5% 后达标，6 项在单项增量后达标。补测不计入 754 项。
+- 超级磁场环在 Balanced、Compact、Economy、Manual 四组及无线输电塔在 Economy 组，额定设备功耗各增加 1.44 MW。Economy 的湮灭约束球少用 26 节带，高架段增加 25 节。这六项均由未达标变为按量达标。比较脚本的 `--check-costs` 会报告功耗增加。
+- 首次规划中位耗时 159.69 → 104.81 毫秒。权重切换命中 126/126，最慢 1.423 毫秒。时延受机器负载影响。短时筛选和提前收敛只用于搜索淘汰，专项另做完整供料复核。170 组提前判定与完整仿真结论一致。
+- 开局和标准均衡各 17 项均为无塔单页，按量达标，无致命或副产物堵机，高架合计 258 → 0。开局钢材 90、180/分为对齐炉组分别多占 5、7 格。旧版电动机 6/分超出 150 件，图示旧版为放宽上限后取得的参照。红糖以外接氢为前提。搜索有预算，不能证明全局最小。
+- 开局超市验证 64 组及另两组各 255 个五至八件套。第一组穷举按 5/6 件上限 150、7/8 件上限 300 组合检查时，126 个五件套与 66 个六件套从原矿生产，18 个六件套需要外接零件。统一上限 300 后 255 组都能从原矿生产。各组均单页补满，首件最慢 1039 秒。限容箱装满会停机，超市看各货架出首件和补满时间。报告会标出新旧外接物料不同的组合。
+- LayoutChecks 8/8 无塔单页，StableLayouts 指纹未变。开局供料 336 项、钢材 124 张、分馏及自循环 100 组供料条件通过。原版 0.10.35.0 隔离预检覆盖基准与前期对照 1317 张、超市 357 张、其他专项 656 张，跨批去重 2256 张。全部 accepted=1，condition 为空，built=0。只预检粘贴，未在玩家存档施工或实测产量。
+
+用旧版源码目录 `$oldSrc` 和新版脚本分别导出到新的空目录。下列命令在仓库根目录运行，`$game` 与 `$fixture` 取值同本文件前文。完整补货穷举可追加 `-Exhaustive`，统一 300 件再追加 `-LargerCap`。用第二对 `--mall-old` 与 `--mall-new` 参数可把穷举结果一并加入报告。
+
+~~~powershell
+$common = @{ GameRoot=$game; Fixture=$fixture }
+./test/TopologyChecks.ps1 @common -Source $oldSrc -Output build/old-lines
+./test/TopologyChecks.ps1 @common -RequireSingle -Output build/new-lines
+./test/StarterShopChecks.ps1 @common -Source $oldSrc -Baseline -Blueprints build/old-shop
+./test/StarterShopChecks.ps1 @common -Blueprints build/new-shop
+foreach ($shop in 'build/old-shop','build/new-shop') {
+    ./test/TopologyChecks.ps1 @common -ReadPages -Output $shop
+}
+python test/TopologyReport.py build/old-lines build/new-lines --mall-old build/old-shop --mall-new build/new-shop --check --out build/Topology.html
 ~~~

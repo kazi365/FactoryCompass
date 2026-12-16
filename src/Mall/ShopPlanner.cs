@@ -10,7 +10,7 @@ namespace FactoryCompass {
         internal ChainSheets Layout;
         internal Stock Stock;
         internal HashSet<int> External;
-        internal int Required;
+        internal int Required,OrePreviewParts;
         internal FlowResult Service;
     }
 
@@ -114,8 +114,10 @@ namespace FactoryCompass {
                 if(n.Recipe.In.Any(keep.Contains))keep.Add(n.Id);
             bool tower=stock.Dock>0,delivery=stock.Mode==2;
             bool local=full.Active.Any(n=>Component(n.Id)&&!keep.Contains(n.Id)&&Covered(n));
+            int oreParts=0;
             if(!tower&&!delivery&&stock.ShopBoundary!=2&&external.Count==0){
                 var ore=TryLayout(external);
+                if(ore!=null&&!Fits(ore))oreParts=ore.Layout.Parts;
                 // A fully served starter batch may take just over one minute
                 // to start the last shelf. Keep the single ore page if it fits.
                 if(Fits(ore)&&!local&&ServedStarter(ore))return ore;
@@ -151,7 +153,17 @@ namespace FactoryCompass {
             }
             if(best==null)throw new InvalidOperationException(error!=""?error:
                 tower?"三塔最多接入 "+FeedLimit(stock)+" 种零件。"+GroupAdvice:"这组配方无法统一为纯原矿或零件入口，请调整建筑或恢复自动。");
-            return Accelerate(best);
+            var chosen=Accelerate(best);
+            if(oreParts>0&&chosen.External.Count>0){
+                chosen.OrePreviewParts=oreParts;
+                string note="本次纯原矿方案 "+oreParts+" 件，超过当前 "+stock.Limit+
+                    " 件上限。此图需外接 "+chosen.External.Count+" 种零件。";
+                chosen.Layout.Constraints.Insert(0,note);
+                var page=chosen.Layout.Layouts.Pages.Single();
+                page.desc=note+page.desc;
+                if(page.desc.Length>186)page.desc=page.desc.Substring(0,185)+"…";
+            }
+            return chosen;
         }
         void PackPairs(ShopPlan option,int parallel){
             if(option==null||stock.Dock==0||stock.Limits.Count==0)return;
@@ -201,7 +213,7 @@ namespace FactoryCompass {
                 IsOre(plan);
                 var s=stock.Fresh();s.ShopPattern=pattern;
                 var inputs=plan.Active.Where(n=>n.Import>1e-7&&Component(n.Id)).ToList();
-                var sheet=ChainSheets.Mall(plan,s);
+                var sheet=ChainSheets.Mall(plan,s,canceled);
                 var option=new ShopPlan{
                     Stock=s,Chain=plan,Layout=sheet,
                     External=new HashSet<int>(inputs.Select(n=>n.Id)),

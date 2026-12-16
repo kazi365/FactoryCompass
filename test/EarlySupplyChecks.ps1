@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Optional -Blueprints exports only the Mk.I belt + Mk.I sorter set.
+# Optional -Blueprints exports every belt and sorter combination.
 # In -Csv shortRatios, an arrow separates the initial and late samples.
 param(
     [Parameter(Mandatory)][string]$GameRoot,

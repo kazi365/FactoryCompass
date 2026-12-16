@@ -41,6 +41,9 @@ function Get-FactorySources {
     if (!$previous) { $units += $v031 }
     if ($root -eq $current -or $byName.ContainsKey('StarterMatrix')) { $units += 'StarterMatrix' }
     if ($root -eq $current -or $byName.ContainsKey('GridCompaction')) { $units += 'GridCompaction' }
+    if ($root -eq $current -or $byName.ContainsKey('FloorPlan')) { $units += 'FloorPlan' }
+    if ($root -eq $current -or $byName.ContainsKey('SupplyTrial')) { $units += 'SupplyTrial' }
+    if ($root -eq $current -or $byName.ContainsKey('ShelfRows')) { $units += 'ShelfRows' }
     if ($root -eq $current -or $byName.ContainsKey('SteelPairs')) { $units += 'SteelPairs' }
     if (!$legacy) {
         $required = $units + @(

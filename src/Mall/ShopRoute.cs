@@ -124,6 +124,8 @@ namespace FactoryCompass {
                 shopResult.External.Count>0?"零件总线 · 每种一个带头，无需熔炉":"纯原矿 · 图内集中熔炼、加工零件";
             if(sheets.TowerIn&&sheets.Docks>1)
                 note="物流塔 × "+sheets.Docks+" · "+(Layout.CompactTowers(sheets.Layouts.Pages[0])?Layout.EquatorAdvice:"已用保守塔距");
+            if(shopResult.OrePreviewParts>0)
+                note="外接 "+shopResult.External.Count+" 种零件 · 纯原矿图 "+shopResult.OrePreviewParts+" 件超限";
             Label(tree,note,13,487,293,26,12,Blue);
             string help=assumed>0?"请确认 "+assumed+" 种零件有外部供应":"悬停查看本支用量和全部工序合计";
             Label(tree,help,13,510,293,26,12,assumed>0?Gold:Mute);

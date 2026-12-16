@@ -39,6 +39,37 @@ namespace FactoryCompass {
 
     public sealed partial class ChainSheets {
         internal double Raw;
+        double? readability;
+
+        // Penalties are dimensionless and bounded. Count turns inside a run,
+        // not the inlet's initial heading. Preserve the historic MW/raw metrics.
+        internal double Readability {
+            get {
+                if(readability.HasValue)return readability.Value;
+                int raised=0,bends=0,belts=0,ports=0;
+                double recess=0,thin=0;
+                foreach(var page in Layouts.Pages){
+                    double w=page.dragBoxSize_x,h=page.dragBoxSize_y;
+                    thin+=Math.Max(0,Math.Max(w,h)/Math.Max(1,Math.Min(w,h))-3);
+                    if(page.buildings==null)continue;
+                    foreach(var b in page.buildings){
+                        if(b==null||!Stock.Belts.Contains(b.itemId))continue;
+                        belts++;
+                        if(b.localOffset_z>0)raised++;
+                        var next=b.outputObj;
+                        if(next!=null&&Stock.Belts.Contains(next.itemId)&&next.outputObj!=null&&b.yaw!=next.yaw)bends++;
+                        if(b.parameters==null||b.parameters.Length<2||b.parameters[0]<=0)continue;
+                        int dir=((int)Math.Round(b.yaw/90)+(next==null?4:6))%4;
+                        double gap=dir==0?h-1-b.localOffset_y:dir==1?w-1-b.localOffset_x:dir==2?b.localOffset_y:b.localOffset_x;
+                        recess+=Math.Max(0,gap-1)/Math.Max(1,dir%2==0?h:w);
+                        ports++;
+                    }
+                }
+                readability=Math.Min(.06,(.06*raised+.04*bends)/Math.Max(1,belts)+
+                    .012*recess/Math.Max(1,ports)+.004*thin/Math.Max(1,Layouts.Pages.Count));
+                return readability.Value;
+            }
+        }
         internal Objective Metrics {get{return new Objective(Area,Parts,Power,Raw);}}
     }
 

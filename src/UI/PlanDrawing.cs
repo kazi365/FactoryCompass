@@ -158,6 +158,7 @@ namespace FactoryCompass {
             if(interactive){
                 var pick=lineUi.Displayed.Pick;
                 foreach(var p in pick.Units)if(p.Value.Count>0)byRecipe[p.Value[0].Recipe]=p.Key;
+                if(CheckingSupply())drawing.SelectedIndex=supplyPort.Head;
                 drawing.Trace=lineUi.FocusItem;
                 drawing.Rates=RouteLoads(pick);
                 drawing.FocusFraction=pick.IsFractionator&&drawing.Trace==GameIds.Deuterium;

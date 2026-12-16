@@ -40,6 +40,16 @@ public static partial class ChainTests {
         var net=q.NetInlets.Where(e=>e.Key!=q.Drug).ToDictionary(e=>e.Key,e=>e.Value*goal/capacity);
         var original=q.Trial;
         A(net.Count>0&&!net.ContainsKey(id),label+" fresh inputs only");
+        var probe=new SupplyTrial(q,null,s,id,goal);
+        var ports=probe.Ports.Where(x=>!x.IsLane).ToArray();
+        A(ports.Length==net.Count&&ports.All(x=>Math.Abs(x.Demand-net[x.Item])<1e-6),
+            label+" preview fresh feed at target, excluding seed and spray");
+        var half=probe.Measure(ports.ToDictionary(x=>x,x=>x.Demand/2));
+        A(Math.Abs(half.Suggested-goal/2)<1e-5&&half.Waiting>0,label+" preview uses special flow");
+        if(probe.Ports.Any(x=>x.IsLane)){
+            var off=probe.Measure(probe.Ports.Where(x=>x.IsLane).ToDictionary(x=>x,x=>0.0));
+            A(off.Rate==0,label+" cutting each fresh inlet stalls the loop");
+        }
         ExpectSpecialRate(q,s,net,goal,label+" exact");
         ExpectSpecialRate(q,s,net.ToDictionary(e=>e.Key,e=>e.Value/2),goal/2,label+" half");
         ExpectSpecialRate(q,s,net.ToDictionary(e=>e.Key,e=>0.0),0,label+" empty");
