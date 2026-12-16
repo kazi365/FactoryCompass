@@ -33,6 +33,8 @@ namespace FactoryCompass
         public readonly Dictionary<int, double> Vented = new Dictionary<int, double>();
         public readonly Dictionary<int, double> Made = new Dictionary<int, double>(), Rate = new Dictionary<int, double>(), Lost = new Dictionary<int, double>();
         public readonly Dictionary<int, int> First = new Dictionary<int, int>();
+        // Finite bins only. A single early unit can mask a stalled branch.
+        internal Dictionary<int,double> FirstTwoMinutes;
         public readonly Dictionary<int, double> Upper = new Dictionary<int, double>();
         public Dictionary<int, double> Delivered = new Dictionary<int, double>();
         public int Nodes;
@@ -828,6 +830,8 @@ namespace FactoryCompass
                             result.First[item.Id]=second;
                         if(result.Made[item.Id]+1e-6<Shelf[item.Id])full=false;
                     }
+                    if(second==120||full&&second<120)
+                        result.FirstTwoMinutes=new Dictionary<int,double>(result.Made);
                     if(full){result.Seconds=second;break;}
                     continue;
                 }

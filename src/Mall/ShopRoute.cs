@@ -172,6 +172,8 @@ namespace FactoryCompass {
                     var parts=sheets.Layouts.Pages[0].buildings;
                     double belt=ChainSheets.ShopLaneRate(parts,id);
                     if(belt>0)info.Add("单层带速",Num(belt/60)+" 件/秒");
+                    if(counts.Batch&&ShopPlanner.Raw(id)&&shopResult.External.Count==0)
+                        info.Add("设备满负荷进料",Num(sheets.ShopDraw(shopResult.Chain,id))+" / 分");
                     var arm=parts.Where(a=>Stock.Arms.Contains(a.itemId)&&a.filterId==id)
                         .OrderBy(a=>ArmTransport.Rate(shopResult.Stock,a)).FirstOrDefault();
                     if(arm!=null)info.Add("最慢单臂 "+ArmTransport.Span(arm)+" 格",

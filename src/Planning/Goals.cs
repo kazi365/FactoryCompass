@@ -98,7 +98,8 @@ namespace FactoryCompass {
                     status=sheets.Constraints[0];warn=true;
                 }else if(t!=null&&mallUi.Refill){
                     int first=t.First.Values.DefaultIfEmpty(0).Max();
-                    status=(MallGoals&&first>0?"预计 "+ShopDuration(first)+" 全品出货    ·    ":"预计 ")+(t.Seconds>=60?t.Seconds/60+" 分 ":"")+(t.Seconds%60>0?t.Seconds%60+" 秒":"")+"备齐";
+                    bool ore=MallGoals&&shopResult!=null&&shopResult.Layout==sheets&&shopResult.External.Count==0;
+                    status=(MallGoals&&first>0?(ore?"供料充足时约 ":"预计 ")+ShopDuration(first)+" 全品出货    ·    ":"预计 ")+(t.Seconds>=60?t.Seconds/60+" 分 ":"")+(t.Seconds%60>0?t.Seconds%60+" 秒":"")+"备齐";
                 }else if(t!=null)status="预计达到目标产量";
                 if(World.Playing&&sheets.Missing>0){
                     status="背包缺 "+sheets.Missing+" 件"+(status==""?"":"    ·    "+status);

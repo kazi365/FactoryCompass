@@ -301,3 +301,32 @@ foreach ($shop in 'build/old-shop','build/new-shop') {
 }
 python test/TopologyReport.py build/old-lines build/new-lines --mall-old build/old-shop --mall-new build/new-shop --check --out build/Topology.html
 ~~~
+
+## 开局四货架的首次出货与限量供矿
+
+在上面的 PowerShell 环境中运行以下检查。四件套从传送带、分拣器、储物仓、电力感应塔、风力涡轮机、制造台、电弧熔炉、采矿机、矩阵研究站、火力发电厂中任选四件。每件备一组，使用一级设备，禁止额外接入中间件。
+
+~~~powershell
+./test/StarterShopChecks.ps1 @common -Four -Source $oldSrc -Baseline -Blueprints build/old-four
+./test/StarterShopChecks.ps1 @common -Four -Blueprints build/four
+./test/StarterShopChecks.ps1 @common -Four -LargerCap -Blueprints build/four-300
+~~~
+
+`-Baseline` 只导出历史结果。新检查要求所有组合单页、地面带、纯原矿、各货架 90 秒内出首件、30 分钟内全补满，并校验进料、爪速、供电净空和蓝图往返。限量试算沿用同一张图的真实取料顺序。供给量按整条原料入口计，其他原料保持满供。
+
+| 150 件上限，210 组 | 纯原矿 | 60 秒内全品出货 | 90 秒内全品出货 |
+| --- | ---: | ---: | ---: |
+| 0.3.4 `d03259f` | 195 | 98 | 149 |
+| 改进后 | 210 | 163 | 210 |
+
+旧版有 15 组改用零件入口。对照同样纯原矿的 195 组，109 组最后一个货架更早收到首件，其余持平。32 组整批补满变慢，最多增加 107 秒。提早全品出货和整批备齐分开计量。
+
+矩阵研究站、采矿机、电弧熔炉、火力发电厂各 50 件的回归样例为 `four-power.txt`。原矿标记 2700 铁矿、550 铜矿、700 石矿是本批净用量。4 座铁块炉与 2 座磁铁炉满负荷合计消耗 320 铁矿/分。铜矿、石矿满负荷分别为 60、120 件/分。低于此速度时仍可补货，后面的取料口可能延迟。
+
+| 铁矿/分 | 研究站首件 | 采矿机首件 | 电弧熔炉首件 | 火电厂首件 | 全部备齐 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 320 | 38 秒 | 38 秒 | 45 秒 | 24 秒 | 1004 秒 |
+| 300 | 42 秒 | 44 秒 | 44 秒 | 24 秒 | 1004 秒 |
+| 180 | 205 秒 | 280 秒 | 156 秒 | 56 秒 | 1246 秒 |
+
+以上时间来自一秒步长的流量模拟。首件按累计入箱达到一件计，另查前 120 秒的累计量，防止只出一件后长时间卡住。原生粘贴预检在独立空沙盒执行，要求 `accepted=1`、`condition` 为空、`built=0`。预检只证明空地可粘贴，实际产量仍须在供电、供矿正常的存档里核对。

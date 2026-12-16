@@ -6,6 +6,7 @@ param(
     [string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [switch]$Baseline,
     [switch]$Exhaustive,
+    [switch]$Four,
     [switch]$LargerCap
 )
 $ErrorActionPreference='Stop'
@@ -25,10 +26,16 @@ $scratch=Join-Path $root ('starter-shop-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $scratch
 $file=Join-Path $scratch "StarterShopTests.dll"
 try {
-    & $csc '/define:FC020,FC030' /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ @refs "/out:$file" @units @tests
+    $defines='/define:FC020,FC030'
+    if($Four -and !$Baseline){$defines+=',STARTER_COLD'}
+    & $csc $defines /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ @refs "/out:$file" @units @tests
     if($LASTEXITCODE){throw 'compile starter shop tests'}
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
     if($Blueprints){$Blueprints=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Blueprints)}
+    if($Four){
+        [ChainTests]::FourShelfChecks((Resolve-Path -LiteralPath $Fixture).Path,$Blueprints,$Baseline.IsPresent,$LargerCap.IsPresent)
+        return
+    }
     [ChainTests]::StarterShopChecks((Resolve-Path -LiteralPath $Fixture).Path,$Blueprints,$Baseline.IsPresent,$Exhaustive.IsPresent,$LargerCap.IsPresent)
 } finally {
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}

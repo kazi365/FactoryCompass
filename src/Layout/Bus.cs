@@ -312,6 +312,7 @@ namespace FactoryCompass
         sealed class Track
         {
             public int Item, Y;
+            public bool FromRight;
             public List<Tap> From = new List<Tap>(), To = new List<Tap>();
             public Track(int id, int y)
             {
@@ -476,7 +477,10 @@ namespace FactoryCompass
                 int first = lane.Dir > 0 ? lane.Min : lane.Max, last = lane.Dir > 0 ? lane.Max : lane.Min;
                 if (!lane.External && !lane.T.From.Any(t => t.X == first))
                     return false;
-                DrawWire(lane.T, first, last, lane.External);
+                // Intake bounds are allocated left to right. Orient the
+                // actual belt (including the marked head) only after trim.
+                if (lane.External && lane.T.FromRight) DrawWire(lane.T, last, first, true);
+                else DrawWire(lane.T, first, last, lane.External);
             }
 
             return true;

@@ -206,10 +206,11 @@ namespace FactoryCompass {
             bool exact=count==row.InletQuantities.Count;
             string channel=sheets.TowerIn?"需求槽":sheets.Bots?"需求箱":"入口";
             string unit=batch?" 件":" / 分";
+            bool rawBatch=batch&&!old&&shopResult!=null&&shopResult.Layout==sheets&&shopResult.External.Count==0;
             Section("进料明细",batch?"按本批备货量":"按每分钟目标");
             string note=old?"旧图保留原有带头，重新规划可合并入口":sheets.TowerIn?
                 "物流塔已设为需求，在供货端设置供应并配备运输机":sheets.Bots?
-                "每种零件一个配送箱，需同星供货并配备配送运输机":"从左侧按图标接入，每种原料只有一个带头";
+                "每种零件一个配送箱，需同星供货并配备配送运输机":"按带头图标接入，每种原料只有一个入口";
             Label(body,note,33,70,805,34,14,Blue);
             Rows(body,"ports",32,113,840,335,count,33,(host,i)=>{
                 int id=old?heads[i].parameters[0]:row.Feeds[i];
@@ -217,10 +218,17 @@ namespace FactoryCompass {
                 double qty=exact?row.InletQuantities[i]:batch&&port!=null?port.parameters[1]:PlantBalance.At(row.InputRates,id);
                 var line=Round(host,0,0,host.sizeDelta.x,30,RowTone(i),6);
                 Label(line,channel+" "+(i+1),12,0,90,30,13,Mute);
-                Icon(line,id,106,4,22);Label(line,World.Name(id),137,0,232,30,14,Ice);
-                Right(line,Num(qty)+unit,575,0,221,30,14,Teal,true);
+                Icon(line,id,106,4,22);Label(line,World.Name(id),137,0,221,30,14,Ice);
+                if(rawBatch&&port!=null){
+                    string side="";
+                    if(port.outputObj!=null&&port.localOffset_x!=port.outputObj.localOffset_x)
+                        side=port.outputObj.localOffset_x<port.localOffset_x?"右端 · ":"左端 · ";
+                    double draw=sheets.ShopDraw(shopResult.Chain,id);
+                    Label(line,side+"满负荷 "+Num(draw)+" / 分",360,0,237,30,13,Blue);
+                }
+                Right(line,(rawBatch?"本批 ":"")+Num(qty)+unit,600,0,196,30,14,Teal,true);
             });
-            Label(body,batch?"按单批生产计算，实际还需预留设备和运输的周转量。":"按目标产量计算，同种进料的消耗已合并。",34,450,828,35,14,Mute);
+            Label(body,rawBatch?"满负荷按图内设备计算。矿机或进料带供料不足时，后排出货会变慢。请预留周转量。":batch?"按单批生产计算，实际还需预留设备和运输的周转量。":"按目标产量计算，同种进料的消耗已合并。",34,450,828,35,14,Mute);
             Rule();ButtonAt(body,"返回建造",662,516,210,52,Back,2,17);
         }
         void PortsPage(){

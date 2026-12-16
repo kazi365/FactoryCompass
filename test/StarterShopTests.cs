@@ -66,8 +66,69 @@ public static partial class ChainTests{
      result.First.ContainsKey(id)&&result.First[id]>0&&result.First[id]<=result.Seconds,"shelf "+id+" "+note);
   }
  }
+ const string ShopHeader="case,name,ids,limit,pages,parts,width,height,belts,raised,first,full,starved,fill,firstByProduct,feeds,recipes,boundary";
+ static readonly int[] PowerShop={2901,2301,2302,2204};
+#if STARTER_COLD
+ static void CheckPowerShop(Planner p,Stock basic){
+  foreach(int limit in new[]{150,300}){
+   var s=EarlyShop(p,basic,PowerShop,limit);
+   s.ShopBoundary=1;
+   var plan=BuildEarly(p,s,PowerShop);
+   var sheet=plan.Layout;
+   var page=sheet.Layouts.Pages.Single();
+   var service=plan.Service;
+   string note="four-shelf cold start "+ShopStats(plan);
+   CheckBus(plan);
+   CheckRefill(plan,PowerShop,limit,note);
+   CheckStarterFeed(page,s,note);
+   A(plan.External.Count==0&&ShopPlanner.Prompt(plan)&&sheet.Units[1101].Count>=4&&
+     sheet.Units[1102].Count>=2&&sheet.Units[1201].Count>=2,note);
+   var head=page.buildings.Where(b=>b.itemId==2001&&b.parameters.Length>=2&&b.parameters[0]>0)
+       .ToDictionary(b=>b.parameters[0]);
+   A(head.Count==3&&head[1001].parameters[1]==2700&&head[1002].parameters[1]==550&&
+       head[1005].parameters[1]==700,"batch inputs "+note);
+   A(sheet.ShopDraw(plan.Chain,1001)==320&&sheet.ShopDraw(plan.Chain,1002)==60&&
+       sheet.ShopDraw(plan.Chain,1005)==120,"full load "+note);
+   A(service.First.Values.Max()-service.First.Values.Min()<=30&&
+     service.FirstTwoMinutes.Values.Min()>=4&&service.Seconds<=1100,note);
+   var normal=sheet.LimitedRefill(plan.Chain,plan.Stock,1001,300);
+   var low=sheet.LimitedRefill(plan.Chain,plan.Stock,1001,180);
+   A(normal.First.Count==4&&normal.First.Values.Max()<=60&&normal.FirstTwoMinutes.Values.Min()>=4&&
+     low.First.Count==4&&low.First.Values.Max()<=300&&low.Seconds<=1500&&low.Fulfilment>=.999999,
+     "limited ore "+note);
+   Console.WriteLine(note+" half-belt last="+low.First.Values.Max()+" full="+low.Seconds);
+  }
+ }
+#endif
+ public static string FourShelfChecks(string fixture,string folder,bool baseline,bool largerCap){
+  Stock basic;var p=Vanilla(fixture,out basic);
+  var pool=new[]{2001,2011,2101,2201,2203,2303,2302,2301,2901,2204};
+  var rows=new List<string>{ShopHeader};
+  int limit=largerCap?300:150;
+  for(int mask=0;mask<(1<<pool.Length);mask++){
+   var ids=pool.Where((id,i)=>(mask&(1<<i))!=0).ToArray();
+   if(ids.Length!=4)continue;
+   var s=EarlyShop(p,basic,ids,limit);
+   var plan=BuildEarly(p,s,ids);
+   bool sample=PowerShop.All(ids.Contains);
+   rows.Add(WriteShop(plan,ids,folder,sample?"four-power":"four-"+mask));
+   if(sample)Console.WriteLine(rows.Last());
+   if(baseline)continue;
+   CheckBus(plan);
+   string note=String.Join("+",ids.Select(s.Name).ToArray())+" "+ShopStats(plan);
+   A(plan.External.Count==0&&plan.Service!=null&&plan.Service.First.Values.Max()<=90,note);
+   CheckStarterFeed(plan.Layout.Layouts.Pages.Single(),s,note);
+   CheckRefill(plan,ids,limit,note);
+  }
+  if(!String.IsNullOrEmpty(folder))File.WriteAllLines(Path.Combine(folder,"shop.csv"),rows,System.Text.Encoding.UTF8);
+  A(rows.Count==211,"four-shelf coverage");
+#if STARTER_COLD
+  if(!baseline)CheckPowerShop(p,basic);
+#endif
+  return baseline?"Four-shelf baseline exported":"All 210 four-shelf orders passed";
+ }
  public static string StarterShopChecks(string fixture,string folder,bool baseline,bool exhaustive,bool largerCap){
-  var rows=new List<string>{"case,name,ids,limit,pages,parts,width,height,belts,raised,first,full,starved,fill,firstByProduct,feeds,recipes,boundary"};
+  var rows=new List<string>{ShopHeader};
   Stock basic;var p=Vanilla(fixture,out basic);
   if(!exhaustive)for(int mask=0;mask<32;mask++){
    var ids=new[]{2001,2011}.Concat(new[]{2101,2201,2203,2303,2302}.Where((v,i)=>(mask&(1<<i))!=0)).ToArray();
