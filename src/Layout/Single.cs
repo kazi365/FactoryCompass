@@ -5,6 +5,11 @@ using System.Collections.Generic;
 
 namespace FactoryCompass
 {
+    internal sealed class SiteTooSmall : InvalidOperationException
+    {
+        internal SiteTooSmall(string message) : base(message) {}
+    }
+
     public sealed partial class ChainSheets
     {
         internal static string SiteProblem(BlueprintData page, Stock stock)
@@ -58,17 +63,33 @@ namespace FactoryCompass
         public readonly Dictionary<int, int> Discharge = new Dictionary<int, int>();
         public static ChainSheets One(SupplyChain plan, Stock source)
         {
+            try { return One(plan, source, false); }
+            catch (SiteTooSmall)
+            {
+                // The uncompressed envelope can exceed a width/height
+                // constraint even when all rigid machine footprints fit.
+                // A failed rearrangement must not replace the original,
+                // actionable site error with a secondary routing failure.
+                try { return One(plan, source, true); }
+                catch (InvalidDataException) {}
+                catch (InvalidOperationException) {}
+                throw;
+            }
+        }
+
+        internal static ChainSheets One(SupplyChain plan, Stock source, bool compact)
+        {
             bool stackToTower=source.Dock>0&&source.DockSide!=1&&source.Outlet==0&&
                 source.Unlocked(GameIds.Piler)&&source.Unlocked(GameIds.Splitter);
             if (source.Outlet != 3&&!stackToTower)
-                return AssembleOne(plan, source.Fresh());
+                return AssembleOne(plan, source.Fresh(), false, compact);
             // An optional merge must never prevent construction because it costs
             // extra belts, poles, or exceeds the player's blueprint allowance.
             try
             {
                 var attempt=source.Fresh();
                 if(stackToTower)attempt.Outlet=3;
-                var merged = AssembleOne(plan, attempt);
+                var merged = AssembleOne(plan, attempt, false, compact);
                 if (merged.Pilers == 0 || merged.Missing == 0 && (source.Limit <= 0 || merged.Parts <= source.Limit))
                     return merged;
             }
@@ -81,10 +102,10 @@ namespace FactoryCompass
 
             var plain = source.Fresh();
             plain.Outlet = 0;
-            return AssembleOne(plan, plain);
+            return AssembleOne(plan, plain, false, compact);
         }
 
-        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false)
+        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false, bool compact=false)
         {
             var set = new ChainSheets(inventory.Facilities)
             {
@@ -93,7 +114,7 @@ namespace FactoryCompass
                 Variant = inventory.Variant
             };
             var layout = new Layout(inventory);
-            var whole = compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set);
+            var whole = compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set, compact);
             set.Append(whole, 0);
             set.ReadUnits(plan);
             if (set.Flights.Count == 0) set.Flights.Add("");
@@ -119,7 +140,7 @@ namespace FactoryCompass
         sealed class Band
         {
             public Need N;
-            public int Y, Pitch, Top, Bottom, Width;
+            public int Y, Pitch, Top, Bottom, Width, Offset;
             public int Layers = 1;
             public List<Request> Jobs = new List<Request>();
             public List<BlueprintBuilding> Units = new List<BlueprintBuilding>();
@@ -309,7 +330,7 @@ namespace FactoryCompass
             }
         }
 
-        void Expand(SupplyChain plan)
+        void Expand(SupplyChain plan, bool compact)
         {
             foreach (var stage in plan.Steps)
             {
@@ -378,9 +399,19 @@ namespace FactoryCompass
                 }[s.Variant % 6];
                 if (s.RowSpan >= 12)
                     maxWidth = Math.Min(maxWidth, s.RowSpan);
+                int pitch = Pitch(stage.Kind);
+                int columns = sixInputs ? 1 : Math.Max(1, maxWidth / pitch);
                 if (s.SiteWidth > 0)
-                    maxWidth = Math.Min(maxWidth, Math.Max(4, s.SiteWidth - 7 - (s.Spray > 0 ? 12 : 0)));
-                int columns = sixInputs ? 1 : Math.Max(1, maxWidth / Pitch(stage.Kind));
+                {
+                    // The old side-lane allowance can split a row before its
+                    // unused columns are even known. On the compact pass use
+                    // the smallest possible pitch as a lower bound. The
+                    // routed, powered and rotated result must still fit.
+                    int allowance = compact ? pitch + 1 : pitch + 7;
+                    int step = compact && stage.Kind != 0 ? pitch - 1 : pitch;
+                    int room = s.SiteWidth - allowance - (s.Spray > 0 ? 12 : 0);
+                    columns = Math.Min(columns, 1 + Math.Max(0, room) / step);
+                }
                 double ratio = Math.Max(1, stage.Recipe.Qty.Max() / (stage.Gain * stage.Recipe.Amount(stage.Id)));
                 foreach (var path in lines)
                 {
@@ -510,7 +541,7 @@ namespace FactoryCompass
                 y -= row.Bottom + 1;
                 for (int i = 0; i < row.Jobs.Count; i++)
                 {
-                    var machine = Machine(row.Jobs[i], i / row.Layers * row.Pitch, row.Y);
+                    var machine = Machine(row.Jobs[i], row.Offset + i / row.Layers * row.Pitch, row.Y);
                     if (i % row.Layers != 0)
                     {
                         OnTop(machine, parts[parts.Count - 2], 3);
@@ -885,7 +916,7 @@ namespace FactoryCompass
                 throw new InvalidOperationException("窄带仍跨纬线，请选择更多外接料或提高设备等级");
             string siteProblem = ChainSheets.SiteProblem(blueprint, s);
             if (siteProblem != null)
-                throw new InvalidOperationException(siteProblem);
+                throw new SiteTooSmall(siteProblem);
         }
 
         void DescribeLine(BlueprintData blueprint, Need finalStage, List<Circuit> feeds)
@@ -921,7 +952,7 @@ namespace FactoryCompass
                 blueprint.desc = blueprint.desc.Substring(0, 184) + "…";
         }
 
-        internal Draft FactoryLine(SupplyChain plan, ChainSheets set)
+        internal Draft FactoryLine(SupplyChain plan, ChainSheets set, bool compact=false)
         {
             one = set;
             var trial = s.Fresh();
@@ -930,7 +961,7 @@ namespace FactoryCompass
                 s.BeltTier = Array.IndexOf(Stock.Belts, grade) + 1;
             bandwidth = grade == GameIds.BeltI ? 360 : grade == GameIds.BeltII ? 720 : 1800;
             if(CanPairSteel(plan))return SteelPairs(plan);
-            Expand(plan);
+            Expand(plan, compact);
             Arrange();
             // A recipe can span several rows. Keep fractional per-port
             // markers separate from the whole-factory total shown in the UI.
@@ -959,10 +990,11 @@ namespace FactoryCompass
             else Outlets();
             Coating();
             Docks();
+            if (compact) CompactGrid();
             StretchLines();
             if (parts.Count > LayoutLimits.PageParts)
                 throw new InvalidOperationException(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品");
-            GridPower();
+            GridPower(compactEnds:compact);
             var finalStage = plan.Steps.First(n => n.IsFinal);
             var jobs = rows.Where(r => r.N.IsFinal).SelectMany(b => b.Jobs).ToList();
             return FinishLine(jobs, finalStage, paths.Where(c => c.External)

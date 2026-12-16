@@ -15,13 +15,13 @@ namespace FactoryCompass
             return set;
         }
 
-        internal static ChainSheets BuildFractionateOne(Stock source, double targetRate)
+        internal static ChainSheets BuildFractionateOne(Stock source, double targetRate, bool compact=false)
         {
             var s = source.Fresh();
             var set = new ChainSheets(s.Facilities) { Joined = true, Variant = s.Variant, IsFractionator = true };
             double actualRate;
             int count;
-            var whole = new Layout(s).FractionatorLine(set, targetRate, out actualRate, out count);
+            var whole = new Layout(s).FractionatorLine(set, targetRate, out actualRate, out count, compact);
             set.Append(whole, 0);
             set.Flights.Add("");
             set.Missing = set.Layouts.Short = s.Miss;
@@ -64,7 +64,7 @@ namespace FactoryCompass
             return stub;
         }
 
-        internal Draft FractionatorLine(ChainSheets set, double targetRate, out double totalOutput, out int totalUnits)
+        internal Draft FractionatorLine(ChainSheets set, double targetRate, out double totalOutput, out int totalUnits, bool compact)
         {
             one = set;
             if (!s.Unlocked(GameIds.Fractionator))
@@ -284,7 +284,8 @@ namespace FactoryCompass
             }
 
             Docks();
-            GridPower();
+            if (compact) CompactGrid();
+            GridPower(compactEnds:compact);
             var jobs = new List<Request> { new Request(GameIds.Deuterium, 115, 0, new[] { GameIds.Hydrogen }, new[] { 1 }, GameIds.Fractionator) };
             var bp = Finish(jobs, false);
             OrientLine(bp);

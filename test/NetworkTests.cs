@@ -703,7 +703,7 @@ public static partial class ChainTests {
             A(q.BillCount(2001)==0&&q.Trial.Rate[item]>=goal-.001,"belt undo");
             bool rejected=false;try{q.Replace(new Dictionary<int,int>{{key,2304}},c,st);}catch(InvalidOperationException){rejected=true;}
             A(rejected&&q.BillCount(2001)==0,"bad replacement rollback");
-            st.SiteWidth=5;rejected=false;try{ChainSheets.One(c,st);}catch(InvalidOperationException){rejected=true;}
+            st.SiteWidth=5;rejected=false;try{ChainSheets.One(c,st);}catch(SiteTooSmall){rejected=true;}
             A(rejected,"hard bounds");
         }
         Console.WriteLine("12 site, reverse, shared belts, direct transfers, tower port mappings and local edit combinations OK");

@@ -46,7 +46,18 @@ namespace FactoryCompass {
                     throw new System.IO.InvalidDataException("供电设施覆盖了传送带");
             }
         }
-        void GridPower(int generator=0,int reserveX=0,int reserveY=0,bool steelEnds=false){
+        // Machine envelopes in the unrotated draft. The refinery itself
+        // is placed sideways, before the optional rotation of the page.
+        static int BodyPadding(BlueprintBuilding b,bool horizontal){
+            int id=b.itemId;
+            if(Tower(id))return 3;
+            if(id==GameIds.ParticleCollider)return horizontal?5:2;
+            if(id==GameIds.Refinery)return horizontal?3:1;
+            if(id==GameIds.ChemicalPlant||id==GameIds.QuantumChemicalPlant)return horizontal?3:2;
+            if(IsLab(b)||id==GameIds.Fractionator)return 2;
+            return b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
+        }
+        void GridPower(int generator=0,int reserveX=0,int reserveY=0,bool compactEnds=false){
             var floor=new HashSet<int>();var high=new HashSet<int>();
             var targets=new List<float[]>();
             int l=999,r=-999,bottom=999,top=-999;
@@ -66,10 +77,7 @@ namespace FactoryCompass {
                 int id=b.itemId;
                 if(Stock.Belts.Contains(id))ReserveBelt(floor,b);
                 if(id==generator||Tower(id)||b.recipeId>0||id==GameIds.SprayCoater||id==GameIds.Fractionator||id==Piler||id==GameIds.Dispenser)targets.Add(new[]{b.localOffset_x,b.localOffset_y});
-                // Leave clearance for the fractionator's three short belt stubs.
-                int pad=id==GameIds.Fractionator?2:b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
-                int px=Tower(id)?3:id==GameIds.ParticleCollider?5:id==GameIds.ChemicalPlant||id==GameIds.QuantumChemicalPlant||id==GameIds.Refinery?3:id==GameIds.MatrixLab||id==GameIds.SelfEvolutionLab?2:pad;
-                int py=Tower(id)?3:px>1&&id!=GameIds.Refinery?2:pad;
+                int px=BodyPadding(b,true),py=BodyPadding(b,false);
                 if(id==generator){px=reserveX;py=reserveY;}
                 for(int i=x-px;i<=x+px;i++)for(int j=y-py;j<=y+py;j++)floor.Add(GridKey(i,j));
                 if(wide&&(id==generator||b.recipeId>0||Tower(id)||id==GameIds.Fractionator||id==GameIds.Dispenser)){
@@ -79,18 +87,25 @@ namespace FactoryCompass {
                     for(int i=x-px-h;i<=x+px+h;i++)for(int j=y-py-h;j<=y+py+h;j++)high.Add(GridKey(i,j));
                 }
             }
-            if(steelEnds){
-                // Keep the exposed output clear for a straight extension,
-                // including the unoccupied side cell of the last furnace.
-                foreach(int index in one.Discharge.Keys){
-                    var port=parts[index];
-                    for(int x=(int)port.localOffset_x+1;x<=r+2;x++)floor.Add(GridKey(x,(int)port.localOffset_y));
+            if(compactEnds){
+                // Leave the approach clear right up to the edge of the page,
+                // even when a shorter row now ends inside the bounding box.
+                var incoming=new HashSet<int>(parts.Where(p=>p.outputObj!=null&&Stock.Belts.Contains(p.itemId))
+                    .Select(p=>p.outputObj.index));
+                foreach(var port in parts.Where(p=>Stock.Belts.Contains(p.itemId)&&p.parameters.Length>=2&&p.parameters[0]>0)){
+                    int x=(int)port.localOffset_x,y=(int)port.localOffset_y;
+                    if(port.outputObj==null){
+                        for(int i=x+1;i<=r+2;i++)floor.Add(GridKey(i,y));
+                    }else if(port.inputObj==null&&!incoming.Contains(port.index)){
+                        if(port.yaw==90)for(int i=l-2;i<x;i++)floor.Add(GridKey(i,y));
+                        if(port.yaw==0)for(int j=bottom-2;j<y;j++)floor.Add(GridKey(x,j));
+                    }
                 }
             }
             if(s.IntegratedMall)foreach(var tail in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&
                 v.outputObj==null&&v.yaw==90&&v.localOffset_z<.1f))
                 floor.Add(GridKey((int)Math.Ceiling(tail.localOffset_x)+1,(int)tail.localOffset_y));
-            if(shortShop)foreach(var head in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&v.parameters.Length>1&&(!steelEnds||!one.Discharge.ContainsKey(v.index)))){
+            if(shortShop&&!compactEnds)foreach(var head in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&v.parameters.Length>1)){
                 int y=(int)head.localOffset_y;
                 for(int x=l-2;x<(int)head.localOffset_x;x++)floor.Add(GridKey(x,y));
             }
@@ -134,7 +149,7 @@ namespace FactoryCompass {
                     // when an ordinary tower covers the same small group.
                     int value=count*100-(p.Id==GameIds.SatelliteSubstation&&tower?135:0)
                         -(p.X<l||p.X>r||p.Y<bottom||p.Y>top?50:0);
-                    if(steelEnds&&(p.X<l||p.X>r||p.Y<bottom||p.Y>top))value-=100000;
+                    if(compactEnds&&(p.X<l||p.X>r||p.Y<bottom||p.Y>top))value-=100000;
                     if(grid==2&&p.Id==GameIds.SatelliteSubstation)value+=1000000;
                     else if(s.InGame&&s.Left(p.Id)<=0)value-=1000000;
                     if(value<=score)continue;

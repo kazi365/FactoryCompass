@@ -170,16 +170,23 @@ namespace FactoryCompass {
                 var path=paths.FirstOrDefault(p=>p.Sources.Contains(exit));
                 if(path==null||path.Byproduct||s.KeepOrder&&!path.Finish||path.Sources.Count!=1)continue;
                 var b=new Band{N=a.N,Jobs=a.Jobs.Skip(n).ToList(),Pitch=a.Pitch,Top=k+1,Bottom=2,Width=(total-n-1)*a.Pitch};
+                // With all three inputs occupied, opposite far pickups
+                // intersect even though the six belt nodes are distinct.
+                // Shift the lower row one cell, then map the facing ports
+                // so the two common columns each leave one cell of clearance.
+                if(k==3){b.Offset=1;b.Width++;}
                 a.Jobs=a.Jobs.Take(n).ToList();a.Width=(n-1)*a.Pitch;a.Top=2;a.Bottom=1;
                 ordered.Insert(ordered.IndexOf(a)+1,b);rows.Add(b);
                 exit.Dy=2;
-                var other=new Route{Id=exit.Id,Row=b,Dy=-2,Rate=exit.Rate*(total-n)/total,Out=true};
+                // Take the lower row's product from its facing side socket
+                // to preserve the existing outlet tap and stretchable run.
+                var other=new Route{Id=exit.Id,Row=b,Dy=-2,Port=b.Offset==0?0:2,Rate=exit.Rate*(total-n)/total,Out=true};
                 exit.Rate-=other.Rate;
                 path.Sources.Add(other);b.Positions.Add(other);
                 foreach(var r in a.Positions.Where(r=>!r.Out)){
                     r.Dy=-r.Dy;
                     r.Twin=new Route{Id=r.Id,Shared=true,Row=b,Dy=3+k+r.Dy,Rate=r.Rate*(total-n)/total,
-                        Port=r.Port==2?2:1-r.Port};
+                        Port=k==3?2-r.Port:1-r.Port};
                     r.Rate-=r.Twin.Rate;
                     b.Positions.Add(r.Twin);
                 }

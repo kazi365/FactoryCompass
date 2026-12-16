@@ -125,7 +125,7 @@ namespace FactoryCompass {
             SendOut(output[exit],steel.Id,steel.Rate);
             StretchLines();
             shortShop=true;
-            GridPower(steelEnds:true);
+            GridPower(compactEnds:true);
             var draft=FinishLine(steel.Machines,steel,feeds);
             string split=lanes>1?"（"+String.Join(" + ",feeds.Select(c=>c.Rate.ToString("0.##")).ToArray())+"）":"";
             draft.Pages[0].desc+=" 铁矿达标需 "+iron.Rate.ToString("0.##")+"/分"+split+"，"+

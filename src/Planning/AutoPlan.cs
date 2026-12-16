@@ -364,13 +364,13 @@ namespace FactoryCompass
                 }catch(InvalidOperationException ex){if(Trace!=null)Trace("Blue "+ex.Message);}
                 catch(System.IO.InvalidDataException ex){if(Trace!=null)Trace("Blue "+ex.Message);}
             }
-            var first = SearchSingle(size, stop, false);
+            var first = FitSingle(SearchSingle(size, stop, false),stop);
             TraceChoice("SolveOne", first);
             if (stop()) throw new OperationCanceledException();
             if (first.Pick != null && Safe(first.Pick.Trial) && first.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(first.Pick.Layouts.Pages[0], Stock))
                 return first;
 
-            var original = SearchSingle(size, stop, true);
+            var original = FitSingle(SearchSingle(size, stop, true),stop);
             TraceChoice("KeepOrder+KeepLanes", original);
             if (stop()) throw new OperationCanceledException();
             if (first.Pick == null && original.Pick == null)
@@ -380,6 +380,15 @@ namespace FactoryCompass
             chosen.Tested = first.Tested + original.Tested;
             chosen.Forecasts = first.Forecasts + original.Forecasts;
             return chosen;
+        }
+
+        // A verified line above the paste cap still has a chance to fit
+        // before the planner allocates a second page or a station.
+        Result FitSingle(Result result, Func<bool> stop)
+        {
+            if (Verified(result.Pick) && !ChainSheets.FitsPage(result.Pick.Layouts.Pages[0],Stock))
+                result.Pick = result.Pick.CompactFinal(this,result.Equipment,stop,ref result.Forecasts);
+            return result;
         }
 
         Result SearchSingle(int size, Func<bool> stop, bool original)
@@ -677,7 +686,9 @@ namespace FactoryCompass
                 measured.Add(q);
             }
             var best=BestSingle(measured);
-            send(new Result{Pick=best,Equipment=settings[best],Tested=candidates.Count,Forecasts=measured.Count,Complete=true});
+            int forecasts=measured.Count;
+            var compact=best.CompactLoop(this,settings[best],stop,ref forecasts);
+            send(new Result{Pick=compact,Equipment=settings[best],Tested=candidates.Count,Forecasts=forecasts,Complete=true});
         }
 
         void RegisterLoop(ChainSheets q,Stock s,List<ChainSheets> candidates,Dictionary<ChainSheets,Stock> settings,

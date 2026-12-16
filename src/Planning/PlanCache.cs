@@ -97,7 +97,25 @@ namespace FactoryCompass {
             readonly Option[] rows;
             readonly Dictionary<OptimizeWeights,Option> floors;
             internal int Count {get{return rows.Length;}}
-            internal bool Contains(ChainSheets pick){return rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);}
+            // Keep original scores for selection. A tighter belt run must not
+            // indirectly switch the player to a larger or costlier process.
+            readonly Dictionary<Draft,ChainSheets> fitted = new Dictionary<Draft,ChainSheets>();
+            internal bool Contains(ChainSheets pick){
+                return fitted.ContainsValue(pick)||rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);
+            }
+            internal int Pack(Func<bool> stop,Front prior){
+                int count=0;
+                foreach(var option in rows.Concat(floors.Values)){
+                    if(stop())throw new OperationCanceledException();
+                    var before=option.Result.Pick;
+                    if(fitted.ContainsKey(before.Layouts))continue;
+                    ChainSheets after;
+                    if(prior==null||!prior.fitted.TryGetValue(before.Layouts,out after))
+                        after=before.CompactFinal(option.Model,option.Result.Equipment,stop,ref count);
+                    fitted.Add(before.Layouts,after);
+                }
+                return count;
+            }
             internal Front(IEnumerable<Option> source,Dictionary<OptimizeWeights,Option> floors){
                 var points=source.ToList();
                 int missing=points.Min(x=>x.Result.Pick.Missing);
@@ -145,6 +163,8 @@ namespace FactoryCompass {
                 }
                 var pick=fallback==null?AutoPlan.Recommend(candidates,stock.Limit,w):fallback.Result.Pick;
                 var choice=fallback??rows.First(x=>x.Result.Pick==pick);
+                ChainSheets after;
+                if(fitted.TryGetValue(pick.Layouts,out after))pick=after;
                 var r=choice.Result;
                 var m=choice.Model;
                 // The graph is read-only until Detach. Never write current
@@ -219,6 +239,7 @@ namespace FactoryCompass {
                     if(stop())return;
                     if(verified.Count>0){
                         seed=front=MeasuredFront(verified,floors,0);
+                        forecasts+=front.Pack(stop,null);
                     }
                 }
                 if(axis!=0){
@@ -228,7 +249,9 @@ namespace FactoryCompass {
                     sample(root.Stock.Weights);
                     if(stop())return;
                     if(verified.Count>0){
+                        var prior=front;
                         front=MeasuredFront(verified,floors,previous);
+                        forecasts+=front.Pack(stop,prior);
                     }
                 }
                 if(stop())return;

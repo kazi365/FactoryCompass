@@ -20,13 +20,13 @@ namespace FactoryCompass
             return set;
         }
 
-        internal static ChainSheets BuildLoopOne(Planner recipes, Stock source, Formula formula, int product, double targetRate, Func<int, int> family)
+        internal static ChainSheets BuildLoopOne(Planner recipes, Stock source, Formula formula, int product, double targetRate, Func<int, int> family, bool compact=false)
         {
             var s = source.Fresh();
             var set = new ChainSheets(s.Facilities) { Joined = true, Variant = s.Variant, LoopRecipe = formula.Id };
             double actualRate, unitMw;
             int count, machineId;
-            var whole = new Layout(s).SelfLoopLine(recipes, set, formula, product, targetRate, family, out actualRate, out count, out machineId, out unitMw);
+            var whole = new Layout(s).SelfLoopLine(recipes, set, formula, product, targetRate, family, out actualRate, out count, out machineId, out unitMw, compact);
             set.Append(whole, 0);
             set.Flights.Add("");
             set.Missing = set.Layouts.Short = s.Miss;
@@ -74,7 +74,7 @@ namespace FactoryCompass
         }
 
         internal Draft SelfLoopLine(Planner recipes, ChainSheets set, Formula formula, int product, double targetRate, Func<int, int> family,
-            out double totalOutput, out int totalUnits, out int chosenMachine, out double unitMw)
+            out double totalOutput, out int totalUnits, out int chosenMachine, out double unitMw, bool compact)
         {
             one = set;
             if (formula == null || !formula.Out.Contains(product))
@@ -378,9 +378,10 @@ namespace FactoryCompass
             }
 
             Docks();
+            if (compact) CompactGrid();
             if (parts.Count > LayoutLimits.PageParts)
                 throw new InvalidOperationException("图纸过大，请调低目标产量");
-            GridPower();
+            GridPower(compactEnds:compact);
 
             var bp = Finish(jobs, false);
             OrientLine(bp);

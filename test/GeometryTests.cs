@@ -49,14 +49,17 @@ public static partial class ChainTests
     static void OpenEndChecks()
     {
         foreach (bool outlet in new[] {false, true})
-        foreach (bool crossed in new[] {false, true})
+        foreach (int obstacle in new[] {0, 1, 2})
         {
+            bool crossed = obstacle != 0;
             var line = new[] {0f, 0f, .5f, 1f, 1f, .5f, 0f, 0f}.Select((z,i) => new BlueprintBuilding {
                 itemId = GameIds.BeltI, index = i, localOffset_x = i, localOffset_z = z, localOffset_z2 = z
             }).ToList();
             for (int i = 1; i < line.Count; ++i) line[i - 1].outputObj = line[i];
             line[outlet ? line.Count - 1 : 0].parameters = new[] {1103, 180};
-            if (crossed)
+            if (obstacle == 2)
+                line.Add(new BlueprintBuilding {index = 8, itemId = GameIds.Splitter, modelIndex = Layout.FlatSplit, localOffset_x = 3, localOffset_y = 1});
+            if (obstacle == 1)
             {
                 // The crossing falls between two nodes of a stretched belt.
                 var end = new BlueprintBuilding {index = 9, itemId = GameIds.BeltI, localOffset_x = 3, localOffset_y = .5f};
@@ -69,6 +72,113 @@ public static partial class ChainTests
                 line.All(b => b.localOffset_z == 0 && b.localOffset_z2 == 0), "preserve crossing clearance");
             A(Layout.GroundOpenEnds(page) == 0, "grounding is idempotent");
         }
+    }
+
+    // The compact pass may move a machine and its belt together, but cannot
+    // change its sockets, filter, arm travel distance or material demand.
+    static IEnumerable<string> ArmSignatures(BlueprintData bp)
+    {
+        return bp.buildings.Where(a => Stock.Arms.Contains(a.itemId)).Select(a =>
+            a.itemId + "/" + a.filterId + "/" + ArmTransport.Span(a) + "/" +
+            a.inputObj.itemId + "/" + a.inputObj.recipeId + "/" + a.inputFromSlot + "/" +
+            a.outputObj.itemId + "/" + a.outputObj.recipeId + "/" + a.outputToSlot + "/" +
+            Math.Round(a.localOffset_x2 - a.localOffset_x, 3) + "/" + Math.Round(a.localOffset_y2 - a.localOffset_y, 3));
+    }
+
+    static void CompactGridChecks(Planner planner, Stock basic)
+    {
+        var early = basic.Fresh();
+        early.Tier = early.BeltTier = early.ArmTier = early.Grid = 1;
+        early.InGame = true;
+        early.Bag = id => id == GameIds.BeltI ? 2 : 1000;
+        var reverse = early.Fresh();
+        reverse.Reverse = true;
+        var fast = early.Fresh();
+        fast.BeltTier = fast.ArmTier = 3;
+        var local = fast.Fresh();
+        local.Dock = 1;
+        var remote = fast.Fresh();
+        remote.Dock = 2;
+        remote.Reverse = true;
+
+        int improved = 0;
+        Action<Stock,int,int,bool> compare = (stock,product,rate,integrated) => {
+            var name = "compact " + product + " dock " + stock.Dock;
+            var plan = Build(planner, stock, Basket(product), rate, null,
+                integrated ? new int[0] : planner.Get(product).In);
+            var before = ChainSheets.One(plan, stock);
+            var after = ChainSheets.One(plan, stock, true);
+            var original = before.Layouts.Pages.Single();
+            var page = RoundTrip(after.Layouts.Pages.Single());
+            Layout.ValidatePowerClearance(page);
+            GridCheck(page);
+            A(TransportGraph(page, after).SetEquals(TransportGraph(original, before)), name + " supplies");
+            A(ArmSignatures(original).SequenceEqual(ArmSignatures(page)), name + " connections");
+            A(after.NetInlets.OrderBy(p => p.Key).SequenceEqual(before.NetInlets.OrderBy(p => p.Key)), name + " rates");
+            A(after.Docks == before.Docks && after.Reversed == stock.Reverse, name + " placement");
+            foreach (var port in after.Discharge.Concat(after.SideOutlets))
+                A(page.buildings[port.Key].parameters[0] == port.Value, name + " outlet index");
+            var bill = page.buildings.GroupBy(b => (int)b.itemId).ToDictionary(g => g.Key, g => g.Count());
+            A(bill.All(p => after.BillCount(p.Key) == p.Value) && after.Layouts.Bill.Values.Sum() == page.buildings.Length,
+                name + " physical bill");
+            A(after.Missing == bill.Sum(p => Math.Max(0, p.Value - stock.Bag(p.Key))), name + " inventory");
+            // The power grid is regenerated and can grow on a short row. Compare the transport graph directly.
+            A(Stock.Belts.All(id => after.BillCount(id) <= before.BillCount(id)), name + " extra belt");
+            before.Trial = before.ForecastLine(plan, stock);
+            int forecasts = 0;
+            var chosen = before.CompactVerified(plan, stock, () => false, false, ref forecasts);
+            A(AutoPlan.Verified(chosen) && chosen.Area <= before.Area && chosen.Parts <= before.Parts &&
+                chosen.Missing <= before.Missing && chosen.TotalMW <= before.TotalMW + 1e-6, name + " safe selection");
+            if (after.Area > before.Area || after.Parts > before.Parts)
+                A(chosen == before, name + " fallback to verified original");
+            if (chosen.Area < before.Area && chosen.Parts < before.Parts) improved++;
+            after.Layouts.Pages[0] = page;
+            after.Trial = after.ForecastSupply(plan, stock, after.NetInlets);
+            A(AutoPlan.Verified(after) && after.Trial.Rate[product] >= rate - 1e-7, name + " finite feed");
+            var again = ChainSheets.One(plan, stock, true).Layouts.Pages.Single();
+            again.time = page.time;
+            A(again.ToBase64String() == page.ToBase64String(), name + " deterministic");
+            Console.WriteLine("{0} area {1}->{2} parts {3}->{4}", name, before.Area, chosen.Area, before.Parts, chosen.Parts);
+        };
+        compare(early, GameIds.IronIngot, 240, false);
+        compare(reverse, GameIds.CircuitBoard, 180, false);
+        compare(fast, GameIds.Gear, 180, true);
+        compare(fast, GameIds.Graphene, 120, false);
+        compare(fast, GameIds.RefinedOil, 90, false);
+        compare(fast, GameIds.BlueMatrix, 120, false);
+        compare(local, GameIds.CopperIngot, 240, false);
+        compare(remote, GameIds.CircuitBoard, 180, false);
+        A(improved >= 6, "space and part savings across production families");
+
+        // A two-sided row with three input belts uses six ports per
+        // opposing pair. Distinct pickup nodes alone do not imply clearance.
+        var pair = fast.Fresh();
+        pair.Cluster = true;
+        pair.ArmTier = 4;
+        var motors = Build(planner, pair, Basket(GameIds.Motor), 90, null, planner.Get(GameIds.Motor).In);
+        var facing = ChainSheets.One(motors, pair, true);
+        var motorPage = RoundTrip(facing.Layouts.Pages.Single());
+        A(facing.Paired > 0, "exercise three-input facing rows");
+        Layout.Validate(motorPage);
+        GridCheck(motorPage);
+        A(AutoPlan.Safe(facing.ForecastSupply(motors,pair,facing.NetInlets)), "facing pickup flow");
+        RejectGeometry(motorPage, bad => {
+            var arms = bad.buildings.Where(b => Stock.Arms.Contains(b.itemId) &&
+                Stock.Belts.Contains(b.inputObj.itemId)).ToArray();
+            var up = arms.First(b => b.localOffset_y2 > b.localOffset_y);
+            var down = arms.First(b => b.localOffset_y2 < b.localOffset_y);
+            down.localOffset_x = down.localOffset_x2 = up.localOffset_x;
+            down.localOffset_y = up.localOffset_y + 1;
+            down.localOffset_y2 = up.localOffset_y - 1;
+        }, "overlapping pickups on distinct belt nodes");
+
+        var site = early.Fresh();
+        var iron = Build(planner, site, Basket(GameIds.IronIngot), 240);
+        var tight = ChainSheets.One(iron,site,true).Layouts.Pages.Single();
+        site.SiteWidth = tight.dragBoxSize_x;
+        site.SiteHeight = tight.dragBoxSize_y;
+        var constrained = ChainSheets.One(iron,site);
+        A(ChainSheets.FitsPage(constrained.Layouts.Pages.Single(),site), "compact before site rejection");
     }
 
     static void MixedTrunks(Planner planner, Stock basic, string folder)
@@ -129,6 +239,7 @@ public static partial class ChainTests
         var planner = Vanilla(fixture, out basic);
         if (folder != "") Directory.CreateDirectory(folder);
         OpenEndChecks();
+        CompactGridChecks(planner, basic);
         Layout.CheckBankLimits(basic);
         MixedTrunks(planner, basic, folder);
         foreach (int product in new[] {1101, 1301, 2040, 2302})

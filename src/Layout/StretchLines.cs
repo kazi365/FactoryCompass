@@ -71,12 +71,17 @@ namespace FactoryCompass
                 b.outputObj = d;
                 free[b.index] = free[c.index] = false;
                 removed[c.index] = true;
-                s.Used[c.itemId]--;
                 saved++;
             }
-            if (saved == 0) return;
+            if (saved != 0) RemoveBeltCells(removed);
+        }
 
-            var newId = new int[count];
+        // All references and the bill must follow the same deletion map.
+        void RemoveBeltCells(bool[] removed)
+        {
+            foreach (var p in parts)
+                if (removed[p.index]) s.Used[p.itemId]--;
+            var newId = new int[removed.Length];
             parts.RemoveAll(p => removed[p.index]);
             for (int i = 0; i < parts.Count; i++)
             {

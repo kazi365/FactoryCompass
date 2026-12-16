@@ -177,6 +177,7 @@ namespace FactoryCompass {
             ValidateTowers(data);
             var occupied=new HashSet<string>();var slots=new HashSet<string>();
             var tapsIn=new HashSet<int>();var tapsOut=new HashSet<int>();
+            var pickups=new Dictionary<long,bool>();
             var space=new BeltSpace(data.buildings.Length);
             foreach(var b in data.buildings) {
                 if(b.index<0||b.index>=data.buildings.Length||data.buildings[b.index]!=b || b.localOffset_x<0||b.localOffset_y<0 ||
@@ -189,6 +190,7 @@ namespace FactoryCompass {
                     if(IsLab(b.inputObj)&&b.inputObj.localOffset_z>0||IsLab(b.outputObj)&&b.outputObj.localOffset_z>0)
                         throw new InvalidDataException("分拣器只能连接底层研究站");
                     CheckSorter(b);
+                    CheckPickupPath(b,pickups);
                     if(Stock.Belts.Contains(b.inputObj.itemId)) tapsIn.Add(b.inputObj.index);
                     if(Stock.Belts.Contains(b.outputObj.itemId)) tapsOut.Add(b.outputObj.index);
                     if((b.inputFromSlot>=0 && !slots.Add(b.inputObj.index+"/"+b.inputFromSlot)) ||

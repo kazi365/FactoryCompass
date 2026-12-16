@@ -52,6 +52,27 @@ namespace FactoryCompass
                 throw new InvalidDataException("分拣器跨度或接口不合法");
         }
 
+        // Opposing pickups can collide even if they reference different
+        // belt nodes. Mark the grid positions between each straight pickup
+        // and its socket, including the grab point on the belt.
+        static void CheckPickupPath(BlueprintBuilding arm, Dictionary<long,bool> occupied)
+        {
+            if (!Stock.Belts.Contains(arm.inputObj.itemId) || arm.outputObj.recipeId <= 0) return;
+            bool vertical = arm.localOffset_x == arm.localOffset_x2;
+            if (!vertical && arm.localOffset_y != arm.localOffset_y2) return;
+            float from = vertical ? arm.localOffset_y : arm.localOffset_x;
+            float to = vertical ? arm.localOffset_y2 : arm.localOffset_x2;
+            float axis = vertical ? arm.localOffset_x : arm.localOffset_y;
+            long key = ((long)Math.Round(axis * 128) * 2 + (vertical ? 1 : 0)) << 32;
+            for (int i = (int)Math.Ceiling(Math.Min(from,to)); i <= Math.Max(from,to); i++)
+            {
+                bool direction;
+                if (occupied.TryGetValue(key + i, out direction) && direction != (to > from))
+                    throw new InvalidDataException("相向取料的分拣器路径重叠");
+                occupied[key + i] = to > from;
+            }
+        }
+
         static bool SorterSlot(BlueprintBuilding item, int slot)
         {
             if (Stock.Belts.Contains(item.itemId)) return slot == -1;
@@ -96,6 +117,7 @@ namespace FactoryCompass
                 if (previous[next.index] != null) return 0;
                 previous[next.index] = b;
             }
+            space.ProtectOpenPorts(parts);
             int lowered = 0;
             var ramp = new List<BlueprintBuilding>();
             foreach (var end in parts)
@@ -195,6 +217,35 @@ namespace FactoryCompass
 
             // Each mark owns one bit per occupied level. Inspect the whole
             // edge, including the half-cell samples of stretched belts.
+            // A lifted belt can legally pass above an unused splitter socket.
+            // Keep the projection blocked only for the lowering pass.
+            internal void ProtectOpenPorts(IEnumerable<BlueprintBuilding> parts)
+            {
+                var used = new Dictionary<int,int>();
+                foreach (var b in parts)
+                {
+                    if (!Stock.Belts.Contains(b.itemId)) continue;
+                    bool inlet = b.outputObj != null && b.outputObj.itemId == Splitter;
+                    var splitter = inlet ? b.outputObj : b.inputObj;
+                    if (splitter == null || splitter.itemId != Splitter) continue;
+                    int mask;
+                    used.TryGetValue(splitter.index, out mask);
+                    used[splitter.index] = mask | (1 << (inlet ? b.outputToSlot : b.inputFromSlot));
+                }
+                foreach (var b in parts)
+                {
+                    if (b.itemId != Splitter) continue;
+                    int mask;
+                    used.TryGetValue(b.index, out mask);
+                    for (int slot = 0; slot < 4; ++slot)
+                    {
+                        if ((mask & (1 << slot)) != 0 || PortLevel(b, slot) != 0) continue;
+                        int face = PortFace(b, slot);
+                        occupied[Key(b.localOffset_x + AxisX[face], b.localOffset_y + AxisY[face])] = ulong.MaxValue;
+                    }
+                }
+            }
+
             internal bool Crossed(BlueprintBuilding a, BlueprintBuilding b)
             {
                 float dx = b.localOffset_x - a.localOffset_x, dy = b.localOffset_y - a.localOffset_y;

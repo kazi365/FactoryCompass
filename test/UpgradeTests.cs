@@ -35,11 +35,15 @@ public static partial class ChainTests {
     }
     static void ModuleEdges(){
         var p=Warper();var s=Inventory(p);
-        // A single line now fits 300 parts; 250 still forces module pages.
         s.Factory=s.Single=s.InGame=true;s.Mode=1;s.Tier=3;s.Limit=250;
         s.Bag=id=>Stock.Arms.Contains(id)?(id==2012?1000:0):Stock.Belts.Contains(id)?(id==2002?3000:0):1000;
+        var single=GetOne(p,s,1203,120).Pick;
+        A(!single.Modular&&single.Layouts.Pages.Count==1&&single.Parts<=s.Limit&&single.Docks==0&&
+            single.Missing==0&&single.Trial.Rate[1203]>=119.999,"compact motor line fits 250 parts without stations");
+        // Keep the multi-page inventory and handoff checks below the single-page threshold.
+        s.Limit=200;
         var a=GetOne(p,s,1203,120).Pick;
-        A(a.Modular&&a.Layouts.Pages.Count<6&&a.Docks==2*a.Layouts.Pages.Count&&a.LargestPage<=250,"pack small stages under page limit");
+        A(a.Modular&&a.Layouts.Pages.Count>=2&&a.Layouts.Pages.Count<6&&a.Docks==2*a.Layouts.Pages.Count&&a.LargestPage<=s.Limit,"pack small stages under page limit");
         A(a.Missing==0&&a.BillCount(2012)>0&&a.BillCount(2002)>0,"stocked grades before fastest tiers");
         A(Math.Abs(a.Trial.Rate[1203]-120)<1e-5&&a.NetInlets.Count==2,"packed output and imports");
         var graph=Build(p,s,Basket(1203),120);
@@ -49,7 +53,7 @@ public static partial class ChainTests {
             Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);ChainSheets.ValidateModule(bp);
             A(bp.buildings.Count(x=>Layout.Tower(x.itemId))==2,"one demand and one supply tower");
         }
-        Console.WriteLine("motor 120/min, cap 250, MkII stock, {0} pages {1} towers {2} missing",a.Layouts.Pages.Count,a.Docks,a.Missing);
+        Console.WriteLine("motor 120/min, cap 200, MkII stock, {0} pages {1} towers {2} missing",a.Layouts.Pages.Count,a.Docks,a.Missing);
         var scarce=s.Fresh();
         int belts=a.BillCount(2002);
         scarce.Bag=id=>id==2002?belts-1:id==2003?100: s.Bag(id);
@@ -271,10 +275,9 @@ public static partial class ChainTests {
         var collider=anti.First(b=>b.itemId==GameIds.ParticleCollider);
         A(anti.Where(b=>Layout.Tower(b.itemId)).All(b=>Math.Abs(b.localOffset_x-collider.localOffset_x)>8),
             "collider body clears the station port stub");
-        // 300 parts now hold the whole single line; 250 still needs towers.
-        var cap=s.Fresh();cap.Limit=250;cap.Dock=0;
+        var cap=s.Fresh();cap.Limit=200;cap.Dock=0;
         var modules=GetOne(p,cap,1203,120).Pick;
-        A(modules.Modular&&modules.LargestPage<=250&&modules.TowerIn&&modules.TowerOut,"automatic tower split");
+        A(modules.Modular&&modules.LargestPage<=cap.Limit&&modules.TowerIn&&modules.TowerOut,"automatic tower split");
         A(modules.Trial.Rate[1203]>=119.999&&modules.NetInlets.Keys.OrderBy(i=>i).SequenceEqual(new[]{1001,1002}),"intermediate rates cancel");
         foreach(var page in modules.Layouts.Pages){
             var b=RoundTrip(page);Layout.Validate(b);GridCheck(b);ChainSheets.ValidateModule(b);

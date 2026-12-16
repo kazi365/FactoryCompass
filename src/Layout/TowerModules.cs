@@ -31,14 +31,11 @@ namespace FactoryCompass {
             internal Dictionary<int,double> Exports;
             internal Need[] Group;
             internal int Missing;
-#if FC_SUPPLY
             internal SupplyChain Sub;
             internal int Copies;
-#endif
         }
 
-#if FC_SUPPLY
-        // Keep the chosen subplans only for the offline supply audit. A group
+        // Keep one subplan per group for end-to-end supply checks. A group
         // consists of identical serialized copies, each with its own inlets.
         readonly List<ModulePage> moduleChecks=new List<ModulePage>();
 
@@ -139,7 +136,6 @@ namespace FactoryCompass {
             }
             return result;
         }
-#endif
 
         static IEnumerable<int> ModuleTiers(Stock s,int[] pool,int pinned){
             if(pinned!=0)return new[]{pinned};
@@ -154,7 +150,7 @@ namespace FactoryCompass {
         }
 
         static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
-            ChainSheets set,Func<bool> stop,ref int over,ref string failure,out int fewerAt){
+            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt){
             fewerAt=-1;
             bool belts=s.Dock==0;
             var local=s.Fresh();
@@ -219,6 +215,15 @@ namespace FactoryCompass {
                         var page=One(sub,probe);
                         set.ModuleCandidates++;
                         var bp=page.Layouts.Pages.Single();
+                        // On the compact pass test the routed envelope before
+                        // discarding an otherwise viable multi-stage page.
+                        bool refit=compactGrid&&!FitsPage(bp,probe);
+                        if(refit){
+                            if(stop())throw new OperationCanceledException();
+                            page=One(sub,probe,true);
+                            set.ModuleCandidates++;
+                            bp=page.Layouts.Pages.Single();
+                        }
                         if(!FitsPage(bp,probe)){
                             over=Math.Min(over,page.Parts);failure="单张超出件数或场地限制";continue;
                         }
@@ -238,15 +243,21 @@ namespace FactoryCompass {
                             double diff=page.Trial.Fulfilment-best.Pick.Trial.Fulfilment;
                             if(diff< -1e-6||diff<=1e-6&&missing>=best.Missing)continue;
                         }
+                        var compact=compactGrid&&!refit?page.CompactVerified(sub,probe,stop,true,ref set.ModuleTrials):page;
+                        if(compact!=page && (group.Length==1||group.All(stage=>
+                            PlantBalance.At(compact.Trial.Delivered,stage.Id)*banks>=stage.Rate*FlowResult.Target))){
+                            int shortage=s.InGame?compact.Layouts.Bill.Sum(p=>Math.Max(0,p.Value*banks-s.Bag(p.Key))):0;
+                            if(shortage<=missing){
+                                missing=shortage;page=compact;bp=page.Layouts.Pages.Single();
+                            }
+                        }
                         // A failed round trip rejects this candidate only.
                         page.Layouts.Pages[0]=RoundTripModule(bp,belts);
                         if(!belts&&!ModuleOutputs(bp).SetEquals(local.Rates.Keys.Concat(page.Surplus.Keys)))
                             throw new InvalidDataException("塔模块出料与配方不符");
                         best=new ModulePage{Pick=page,Exports=local.Rates,Group=group,Missing=missing};
-#if FC_SUPPLY
                         best.Sub=sub;
                         best.Copies=banks;
-#endif
                         if(full&&missing==0)return best;
                         if(full)break;
                     }catch(InvalidOperationException ex){failure=ex.Message;}
@@ -259,7 +270,7 @@ namespace FactoryCompass {
         // Pack from each consumer towards its suppliers: shared intermediates
         // then need fewer dedicated export belts. Reverse the finished pages
         // for construction so suppliers still precede their consumers.
-        internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen){
+        internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,bool compactGrid=false){
             // With no station technology, only independent copies of the
             // entire chain are valid. Never leave an intermediate to a
             // nonexistent tower or assume links between the copies.
@@ -299,7 +310,7 @@ namespace FactoryCompass {
                     ModulePage selection=null;
                     for(int size=Math.Max(1,span);size>=(belts?steps.Length:1);size--){
                         over=int.MaxValue;
-                        selection=TryModule(plan,s,steps.Skip(cursor).Take(size).ToArray(),banks,set,stop,ref over,ref failure,out fewerAt);
+                        selection=TryModule(plan,s,steps.Skip(cursor).Take(size).ToArray(),banks,set,stop,compactGrid,ref over,ref failure,out fewerAt);
                         if(selection!=null)break;
                     }
                     if(selection==null){
@@ -341,10 +352,8 @@ namespace FactoryCompass {
                         set.Layouts.Strips.Add(record);set.Layouts.Delivery.Add(false);set.Flights.Add("");
                         foreach(var b in copy.buildings)AddBill(set.Layouts.Bill,b.itemId,1);
                     }
-#if FC_SUPPLY
                     best.Layouts.Pages[0]=set.Layouts.Pages.Last();
                     set.moduleChecks.Insert(0,selection);
-#endif
                     // Count observed internal production and constrain exported
                     // stages by the actual rate arriving at their supply tower.
                     foreach(var stage in selection.Group){
