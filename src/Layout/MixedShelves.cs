@@ -48,6 +48,7 @@ namespace FactoryCompass
         }
 
         int targetSpan;
+        bool SharedCoating {get{return Refinement>=5;}}
         int ShelfSpan(SupplyChain plan)
         {
             int cells = plan.Steps.Sum(n => (Pitch(n.Kind) * n.Machines.Count + 3) *
@@ -206,14 +207,18 @@ namespace FactoryCompass
             int gap = s.Shelves>=7 ? 3 + (s.Shelves % 3) : s.Shelves>=5 ? 5 : 2 + (s.Shelves % 2);
             if (s.TightShelves && !ink) gap = s.Shelves%2==0 ? 1 : 2;
             if (s.NarrowCoating) gap = Math.Min(gap,3);
-            if(Refinement>=2)gap=Refinement==3?2:1;
+            // Leave enough free tracks to reach a common coater. The dense
+            // uncoated pitch often blocks the approaches to both panels.
+            if(SharedCoating)gap=3+Refinement%3;
+            else if(Refinement>=2)gap=Refinement==3?2:1;
             int across = Math.Max(blocks.Max(b => b.Width), ink ? targetSpan / 2 : targetSpan);
             var halves = ink ? Colour(blocks) : new[] { blocks.AsEnumerable() };
             var panels = new[] { new List<Shelf>(), new List<Shelf>() };
             int[] heights = new int[2], widths = new int[2];
             int aisle = s.Shelves>=5 ? 3 : s.Shelves % 3 == 0 ? 2 : 1;
             if (s.TightShelves && !ink) aisle = s.Shelves <= 2 ? 0 : 1;
-            if(Refinement>=2)aisle=Refinement==2?1:0;
+            if(SharedCoating)aisle=1+Refinement%3;
+            else if(Refinement>=2)aisle=Refinement==2?1:0;
             for (int side=0;side<halves.Length;++side)
             foreach (var line in Shelves(halves[side].ToList(),across,gap))
             {
@@ -223,7 +228,8 @@ namespace FactoryCompass
             }
             int space = s.Shelves>=5 ? 13 : s.Shelves <= 2 ? 7 : 10;
             if (s.NarrowCoating || s.WestBank && s.Shelves==8) space = Math.Max(4,space-5);
-            if(Refinement>=2)space=Refinement==4?6:4;
+            if(SharedCoating)space=Refinement==5?7:4+Refinement%5;
+            else if(Refinement>=2)space=Refinement==4?6:4;
             drugColumn = marginX + widths[0] + space;
             boardWidth = 2 * marginX + widths.Sum() + (ink ? space*2+1 : 0);
             boardTop = Math.Max(heights.Max() - aisle + 2 * marginY, 2 * coatCount + 3);
@@ -394,6 +400,20 @@ namespace FactoryCompass
             return new TapRun { Tap = tap, Lo = board.At(x,tap.Y), Hi = board.At(end,tap.Y) };
         }
 
+        double GateTarget(Circuit c)
+        {
+            if(!SharedCoating || Refinement%3!=0)return c.Sources.Concat(c.Sinks).Average(r=>r.Y);
+            // Bias the gate towards the last production row. If there are
+            // plain consumers they must see the output before it is coated.
+            var from=c.Sinks.Where(t=>!t.Spray).ToList();
+            if(from.Count==0)from=c.Sources;
+            var to=c.Sinks.Where(r=>r.Spray);
+            double y=to.Average(r=>r.Y);
+            if(from.Count==0)return y;
+            double exit=from.OrderBy(t=>Math.Abs(t.Y-y)).First().Y;
+            return Refinement%2==0?exit:(2*exit+y)/3;
+        }
+
         // Pass each material through a single coater after its plain
         // consumers, before any coated consumer. The elevated drug spine is
         // shared by both panels, with no perimeter return path.
@@ -402,14 +422,14 @@ namespace FactoryCompass
             var gates = new Dictionary<Circuit,TapRun>();
             if (!ink) return gates;
             var coated = paths.Where(c => c.Sinks.Any(r => r.Spray))
-                .OrderBy(c => c.Sources.Concat(c.Sinks).Average(r => r.Y)).ToArray();
+                .OrderBy(GateTarget).ToArray();
             coatCount = coated.Length;
             int last = 0;
             for (int i = 0; i < coated.Length; i++)
             {
                 var c = coated[i];
                 int y = Math.Min(boardTop - 1 - 2 * (coated.Length-i),
-                    Math.Max(last + 2,(int)Math.Round(c.Sources.Concat(c.Sinks).Average(r => r.Y))));
+                    Math.Max(last + 2,(int)Math.Round(GateTarget(c))));
                 last = y;
                 int sign = c.Sinks.Where(r=>r.Spray).Average(r=>r.Row.Offset) < drugColumn ? -1 : 1;
                 for (int k = -2; k <= 3; k++) board.Reserve(board.At(drugColumn+k*sign,y),k>=0);
@@ -525,7 +545,18 @@ namespace FactoryCompass
         void EmitRun(NetRun run, PatchBoard board)
         {
             BlueprintBuilding head = null, tip = null;
+            // The shared spray ramp extends three cells below the panel.
+            // Bring other south-facing ports to the same boundary so that
+            // they still have a clear approach after the layout is rotated.
+            bool extend=SharedCoating && !s.SelfSpray && s.Dock==0 && ink;
             Func<int,BlueprintBuilding> emit = p => {
+                if(extend && head==null && run.Net.External && !run.Net.Trunk &&
+                    board.Y(p)==0 && board.X(p)!=drugColumn && board.Z(p)==0){
+                    for(int y=-3;y<0;y++){
+                        tip=FeedCell(tip,board.X(p),y);
+                        if(head==null)head=tip;
+                    }
+                }
                 tip = FeedCell(tip,board.X(p),board.Y(p),board.Z(p));
                 if (head == null) head = tip;
                 return tip;
@@ -557,6 +588,8 @@ namespace FactoryCompass
             }
             if (run.Exit != null) foreach (int p in run.Exit.Cells) emit(p);
             var net = run.Net;
+            if(extend && net.Finish && tip.localOffset_y==0 && tip.localOffset_z==0 && tip.localOffset_x!=drugColumn)
+                for(int y=-1;y>=-3;y--)tip=FeedCell(tip,(int)tip.localOffset_x,y);
             if (net.External && !net.Trunk) head.parameters = new[] { net.Id,(int)Math.Ceiling(net.Rate-1e-7) };
             if (net.Finish) RecordOutput(net,tip);
         }
@@ -566,11 +599,15 @@ namespace FactoryCompass
             ink = coatCount > 0;
             var blocks = Blocks();
             aligned = ink && s.WestBank && (s.Shelves<=2 || SeparateFolds);
+            // Inline sprayers are only appropriate for one take-off. A
+            // shared net needs a single gate ahead of the whole coated run.
+            if(SharedCoating && paths.Any(c=>c.Sinks.Count(t=>t.Spray)>1))aligned=false;
             if (!aligned) coatCount = paths.Count(c => c.Sinks.Any(r=>r.Spray));
             int border = s.WestBank && s.Shelves <= 2 ? 1 : s.Shelves <= 2 ? 2 : 4;
             if (s.TightShelves && !ink) border = s.Shelves%3==0 ? 2 : 1;
             if (s.WestBank && s.Shelves==8) border=2;
-            if(Refinement>=2)border=Refinement==2?1:2;
+            if(SharedCoating)border=s.WestBank?2:3+Refinement%2;
+            else if(Refinement>=2)border=Refinement==2?1:2;
             if (aligned) PlaceSpine(blocks);
             else PlaceShelves(blocks,paths.Any(c=>c.Trunk)?5:border,border);
             if (s.TightShelves || s.Shelves >= 5 && (!ink || s.Shelves%2==0)) ImproveBlocks(blocks);

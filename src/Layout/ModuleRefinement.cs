@@ -121,11 +121,11 @@ namespace FactoryCompass {
 
         // A module can have several exports and can itself be repeated.
         // Polish one template, then let the assembly pass recreate its copies.
-        static void PolishBanks(List<ModulePage> pages,Func<bool> stop,ref int forecasts){
-            foreach(var p in pages.Where(p=>p.Pick.Parts<=2500)
-                .OrderByDescending(p=>BeltPieces(p.Pick)*p.Copies).Take(5).ToArray()){
+        static void PolishBanks(List<ModulePage> pages,Func<bool> stop,ref int forecasts,bool shared){
+            foreach(var p in pages.Where(p=>p.Pick.Parts<=2500 && (!shared || p.Pick.Coaters>0))
+                .OrderByDescending(p=>BeltPieces(p.Pick)*p.Copies).Take(shared?pages.Count:5).ToArray()){
                 if(stop())throw new OperationCanceledException();
-                var q=p.Pick.PolishPage(p.Sub,p.Setup,stop,true,ref forecasts);
+                var q=p.Pick.PolishPage(p.Sub,p.Setup,stop,true,ref forecasts,null,shared);
                 if(q==p.Pick||!AutoPlan.Verified(q)||!q.TowerIn||!q.TowerOut||
                     !ModuleOutputs(q.Layouts.Pages.Single()).SetEquals(p.Exports.Keys.Concat(q.Surplus.Keys))||
                     p.Group.Any(n=>PlantBalance.At(q.Trial.Delivered,n.Id)*p.Copies<n.Rate*FlowResult.Target))continue;
@@ -134,15 +134,15 @@ namespace FactoryCompass {
             }
         }
 
-        internal ChainSheets RefineModules(AutoPlan model,Func<bool> stop,ref int forecasts,ModuleSamples samples=null){
+        internal ChainSheets RefineModules(AutoPlan model,Func<bool> stop,ref int forecasts,ModuleSamples samples=null,bool shared=false){
             if(stop())throw new OperationCanceledException();
             var stock=model.Stock;
             if(!Modular||BeltCopies||moduleChecks.Count==0||model.Chain==null||
                 stock.Feed!=0||stock.DockSide!=0||stock.Outlet!=0||stock.KeepOrder||stock.KeepLanes)return this;
             var pages=new List<ModulePage>(moduleChecks);
             try{
-                JoinBanks(model,pages,stop,ref forecasts);
-                PolishBanks(pages,stop,ref forecasts);
+                if(!shared)JoinBanks(model,pages,stop,ref forecasts);
+                PolishBanks(pages,stop,ref forecasts,shared);
                 if(pages.SequenceEqual(moduleChecks))return this;
                 Stock chosen;
                 var next=AssembleModules(model.Chain,stock,stop,out chosen,true,this,false,null,null,pages);

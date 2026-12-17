@@ -192,7 +192,8 @@ namespace FactoryCompass
             // A routed edge is the external interface. A projection that is
             // clear on the ground can still cross a raised lane or a pole.
             if (Refinement==1 && s.Dock==0) TrimFreeEnds(incoming,pinned,removed);
-            else if (!one.Perimeter && s.Shelves == 0) TrimApproaches(incoming, pinned, removed);
+            else if (!one.Perimeter && s.Shelves == 0 && (!SharedCoating || s.Dock!=0 && !ReplayCoating))
+                TrimApproaches(incoming, pinned, removed);
             ContractAxis(incoming, pinned, removed, true);
             ContractAxis(incoming, pinned, removed, false);
             if (removed.Contains(true)) RemoveBeltCells(removed);

@@ -140,6 +140,7 @@ namespace FactoryCompass
                 .OrderByDescending(q => q.Sinks.Count)
                 .ThenByDescending(q => q.Rate))
             {
+                if(SharedCoating && circuit.Sinks.Any(t=>t.Spray))continue;
                 // One port feeds the first branch of an external line. Internal
                 // producers can be combined only within the one-slot belt budget.
                 int cost = Math.Max(0, circuit.Sources.Count - 1) + circuit.Sinks.Count - 1;
@@ -193,6 +194,19 @@ namespace FactoryCompass
                     : circuit.Sinks.OrderBy(r => s.Variant % 3 == 0
                         ? r.Rate / Math.Max(1e-5, r.Row.N.Load)
                         : s.Variant % 3 == 1 ? -r.Y : r.Y);
+                if(SharedCoating && !circuit.Trunk && !circuit.Finish && !circuit.Stacked){
+                    // One continuous run after all sources. Either keep the
+                    // proven take-off order or place plain consumers first.
+                    // Retain the full dose budget. A later take-off cannot
+                    // strip coating from items still travelling down the belt.
+                    var taps=ReplayCoating?consumers.ToArray():consumers.OrderBy(t=>t.Spray).ToArray();
+                    foreach(var extra in taps.Where(t=>t.Spray).Skip(1)){
+                        extra.Spray=false;
+                        coatCount--;
+                    }
+                    circuit.Segments=circuit.Sources.OrderByDescending(r=>r.Y).Concat(taps).ToList();
+                    continue;
+                }
                 circuit.Segments = circuit.Sources.OrderByDescending(r => r.Y).Concat(consumers).ToList();
             }
 
@@ -386,8 +400,8 @@ namespace FactoryCompass
 
         int LayerPass(List<Corridor> side, int sign, HashSet<int> rowsWithBelts, bool aligned)
         {
-            int reach = ink ? 7 : 2;
-            int bound = sign > 0 ? rightEdge + (ink ? 8 : 3) : 0;
+            int reach = SprayReach;
+            int bound = sign > 0 ? rightEdge + reach+1 : 0;
             for (int i = 0; i < side.Count; ++i)
             {
                 var c = side[i];
@@ -435,7 +449,7 @@ namespace FactoryCompass
         int PackSide(List<Corridor> used, int sign)
         {
             var side = used.Where(u => u.Side == sign).ToList();
-            int border = ink ? 8 : 3;
+            int border = SprayReach+1;
             if (s.WestBank && sign < 0 && side.Count == 0)
                 border = ink ? 6 : rows.Any(b=>b.N.Kind==4) ? 3 : 2;
             int min = sign > 0 ? rightEdge + border : 0;
@@ -517,7 +531,7 @@ namespace FactoryCompass
             var cells = new Dictionary<int, BlueprintBuilding>();
             for (int x = from;; x += route.Dir)
             {
-                int reach = sign * (x - near) - (ink ? 7 : 2);
+                int reach = sign * (x - near) - SprayReach;
                 float height = reach <= 0 ? 0 : Math.Min(reach == 1 ? .5f : 1f, upper ? 1 : Lift(x, turn, sign));
                 link = FeedCell(link, x, route.Y, height);
                 cells[x] = link;

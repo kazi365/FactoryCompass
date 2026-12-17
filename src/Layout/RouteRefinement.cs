@@ -209,7 +209,7 @@ namespace FactoryCompass
         // Screen cheap geometry before serializing and simulating. A module's
         // six-hour check must run on the complete reassembled set.
         internal ChainSheets PolishPage(SupplyChain plan,Stock setup,Func<bool> stop,bool module,
-            ref int forecasts,AutoPlan model=null)
+            ref int forecasts,AutoPlan model=null,bool shared=false)
         {
             if(stop())throw new OperationCanceledException();
             if(plan==null || !module && model==null || !Single || Modular || SpecialLine || IntegratedMall || !AutoPlan.Verified(this) ||
@@ -225,15 +225,17 @@ namespace FactoryCompass
             // A flat packed tower already used anchored stretches and
             // compact power. It has no open approaches or ramps to shorten.
             if(module && shelfMode>0 && compactGrid && RaisedBelts(this)==0)return this;
+            if(shared && (Coaters==0 || setup.KeepOrder || setup.RowPolicy!=0 ||
+                setup.Feed!=0 || setup.Outlet!=0))return this;
             var candidates=new List<ChainSheets>();
             Action<Stock,FloorPlan,int> probe=(s,map,pass)=>{
                 if(stop())throw new OperationCanceledException();
                 try{
-                    bool alternate=pass>=2;
+                    bool alternate=pass>=2 && !(shared && s.Shelves==0);
                     var line=AssembleOne(plan,s,false,map==null&&(alternate||compactGrid),map,
                         map==null&&(alternate||denseGrid),null,pass);
                     var bp=line.Layouts.Pages[0];
-                    if(!FitsPage(bp,setup) || !DominantLayout(line) ||
+                    if(!FitsPage(bp,setup) || !DominantLayout(line) || shared && line.Coaters>Coaters ||
                         compareLeads && !Layout.Approaches(bp).Fits(approach) ||
                         bp.dragBoxSize_y>old.dragBoxSize_y && (setup.Narrow || old.dragBoxSize_y<=44 && bp.dragBoxSize_y>44) ||
                         line.Docks>0 && Layout.CompactTowers(bp) && !Layout.CompactTowers(old) ||
@@ -246,12 +248,30 @@ namespace FactoryCompass
                 stock.WestBank=west;stock.TightShelves=tight;stock.Shelves=shelfMode;
                 stock.NarrowCoating=narrowCoating;stock.Outlet=exitMode;
             }
-            probe(stock,FloorMap,1);
+            if(shared){
+                if(shelfMode==0){
+                    var serial=stock.Fresh();
+                    serial.Shelves=0;
+                    probe(serial.Fresh(),null,5);
+                    probe(serial,null,6);
+                }
+                // Both panels draw from one elevated drug belt. Single-use
+                // module rails also admit a short inline feed at the tower.
+                for(int i=0;i<(module?6:12);i++){
+                    var alt=setup.Fresh();
+                    alt.WestBank=module;
+                    alt.TightShelves=i%2==0;
+                    alt.NarrowCoating=true;
+                    alt.Shelves=module?(i%3==0?1:i%3==1?6:8):
+                        i<6 && shelfMode>0?shelfMode:1+i%9;
+                    probe(alt,null,i+5);
+                }
+            }else probe(stock,FloorMap,1);
             // FloorLine has no free-end pass, so both signs replay the same page.
-            if(!module && Docks==0 && FloorMap==null && candidates.Count==0)probe(stock.Fresh(),null,-1);
+            if(!shared && !module && Docks==0 && FloorMap==null && candidates.Count==0)probe(stock.Fresh(),null,-1);
             // Rebuild up to three neighbouring shelf contours. Fit the
             // horizontal pitch to actual cell demand, including coated rails.
-            if(!module && !Planar && setup.Dock==0 && setup.Feed==0 && setup.Outlet==0 &&
+            if(!shared && !module && !Planar && setup.Dock==0 && setup.Feed==0 && setup.Outlet==0 &&
                 !setup.KeepOrder && setup.RowSpan==0 && setup.RowPolicy==0 && Parts<=3200 &&
                 (Coaters>0 || Area>=260) && plan.Stages>=3){
                 for(int i=0;i<3;i++){
@@ -264,7 +284,10 @@ namespace FactoryCompass
                     foreach(var map in FloorPlan.Facing(plan,setup,stop,true).Take(3))probe(setup.Fresh(),map,1);
             }
             int checkedCount=0;
-            foreach(var line in candidates.OrderBy(q=>q.Area).ThenBy(q=>q.Parts).ThenBy(RaisedBelts)){
+            // A continuous serial feed can survive where the shorter shared
+            // shelf starves its last consumer. Validate that topology first.
+            foreach(var line in candidates.OrderBy(q=>shared && q.shelfMode!=0?1:0)
+                .ThenBy(q=>q.Area).ThenBy(q=>q.Parts).ThenBy(RaisedBelts)){
                 if(stop())throw new OperationCanceledException();
                 if(++checkedCount>2)break;
                 try{

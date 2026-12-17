@@ -323,6 +323,8 @@ namespace FactoryCompass {
                     choice=process.Owner;
                     pick=process.Page;
                 }
+                ChainSheets page;
+                if(finished.TryGetValue(pick,out page))pick=page;
                 return PublishChoice(choice,pick,stock,tested,forecasts,coatedAlternative,publish);
             }
             static bool CanPublish(AutoPlan m,ChainSheets pick,Stock stock){

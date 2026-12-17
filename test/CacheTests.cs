@@ -130,6 +130,19 @@ public static partial class ChainTests {
         new RecipeSearch(seed,local,inside,pool).Run(()=>false,(m,r)=>coated=r);
         A(coated.Pick.Coaters>0 && coated.Pick.Raw<=338.4712+1e-6 && coated.Pick.Power<=14.91+1e-6,
             "balanced spray floor");
+        var line=coated.Pick;
+        Eq(line.Bottles,4.3712);
+        A(line.Coaters<=18 && line.Area<=5160 && line.Parts<=1460,"serial spray sharing");
+        var buildings=line.Layouts.Pages.Single().buildings;
+        var gates=buildings.Where(b=>b.itemId==GameIds.SprayCoater).ToArray();
+        var rail=buildings.Single(b=>Stock.IsBelt(b.itemId) && b.parameters!=null && b.parameters.Length>=2 &&
+            b.parameters[0]==line.Drug);
+        var spine=new HashSet<BlueprintBuilding>();
+        for(var b=rail;b!=null;b=b.outputObj)
+            A(Stock.IsBelt(b.itemId) && spine.Add(b),"continuous spray supply");
+        A(gates.Length==line.Coaters && gates.All(g=>spine.Any(b=>b.localOffset_z==1 &&
+            Math.Abs(g.localOffset_x-b.localOffset_x)+Math.Abs(g.localOffset_y-b.localOffset_y)==1)),
+            "all gates on one shared supply");
         foreach(var w in new[]{OptimizeWeights.Compact,OptimizeWeights.Resources,OptimizeWeights.Balanced}){
             var task=setup(w);
             task.Product=1610;

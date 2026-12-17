@@ -36,6 +36,28 @@ namespace FactoryCompass
             }
             readonly Dictionary<ChainSheets,Improvements> improvements=new Dictionary<ChainSheets,Improvements>();
 
+            // Geometry-only passes run after process selection. Their results
+            // never re-normalize scores or move the comparison baseline.
+            readonly Dictionary<ChainSheets,ChainSheets> finished=new Dictionary<ChainSheets,ChainSheets>();
+            void FinishLeaders(List<MeasuredLayout> pool,ChainSheets[] published,Stock stock,
+                Func<bool> stop,ref int forecasts){
+                var samples=new ChainSheets.ModuleSamples();
+                foreach(var c in pool.Where(t=>published.Contains(t.Page)).ToArray()){
+                    if(stop())throw new OperationCanceledException();
+                    var q=c.Page;
+                    var o=c.Owner;
+                    var m=o.Model;
+                    if(m.Chain==null || q.SpecialLine || q.IntegratedMall || q.BeltCopies || q.Coaters==0)continue;
+                    var equipment=o.Result.Pick.Modular && q.Single?m.Stock:o.Result.Equipment;
+                    var next=q.Modular?q.RefineModules(m,stop,ref forecasts,samples,true):
+                        q.PolishPage(m.Chain,equipment,stop,false,ref forecasts,m,true);
+                    if(!q.DominantLayout(next) || !CanPublish(m,next,stock) || next.Raw>q.Raw+1e-9)continue;
+                    finished.Add(q,next);
+                    pool.Add(new MeasuredLayout(o,next));
+                    for(int i=0;i<published.Length;i++)if(published[i]==q)published[i]=next;
+                }
+            }
+
             // Run geometry scans once, after all leaders have been refined.
             // Only keep candidates reachable from an actual selectable graph.
             void IndexLayouts(List<MeasuredLayout> pool,int selectable,Func<bool> stop)

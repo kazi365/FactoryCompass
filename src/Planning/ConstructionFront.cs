@@ -162,6 +162,7 @@ namespace FactoryCompass {
                 }
                 if(search.AutomaticCoating && stock.SprayRecipes==null)
                     IndexProcesses(search,pool,published,stop,ref tested,ref forecasts);
+                FinishLeaders(pool,published,stock,stop,ref forecasts);
                 var points=new List<ConstructionCost>();
                 var options=new Dictionary<ConstructionCost,Option>();
                 for(int i=0;i<pool.Count;i++){

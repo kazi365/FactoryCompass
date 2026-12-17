@@ -195,8 +195,10 @@ namespace FactoryCompass
         // Traditional one-sided serial runs keep 2% free when another
         // consumer joins. Opposing taps on a middle rail reserve 5%.
         const double SerialFill=.98;
-        bool SeparateFolds {get{return s.WestBank && (s.Shelves==6 || s.Shelves==7);}}
+        bool SeparateFolds {get{return !SharedCoating && s.WestBank && (s.Shelves==6 || s.Shelves==7);}}
         int rightEdge, margin, drugLeft, drugRight, coatCount;
+        bool ReplayCoating {get{return Refinement==6 && s.Shelves==0;}}
+        int SprayReach {get{return !ink?2:SharedCoating && !ReplayCoating && !s.SelfSpray?6:7;}}
         double doseCount;
         bool ink;
         ChainSheets one;
@@ -236,7 +238,11 @@ namespace FactoryCompass
             List<Route> input;
             if (!uses.TryGetValue(id, out input))
                 return lines;
-            foreach (var consumer in input.OrderByDescending(x => x.Rate))
+            // Fill coated consumers together before using spare capacity for
+            // plain taps. Independent belts still obey the startup headroom.
+            var consumers=SharedCoating && s.Shelves>0 ? input.OrderByDescending(t=>t.Spray).ThenByDescending(t=>t.Rate)
+                                        : input.OrderByDescending(t=>t.Rate);
+            foreach (var consumer in consumers)
             {
                 // Leave surge headroom when adding a second consumer. A
                 // dedicated full belt may still serve one high-rate band.
@@ -599,7 +605,7 @@ namespace FactoryCompass
                 LinkShared(link);
             ink = coatCount > 0;
             if (s.AirBridge) TryCourier();
-            margin = ink ? 10 : 5;
+            margin = SprayReach+3;
             drugLeft = -5;
             drugRight = rightEdge + 5;
             AllocateLanes(ordered);
@@ -646,7 +652,7 @@ namespace FactoryCompass
                 }
 
                 var cells = new Dictionary<int, BlueprintBuilding>();
-                int reach = ink ? 7 : 2;
+                int reach = SprayReach;
                 for (int x = route.Begin;; x += route.Dir)
                 {
                     int outer = x < 0 ? -x : x - (ink ? rightEdge : route.Row.Width);
