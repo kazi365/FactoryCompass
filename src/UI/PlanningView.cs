@@ -276,7 +276,8 @@ namespace FactoryCompass {
             bool mall=sheets.IntegratedMall;
             var goods=mall?"一体超市    "+row.Orders.Select(q=>q.Product).Distinct().Count()+" 种建筑":sheets.Single?World.Name(bp.icon0):string.Join("、",row.Orders.Select(q=>q.Product).Distinct().Select(World.Name).ToArray());
             Section("建造");
-            Selector(body,652,13,109,33,"更多",delegate{
+            if(mall)MallSteps(2,640);
+            Selector(body,652,13,109,31,"更多",delegate{
                 var choices=new List<MenuEntry>();
                 if(World.Playing){
                     choices.Add(new MenuEntry("找空地",()=>OpenTerrain(bp)));

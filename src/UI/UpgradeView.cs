@@ -51,15 +51,17 @@ namespace FactoryCompass {
         }
 
         void UpgradePanel(){
-            Section("批量替换设备档位","蓝图库  /  保留原文件");
+            Section("替换设备档位","另存副本，原文件不动");
             if(upgrade==null||pick==null){
                 Center(body,"请重新选择蓝图",26,205,852,50,16,Gold);return;
             }
             var preview=upgrade.Review();
             bool playing=World.Playing;
             Title(body,Path.GetFileNameWithoutExtension(pick.Full),26,70,396,32,16);
-            ButtonAt(body,"套用当前已解锁最高档",429,69,215,34,playing?(Action)(()=>AutoUpgrade(false)):null,playing?1:4,13);
-            ButtonAt(body,"套用当前背包充足档",655,69,223,34,playing?(Action)(()=>AutoUpgrade(true)):null,playing?1:4,13);
+            var byTech=ButtonAt(body,"按科技选最高档",489,69,190,34,playing?(Action)(()=>AutoUpgrade(false)):null,playing?5:4,13);
+            HintOn(byTech,"每类换成已解锁的最高档");
+            var byBag=ButtonAt(body,"按背包库存选档",688,69,190,34,playing?(Action)(()=>AutoUpgrade(true)):null,playing?5:4,13);
+            HintOn(byBag,"每类换成背包数量够用的最高档，不够的保留原档");
             Label(body,playing?"手选档位可包含未解锁设备。背包模式会保留整类库存不足的设备。":
                 "可手动选择档位。进入存档后可按科技、背包自动选择并核对缺件。",27,109,850,26,13,Mute);
 
@@ -102,9 +104,9 @@ namespace FactoryCompass {
                 419,471,457,32,12,unavailable>0?Gold:Mute);
             Tile(body,24,507,W-48,1,LineC);
             bool ok=preview.Changed>0;
-            ButtonAt(body,"返回详情",27,526,134,38,Back,0,13);
-            ButtonAt(body,"确认复制到剪贴板",459,526,197,38,ok?(Action)(()=>ExportUpgrade(true)):null,ok?1:4,14);
-            ButtonAt(body,"确认另存副本",666,526,212,38,ok?(Action)(()=>ExportUpgrade(false)):null,ok?2:4,14);
+            if(!ok)Label(body,"先选择要替换的档位",27,526,300,38,13,Ghost);
+            ButtonAt(body,"复制到剪贴板",459,526,197,38,ok?(Action)(()=>ExportUpgrade(true)):null,ok?0:4,14);
+            ButtonAt(body,"另存副本",666,526,212,38,ok?(Action)(()=>ExportUpgrade(false)):null,ok?2:4,14);
         }
         static int UpgradeCount(System.Collections.Generic.Dictionary<int,int> counts,int item){
             int n;return counts.TryGetValue(item,out n)?n:0;

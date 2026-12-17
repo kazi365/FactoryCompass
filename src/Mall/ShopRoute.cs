@@ -21,7 +21,7 @@ namespace FactoryCompass {
         void ShopSelector(){
             int actual=shopResult==null?0:sheets.TowerIn?3+shopResult.Stock.Dock:sheets.Bots?3:
                 shopResult.External.Count==0?1:2;
-            Selector(body,198,75,235,34,(shopMode==0&&actual>0?"自动 · ":"")+ShopLabels[shopMode>0?shopMode:actual],delegate{
+            Selector(body,198,75,235,34,"供料 · "+(shopMode==0&&actual>0?"自动 · ":"")+ShopLabels[shopMode>0?shopMode:actual],delegate{
                 var entries=new List<MenuEntry>();
                 for(int i=0;i<ShopLabels.Length;i++){
                     int k=i;

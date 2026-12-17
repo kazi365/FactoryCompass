@@ -78,7 +78,8 @@ namespace FactoryCompass {
             if(searching)found=found.OrderByDescending(e=>World.Match(e.Title,query)).ThenBy(e=>e.Group).ToList();
             else if(stageList)found=found.OrderByDescending(e=>Basic.Contains(e.Id)).ToList();
             Header("蓝图库",found.Count+" / "+catalog.All.Count+" 张");
-            ButtonAt(body,"刷新",20,69,151,33,Refresh,0,13);
+            var rescan=ButtonAt(body,"刷新列表",20,69,151,33,Refresh,5,13);
+            HintOn(rescan,"重新读取游戏蓝图目录");
             CompactSearch(bookSearch,661,69,68,33);
             if(stageList){
                 Options(body,885,69,207,33,new[]{"精选","本阶段全部"},slim?0:1,k=>{slim=k==0;Top("books");Dirty();},13);
@@ -135,9 +136,10 @@ namespace FactoryCompass {
             int icon=e.Product>0?e.Product:e.Parts.Count>0?e.Parts[0].Key:GameIds.SmallStorage;
             Icon(body,icon,28,76,34);
             Title(body,e.Title,77,65,467,31,19);
-            ButtonAt(body,"批量替换设备档位",553,78,184,34,OpenUpgrade,1,13);
+            var swap=ButtonAt(body,"替换设备档位",603,78,138,34,OpenUpgrade,5,13);
+            HintOn(swap,"把传送带、分拣器和生产设备整类换档，另存副本，原文件不动");
             Label(body,e.Folder+"  /  "+System.IO.Path.GetFileName(e.Rel),77,97,467,23,12,Mute);
-            ButtonAt(body,stars.Contains(e.Key)?"已收藏":"收藏",751,78,125,34,delegate{ToggleStar(e);},stars.Contains(e.Key)?1:0,13);
+            ButtonAt(body,stars.Contains(e.Key)?"已收藏 ✓":"收藏",751,78,125,34,delegate{ToggleStar(e);},stars.Contains(e.Key)?1:0,13);
             var panel=Round(body,26,133,852,110,Panel,7);
             string hint=e.Hint!=""?(e.Role=="供电"?"准备    ":"接入    ")+e.Hint:"共 "+e.Count+" 件建筑，"+e.Parts.Count+" 种设备";
             Label(panel,hint,14,4,821,31,15,Teal,TextAnchor.MiddleLeft,true);
@@ -154,7 +156,7 @@ namespace FactoryCompass {
             Label(body,advice,30,247,843,32,13,!World.Playing?Mute:missing==0&&locked.Count==0&&World.Fits(e.Count)?Teal:Gold);
             var parts=e.Parts.OrderByDescending(x=>World.Playing?Math.Max(0,x.Value-World.Have(x.Key)):x.Value).ToList();
             Title(body,"建筑清单    "+parts.Count+" 种    "+e.Count+" 件",29,283,381,27,15);
-            Right(body,World.Playing?"点建筑试算    ·    背包 / 需要":"点建筑试算    ·    需要数量",455,283,416,27,12,Mute);
+            Right(body,World.Playing?"点建筑可直接规划    ·    背包 / 需要":"点建筑可直接规划    ·    需要数量",455,283,416,27,12,Mute);
             Grid(body,"parts",26,315,852,180,parts.Count,3,30,(slot,n,w)=>{
                 int id=parts[n].Key,have=World.Have(id),need=parts[n].Value;
                 var row=Round(slot,0,0,w,28,RowTone(n/3),5);
@@ -163,7 +165,6 @@ namespace FactoryCompass {
                 Right(row,(World.Playing?have+" / ":"")+need,w-102,0,94,28,13,World.Playing&&have<need?Gold:Teal);
             });
             Tile(body,24,507,W-48,1,LineC);
-            ButtonAt(body,"返回",32,526,133,38,Back,0,13);
             int target=ProductOf(e);
             bool custom=e.Custom&&e.Group==Entry.GeneratedGroup;
             bool can=PasteBlock(e)=="";

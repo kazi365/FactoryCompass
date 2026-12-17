@@ -25,15 +25,31 @@ namespace FactoryCompass {
                 default: LayoutView();break;
             }
         }
+        // The mall's three pages share one step indicator in the title band.
+        void MallSteps(int current,float right){
+            string[] names={"选建筑","设上限","建造"};
+            float x=right-276;
+            for(int i=0;i<names.Length;i++){
+                bool now=i==current,done=i<current;
+                var dot=Round(body,x,18,21,21,now?Teal:done?Selected:Strip,10);
+                Center(dot,(i+1).ToString(),0,0,21,21,12,now?Ink:done?Teal:Ghost,true);
+                Label(body,names[i],x+27,13,50,31,13,now?Ice:done?Mute:Ghost,TextAnchor.MiddleLeft,now);
+                if(i+1<names.Length)Center(body,"›",x+74,13,16,31,14,Ghost);
+                x+=96;
+            }
+        }
         void Choose() {
-            Header("建筑超市","已选 "+mallUi.Basket.Count+" 种建筑");
+            Header("建筑超市");
+            MallSteps(0,BenchW-124);
             bool query=mallSearch.text.Trim().Length!=0;
             CompactSearch(mallSearch,307,68,60,33);
             Options(body,382,68,710,33,new[]{"常用","物流","生产","供电","全部","已选 "+mallUi.Basket.Count},query?-1:mallUi.MallGroup,
                 delegate(int k){mallSearch.text="";mallUi.MallGroup=k;Top("choose");Dirty();},13);
             string[] titles={"开局四件","共线七件","基础工厂","物流升级","黄带与分拣器","开局三件"};
-            Label(body,"快捷组合",21,111,113,25,14,Ice,UnityEngine.TextAnchor.MiddleLeft,true);
-            Label(body,"替换勾选",21,136,113,21,12,Mute);
+            Label(body,"快捷组合",21,111,100,51,13,Mute);
+            var setsHint=Box(body,"Hint",21,111,96,51);
+            Fill(setsHint,Color.clear,true);
+            HintOn(setsHint,"点一组会替换当前勾选");
             int at=0;
             foreach(int ix in new[]{4,5,0,1,2,3}){
                 int k=ix;int[] set=PresetItems[k];
@@ -58,18 +74,29 @@ namespace FactoryCompass {
                     Tile(card,0,4,3,23,Teal);
                     Tick(card,w-22,15,Teal);
                 }else if(can)Border(card,w-25,8,15,15,Side,C(0x62839b),4);
-                else Right(card,"锁定",w-44,0,37,31,12,Gold);
+                else Right(card,"未解锁",w-58,0,51,31,12,Ghost);
                 string name=World.Name(id);
-                Label(card,name,30,0,w-(on||can?60:78),31,name.Length>=10?12:13,on?Teal:can?Ice:Ghost);
+                Label(card,name,30,0,w-(on||can?60:92),31,name.Length>=10?12:13,on?Teal:can?Ice:Ghost,TextAnchor.MiddleLeft,on);
             });
             if(all.Count==0)Center(body,mallUi.MallGroup==5&&!query?"暂未勾选建筑，可切换到「全部」选择":"没找到建筑，换个名字试试",30,279,1052,89,16,Mute);
             Tile(body,20,578,1072,1,LineC);
-            ButtonAt(body,"清空勾选",20,591,94,34,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();},0,13);
-            Label(body,"每种建筑勾选一次，生产设备按目标自动安排",136,591,491,34,13,Mute);
-            if(mallUi.Basket.Count>0){
-                Right(body,"一张图，自动接好内部传送带",651,590,241,36,13,Teal);
-                ButtonAt(body,"下一步：设目标  →",905,590,187,36,OpenPlanning,2,14);
-            }else Right(body,"请至少勾选一种建筑",757,591,329,34,13,Mute);
+            // What is in the basket stays visible next to the one way forward.
+            int picked=mallUi.Basket.Count;
+            if(picked==0){
+                Label(body,"勾选要生产的建筑，每种勾一次。设备和传送带在下一步自动安排。",22,591,760,34,13,Mute);
+                ButtonAt(body,"下一步：设上限  →",905,590,187,36,null,4,14);
+                return;
+            }
+            ButtonAt(body,"清空",20,591,64,34,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();},5,13);
+            int shown=0;
+            foreach(int id in mallUi.Basket.Keys.OrderBy(x=>x)){
+                if(shown==16)break;
+                Icon(body,id,96+31*shown++,594,28);
+            }
+            float after=96+31*shown+8;
+            Label(body,(picked>16?"等 ":"")+"已选 "+picked+" 种",after,591,180,34,13,Ice);
+            var next=ButtonAt(body,"下一步：设上限  →",905,590,187,36,OpenPlanning,2,14);
+            HintOn(next,"一张图生产所选建筑，内部传送带自动接好");
         }
         void Setup() {
             Section("调整设备与供料");
