@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FactoryCompass 新界面预览</title>
+<meta name="claude:search" content="An interactive mock-up of the redesigned in-game overlay of FactoryCompass, a Dyson Sphere Program production planner mod. Click through the home page, production planning workbench, building mall, blueprint library and factory monitor in a dark game-style window. Includes a side panel listing what changed, like a before-and-after UI changelog.">
+
 <style>
 :root{
   --ink:#0a1322;--side:#0f1a2b;--panel:#15233a;--strip:#1d2e46;--line:#26384f;--band:#132036;
@@ -133,7 +135,10 @@ function Opts(x,y,w,h,names,cur,f,size=13,tips){const step=(w+4)/names.length;re
 function toast(m){toastEl.textContent=m;toastEl.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>toastEl.classList.remove('show'),3200)}
 function go(p){closeLayer();if(S.page!==p){S.trail.push(S.page);S.page=p}draw()}
 function back(){if(closeLayer())return;if(S.page==='home'){toggle();return}S.page=S.trail.pop()||'home';draw()}
-function toggle(){S.hidden=!S.hidden;win.classList.toggle('hidden',S.hidden);if(!S.hidden){S.page='home';S.trail=[];draw()}}
+function toggle(){S.hidden=!S.hidden;win.classList.toggle('hidden',S.hidden);reopen.style.display=S.hidden?'flex':'none';if(!S.hidden){S.page='home';S.trail=[];draw()}}
+const reopen=document.createElement('button');reopen.textContent='按 F8 或点此打开工业助手';
+reopen.style.cssText='display:none;font:inherit;font-size:15px;color:#0a1322;background:#5ce1c6;border:0;border-radius:8px;padding:12px 22px;cursor:pointer;font-weight:700';
+reopen.onclick=toggle;stage.appendChild(reopen);
 const SIZES={home:[904,588],calc:[1404,684],calcSlim:[1112,684],products:[1112,640],choose:[1112,640],library:[1112,640],monitor:[904,588],power:[904,588],salvage:[904,588]};
 function fit(){const [w,h]=SIZES[S.page==='calc'&&S.hideRoute?'calcSlim':S.page];win.style.width=w+'px';win.style.height=h+'px';
  const r=stage.getBoundingClientRect();const k=Math.min(1.25,(r.width-40)/w,(r.height-90)/h);win.style.transform=`scale(${k})`;win.dataset.k=k}
@@ -345,7 +350,9 @@ $('#notes').innerHTML=`<h2>这次改了什么</h2><p>只动界面和文案，规
 <h3>外观</h3><ul><li>每页顶部统一标题栏：返回、标题、关闭在同一条上</li><li>配色收敛：只有当前选择和主操作用青色，提醒用琥珀色，说明文字用蓝色</li><li>窗口圆角和描边更轻，阴影更柔</li></ul>
 <h3>没改的</h3><ul><li>22 个页面和所有功能都还在，Esc 返回、F8 开关不变</li><li>配置项 Planning.Preset 的取值不变</li></ul>
 <h3>预览说明</h3><p>图标是占位色块，数字是示意值。蓝图画面是示意图，游戏里仍按真实蓝图绘制。</p>`;
-draw();
+{const hot=window.claude&&window.claude.hot;const keep=()=>({page:S.page,product:S.product,rate:S.rate,seconds:S.seconds,preset:S.preset,query:S.query});
+ const start=d=>{if(d&&d.page&&PAGES[d.page]){Object.assign(S,d);S.trail=d.page=='home'?[]:['home']}draw()};
+ if(hot&&hot.snapshot)hot.snapshot(keep);if(hot&&hot.ready)hot.ready(start);else start(hot&&hot.data)}
 </script>
 </body>
 </html>
