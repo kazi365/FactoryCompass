@@ -41,14 +41,14 @@ namespace FactoryCompass
             return height <= 44 ? "中低纬可试放，中心约 38°" : "赤道带 · 中心 ±" + latitude + "°";
         }
 
-        internal bool Planar, Staggered;
+        internal bool Planar, Staggered, Perimeter;
         internal int FloorArm;
         public int Paired, Linked, Docks;
         public int Drug, Coaters;
         public double Bottles, PlainBottles;
         public bool Turned, Reversed, TowerIn, TowerOut;
-        internal string Inlet { get { return TowerIn ? "物流塔" : Planar ? "原料带头" : Turned ? (Reversed ? "下方" : "上方") : Reversed ? "右侧" : "左侧"; } }
-        internal string Outlet { get { return TowerOut ? "物流塔" : Planar ? "成品带尾" : Turned ? (Reversed ? "上方" : "下方") : Reversed ? "左侧" : "右侧"; } }
+        internal string Inlet { get { return TowerIn ? "物流塔" : Planar || Perimeter ? "原料带头" : Turned ? (Reversed ? "下方" : "上方") : Reversed ? "右侧" : "左侧"; } }
+        internal string Outlet { get { return TowerOut ? "物流塔" : Planar || Perimeter ? "成品带尾" : Turned ? (Reversed ? "上方" : "下方") : Reversed ? "左侧" : "右侧"; } }
         internal string DrugInlet { get { return TowerIn ? "物流塔" : Turned ? (Reversed ? "右侧" : "左侧") : Reversed ? "上方" : "下方"; } }
         internal string ConnectionHint {
             get {
@@ -86,7 +86,7 @@ namespace FactoryCompass
 
         internal static ChainSheets One(SupplyChain plan, Stock source, bool compact, bool dense=false, Layout.PowerMemo memo=null)
         {
-            bool stackToTower=source.Dock>0&&source.DockSide!=1&&source.Outlet==0&&
+            bool stackToTower=!source.WestBank&&source.Dock>0&&source.DockSide!=1&&source.Outlet==0&&
                 source.Unlocked(GameIds.Piler)&&source.Unlocked(GameIds.Splitter);
             if (source.Outlet != 3&&!stackToTower)
                 return AssembleOne(plan, source.Fresh(), false, compact, null, dense, memo);
@@ -406,6 +406,12 @@ namespace FactoryCompass
                     56,
                     40
                 }[s.Variant % 6];
+                if (s.Shelves > 0) maxWidth = targetSpan;
+                // With one stage there is no second shelf to fill a
+                // short tail. Preserve a full, aligned, single-belt
+                // approach as an alternative to the balanced folds.
+                if (s.WestBank && s.Shelves==2 && plan.Steps.Count()==1)
+                    maxWidth = Math.Max(maxWidth,84);
                 if (s.RowSpan >= 12)
                     maxWidth = Math.Min(maxWidth, s.RowSpan);
                 int pitch = Pitch(stage.Kind);
@@ -420,6 +426,13 @@ namespace FactoryCompass
                     int step = compact && stage.Kind != 0 ? Math.Max(3,pitch - 1) : pitch;
                     int room = s.SiteWidth - allowance - (s.Spray > 0 ? 12 : 0);
                     columns = Math.Min(columns, 1 + Math.Max(0, room) / step);
+                }
+                // Balance folds: eleven machines over a six-column span
+                // give 6 + 5, not a long row and an isolated tail.
+                if (s.Shelves > 0 && stage.Kind != 2 && stage.Machines.Count > columns)
+                {
+                    int folds = (stage.Machines.Count + columns - 1) / columns;
+                    columns = (stage.Machines.Count + folds - 1) / folds;
                 }
                 double ratio = Math.Max(1, stage.Recipe.Qty.Max() / (stage.Gain * stage.Recipe.Amount(stage.Id)));
                 foreach (var path in lines)
@@ -636,7 +649,7 @@ namespace FactoryCompass
                             // The available length only limits the ramp.
                             // Raise a free end solely for a projected crossing.
                             if ((!routeFreeEnds || (incoming ? route.EntryCross : route.ExitCross)) &&
-                                Math.Abs(end - (incoming ? 0 : ink ? rightEdge : route.Row.Width)) >= margin + 3 && dist >= 2)
+                                Math.Abs(end - (end < 0 ? 0 : ink ? rightEdge : route.Row.Width)) >= margin + 3 && dist >= 2)
                                 z = Math.Min(outer == reach + 1 ? .5f : 1f, dist == 2 ? .5f : 1f);
                         }
                         else if (bend != null && bend.Deck > 0)
@@ -670,23 +683,25 @@ namespace FactoryCompass
                 priorRoute = route;
             }
 
-            if (path.Finish)
+            if (path.Finish) RecordOutput(path,last);
+        }
+
+        void RecordOutput(Circuit path, BlueprintBuilding last)
+        {
+            if (!path.Byproduct)
+                products.Add(new ExitLane { Tail = last, Item = path.Id, Rate = path.Rate, Peak = path.Peak });
+            else
             {
-                if (!path.Byproduct)
-                    products.Add(new ExitLane { Tail = last, Item = path.Id, Rate = path.Rate, Peak = path.Peak });
-                else
+                one.SideOutlets[last.index] = path.Id;
+                last.parameters = new[]
                 {
-                    one.SideOutlets[last.index] = path.Id;
-                    last.parameters = new[]
-                    {
-                        path.Id,
-                        (int)Math.Ceiling(path.Rate - 1e-7)
-                    };
-                    double total = one.Surplus[path.Id];
-                    string destination = s.Dock > 0 && s.DockSide != 1 ? "请从塔取走" : "请接带取走";
-                    string scope = total > path.Rate + 1e-7 ? " 净余合计 " : " 净余 ";
-                    one.Constraints.Add(s.Name(path.Id) + scope + total.ToString("0.##") + "/分，" + destination);
-                }
+                    path.Id,
+                    (int)Math.Ceiling(path.Rate - 1e-7)
+                };
+                double total = one.Surplus[path.Id];
+                string destination = s.Dock > 0 && s.DockSide != 1 ? "请从塔取走" : "请接带取走";
+                string scope = total > path.Rate + 1e-7 ? " 净余合计 " : " 净余 ";
+                one.Constraints.Add(s.Name(path.Id) + scope + total.ToString("0.##") + "/分，" + destination);
             }
         }
 
@@ -801,6 +816,8 @@ namespace FactoryCompass
             int top = needed.Max(r => r.Y) + 3;
             var link = (BlueprintBuilding)null;
             int bottomRow = rows.Min(b => b.Y - b.Bottom) + 1;
+            if (CloseFeed)
+                bottomRow = needed.Min(r=>r.Y);
             int lastRow = needed.Where(r => r.Dir < 0).Select(r => r.Y).DefaultIfEmpty(top).Min() - 1;
             bool left = needed.Any(r => r.Dir == 1), right = needed.Any(r => r.Dir < 0);
             // With per-stage coating the highest sprayed input may sit below
@@ -915,7 +932,7 @@ namespace FactoryCompass
                 (s.SiteHeight == 0 || blueprint.dragBoxSize_x <= s.SiteHeight);
             bool tooTall = s.SiteHeight > 0 && blueprint.dragBoxSize_y > s.SiteHeight;
             bool tooWide = s.SiteWidth > 0 && blueprint.dragBoxSize_x > s.SiteWidth;
-            bool preferTurn = s.Narrow && blueprint.dragBoxSize_y > blueprint.dragBoxSize_x;
+            bool preferTurn = (s.Narrow || one.Perimeter) && blueprint.dragBoxSize_y > blueprint.dragBoxSize_x;
             if (fitsAcross && (preferTurn && (!s.IntegratedMall || blueprint.dragBoxSize_y>155) || tooTall || tooWide))
             {
                 TurnLine(blueprint);
@@ -972,41 +989,50 @@ namespace FactoryCompass
             if (s.BeltTier == 0)
                 s.BeltTier = Array.IndexOf(Stock.Belts, grade) + 1;
             bandwidth = grade == GameIds.BeltI ? 360 : grade == GameIds.BeltII ? 720 : 1800;
-            if(CanPairStages(plan))return MatchedPairs(plan);
+            if(!s.WestBank && s.Shelves==0 && CanPairStages(plan))return MatchedPairs(plan);
             // Near a saturated full belt, keep the original lane partition
             // so changing the pitch cannot also change its startup inventory.
             denseSmelting = dense && compact && !plan.Active.Any(n=>n.Recipe==null&&n.Import>=.99*bandwidth);
             // Preserve the reference rows for stock/route diagnostics. The
             // compact routing pass can now inspect all crossing intervals.
             routeFreeEnds=dense;
+            if (s.Shelves > 0)
+            {
+                denseSmelting = true;
+                targetSpan = ShelfSpan(plan);
+            }
             Expand(plan, compact);
-            Arrange();
             // A recipe can span several rows. Keep fractional per-port
             // markers separate from the whole-factory total shown in the UI.
             foreach (var outlet in paths.Where(p => p.Byproduct && p.Finish))
                 Plan.Add(one.Surplus, outlet.Id, outlet.Rate);
-            foreach (var path in paths)
+            if (s.Shelves > 0) PackLine();
+            else
             {
-                // Downgrade whole dedicated runs, never a segment on a high-flow
-                // trunk. Leave headroom for batches, and respect manual tiers.
-                int main=s.BeltTier;
-                double load=Math.Max(path.Rate,Math.Max(path.Sources.Sum(x=>x.Rate),path.Sinks.Sum(x=>x.Rate)));
-                if(s.MixedBelts && !path.Byproduct && !path.Stacked && !path.Finish && load>0)
-                    for(int t=1;t<main;t++){
-                        int id=Stock.Belts[t-1];
-                        if(load>ArmTransport.Belt(id)*.8 || !s.Unlocked(id))continue;
-                        if(s.InGame&&s.Left(id)<path.Segments.Sum(r=>Math.Abs(r.Begin-r.End)+1))continue;
-                        s.BeltTier=t;break;
-                    }
-                if(path.Trunk)RouteTrunk(path);else RouteLine(path);
-                s.BeltTier=main;
+                Arrange();
+                foreach (var path in paths)
+                {
+                    // Downgrade whole dedicated runs, never a segment on a high-flow
+                    // trunk. Leave headroom for batches, and respect manual tiers.
+                    int main=s.BeltTier;
+                    double load=Math.Max(path.Rate,Math.Max(path.Sources.Sum(x=>x.Rate),path.Sinks.Sum(x=>x.Rate)));
+                    if(s.MixedBelts && !path.Byproduct && !path.Stacked && !path.Finish && load>0)
+                        for(int t=1;t<main;t++){
+                            int id=Stock.Belts[t-1];
+                            if(load>ArmTransport.Belt(id)*.8 || !s.Unlocked(id))continue;
+                            if(s.InGame&&s.Left(id)<path.Segments.Sum(r=>Math.Abs(r.Begin-r.End)+1))continue;
+                            s.BeltTier=t;break;
+                        }
+                    if(path.Trunk)RouteTrunk(path);else RouteLine(path);
+                    s.BeltTier=main;
+                }
             }
             if (one.FeedSplitters > 0)
                 ClearTaps();
             one.Routing = s.Routing;
             if(s.IntegratedMall)MallStores();
             else Outlets();
-            Coating();
+            if(s.Shelves==0) Coating();
             Docks();
             if (compact) CompactGrid();
             StretchLines();

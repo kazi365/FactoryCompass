@@ -82,7 +82,7 @@ public static partial class ChainTests {
         foreach(int limit in new[]{300,900}){
             s.Limit=limit;
             var split=ScaleCase(p,s,6005,2005,"green-limit"+limit,folder);
-            A(split.BeltCopies&&split.Docks==0&&split.LargestPage<=limit,"locked station fallback");
+            A((limit==300?split.BeltCopies:split.Single)&&split.Docks==0&&split.LargestPage<=limit,"locked station fallback");
             foreach(var input in split.NetInlets){
                 Eq(input.Value,split.Layouts.Strips.Sum(row=>row.InputRates[input.Key]));
                 Eq(1002.5,input.Value);

@@ -45,6 +45,7 @@ function Get-FactorySources {
     if ($root -eq $current -or $byName.ContainsKey('SupplyTrial')) { $units += 'SupplyTrial' }
     if ($root -eq $current -or $byName.ContainsKey('ShelfRows')) { $units += 'ShelfRows' }
     if ($root -eq $current -or $byName.ContainsKey('SteelPairs')) { $units += 'SteelPairs' }
+    if ($root -eq $current -or $byName.ContainsKey('PackingSearch')) { $units += 'PackingSearch','MixedShelves','PatchBoard' }
     if (!$legacy) {
         $required = $units + @(
             'Assistant','Industry','PanelState','PlanSpec','Profile','Updater',
@@ -72,5 +73,18 @@ function Get-FactorySources {
         Units = @(foreach ($name in $units) {
             if ($byName.ContainsKey($name)) { $byName[$name] }
         })
+    }
+}
+
+# Unity references netstandard 2.1, but its Newtonsoft.Json assembly targets
+# 2.0. Supply the matching .NET Framework facade for dependency resolution
+# without importing it into the global namespace or shipping it in the mod.
+function Get-JsonFacadeReference {
+    param([Parameter(Mandatory)][string]$Managed)
+    $facade = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\netstandard.dll'
+    if ((Test-Path -LiteralPath $facade) -and
+        [Reflection.AssemblyName]::GetAssemblyName($facade).Version -lt
+        [Reflection.AssemblyName]::GetAssemblyName((Join-Path $Managed 'netstandard.dll')).Version) {
+        "/reference:jsonFacade=$facade"
     }
 }

@@ -103,10 +103,11 @@ namespace FactoryCompass {
             // Packed pages belong to this front, never to the mutable
             // per-process probe bank. Cache hits only rank measured graphs.
             readonly Dictionary<Draft,ChainSheets> fitted = new Dictionary<Draft,ChainSheets>();
+            ChainSheets compactSource,compactLayout;
             internal bool Contains(ChainSheets pick){
-                return fitted.ContainsValue(pick)||rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);
+                return pick==compactLayout||fitted.ContainsValue(pick)||rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);
             }
-            internal int Pack(Func<bool> stop,Front prior){
+            internal int Pack(Func<bool> stop,Front prior,Stock stock){
                 int count=0;
                 foreach(var option in rows.Concat(floors.Values)){
                     if(stop())throw new OperationCanceledException();
@@ -122,6 +123,21 @@ namespace FactoryCompass {
                     .GroupBy(x=>new { Page(x).Metrics, Page(x).Staggered }).Select(g=>g.First()).ToList();
                 rows=unique.Where(x=>!unique.Any(y=>Page(y).Staggered==Page(x).Staggered &&
                     Dominates(Page(y).Metrics,Page(x).Metrics))).ToArray();
+                // Explore tighter row pitches once per front, never in the
+                // slider's Select path. This graph must pass the same finite
+                // feed and assembly checks as the normal shelf proposal.
+                var preview=Preview(stock,OptimizeWeights.Compact);
+                AutoPlan winner=null;
+                AutoPlan.Result selected=null;
+                if (Select(preview,0,0,(m,r)=>{winner=m;selected=r;}) && selected.Pick.Area>=220){
+                    var before=selected.Pick;
+                    var after=before.PackFinal(winner,selected.Equipment,stop,ref count,true);
+                    if (after!=before && after.PackedSupply && after.Area<before.Area &&
+                        after.Parts<=before.Parts*1.08 && Buildable(after,preview)){
+                        compactSource=before;
+                        compactLayout=after;
+                    }
+                }
                 return count;
             }
             ChainSheets Page(Option o){return fitted[o.Result.Pick.Layouts];}
@@ -154,6 +170,12 @@ namespace FactoryCompass {
                 if(s.Intermediate!=null)s.Intermediate=new HashSet<int>(s.Intermediate);
                 if(s.SprayRecipes!=null)s.SprayRecipes=new HashSet<int>(s.SprayRecipes);
                 return s;
+            }
+            static double RelativeCost(ChainSheets a,ChainSheets b,OptimizeWeights w){
+                return Math.Pow((double)a.Area/Math.Max(1,b.Area),w.Area)*
+                    Math.Pow((double)a.Parts/Math.Max(1,b.Parts),w.Parts)*
+                    Math.Pow((a.Power+.001)/(b.Power+.001),w.Power)*
+                    Math.Pow((a.Raw+.001)/(b.Raw+.001),w.Raw);
             }
             internal bool Select(Stock stock,int tested,int forecasts,Action<AutoPlan,AutoPlan.Result> publish){
                 var w=stock.Weights;
@@ -210,8 +232,45 @@ namespace FactoryCompass {
                         x.Layouts.Pages.Count<=guard.Layouts.Pages.Count&&x.Docks<=guard.Docks&&
                         x.LargestPage<=guard.LargestPage;
                 }).Concat(new[]{anchor}).Distinct().ToList();
+                // A substantial footprint saving can justify another
+                // machine tier on an independently verified route. Keep the
+                // exact external set, buildability and requested page cap.
+                bool compact = w.Area>=.42;
+                if ((compact || w.Area>=.29) && guard.Area>=500) {
+                    foreach (var o in rows) {
+                        var x=Page(o);
+                        if (!x.PackedSupply || x.Area>=guard.Area*(compact?.98:.78) ||
+                            x.Layouts.Pages.Count>guard.Layouts.Pages.Count || x.Docks>guard.Docks ||
+                            x.Missing>guard.Missing || x.Constraints.Count>guard.Constraints.Count ||
+                            !o.Model.Outside.SetEquals(anchor.Model.Outside) || !Buildable(x,stock)) continue;
+                        // Compare proportional changes against the measured
+                        // anchor. No change of process is free, even when
+                        // shelf packing saves a large fraction of the area.
+                        double powerLimit=compact?1.95:1.48;
+                        if (compact && x.Area<guard.Area*.75 && x.Parts<guard.Parts*.85) powerLimit=2.25;
+                        if (x.Area<guard.Area*.5 && x.Parts<guard.Parts*.55) powerLimit=3.3;
+                        if (RelativeCost(x,guard,w)>=1 || x.Power>guard.Power*powerLimit ||
+                            x.Parts>guard.Parts*1.10 || x.Raw>guard.Raw*2) continue;
+                        if(!options.Contains(o))options.Add(o);
+                    }
+                }
                 var pick=AutoPlan.Rank(options.Select(Page).ToList(),stock.Limit,stock.Narrow,w,true).First();
+                if (compact || w.Area>=.29 && pick.Area>=500)
+                    pick=options.Select(Page).Where(x=>x==pick || x.PackedSupply &&
+                        x.Area<pick.Area*(compact?1:.78)).OrderBy(x=>compact?x.Area:RelativeCost(x,guard,w))
+                        .ThenBy(x=>x.Parts).First();
+                // With automatic coating, an uncoated recipe within five
+                // percent of the score can remove a whole supply dependency.
+                // Require actual savings on all three construction metrics.
+                if (w.Area>=.29 && pick.Coaters>0 && stock.AutoSpray) {
+                    double tolerance=RelativeCost(pick,guard,w)*1.05;
+                    pick=options.Select(Page).Where(x=>x.PackedSupply && x.Coaters==0 &&
+                        x.Area<pick.Area && x.Parts<pick.Parts && x.Power<=pick.Power &&
+                        x.Layouts.Pages.Count<=pick.Layouts.Pages.Count && x.Docks<=pick.Docks &&
+                        RelativeCost(x,guard,w)<=tolerance).OrderBy(x=>x.Area).FirstOrDefault()??pick;
+                }
                 var choice=options.First(o=>Page(o)==pick);
+                if (compact && pick==compactSource) pick=compactLayout;
                 var r=choice.Result;
                 var m=choice.Model;
                 // The graph is read-only until Detach. Never write current
@@ -286,7 +345,7 @@ namespace FactoryCompass {
                     if(stop())return;
                     if(verified.Count>0){
                         seed=front=MeasuredFront(verified,floors,0);
-                        forecasts+=front.Pack(stop,null);
+                        forecasts+=front.Pack(stop,null,root.Stock);
                     }
                 }
                 if(axis!=0){
@@ -298,7 +357,7 @@ namespace FactoryCompass {
                     if(verified.Count>0){
                         var prior=front;
                         front=MeasuredFront(verified,floors,previous);
-                        forecasts+=front.Pack(stop,prior);
+                        forecasts+=front.Pack(stop,prior,root.Stock);
                     }
                 }
                 if(stop())return;

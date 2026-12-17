@@ -36,9 +36,8 @@ namespace FactoryCompass
                 previous[target] = p;
             }
 
-            // A bend, ramp, device stub, marker or sorter connection may not
-            // even be an endpoint of a long span. The predecessor must be
-            // collinear too, so turns never acquire a longer outgoing leg.
+            // Only unmarked, straight, flat cells between two identical
+            // belts are removable. Protect connections and machine sockets.
             var free = new bool[count];
             foreach (var p in parts)
             {
@@ -57,19 +56,27 @@ namespace FactoryCompass
 
             var removed = new bool[count];
             int saved = 0;
+            // A three-cell flat interval needs only its two interior
+            // nodes to be movable. Existing turns and taps can be fixed
+            // endpoints. Do not touch slopes, ports or device stubs.
+            bool anchored = s.Shelves > 0;
             foreach (var a in parts)
             {
-                if (!free[a.index]) continue;
+                if (removed[a.index] || !Stock.Belts.Contains(a.itemId) || a.outputObj == null ||
+                    (!anchored && !free[a.index])) continue;
                 var b = a.outputObj;
-                if (!free[b.index]) continue;
+                if (!free[b.index] || previous[b.index] != a) continue;
                 var c = b.outputObj;
                 if (!free[c.index]) continue;
                 var d = c.outputObj;
-                if (!free[d.index]) continue;
+                if (!anchored && !free[d.index]) continue;
+                if (anchored && (protectedCells.Contains(GridKey((int)a.localOffset_x,(int)a.localOffset_y)) ||
+                    protectedCells.Contains(GridKey((int)d.localOffset_x,(int)d.localOffset_y)))) continue;
                 b.localOffset_x = b.localOffset_x2 = (a.localOffset_x + d.localOffset_x) * .5f;
                 b.localOffset_y = b.localOffset_y2 = (a.localOffset_y + d.localOffset_y) * .5f;
                 b.outputObj = d;
                 free[b.index] = free[c.index] = false;
+                if (anchored) free[a.index] = free[d.index] = false;
                 removed[c.index] = true;
                 saved++;
             }

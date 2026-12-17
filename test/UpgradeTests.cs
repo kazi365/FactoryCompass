@@ -41,9 +41,9 @@ public static partial class ChainTests {
         A(!single.Modular&&single.Layouts.Pages.Count==1&&single.Parts<=s.Limit&&single.Docks==0&&
             single.Missing==0&&single.Trial.Rate[1203]>=119.999,"compact motor line fits 250 parts without stations");
         // Keep the multi-page inventory and handoff checks below the single-page threshold.
-        s.Limit=200;
+        s.Limit=single.Parts-1;
         var a=GetOne(p,s,1203,120).Pick;
-        A(a.Modular&&a.Layouts.Pages.Count>=2&&a.Layouts.Pages.Count<6&&a.Docks==2*a.Layouts.Pages.Count&&a.LargestPage<=s.Limit,"pack small stages under page limit");
+        A(a.Modular&&a.Layouts.Pages.Count>=2&&a.Layouts.Pages.Count<6&&a.Docks>=a.Layouts.Pages.Count&&a.Docks<=2*a.Layouts.Pages.Count&&a.LargestPage<=s.Limit,"pack small stages under page limit");
         A(a.Missing==0&&a.BillCount(2012)>0&&a.BillCount(2002)>0,"stocked grades before fastest tiers");
         A(Math.Abs(a.Trial.Rate[1203]-120)<1e-5&&a.NetInlets.Count==2,"packed output and imports");
         var graph=Build(p,s,Basket(1203),120);
@@ -51,9 +51,12 @@ public static partial class ChainTests {
         foreach(var page in a.Layouts.Pages){
             var bp=RoundTrip(page);
             Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);ChainSheets.ValidateModule(bp);
-            A(bp.buildings.Count(x=>Layout.Tower(x.itemId))==2,"one demand and one supply tower");
+            var towers=bp.buildings.Where(x=>Layout.Tower(x.itemId)).ToList();
+            A(towers.Count>=1&&towers.Count<=2&&
+                bp.buildings.Any(port=>towers.Contains(port.inputObj))&&bp.buildings.Any(port=>towers.Contains(port.outputObj)),
+                "module must connect both demand and supply ports");
         }
-        Console.WriteLine("motor 120/min, cap 200, MkII stock, {0} pages {1} towers {2} missing",a.Layouts.Pages.Count,a.Docks,a.Missing);
+        Console.WriteLine("motor 120/min, cap {3}, MkII stock, {0} pages {1} towers {2} missing",a.Layouts.Pages.Count,a.Docks,a.Missing,s.Limit);
         var scarce=s.Fresh();
         int belts=a.BillCount(2002);
         scarce.Bag=id=>id==2002?belts-1:id==2003?100: s.Bag(id);
@@ -128,6 +131,12 @@ public static partial class ChainTests {
         A(winner.Single && winner.Parts<=300 && winner.Docks==0 && AutoPlan.Safe(winner.Trial),
             "automatic motor line fits cap 300 without requesting stations");
         s.Limit=200;
+        var compact=GetOne(p,s,1203,120).Pick;
+        A(compact.Single&&compact.Parts<=s.Limit&&compact.Docks==0&&AutoPlan.Verified(compact),
+            "mixed rows avoid forced motor pagination");
+        // Exercise both sides of the actual single-page cost boundary.
+        // A fixed limit can become a single page as routing improves.
+        s.Limit=compact.Parts-1;
         var split=GetOne(p,s,1203,120).Pick;
         AssertPublished(split,s);
         // Preserve the actual spare upstream capacity through the
@@ -137,7 +146,7 @@ public static partial class ChainTests {
         A(published.Single&&published.Docks==0&&published.Trial.Backpressure>0&&
             published.Trial.Seconds==single.Trial.Seconds&&published.Trial.Rate[1203]>=120-1e-8,
             "do not prune a balanced motor line or replace it with towers");
-        A(split.Modular&&split.Trial.Backpressure>0&&split.Trial.FatalBlocked==0&&split.Trial.SteadySideBlocked==0,
+        A(split.Modular&&split.LargestPage<=s.Limit&&split.Trial.Backpressure>0&&split.Trial.FatalBlocked==0&&split.Trial.SteadySideBlocked==0,
             "preserve nonfatal pressure across tower pages");
         var choices=new[]{single,split};
         A(RecipeSearch.Shortlist(choices,s).Single()==split,"cap applies per page");
@@ -216,7 +225,60 @@ public static partial class ChainTests {
         Console.WriteLine("22 fractionators, ideal {0:F2}, one ring {1:F2}, two short rings {2:F2}",ideal,actual,repacked);
     }
 
+    static void PackingEdges(){
+        var p=Warper();
+        var s=Inventory(p);
+        s.Factory=s.Single=true;s.Mode=1;s.Tier=3;s.Limit=200;
+        var line=GetOne(p,s,1203,120).Pick;
+        var page=RoundTrip(line.Layouts.Pages.Single());
+        Layout.Validate(page);Layout.ValidatePowerClearance(page);GridCheck(page);
+        A(page.buildings.Where(b=>b.recipeId>0).GroupBy(b=>b.localOffset_y)
+            .Any(g=>g.Select(b=>b.recipeId).Distinct().Count()>1),"multiple recipes share a physical shelf");
+        A(line.Parts<=200&&line.PackedSupply,"mixed shelves meet the six-hour inlet budget");
+        // Native paste checks the outer body even where no sorter is
+        // mounted. Keep the station approach clear after a quarter turn.
+        foreach(int product in new[]{1114,1116})
+        foreach(int dock in new[]{1,2}){
+            var setup=s.Fresh();setup.Limit=0;setup.Dock=dock;setup.BeltTier=3;setup.ArmTier=4;
+            var graph=Build(p,setup,Basket(product),24);
+            var input=setup.Fresh();input.WestBank=true;input.Shelves=1;
+            var packed=ChainSheets.AssembleOne(graph,input,false,true,null,true);
+            var sheet=RoundTrip(packed.Layouts.Pages.Single());
+            Layout.Validate(sheet);Layout.ValidatePowerClearance(sheet);GridCheck(sheet);
+            var stations=sheet.buildings.Where(b=>Layout.Tower(b.itemId)).ToList();
+            A(stations.Count>0 && sheet.buildings.Any(b=>b.recipeId>0),"wide-machine tower fixture");
+            foreach(var t in stations)
+            foreach(var b in sheet.buildings.Where(b=>b.recipeId>0)){
+                float across=packed.Turned ? b.localOffset_y-t.localOffset_y : b.localOffset_x-t.localOffset_x;
+                A(Math.Abs(across)>=7,"refinery and chemical plant clear the station approach");
+            }
+        }
+        foreach(int dock in new[]{1,2}){
+            var setup=s.Fresh();setup.Limit=0;setup.Dock=dock;setup.DockWarper=dock==2;
+            var graph=Build(p,setup,Basket(1203),120);
+            var input=setup.Fresh();input.WestBank=true;
+            var bank=ChainSheets.AssembleOne(graph,input,false,true,null,true);
+            var bp=RoundTrip(bank.Layouts.Pages.Single());
+            Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);
+            ChainSheets.ValidateModule(bp);
+            var tower=bp.buildings.Single(b=>Layout.Tower(b.itemId));
+            var belt=bp.buildings.Where(b=>b.inputObj==tower||b.outputObj==tower).ToArray();
+            A(belt.Any(b=>b.inputObj==tower)&&belt.Any(b=>b.outputObj==tower),
+                "one tower has departures and returns");
+            A(belt.Select(b=>b.inputObj==tower?b.inputFromSlot:b.outputToSlot).Distinct().Count()==belt.Length,
+                "each station connection owns a different port");
+            if(dock==2)A(tower.parameters[24]==GameIds.SpaceWarper,"reserved warper slot");
+            A(AutoPlan.Safe(bank.Forecast(graph,setup)),"west return throughput");
+            var again=ChainSheets.AssembleOne(graph,input.Fresh(),false,true,null,true);
+            // Blueprint headers include the wall-clock export time.
+            again.Layouts.Pages.Single().time=bank.Layouts.Pages.Single().time;
+            A(again.Layouts.Pages.Single().ToBase64String()==bank.Layouts.Pages.Single().ToBase64String(),
+                "stable station port order");
+        }
+    }
+
     public static void UpgradeTests(){
+        PackingEdges();
         A(Layout.LaneEdge(21,false)==25 && Layout.LaneEdge(21,true)==26,
             "a trunk taking the outermost column needs an extra cell");
         FractionEdges();
@@ -275,13 +337,14 @@ public static partial class ChainTests {
         var collider=anti.First(b=>b.itemId==GameIds.ParticleCollider);
         A(anti.Where(b=>Layout.Tower(b.itemId)).All(b=>Math.Abs(b.localOffset_x-collider.localOffset_x)>8),
             "collider body clears the station port stub");
-        var cap=s.Fresh();cap.Limit=200;cap.Dock=0;
+        var cap=s.Fresh();cap.Limit=100;cap.Dock=0;
         var modules=GetOne(p,cap,1203,120).Pick;
         A(modules.Modular&&modules.LargestPage<=cap.Limit&&modules.TowerIn&&modules.TowerOut,"automatic tower split");
         A(modules.Trial.Rate[1203]>=119.999&&modules.NetInlets.Keys.OrderBy(i=>i).SequenceEqual(new[]{1001,1002}),"intermediate rates cancel");
         foreach(var page in modules.Layouts.Pages){
             var b=RoundTrip(page);Layout.Validate(b);GridCheck(b);ChainSheets.ValidateModule(b);
-            A(b.buildings.Count(x=>Layout.Tower(x.itemId))>=2,"each page independent");
+            A(b.buildings.Any(x=>x.inputObj!=null&&Layout.Tower(x.inputObj.itemId)) &&
+                b.buildings.Any(x=>x.outputObj!=null&&Layout.Tower(x.outputObj.itemId)),"each page independent");
         }
         cap.Limit=1;
         var tiny=new AutoPlan{Stock=cap,Recipes=p,Product=1203,PerMinute=120,Outside=new HashSet<int>(),Family=i=>i};

@@ -26,6 +26,7 @@ namespace FactoryCompass {
         sealed class TowerLane {
             public BlueprintBuilding End,Station;
             public int Material,Order,Origin,Slot,Target,Face;
+            public bool Return;
         }
         static void Wire(BlueprintBuilding a,BlueprintBuilding b,int slot=1){
             if(a.outputObj!=null)throw new InvalidDataException("物流接口已使用");
@@ -96,7 +97,7 @@ namespace FactoryCompass {
             }
         }
         List<List<TowerLane>> PackTowers(TowerLane[] lanes){
-            const int maxPorts=6;
+            int maxPorts=s.WestBank?12:6;
             int baseSlots=s.Dock==1?4:(s.DockWarper?4:5);
             var packs=new List<List<TowerLane>>();
             var current=new List<TowerLane>();
@@ -104,7 +105,8 @@ namespace FactoryCompass {
             foreach(var lane in lanes){
                 bool addsNew=!distinct.Contains(lane.Material);
                 int slotCap=s.Dock==2&&s.DockWarper&&(distinct.Contains(GameIds.SpaceWarper)||lane.Material==GameIds.SpaceWarper)?5:baseSlots;
-                if(current.Count>0&&(current.Count>=maxPorts||addsNew&&distinct.Count>=slotCap)){
+                if(current.Count>0&&(current.Count>=maxPorts||addsNew&&distinct.Count>=slotCap||
+                    s.WestBank&&current.Any(p=>p.Material==lane.Material&&p.Return!=lane.Return))){
                     packs.Add(current);
                     current=new List<TowerLane>();
                     distinct.Clear();
@@ -125,6 +127,17 @@ namespace FactoryCompass {
             int west=(int)Math.Floor(parts.Min(b=>b.localOffset_x)),east=(int)Math.Ceiling(parts.Max(b=>b.localOffset_x));
             int tower=s.Dock==1?GameIds.PLS:GameIds.ILS;
             if(!s.Unlocked(tower))throw new InvalidOperationException(s.Name(tower)+" 未解锁，请选择纯带模式");
+            if(s.WestBank){
+                foreach(var lane in outputs)lane.Return=true;
+                var lanes=inputs.Concat(outputs).OrderBy(l=>l.Target).ToArray();
+                if(lanes.Select(l=>l.Target).Distinct().Count()!=lanes.Length)
+                    throw new InvalidDataException("同侧进出带重叠");
+                var packs=PackTowers(lanes);
+                if(s.InGame&&s.Left(tower)<packs.Count)
+                    one.Constraints.Insert(0,s.Name(tower)+" 需 "+packs.Count+" 座，库存不足，可改用纯带");
+                Mount(lanes,packs,west,-1);
+                return;
+            }
             var inPacks=s.DockSide==2?new List<List<TowerLane>>():PackTowers(inputs);
             var outPacks=s.DockSide==1?new List<List<TowerLane>>():PackTowers(outputs);
             if(s.InGame){
@@ -141,6 +154,124 @@ namespace FactoryCompass {
             if(s.DockSide!=2)Mount(inputs,inPacks,west,-1);
             if(s.DockSide!=1)Mount(outputs,outPacks,east,1);
         }
+        // A side port can turn east at any clear row at least three
+        // cells from the tower centre. Fit the existing inlet rows to
+        // actual sockets before adding a separate turning corridor.
+        static int? StraightWest(TowerLane[] lanes)
+        {
+            if (lanes.Length>9) return null;
+            int mid = lanes[lanes.Length/2].Target;
+            int? best = null;
+            int bestCost = int.MaxValue;
+            for (int y=lanes.First().Target; y<=lanes.Last().Target; ++y)
+            {
+                if (lanes.Any(l=>Math.Abs(l.Target-y)==2) ||
+                    lanes.Count(l=>l.Target<y-1)>3 || lanes.Count(l=>l.Target>y+1)>3) continue;
+                int cost = lanes.Sum(l=>Math.Abs(l.Target-y)) + Math.Abs(mid-y);
+                if (cost < bestCost) { best=y; bestCost=cost; }
+            }
+            return best;
+        }
+
+        // Build the physical polyline first, then orient each connection.
+        void WestPorts(TowerLane[] lanes, int edge)
+        {
+            // Slide the bank as a unit. Maintain tower pitch, prefer
+            // fewer overlapping bends, and never extend the existing
+            // vertical envelope. The extra straight cell after each
+            // fractional stub is required by native paste clearance.
+            int[] goals = lanes.Select(l => l.Target).ToArray();
+            int[] starts = lanes.Select(l => l.Origin).ToArray();
+            var towers = lanes.Select(l => l.Station).Distinct().ToArray();
+            int lo = Math.Min(goals.Min(),Math.Min(starts.Min(),(int)towers.Min(t=>t.localOffset_y)));
+            int hi = Math.Max(goals.Max(),Math.Max(starts.Max(),(int)towers.Max(t=>t.localOffset_y)));
+            int shift = 0, cost = int.MaxValue;
+            int[] turns = null;
+            for (int delta = -3; delta <= 3; delta++)
+            {
+                if (starts.Min()+delta<lo || starts.Max()+delta>hi ||
+                    towers.Any(t=>t.localOffset_y+delta<lo || t.localOffset_y+delta>hi)) continue;
+                var candidate = ShopTurns(starts.Select(y=>y+delta).ToArray(),goals);
+                int score = candidate.Max() * (hi-lo+1) + lanes.Sum(l=>Math.Abs(l.Target-l.Origin-delta));
+                if (score >= cost) continue;
+                cost = score; shift = delta; turns = candidate;
+            }
+            foreach (var lane in lanes) lane.Origin += shift;
+            foreach (var t in towers) t.localOffset_y = t.localOffset_y2 = t.localOffset_y + shift;
+            for (int i = 0; i < turns.Length; ++i) if (turns[i] > 0) turns[i]++;
+            // Keep a full cell after each fractional socket. Use the
+            // actual body, not the nearest belt, to bound the station
+            // approach. Refineries and chemical plants overhang their
+            // sorter runs, and the collider extends two cells farther.
+            int x = edge - 3 - Math.Max(turns.Max(),1);
+            foreach (var p in parts)
+                if (p.recipeId > 0)
+                    x = Math.Min(x,(int)p.localOffset_x-BodyPadding(p,true)-4);
+            foreach (var t in lanes.Select(l => l.Station).Distinct())
+                t.localOffset_x = t.localOffset_x2 = x;
+            foreach (var lane in lanes)
+            {
+                var tower = lane.Station;
+                int cy = (int)tower.localOffset_y;
+                double dx, dy;
+                ExpectedPortOffset(lane.Slot, out dx, out dy);
+                var stub = Piece(s.Take(Stock.Belts), x + (float)dx, cy + (float)dy,
+                    lane.Face == 0 ? 270 : lane.Face > 0 ? 180 : 0);
+                stub.inputToSlot = 1;
+                var run = new List<BlueprintBuilding> { stub };
+                int y = lane.Origin;
+                if (lane.Face != 0)
+                {
+                    int column = x + (int)Math.Round(dx);
+                    // The three rear ports fan around the outside of the
+                    // north/south ports. Their stub points west.
+                    if (lane.Slot >= 3 && lane.Slot <= 5)
+                    {
+                        stub.yaw = stub.yaw2 = 90;
+                        column = x - 3 - (lane.Slot == 4 ? 1 : 0);
+                        for (int i = x - 3; i >= column; --i)
+                            run.Add(ShopBelt(i, cy + (int)Math.Round(dy), 270));
+                        for (int j = cy + (int)Math.Round(dy) + lane.Face; j != y + lane.Face; j += lane.Face)
+                            run.Add(ShopBelt(column, j, 0));
+                    }
+                    else
+                        for (int j = cy + lane.Face * 3; j != y + lane.Face; j += lane.Face)
+                            run.Add(ShopBelt(column, j, 0));
+                    for (int i = column + 1; i <= x + 2; i++) run.Add(ShopBelt(i, y, 90));
+                }
+                int bend = x + 2 + turns[lane.Order];
+                for (int i = x + 3; i < lane.End.localOffset_x; i++)
+                {
+                    run.Add(ShopBelt(i, y, 90));
+                    if (i == bend)
+                        while (y != lane.Target)
+                        {
+                            y += Math.Sign(lane.Target - y);
+                            run.Add(ShopBelt(i, y, 90));
+                        }
+                }
+                if (y != lane.Target) throw new InvalidDataException("塔带转弯空间不足");
+                run.Add(lane.End);
+                stub.parameters = lane.End.parameters;
+                lane.End.parameters = new int[0];
+                if (lane.Return)
+                {
+                    run.Reverse();
+                    Wire(stub, tower, lane.Slot);
+                    var outlets = one.SideOutlets.ContainsKey(lane.End.index) ? one.SideOutlets : one.Discharge;
+                    outlets.Remove(lane.End.index);
+                    outlets.Add(stub.index, lane.Material);
+                }
+                else
+                {
+                    stub.inputObj = tower;
+                    stub.tempInputObjIdx = tower.index;
+                    stub.inputFromSlot = lane.Slot;
+                }
+                for (int i = 1; i < run.Count; i++) Wire(run[i - 1], run[i]);
+            }
+        }
+
         bool shortDock;
         int DockMargin(int lanes){
             if(shortDock)return lanes+3;
@@ -162,28 +293,50 @@ namespace FactoryCompass {
             bool shop=feed&&s.IntegratedMall;
             // Preserve the original spare cell for two-shop banks.
             if(shop&&!wide&&packs.Count==2)pitch++;
+            int firstY=lanes[lanes.Length/2].Target;
+            if(s.WestBank){
+                var origins=packs.Select((p,i)=>p[p.Count/2].Target-i*pitch).ToArray();
+                firstY=(int)Math.Round(origins.Average());
+            }
+            int? straight=s.WestBank && packs.Count==1 ? StraightWest(lanes) : null;
             int bank=0;
             int orderIndex=0;
             foreach(var pack in packs){
                 int y=Math.Max(last+pitch,pack[pack.Count/2].Target);
                 bool centered=shop&&packs.Count>1;
                 if(centered)y=(int)Math.Floor((shopTop-pitch*(packs.Count-1))*.5)+bank*pitch;
+                if(s.WestBank)y=Math.Max(last+pitch,Math.Min(y,firstY+bank*pitch));
+                if(straight.HasValue)y=straight.Value;
                 last=y;
                 var t=TowerAt(x,y);int[] a=t.parameters;
                 var goods=pack.Select(p=>p.Material).Distinct().ToList();
                 int southCount=pack.Count>=5?1:0;
                 if(centered&&bank==0)southCount=0;
                 if(centered&&bank==packs.Count-1)southCount=Math.Max(0,pack.Count-3);
+                if(s.WestBank)southCount=Math.Max(0,(pack.Count-3)/2);
                 bank++;
                 bool hasRemote=false;
                 for(int j=0;j<pack.Count;j++){
                     var p=pack[j];int ix=goods.IndexOf(p.Material);
-                    if(pack.Count<=3){
+                    if(straight.HasValue){
+                        int delta=p.Target-y;
+                        p.Origin=p.Target;
+                        if(delta < -1){
+                            p.Face=-1;
+                            p.Slot=9-pack.Count(l=>l.Target<y-1)+j;
+                        }else if(delta>1){
+                            p.Face=1;
+                            p.Slot=j-pack.Count(l=>l.Target<=y+1);
+                        }else{
+                            p.Face=0;
+                            p.Slot=10+delta;
+                        }
+                    }else if(pack.Count<=3){
                         int delta=j-pack.Count/2;
                         p.Face=0;p.Slot=feed?10+delta:4-delta;p.Origin=y+delta;
                     }else if(j<southCount){
                         int extra=southCount-1-j;
-                        p.Face=-1;p.Slot=feed?8-extra:6;p.Origin=y-3-extra;
+                        p.Face=-1;p.Slot=feed?(extra<3?8-extra:5):6;p.Origin=y-3-extra;
                     }else if(j<southCount+3){
                         int delta=(j-southCount)-1;
                         p.Face=0;p.Slot=feed?10+delta:4-delta;p.Origin=y+delta;
@@ -193,13 +346,14 @@ namespace FactoryCompass {
                     }
                     p.Station=t;p.Order=orderIndex++;
                     int mode;s.Trade.TryGetValue(p.Material,out mode);
-                    int flow=feed?2:1;
+                    bool demand=feed&&!p.Return;
+                    int flow=demand?2:1;
                     a[6*ix]=p.Material;
                     a[6*ix+1]=s.Dock==2&&mode==2?0:flow;
                     a[6*ix+2]=s.Dock==1||mode==1?0:flow;
                     if(a[6*ix+2]!=0)hasRemote=true;
                     a[6*ix+3]=s.Dock==1?1000:5000;
-                    a[192+4*p.Slot]=feed?1:2;a[193+4*p.Slot]=ix+1;
+                    a[192+4*p.Slot]=demand?1:2;a[193+4*p.Slot]=ix+1;
                 }
                 if(s.Dock==2&&s.DockWarper&&hasRemote&&!goods.Contains(GameIds.SpaceWarper)){
                     const int warperSlot=4;
@@ -209,6 +363,7 @@ namespace FactoryCompass {
                     a[6*warperSlot+3]=100;
                 }
             }
+            if(s.WestBank){WestPorts(lanes,edge);return;}
             int[] turns=null;
             if(shop){
                 turns=ShopTurns(lanes.Select(l=>l.Origin).ToArray(),lanes.Select(l=>l.Target).ToArray());

@@ -36,7 +36,7 @@ namespace FactoryCompass
         // Recheck the chosen process under its actual external material
         // budget. A saturated belt simulation cannot expose arrival skew
         // between dependent rows or different modules.
-        internal ChainSheets CompactFinal(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts)
+        ChainSheets ReferenceFit(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts)
         {
             var plan = model.Chain;
             if (plan == null || Planar || SpecialLine || IntegratedMall || !AutoPlan.Verified(this)) return this;

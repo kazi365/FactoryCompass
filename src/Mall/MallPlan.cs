@@ -24,6 +24,9 @@ namespace FactoryCompass {
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
         internal bool MixedBelts,ShortDock;
+        // Private placement probes, never set on the caller's stock.
+        internal bool WestBank, TightShelves, NarrowCoating;
+        internal int Shelves;
         // Restore the unoptimized template independently of the transport grades.
         internal bool KeepOrder, KeepLanes;
         public int RefRun,RefPitch,RefCount;

@@ -76,11 +76,19 @@ public static partial class ChainTests {
         AutoPlan.Result r=null;AutoPlan model=task;
         var search=new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>());
         search.Run(()=>false,(m,x)=>{if(x.Complete){model=m;r=x;}});
-        A(r!=null&&r.Pick!=null&&r.Pick.Modular,"missing modular layout "+id);
+        A(r!=null&&AutoPlan.Verified(r.Pick),"missing verified layout "+id);
         var q=r.Pick;
+        var stock=r.Equipment;
+        // A folded factory can fit the height cap without stations. Exercise
+        // the module transport independently on that same production graph.
+        if(!q.Modular){
+            A(q.Single&&q.Layouts.Pages.Count==1,"expected a complete single factory "+id);
+            q=ChainSheets.Modules(model.Chain,model.Stock,()=>false,out stock);
+        }
+        A(q.Modular&&AutoPlan.Verified(q),"missing modular layout "+id);
         A(q.Layouts.Pages.Any(page=>ChainSheets.ModuleOutputs(page).Count>1),"expected multiple exports "+id);
         var net=model.Chain.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
-        var full=q.ForecastModuleSupply(model.Chain,r.Equipment,net,null,21600);
+        var full=q.ForecastModuleSupply(model.Chain,stock,net,null,21600);
         A(AutoPlan.Safe(full)&&full.Seconds==21600,"multi-output tower imbalance "+id);
         Eq(6,full.Rate[id]);
         Console.WriteLine("PASS multiple exports id={0} pages={1} full={2:F3} blocked={3}",id,q.Layouts.Pages.Count,full.Rate[id],full.FatalBlocked);

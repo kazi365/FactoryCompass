@@ -203,6 +203,11 @@ namespace FactoryCompass
             {
                 var segments = circuit.Segments;
                 int start = circuit.External ? (circuit.Trunk ? -1 : 1) : circuit.Stacked ? 1 : circuit.Finish ? (segments.Count % 2 == 0 ? -1 : 1) : 1;
+                if (circuit.Finish && s.WestBank)
+                {
+                    if (segments.Any(r => r.Dy == 0)) throw new InvalidOperationException("侧向带口需要独立通道");
+                    start = -start;
+                }
                 var dirs = circuit.External || circuit.Finish ? new[]
                 {
                     start
@@ -316,9 +321,9 @@ namespace FactoryCompass
                 if (circuit.Finish)
                 {
                     var tail=circuit.Segments.Last();
-                    tail.End=east;
-                    tail.ExitCross=used.Any(c=>c.Side>0 && c.Net!=circuit &&
-                        (c.Crosses(east,tail.Y) || (c.Bank||c.Net.Trunk) && c.Min-2<=tail.Y && tail.Y<=c.Max+2));
+                    tail.End=s.WestBank?west:east;
+                    tail.ExitCross=used.Any(c=>c.Side==(s.WestBank?-1:1) && c.Net!=circuit &&
+                        (c.Crosses(tail.End,tail.Y) || (c.Bank||c.Net.Trunk) && c.Min-2<=tail.Y && tail.Y<=c.Max+2));
                 }
             }
         }
@@ -431,6 +436,8 @@ namespace FactoryCompass
         {
             var side = used.Where(u => u.Side == sign).ToList();
             int border = ink ? 8 : 3;
+            if (s.WestBank && sign < 0 && side.Count == 0)
+                border = ink ? 6 : rows.Any(b=>b.N.Kind==4) ? 3 : 2;
             int min = sign > 0 ? rightEdge + border : 0;
             if (side.Count == 0)
                 return Math.Max(min, border);

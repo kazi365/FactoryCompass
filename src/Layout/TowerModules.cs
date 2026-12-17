@@ -32,6 +32,7 @@ namespace FactoryCompass {
             internal Need[] Group;
             internal int Missing;
             internal SupplyChain Sub;
+            internal Stock Setup;
             internal int Copies;
         }
 
@@ -228,8 +229,8 @@ namespace FactoryCompass {
                             over=Math.Min(over,page.Parts);failure="单张超出件数或场地限制";continue;
                         }
                         if(!belts){
-                            if(!page.TowerIn||!page.TowerOut||page.Docks<2)throw new InvalidDataException("模块缺少进出塔");
-                            if(group.Length>1&&page.Docks!=2)continue;
+                            if(!page.TowerIn||!page.TowerOut||page.Docks<1)throw new InvalidDataException("模块缺少进出塔");
+                            if(group.Length>1&&page.Docks>2)continue;
                         }
                         int missing=s.InGame?page.Layouts.Bill.Sum(p=>Math.Max(0,p.Value*banks-s.Bag(p.Key))):0;
                         if(best!=null&&AutoPlan.Safe(best.Pick.Trial)&&missing>=best.Missing)continue;
@@ -257,6 +258,7 @@ namespace FactoryCompass {
                             throw new InvalidDataException("塔模块出料与配方不符");
                         best=new ModulePage{Pick=page,Exports=local.Rates,Group=group,Missing=missing};
                         best.Sub=sub;
+                        best.Setup=probe.Fresh();
                         best.Copies=banks;
                         if(full&&missing==0)return best;
                         if(full)break;
@@ -270,7 +272,7 @@ namespace FactoryCompass {
         // Pack from each consumer towards its suppliers: shared intermediates
         // then need fewer dedicated export belts. Reverse the finished pages
         // for construction so suppliers still precede their consumers.
-        internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,bool compactGrid=false){
+        internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,bool compactGrid=false,ChainSheets previous=null,bool tight=false){
             // With no station technology, only independent copies of the
             // entire chain are valid. Never leave an intermediate to a
             // nonexistent tower or assume links between the copies.
@@ -308,7 +310,11 @@ namespace FactoryCompass {
                     string failure="";
                     int over=int.MaxValue,fewerAt=-1;
                     ModulePage selection=null;
-                    for(int size=Math.Max(1,span);size>=(belts?steps.Length:1);size--){
+                    if(previous!=null){
+                        selection=previous.PackModule(s,set.moduleChecks.Count,stop,ref set.ModuleTrials,tight,original.Dock==0);
+                        banks=selection.Copies;
+                    }
+                    else for(int size=Math.Max(1,span);size>=(belts?steps.Length:1);size--){
                         over=int.MaxValue;
                         selection=TryModule(plan,s,steps.Skip(cursor).Take(size).ToArray(),banks,set,stop,compactGrid,ref over,ref failure,out fewerAt);
                         if(selection!=null)break;
@@ -323,7 +329,7 @@ namespace FactoryCompass {
                     var best=selection.Pick;
                     var exports=selection.Exports;
                     cursor+=selection.Group.Length;
-                    var paper=best.Layouts.Pages[0];
+                    var paper=previous==null?best.Layouts.Pages[0]:RoundTripModule(best.Layouts.Pages[0],belts);
                     var record=best.Layouts.Strips[0];
                     // Keep a fast side branch from filling two full towers
                     // before another consumer of the same ingot gets its share.
@@ -352,7 +358,7 @@ namespace FactoryCompass {
                         set.Layouts.Strips.Add(record);set.Layouts.Delivery.Add(false);set.Flights.Add("");
                         foreach(var b in copy.buildings)AddBill(set.Layouts.Bill,b.itemId,1);
                     }
-                    best.Layouts.Pages[0]=set.Layouts.Pages.Last();
+                    if(previous==null)best.Layouts.Pages[0]=set.Layouts.Pages.Last();
                     set.moduleChecks.Insert(0,selection);
                     // Count observed internal production and constrain exported
                     // stages by the actual rate arriving at their supply tower.
