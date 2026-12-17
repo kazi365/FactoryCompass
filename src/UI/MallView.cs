@@ -68,7 +68,7 @@ namespace FactoryCompass {
             Label(body,"每种建筑勾选一次，生产设备按目标自动安排",136,591,491,34,13,Mute);
             if(mallUi.Basket.Count>0){
                 Right(body,"一张图，自动接好内部传送带",651,590,241,36,13,Teal);
-                ButtonAt(body,"下一步   设目标  →",905,590,187,36,OpenPlanning,2,14);
+                ButtonAt(body,"下一步：设目标  →",905,590,187,36,OpenPlanning,2,14);
             }else Right(body,"请至少勾选一种建筑",757,591,329,34,13,Mute);
         }
         void Setup() {

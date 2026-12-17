@@ -15,13 +15,24 @@ namespace FactoryCompass {
             string list=string.Join(",",new[]{id}.Concat(RecentProducts()).Distinct().Take(6).Select(i=>i.ToString()).ToArray());
             if(list!=recentItems.Value)recentItems.Value=list;
         }
+        // Three tasks own the home page. Everything else is a tool or a shortcut.
         void DashboardCard(int k,string name,string subtext,int id,Color accent,Action run){
-            var block=Border(body,20+218*k,121,210,76,k==0?C(0x11363e):Panel,Color.Lerp(Panel,accent,.30f),7);
+            const float width=280,height=100;
+            var block=Border(body,20+(width+12)*k,118,width,height,k==0?C(0x123a42):Panel,Color.Lerp(Panel,accent,k==0?.55f:.22f),10);
             ActionOn(block,run);
-            Icon(block,id,10,22,30);
-            Arrow(block,186,37,accent);
-            Title(block,name,49,12,126,25,20);
-            Label(block,subtext,49,39,150,24,12,Mute);
+            Round(block,16,16,4,height-32,accent,2);
+            Icon(block,id,30,26,46);
+            Title(block,name,88,20,160,30,22);
+            Label(block,subtext,88,52,172,26,12,Mute);
+            Arrow(block,width-26,height/2,accent);
+        }
+        void ToolChip(int k,string name,string subtext,int id,Action run){
+            const float width=281;
+            var chip=Round(body,20+(width+10.5f)*k,236,width,48,Panel,8);
+            ActionOn(chip,run);
+            Icon(chip,id,12,10,28);
+            Title(chip,name,50,0,96,48,15);
+            Label(chip,subtext,140,0,width-158,48,12,Mute);
         }
         void QuickRow(int[] items,int y,int h){
             Grid(body,"quick"+y,20,y,864,h,items.Length,6,39,(t,n,w)=>{
@@ -63,32 +74,33 @@ namespace FactoryCompass {
                 ButtonAt(body,"打开蓝图库",694,531,190,35,delegate{SelectGroup(0);bookSearch.text=query;Go(Page.Library);},0,13);
                 return;
             }
-            DashboardCard(0,"产线规划",World.Name(lineUi.Product),lineUi.Product,Teal,delegate{ResetPlanTabs();Go(Page.Calc);});
-            DashboardCard(1,"建筑超市","一张图生产多种建筑",GameIds.AssemblerI,Blue,delegate{OpenTask(Page.Choose);});
-            DashboardCard(2,"黑雾回收","筛选并导出掉落物",GameIds.AnalysisBase,Gold,delegate{Go(Page.Salvage);});
-            DashboardCard(3,"本地蓝图库","共 "+catalog.All.Count+" 张蓝图",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});
+            DashboardCard(0,"产线规划","上次  "+World.Name(lineUi.Product),lineUi.Product,Teal,delegate{ResetPlanTabs();Go(Page.Calc);});
+            DashboardCard(1,"建筑超市","勾选建筑，一张图全做出来",GameIds.AssemblerI,Blue,delegate{OpenTask(Page.Choose);});
+            DashboardCard(2,"蓝图库","本地 "+catalog.All.Count+" 张 · 收藏与换档",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});
+            ToolChip(0,"发电阵列","按功率出图",GameIds.ThermalPlant,()=>OpenPower(200));
+            ToolChip(1,"工厂监测","诊断 · 供需 · 验收",GameIds.Dispenser,OpenFactoryMonitor);
+            ToolChip(2,"黑雾回收","掉落物分拣",GameIds.AnalysisBase,delegate{Go(Page.Salvage);});
 
-            var recent=RecentProducts().Distinct().Take(6).ToArray();
-            Title(body,recent.Length>0?"最近使用":"开局常用",21,218,220,31,18);
-            ButtonAt(body,"发电阵列  ›",632,218,130,30,()=>OpenPower(200),1,13);
-            ButtonAt(body,"全部产品  ›",772,218,112,30,delegate{OpenProducts();},5,13);
-            if(recent.Length==0)recent=new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI,GameIds.ArcSmelter,GameIds.Dispenser,GameIds.TeslaTower};
-            QuickRow(recent,258,39);
-            Title(body,"常用精选",21,316,220,31,18);
-            var common=QuickProducts.Concat(Enumerable.Range(GameIds.BlueMatrix,6))
-                .Where(planner.Recipes.ContainsKey).Except(recent).Take(12).ToArray();
-            QuickRow(common,357,78);
+            // Recent picks first, then a fixed starter set. One list, one heading.
+            var recent=RecentProducts().Distinct().Take(6).ToList();
+            var starter=new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI,GameIds.ArcSmelter,GameIds.Dispenser,GameIds.TeslaTower};
+            var shortcuts=recent.Concat(recent.Count==0?starter:new int[0]).Concat(QuickProducts).Concat(Enumerable.Range(GameIds.BlueMatrix,6))
+                .Where(planner.Recipes.ContainsKey).Distinct().Take(12).ToArray();
+            Tile(body,20,302,864,1,LineC);
+            Title(body,recent.Count>0?"最近与常用":"开局常用",21,314,220,30,16);
+            ButtonAt(body,"全部产品  ›",772,315,112,28,delegate{OpenProducts();},5,12);
+            QuickRow(shortcuts,352,78);
 
-            Tile(body,20,462,864,1,LineC);
-            int width=864-(hasJob?206:0)-(pinPlanet!=null?122:0);
-            var monitor=Round(body,20,488,width,70,Panel,8);
-            ActionOn(monitor,OpenFactoryMonitor);
-            Title(monitor,"工厂监测",19,0,99,70,19);
-            Tile(monitor,119,23,1,24,LineC);
-            Label(monitor,"工厂诊断    ·    星球供需    ·    施工验收    ·    科技建议",141,0,width-185,70,13,Mute);
-            Arrow(monitor,width-23,34,Blue);
-            if(pinPlanet!=null)ButtonAt(body,"清除标记",32+width,501,110,44,delegate{pinPlanet=null;Dirty();},0,13);
-            if(hasJob)ButtonAt(body,job.Pages.IntegratedMall?"继续建造超市":"继续建造    "+(job.Page+1)+" / "+job.Pages.Layouts.Pages.Count,690,501,194,44,ResumeJob,1,13);
+            Tile(body,20,452,864,1,LineC);
+            if(hasJob){
+                var resume=Round(body,20,470,864,64,Selected,10);
+                ActionOn(resume,ResumeJob);
+                Icon(resume,job.Pages.IntegratedMall?GameIds.AssemblerI:job.Pages.Layouts.Pages[0].icon0,16,14,36);
+                Title(resume,job.Pages.IntegratedMall?"继续建造超市":"继续建造",64,0,260,64,17);
+                Label(resume,job.Pages.IntegratedMall?"回到建造步骤":"第 "+(job.Page+1)+" / "+job.Pages.Layouts.Pages.Count+" 张",230,0,420,64,13,Mute);
+                Arrow(resume,836,32,Teal);
+            }else Label(body,"直接输入产品名开始规划。Esc 返回上一级，"+toggle.Value+" 收起。",22,470,700,64,12,Ghost);
+            if(pinPlanet!=null)ButtonAt(body,"清除星球标记",hasJob?720:772,hasJob?545:487,hasJob?164:112,30,delegate{pinPlanet=null;Dirty();},0,12);
         }
         void TechPage(){
             Section("下一步科技",World.Playing?"根据当前进度":"开局参考");

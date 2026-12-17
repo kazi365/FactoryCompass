@@ -75,7 +75,10 @@ namespace FactoryCompass {
                 return;
             }
             if(planner.Spray==1&&!speedOnly)
-                ButtonAt(body,autoSpray.Value?"分层 ✓":"全链",36,sy+39,67,31,()=>{autoSpray.Value=!autoSpray.Value;Schedule();},autoSpray.Value?1:0,12);
+            {
+                var layered=ButtonAt(body,autoSpray.Value?"分工序 ✓":"全部喷",36,sy+39,67,31,()=>{autoSpray.Value=!autoSpray.Value;Schedule();},autoSpray.Value?1:0,12);
+                HintOn(layered,autoSpray.Value?"比较不喷、分工序喷和全喷，取更省的方案。点击改为全部喷涂。":"每道工序都喷涂。点击改为分工序比较。");
+            }
             else Label(body,"效果",36,sy+39,66,31,13,Mute);
             ChoiceList(body,110,sy+39,210,31,new[]{"额外产出","生产加速"},planner.Spray-1,delegate(int k){
                 if(k==0&&speedOnly){Alert("该循环配方不支持额外产出，可选择生产加速");return;}
@@ -209,10 +212,10 @@ namespace FactoryCompass {
         int manualLoop;
         void RouteOptions(){
             int id=lineUi.Product;
-            ChoiceList(body,354,13,152,33,new[]{"常规默认","优先稀有矿","省电省地"},(int)planner.Preference,k=>{
+            ChoiceList(body,354,13,152,31,new[]{"常规","稀有矿优先","省电省地"},(int)planner.Preference,k=>{
                 planner.Preference=(RoutePreference)k;
                 planner.Choices.Clear();manualLoop=0;Schedule();
-            },"路线  ");
+            },"路线 · ");
             var fs=planner.Recipes[id];int index;
             int pin=manualLoop!=0?manualLoop:planner.Choices.TryGetValue(id,out index)?fs[index].Id:0;
             var ids=fs.Select(f=>f.Id).Concat(planner.LoopRecipesFor(id).Select(f=>f.Id)).ToList();
@@ -280,26 +283,26 @@ namespace FactoryCompass {
         }
         void Workbench(){
             ButtonAt(body,"‹  返回",21,13,79,33,Back,0,14);
-            Selector(body,WorkWidth-230,13,105,33,"更多",delegate{
+            Selector(body,WorkWidth-230,13,105,31,"更多",delegate{
                 var entries=new List<MenuEntry>();
                 if(HasLayout&&lineUi.Displayed.Complete){
                     entries.Add(new MenuEntry("保存蓝图",SaveLive));
-                    if(World.Playing)entries.Add(new MenuEntry("查看布局",()=>UseLive(false)));
+                    if(World.Playing)entries.Add(new MenuEntry("分页建造",()=>UseLive(false)));
                 }
-                entries.Add(new MenuEntry("恢复默认",ResetControls));
+                entries.Add(new MenuEntry(lineUi.HideRoute?"显示合成路线":"隐藏合成路线",delegate{
+                    lineUi.HideRoute=!lineUi.HideRoute;
+                    if(lineUi.HideRoute)InvalidateLoads();
+                    Dirty();
+                }));
+                entries.Add(new MenuEntry("恢复默认设置",ResetControls));
                 return entries;
-            },0,164);
+            },0,176);
             if(desk.Return==null)Title(body,"产线规划",116,9,168,41,21);
             else{
                 Title(body,"补产",114,9,68,41,21);
                 bool canConnect=FeederReady();
                 ButtonAt(body,"外接并返回主线",210,13,135,33,canConnect?(Action)(()=>desk.Return(true)):null,canConnect?1:4,13);
             }
-            ButtonAt(body,lineUi.HideRoute?"展开路线":"收起路线",WorkWidth-350,13,105,33,delegate{
-                lineUi.HideRoute=!lineUi.HideRoute;
-                if(lineUi.HideRoute)InvalidateLoads();
-                Dirty();
-            },0,13);
             Tile(body,20,57,WorkWidth-40,1,LineC);
             double goal;
             bool valid=Goal(out goal);
@@ -386,8 +389,11 @@ namespace FactoryCompass {
                     set.Docks>0?World.Name(lineUi.Displayed.Equipment.Dock==1?GameIds.PLS:GameIds.ILS)+" × "+set.Docks:
                     set.OutfeedName+"   "+outgoing;
                 Right(map,ports,delivery?414:462,5,delivery?124:165,31,13,Teal);
-                if(delivery)ButtonAt(map,"实供试算",550,6,85,29,OpenSupplyCheck,1,13);
-                ButtonAt(map,"放大编辑",644,6,78,29,lineUi.Displayed.Complete?(Action)(()=>OpenLarge(bp)):null,lineUi.Displayed.Complete?1:4,13);
+                if(delivery){
+                    var trial=ButtonAt(map,"供料试算",550,6,85,29,OpenSupplyCheck,0,13);
+                    HintOn(trial,"填写各带头的实际到货量，看能产出多少");
+                }
+                ButtonAt(map,"放大",644,6,78,29,lineUi.Displayed.Complete?(Action)(()=>OpenLarge(bp)):null,lineUi.Displayed.Complete?1:4,13);
             }
             Tile(map,12,41,711,1,LineC);
             int h=height-88;
@@ -458,13 +464,13 @@ namespace FactoryCompass {
             var r=lineUi.Displayed.Pick;
             int total=r.Units.Values.Sum(x=>x.Count);
             double rate=r.Trial.Rate[lineUi.Product];bool slow=rate+.01<lineUi.PreviewModel.PerMinute;
-            Metric(358,r.SpecialLine||rate>lineUi.PreviewModel.PerMinute+.01?"满载预估 / 分":"预计出货 / 分",Num(Math.Round(rate,2)),slow?Gold:Teal);
+            Metric(358,r.SpecialLine||rate>lineUi.PreviewModel.PerMinute+.01?"满载产量 / 分":"预计产量 / 分",Num(Math.Round(rate,2)),slow?Gold:Teal);
             Metric(507,"占地",Num(r.Area)+" 格",Ice);
             Metric(655,"建造用料",Num(r.Parts)+" 件",Ice);
             Label(body,"总功率",803,509,56,23,12,Mute);
             ButtonAt(body,"配电方案",861,508,78,24,()=>OpenPower(r.TotalMW),0,12);
             Label(body,Num(r.TotalMW)+" MW",803,531,141,30,16,Ice,TextAnchor.MiddleLeft,true);
-            Metric(951,"折算原矿 / 分",Num(r.Raw),Teal);
+            Metric(951,"原矿当量 / 分",Num(r.Raw),Teal);
             string note=Comparison(r,goal);
             Label(body,FacilityPower(r),358,559,404,22,12,Blue);
             Label(body,note,358,581,404,24,12,Mute);

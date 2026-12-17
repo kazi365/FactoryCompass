@@ -8,8 +8,11 @@ namespace FactoryCompass {
     public sealed partial class Assistant {
         const int W=904,H=588;
         static Color C(int hex,float a=1f) { return new Color(((hex>>16)&255)/255f,((hex>>8)&255)/255f,(hex&255)/255f,a); }
-        static readonly Color Ink=C(0x081426),Side=C(0x0b192c),Panel=C(0x12263c),Strip=C(0x1c354d),LineC=C(0x27405a),
-            Teal=C(0x65ecd1),Ice=C(0xf0f7ff),Mute=C(0xb2c7da),Ghost=C(0x8ba7bf),Gold=C(0xffce82),Selected=C(0x14454c),Blue=C(0x94d5ff);
+        // One accent (teal) for the current choice and the main action,
+        // amber only for problems, blue only for facts worth reading.
+        static readonly Color Ink=C(0x0a1322),Side=C(0x0f1a2b),Panel=C(0x15233a),Strip=C(0x1d2e46),LineC=C(0x26384f),
+            Teal=C(0x5ce1c6),Ice=C(0xedf3fa),Mute=C(0xa3b6ca),Ghost=C(0x71879e),Gold=C(0xf6c36f),Selected=C(0x173f49),Blue=C(0x8fc9f5),
+            Band=C(0x132036);
         RectTransform root,window,body,toast;
         Canvas canvas;
         Font font;
@@ -248,9 +251,13 @@ namespace FactoryCompass {
             Resize();
             window.sizeDelta=new Vector2(w,h);
             body=Box(window,"Panel",0,0,w,h);
-            Round(body,-7,3,w+14,h+10,C(0x020918,.35f),24);
-            Round(body,-1,-1,w+2,h+2,C(0x395672),19);
-            Round(body,0,0,w,h,Side,18,true);
+            Round(body,-10,4,w+20,h+14,C(0x01060f,.42f),26);
+            Round(body,-1,-1,w+2,h+2,C(0x2c4360),15);
+            Round(body,0,0,w,h,Side,14,true);
+            // A quiet title band keeps every page's back button, title and
+            // close button on one strip without drawing more frames.
+            Round(body,0,0,w,57,Band,14);
+            Tile(body,0,43,w,14,Band);
             if(page==Page.Home) Home();
             else if(page==Page.Enlarge)LargeView();
             else if(page==Page.Salvage)SalvageView();
@@ -266,7 +273,7 @@ namespace FactoryCompass {
             else if(page==Page.Upgrade) UpgradePanel();
             else if(page>=Page.Library) Book();
             else Calculator();
-            ButtonAt(body,"关闭   "+toggle.Value,w-110,13,90,33,Hide,0,13);
+            ButtonAt(body,"关闭  "+toggle.Value,w-106,13,86,31,Hide,0,12);
             Field(worldFilter,ViewingMonitor(MonitorTab.Supply));
             Field(quickFind,page==Page.Home);
             Field(mallSearch,page==Page.Choose);

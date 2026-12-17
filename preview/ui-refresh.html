@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FactoryCompass 新界面预览</title>
+<style>
+:root{
+  --ink:#0a1322;--side:#0f1a2b;--panel:#15233a;--strip:#1d2e46;--line:#26384f;--band:#132036;
+  --teal:#5ce1c6;--ice:#edf3fa;--mute:#a3b6ca;--ghost:#71879e;--gold:#f6c36f;--sel:#173f49;--blue:#8fc9f5;
+  --font:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font);color:var(--ice);background:#05080f;overflow:hidden;font-size:13px;user-select:none}
+/* a stand-in for the game behind the overlay */
+#scene{position:fixed;inset:0;background:
+  radial-gradient(1200px 700px at 70% 30%,rgba(60,110,170,.25),transparent 60%),
+  radial-gradient(900px 600px at 15% 80%,rgba(255,170,80,.10),transparent 60%),
+  repeating-linear-gradient(90deg,rgba(255,255,255,.025) 0 1px,transparent 1px 64px),
+  repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 64px),#0b1220}
+#scene::after{content:"";position:absolute;inset:0;background:rgba(2,10,25,.65)}
+#hud{position:fixed;left:0;right:0;top:0;height:44px;display:flex;align-items:center;gap:12px;padding:0 16px;
+  background:rgba(5,9,16,.85);border-bottom:1px solid #1b2a3d;z-index:20;font-size:12px;color:var(--mute)}
+#hud b{color:var(--ice);font-size:13px}
+#hud .sp{flex:1}
+#hud button{font:inherit;color:var(--ice);background:#1a2638;border:1px solid #2a3c55;border-radius:6px;padding:5px 10px;cursor:pointer}
+#hud button.on{background:var(--sel);color:var(--teal);border-color:#2a6a6a}
+#hud kbd{font-family:inherit;background:#1a2638;border:1px solid #2a3c55;border-radius:4px;padding:0 5px;color:var(--ice)}
+#stage{position:fixed;left:0;right:0;top:44px;bottom:0;display:flex;align-items:center;justify-content:center;z-index:5}
+#stage.notes{right:340px}
+#win{position:relative;flex:none;transform-origin:center center;background:var(--side);border:1px solid #2c4360;border-radius:14px;
+  box-shadow:0 10px 50px rgba(1,6,15,.6)}
+#win.hidden{display:none}
+.band{position:absolute;left:0;top:0;right:0;height:57px;background:var(--band);border-radius:14px 14px 0 0;border-bottom:1px solid var(--line)}
+.abs{position:absolute}
+.t{position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25}
+.title{font-weight:700;color:var(--ice)}
+.mute{color:var(--mute)}.ghost{color:var(--ghost)}.teal{color:var(--teal)}.gold{color:var(--gold)}.blue{color:var(--blue)}
+.btn{position:absolute;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:6px;background:var(--strip);
+  color:var(--ice);cursor:pointer;white-space:nowrap;transition:filter .07s}
+.btn:hover{filter:brightness(1.35)}.btn:active{filter:brightness(.8)}
+.btn.sel{background:var(--sel);color:var(--teal);font-weight:700}
+.btn.primary{background:var(--teal);color:var(--ink);font-weight:700}
+.btn.quiet{background:var(--panel);color:var(--blue)}
+.btn.off{background:var(--side);color:var(--ghost);cursor:default;filter:none}
+.card{position:absolute;border-radius:10px;background:var(--panel)}
+.well{position:absolute;border-radius:10px;background:var(--ink);border:1px solid var(--line)}
+.rule{position:absolute;height:1px;background:var(--line)}
+.sel-box{position:absolute;display:flex;align-items:center;border-radius:6px;background:var(--strip);cursor:pointer;padding:0 28px 0 12px;white-space:nowrap}
+.sel-box::after{content:"";position:absolute;right:12px;top:50%;width:6px;height:6px;border-right:1.6px solid var(--blue);border-bottom:1.6px solid var(--blue);transform:translateY(-70%) rotate(45deg)}
+.sel-box:hover{filter:brightness(1.3)}
+.input{position:absolute;display:flex;align-items:center;border-radius:6px;background:var(--ink);border:1px solid #41617b;padding:0 10px}
+.input input{all:unset;width:100%;color:var(--ice);font:inherit;font-size:14px;caret-color:var(--teal)}
+.input input::placeholder{color:var(--ghost)}
+.ico{display:inline-flex;align-items:center;justify-content:center;border-radius:6px;flex:none;font-weight:700;color:#08111d;
+  background:linear-gradient(145deg,hsl(var(--h) 75% 70%),hsl(var(--h) 60% 45%));box-shadow:inset 0 -2px 0 rgba(0,0,0,.25)}
+.tabs{position:absolute;display:flex;border-bottom:1px solid var(--line)}
+.tab{flex:1;display:flex;align-items:center;justify-content:center;color:var(--mute);cursor:pointer;position:relative;border-radius:6px 6px 0 0}
+.tab:hover{color:var(--ice)}
+.tab.on{color:var(--teal);font-weight:700;background:var(--panel)}
+.tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:3px;border-radius:2px;background:var(--teal)}
+.row{position:absolute;left:0;right:0;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:5px}
+.scroll{position:absolute;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--blue) var(--strip)}
+.arrow{position:absolute;width:16px;height:2px;background:currentColor}
+.arrow::after{content:"";position:absolute;right:0;top:-4px;width:8px;height:8px;border-right:2px solid currentColor;border-top:2px solid currentColor;transform:rotate(45deg)}
+/* flyouts, tooltips and the footer toast live above the window */
+#layer{position:absolute;inset:0;pointer-events:none}
+.menu{position:absolute;pointer-events:auto;background:#102337;border:1px solid #41637c;border-radius:9px;padding:5px;box-shadow:0 6px 24px rgba(3,9,20,.6);z-index:4}
+.menu .mi{display:flex;align-items:center;justify-content:space-between;gap:16px;height:35px;padding:0 11px;border-radius:5px;cursor:pointer;font-size:14px}
+.menu .mi:nth-child(odd){background:var(--panel)}.menu .mi:nth-child(even){background:var(--strip)}
+.menu .mi:hover{filter:brightness(1.3)}.menu .mi.on{color:var(--teal);background:var(--sel)}
+.tip{position:absolute;pointer-events:none;max-width:262px;background:#102337;border:1px solid #41637c;border-radius:9px;padding:8px 13px;font-size:13px;line-height:1.45;white-space:pre-line;box-shadow:0 6px 24px rgba(3,9,20,.6);z-index:5}
+.modal{position:absolute;inset:0;background:rgba(0,0,0,.4);pointer-events:auto;z-index:3}
+#toast{position:absolute;left:50%;transform:translateX(-50%);bottom:-58px;min-width:60%;padding:13px 20px;text-align:center;color:var(--gold);
+  background:#122b40;border:1px solid #597185;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+/* side notes: what changed and why */
+#notes{position:fixed;right:0;top:44px;bottom:0;width:340px;background:#0a111c;border-left:1px solid #1b2a3d;overflow:auto;padding:16px 18px 30px;z-index:10;display:none}
+#notes.show{display:block}
+#notes h2{font-size:15px;margin:4px 0 10px}#notes h3{font-size:13px;color:var(--teal);margin:16px 0 6px}
+#notes p,#notes li{color:var(--mute);line-height:1.6;font-size:12.5px}#notes ul{padding-left:16px}
+#notes .was{color:var(--ghost);text-decoration:line-through}
+#notes .num{display:inline-block;min-width:44px;color:var(--ice);font-weight:700}
+.slider{position:absolute;height:28px;cursor:pointer}
+.slider .track{position:absolute;left:6px;right:6px;top:12px;height:4px;background:var(--line);border-radius:2px}
+.slider .fill{position:absolute;left:6px;top:12px;height:4px;background:var(--teal);border-radius:2px;opacity:.5}
+.slider .knob{position:absolute;top:5px;width:12px;height:18px;margin-left:-6px;border-radius:3px;background:var(--teal)}
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="hud">
+  <b>FactoryCompass 新界面预览</b><span>分支 claude/ui-refresh · 静态模拟，数字为示意</span>
+  <span class="sp"></span>
+  <span><kbd>F8</kbd> 开关窗口 · <kbd>Esc</kbd> 返回</span>
+  <button id="notesBtn">改了什么</button>
+</div>
+<div id="stage"><div id="win"><div id="page"></div><div id="layer"></div><div id="toast"></div></div></div>
+<aside id="notes"></aside>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const win=$('#win'),pageEl=$('#page'),layer=$('#layer'),toastEl=$('#toast'),stage=$('#stage');
+// In-game font roles: body text, captions and headings snap to 12/13/14/17 px.
+const fs=s=>s<=12?s:s<18?13:s<22?14:17;
+// Items: [hue, glyph]. Placeholder icons stand in for the game's sprites.
+const ITEMS={'电磁矩阵':[205,'蓝'],'能量矩阵':[2,'红'],'结构矩阵':[46,'黄'],'信息矩阵':[275,'紫'],'引力矩阵':[128,'绿'],'宇宙矩阵':[210,'白'],
+ '涡轮':[190,'涡'],'电动机':[30,'电'],'处理器':[160,'处'],'磁线圈':[22,'磁'],'电路板':[140,'板'],'齿轮':[210,'齿'],'铁块':[215,'铁'],'铜块':[18,'铜'],
+ '钢材':[220,'钢'],'石墨烯':[0,'墨'],'量子芯片':[285,'量'],'框架材料':[35,'框'],'有机晶体':[120,'晶'],'增产剂 Mk.III':[175,'增'],'空间翘曲器':[265,'曲'],
+ '小型运载火箭':[10,'箭'],'星际物流运输站':[200,'星'],'行星物流运输站':[190,'行'],'极速传送带':[200,'带'],'传送带':[45,'带'],'分拣器':[30,'拣'],
+ '制造台 Mk.I':[205,'造'],'电弧熔炉':[15,'炉'],'物流配送器':[255,'配'],'电力感应塔':[55,'塔'],'风力涡轮机':[180,'风'],'火力发电厂':[8,'火'],
+ '战场分析基站':[300,'析'],'小型储物仓':[30,'仓'],'矩阵研究站':[230,'研'],'铁矿':[215,'矿'],'铜矿':[18,'矿'],'石矿':[30,'石'],'煤矿':[0,'煤'],
+ '硅石':[200,'硅'],'钛块':[250,'钛'],'玻璃':[190,'玻'],'塑料':[320,'塑'],'硫酸':[60,'硫'],'氢':[180,'氢'],'精炼油':[40,'油'],'高纯硅块':[200,'硅'],
+ '电磁涡轮':[190,'涡'],'超级磁场环':[275,'环'],'粒子容器':[150,'粒'],'采矿机':[30,'采'],'抽水站':[200,'水'],'化工厂':[160,'化'],'集装分拣器':[25,'集'],
+ '卫星配电站':[240,'卫'],'太阳能板':[50,'光'],'蓄电器':[90,'蓄'],'喷涂机':[320,'喷'],'四向分流器':[190,'分'],'自动集装机':[25,'装']};
+const ico=(n,s=22)=>{const d=ITEMS[n]||[210,n[0]];return `<span class="ico" style="--h:${d[0]};width:${s}px;height:${s}px;font-size:${Math.round(s*.48)}px">${d[1]}</span>`};
+const S={page:'home',trail:[],product:'电磁矩阵',rate:'90',seconds:false,preset:0,editing:false,weights:[30,25,20,25],tab:0,routeTab:0,
+ hideRoute:false,routeScale:1,query:'',hidden:false,spray:0,layered:true,focus:'',mall:new Set(['传送带','分拣器','制造台 Mk.I']),mallTab:0,
+ lib:0,mon:0,diag:0,job:true,prodTab:0,recent:['电磁矩阵','电动机','处理器','齿轮']};
+let acts=[];
+const act=f=>{acts.push(f);return acts.length-1};
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+// Absolute primitives in window pixels, mirroring the C# helpers.
+function T(x,y,w,h,s,o={}){const sz=fs(o.size||13);return `<div class="t ${o.cls||''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;line-height:${o.wrap?1.45:h+'px'};font-size:${sz}px;text-align:${o.align||'left'};${o.bold?'font-weight:700;':''}${o.wrap?'white-space:normal;':''}${o.style||''}">${s}</div>`}
+const Title=(x,y,w,h,s,size=20,cls='')=>T(x,y,w,h,s,{size,bold:1,cls:'title '+cls});
+function B(x,y,w,h,s,kind,f,o={}){const id=f?act(f):-1;return `<div class="btn ${f?kind||'':'off'}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;font-size:${fs(o.size||13)}px" ${id>=0?`data-act="${id}"`:''} ${o.tip?`data-tip="${esc(o.tip)}"`:''}>${s}</div>`}
+const R=(x,y,w,h,cls='card',st='')=>`<div class="${cls}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;${st}"></div>`;
+const Rule=(x,y,w)=>`<div class="rule" style="left:${x}px;top:${y}px;width:${w}px"></div>`;
+function Sel(x,y,w,h,s,items,o={}){const id=act(el=>menu(el,items,o.menuW||Math.max(w,180)));return `<div class="sel-box" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;font-size:${fs(14)}px" data-act="${id}" data-pass>${s}</div>`}
+function Tabs(x,y,w,h,caps,cur,f){return `<div class="tabs" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">${caps.map((c,i)=>`<div class="tab ${i==cur?'on':''}" ${i==cur?'':`data-act="${act(()=>f(i))}"`}>${c}</div>`).join('')}</div>`}
+function Opts(x,y,w,h,names,cur,f,size=13,tips){const step=(w+4)/names.length;return names.map((n,i)=>B(x+step*i,y,step-4,h,n,i==cur?'sel':'',()=>f(i),{size,tip:tips&&tips[i]})).join('')}
+function toast(m){toastEl.textContent=m;toastEl.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>toastEl.classList.remove('show'),3200)}
+function go(p){closeLayer();if(S.page!==p){S.trail.push(S.page);S.page=p}draw()}
+function back(){if(closeLayer())return;if(S.page==='home'){toggle();return}S.page=S.trail.pop()||'home';draw()}
+function toggle(){S.hidden=!S.hidden;win.classList.toggle('hidden',S.hidden);if(!S.hidden){S.page='home';S.trail=[];draw()}}
+const SIZES={home:[904,588],calc:[1404,684],calcSlim:[1112,684],products:[1112,640],choose:[1112,640],library:[1112,640],monitor:[904,588],power:[904,588],salvage:[904,588]};
+function fit(){const [w,h]=SIZES[S.page==='calc'&&S.hideRoute?'calcSlim':S.page];win.style.width=w+'px';win.style.height=h+'px';
+ const r=stage.getBoundingClientRect();const k=Math.min(1.25,(r.width-40)/w,(r.height-90)/h);win.style.transform=`scale(${k})`;win.dataset.k=k}
+function frame(w){return `<div class="band"></div>`}
+function draw(){acts=[];closeLayer();const [w]=SIZES[S.page==='calc'&&S.hideRoute?'calcSlim':S.page];
+ const body=(PAGES[S.page]||PAGES.home)();
+ pageEl.innerHTML=frame(w)+body+B(w-106,13,86,31,'关闭  F8','',toggle,{size:12});fit();
+ const q=pageEl.querySelector('[data-focus]');if(q){q.focus();const v=q.value;q.value='';q.value=v}}
+const PAGES={};
+// ---------- Home ----------
+function Card(k,name,sub,item,accent,f){const w=280,h=100,x=20+(w+12)*k,y=118;
+ return `<div class="card" data-act="${act(f)}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;cursor:pointer;background:${k==0?'#123a42':'var(--panel)'};border:1px solid ${k==0?'#2c6f6d':'#22364d'}" onmouseover="this.style.filter='brightness(1.25)'" onmouseout="this.style.filter=''">
+ ${R(16,16,4,h-32,'card','background:'+accent+';border-radius:2px')}<div class="abs" style="left:30px;top:27px">${ico(item,46)}</div>
+ ${Title(88,20,160,30,name,22)}${T(88,52,172,26,sub,{size:12,cls:'mute'})}<div class="arrow" style="left:${w-36}px;top:${h/2}px;color:${accent}"></div></div>`}
+function Chip(k,name,sub,item,f){const w=281,x=20+(w+10.5)*k;return `<div class="card" data-act="${act(f)}" style="left:${x}px;top:236px;width:${w}px;height:48px;border-radius:8px;cursor:pointer" onmouseover="this.style.filter='brightness(1.3)'" onmouseout="this.style.filter=''">
+ <div class="abs" style="left:12px;top:10px">${ico(item,28)}</div>${Title(50,0,96,48,name,15)}${T(140,0,w-158,48,sub,{size:12,cls:'mute'})}</div>`}
+function quickGrid(items,y){const cw=(864+5)/6-5;return items.map((n,i)=>`<div class="row" data-act="${act(()=>toProduct(n))}" style="left:${20+(cw+5)*(i%6)}px;right:auto;width:${cw}px;top:${y+39*Math.floor(i/6)}px;height:35px;background:${Math.floor(i/6)%2?'#102036':'var(--panel)'};cursor:pointer" onmouseover="this.style.filter='brightness(1.3)'" onmouseout="this.style.filter=''">${ico(n,22)}<span style="font-size:${n.length>=8?12:13}px">${n}</span></div>`).join('')}
+function toProduct(n){S.product=n;S.recent=[n,...S.recent.filter(x=>x!==n)].slice(0,6);S.tab=0;go('calc')}
+PAGES.home=()=>{
+ let h=[0,1,2].map(i=>R(22+i*8,30-i*5,5,10+i*5,'card','border-radius:2px;background:'+(i?'var(--teal)':'var(--blue)'))).join('');
+ h+=Title(58,9,174,40,'工业助手',23)+B(240,14,248,30,'已是最新 v0.3.5','quiet',()=>toast('已是最新版本'),{size:12,tip:'从腾讯云镜像检查新版本'});
+ h+=T(503,10,268,39,'试玩星球 · 母星',{size:13,cls:'mute',align:'right'});
+ h+=`<div class="input" style="left:19px;top:66px;width:779px;height:37px"><input data-focus value="${esc(S.query)}" placeholder="搜产品或蓝图，例如  涡轮  /  黄糖  /  建筑超市" oninput="S.query=this.value;draw()"></div>`;
+ h+=B(805,67,79,35,S.query?'清除':'搜索',S.query?'':'sel',()=>{S.query='';draw()});
+ const q=S.query.trim();
+ if(q){const ps=Object.keys(ITEMS).filter(n=>n.includes(q));const bs=BOOKS.filter(b=>b[0].includes(q)||b[2].includes(q));
+  h+=Title(20,111,274,32,'产品   '+ps.length,18)+Title(383,111,397,32,'蓝图   '+bs.length,18);
+  h+=`<div class="scroll" style="left:20px;top:151px;width:345px;height:363px">${ps.map((n,i)=>`<div class="row" data-act="${act(()=>toProduct(n))}" style="position:relative;height:31px;margin-bottom:2px;background:${i%2?'#102036':'var(--panel)'};cursor:pointer">${ico(n,23)}<span style="flex:1">${n}</span><span class="teal" style="font-size:12px">规划  ›</span></div>`).join('')||'<p class="mute" style="text-align:center;padding-top:110px">没有匹配产品</p>'}</div>`;
+  h+=`<div class="scroll" style="left:383px;top:151px;width:501px;height:363px">${bs.map((b,i)=>`<div class="row" data-act="${act(()=>{S.lib=0;go('library')})}" style="position:relative;height:31px;margin-bottom:2px;background:${i%2?'#102036':'var(--panel)'};cursor:pointer"><span style="flex:1;padding-left:4px">${b[0]}</span><span class="blue" style="font-size:12px">${b[2]}</span></div>`).join('')||'<p class="mute" style="text-align:center;padding-top:110px">没有匹配蓝图</p>'}</div>`;
+  h+=B(20,531,193,35,'打开产品列表','',()=>go('products'))+B(694,531,190,35,'打开蓝图库','',()=>go('library'));return h}
+ h+=Card(0,'产线规划','上次  '+S.product,S.product,'var(--teal)',()=>{S.tab=0;go('calc')});
+ h+=Card(1,'建筑超市','勾选建筑，一张图全做出来','制造台 Mk.I','var(--blue)',()=>go('choose'));
+ h+=Card(2,'蓝图库','本地 '+BOOKS.length+' 张 · 收藏与换档','星际物流运输站','#b5abff',()=>go('library'));
+ h+=Chip(0,'发电阵列','按功率出图','火力发电厂',()=>go('power'))+Chip(1,'工厂监测','诊断 · 供需 · 验收','物流配送器',()=>go('monitor'))+Chip(2,'黑雾回收','掉落物分拣','战场分析基站',()=>go('salvage'));
+ const quick=[...new Set([...S.recent,'涡轮','电动机','处理器','磁线圈','量子芯片','石墨烯','框架材料','有机晶体','增产剂 Mk.III','空间翘曲器','能量矩阵','结构矩阵'])].slice(0,12);
+ h+=Rule(20,302,864)+Title(21,314,220,30,'最近与常用',16)+B(772,315,112,28,'全部产品  ›','quiet',()=>go('products'),{size:12});
+ h+=quickGrid(quick,352)+Rule(20,452,864);
+ if(S.job)h+=`<div class="card" data-act="${act(()=>{toast('打开建造步骤：第 2 / 3 张');})}" style="left:20px;top:470px;width:864px;height:64px;background:var(--sel);cursor:pointer" onmouseover="this.style.filter='brightness(1.2)'" onmouseout="this.style.filter=''"><div class="abs" style="left:16px;top:14px">${ico('处理器',36)}</div>${Title(64,0,260,64,'继续建造',17)}${T(230,0,420,64,'第 2 / 3 张',{size:13,cls:'mute'})}<div class="arrow teal" style="left:820px;top:32px"></div></div>`;
+ else h+=T(22,470,700,64,'直接输入产品名开始规划。Esc 返回上一级，F8 收起。',{size:12,cls:'ghost'});
+ return h};
+const BOOKS=[['电磁矩阵 90/分 · 黄带一体','电磁矩阵','当前阶段'],['电磁矩阵 45/分 · 开局单页','电磁矩阵','各阶段精选'],['电动机 6/分 · 开局','电动机','当前阶段'],
+ ['处理器 30/分 · 一体图','处理器','我的定制'],['钢材 90/分','钢材','我的定制'],['开局超市 · 七件套','制造台 Mk.I','我的定制'],['火力发电 · 铺设4次','火力发电厂','发电阵列'],
+ ['黑雾回收 · 2站','战场分析基站','黑雾回收'],['量子芯片 12/分 · 塔模块','量子芯片','各阶段精选'],['石墨烯 60/分','石墨烯','收藏']];
+// ---------- Production planning (workbench) ----------
+const PRESETS=['均衡','省地','省电','省矿','施工'];
+const PRESET_TIPS=['占地、件数、功率和原矿兼顾','优先少占地、少用建筑','优先低功耗设备','优先少耗原矿，含增产剂折算','优先少拆页、少接口、走带清晰'];
+// area, parts, MW, raw multipliers per preset (illustrative only)
+const SHAPE=[[1,1,1,1],[.86,.92,1.03,1],[1.08,1.05,.9,1],[1.04,1.02,1.04,.93],[1.05,1.02,1,1],[.95,.97,.97,.98]];
+function goal(){const v=parseFloat(String(S.rate).replace(/[×x*]/g,'*').split('*').reduce((a,b)=>a*(parseFloat(b)||0),1));return isFinite(v)&&v>0?v*(S.seconds?60:1):0}
+function metrics(p=S.preset){const g=goal(),k=g/90,m=SHAPE[p];return{rate:g,area:Math.round(527*k*m[0]),parts:Math.round(148*k*m[1]),mw:+(9.6*k*m[2]).toFixed(2),raw:Math.round(180*k*m[3]),aux:+(0.42*k).toFixed(2),labs:Math.ceil(24*k)}}
+const n=v=>Number(v).toLocaleString('en-US',{maximumFractionDigits:3});
+function choice(y,label,cap,items,h,pick,cur=0){return T(36,y,72,h,label,{size:13})+Sel(110,y,210,h,cap,items.map((t,i)=>({t,on:i==cur,f:()=>pick?pick(i):toast(label+'：'+t)})))}
+function blueprint(w,h){// stylised top view: smelters, assemblers, stacked labs, belts and sorters
+ let s=`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;for(let x=0;x<w;x+=28)s+=`<line x1="${x}" y1="0" x2="${x}" y2="${h}" stroke="rgba(46,92,128,.23)"/>`;for(let y=0;y<h;y+=28)s+=`<line x1="0" y1="${y}" x2="${w}" y2="${y}" stroke="rgba(46,92,128,.23)"/>`;
+ const rows=[{y:h*.2,n:7,item:'铁块',c:'#f0a35a'},{y:h*.5,n:8,item:'磁线圈',c:'#5ce1c6'},{y:h*.8,n:8,item:'电磁矩阵',c:'#8fc9f5'}];const x0=w*.12,span=w*.8;
+ rows.forEach((r,ri)=>{const step=span/r.n,size=Math.min(step*.72,44);const by=r.y+(ri==2?-size*.95:size*.95);
+  s+=`<line x1="${x0-20}" y1="${by}" x2="${x0+span}" y2="${by}" stroke="#f9c45a" stroke-width="4" stroke-linecap="round"/>`;
+  for(let i=0;i<r.n;i++){const cx=x0+step*i+step/2;const hi=S.focus&&S.focus===r.item;
+   s+=`<line x1="${cx}" y1="${r.y}" x2="${cx}" y2="${by}" stroke="#ff9c4a" stroke-width="2.4"/>`;
+   s+=`<rect x="${cx-size/2}" y="${r.y-size/2}" width="${size}" height="${size}" rx="6" fill="${hi?'#169074':'#12424a'}" stroke="${hi?'#ffe25c':'#38d1c2'}" stroke-width="${hi?2.5:1.4}"/>`;
+   s+=`<text x="${cx}" y="${r.y+size*.18}" text-anchor="middle" font-size="${size*.45}" font-weight="700" fill="${r.c}">${ITEMS[r.item]?ITEMS[r.item][1]:r.item[0]}</text>`;
+   if(ri==2)s+=`<rect x="${cx+size*.12}" y="${r.y-size*.78}" width="22" height="14" rx="4" fill="#173f49"/><text x="${cx+size*.12+11}" y="${r.y-size*.78+11}" text-anchor="middle" font-size="10" fill="#5ce1c6" font-weight="700">×3</text>`}});
+ s+=`<rect x="${x0-34}" y="${h*.2-12}" width="22" height="22" rx="5" fill="#1d2e46" stroke="#8fc9f5"/><text x="${x0-23}" y="${h*.2+4}" text-anchor="middle" font-size="11" fill="#8fc9f5">矿</text>`;
+ return s+'</svg>'}
+PAGES.calc=()=>{const W=S.hideRoute?1112:1404,m=metrics(),ok=m.rate>0&&m.rate<=10000;let h='';
+ h+=B(21,13,79,31,'‹  返回','',back,{size:14})+Title(116,9,168,41,'产线规划',21);
+ h+=Sel(354,13,152,31,'路线 · 常规',[{t:'常规',on:1},{t:'稀有矿优先'},{t:'省电省地'}].map(o=>({...o,f:()=>toast('配方路线：'+o.t)})));
+ h+=Sel(514,13,200,31,'自动配方',[{t:'自动配方',on:1},{t:S.product,note:'#9'}].map(o=>({...o,f:()=>toast(o.t)})));
+ if(!S.hideRoute)h+=T(722,10,W-1080,39,S.product+'  ·  需接入 2 种原料',{size:13,cls:'blue'});
+ h+=Sel(W-230,13,105,31,'更多',[{t:'保存蓝图',f:()=>toast('已存入「我的定制」，新增 1 张。')},{t:'分页建造',f:()=>toast('打开建造步骤')},
+  {t:S.hideRoute?'显示合成路线':'隐藏合成路线',f:()=>{S.hideRoute=!S.hideRoute;draw()}},{t:'恢复默认设置',f:()=>{Object.assign(S,{preset:0,rate:'90',seconds:false,spray:0,editing:false});draw();toast('已恢复默认设置')}}],{menuW:176});
+ h+=Rule(20,57,W-40)+R(20,66,316,597,'card','border-radius:13px');
+ // product + goal
+ h+=`<div class="card" data-act="${act(()=>go('products'))}" style="left:35px;top:80px;width:286px;height:51px;background:var(--strip);border-radius:9px;cursor:pointer" onmouseover="this.style.filter='brightness(1.3)'" onmouseout="this.style.filter=''"><div class="abs" style="left:9px;top:7px">${ico(S.product,37)}</div>${Title(56,0,159,51,S.product,16)}${T(211,0,63,51,'更换  ›',{size:13,cls:'blue',align:'right'})}</div>`;
+ h+=T(36,137,130,29,'目标产量',{size:13,cls:'mute'})+T(169,137,151,29,'按本档科技与背包',{size:12,cls:'ghost',align:'right'});
+ h+=`<div class="input" style="left:35px;top:169px;width:153px;height:41px"><input value="${esc(S.rate)}" placeholder="如 60 × 3" style="font-weight:700" oninput="S.rate=this.value;clearTimeout(window.rt);window.rt=setTimeout(()=>{draw();const i=document.querySelector('#page .input input');i.focus();i.setSelectionRange(99,99)},250)"></div>`;
+ h+=Opts(196,170,124,39,['每分','每秒'],S.seconds?1:0,i=>{if(S.seconds!=(i==1)){const g=goal();S.seconds=i==1;S.rate=String(+(S.seconds?g/60:g).toFixed(3));}draw()});
+ h+=PRESETS.map((p,i)=>{const idx=i==4?5:i;return B(36+57.6*i,219,53.6,30,p,S.preset==idx?'sel':'',()=>{if(S.preset!==idx){S.ref=S.preset;S.preset=idx;toast('已切换为「'+p+'」，按当前库存重新匹配')}draw()},{size:12,tip:PRESET_TIPS[i]})}).join('');
+ h+=B(36,254,140,27,'自定义权重'+(S.preset==4?' ✓':'')+(S.editing?'  ▾':'  ▸'),S.preset==4?'sel':'quiet',()=>{S.editing=!S.editing;draw()},{size:12,tip:'当前权重\n占地 / 件数 / 设备功率 / 原矿\n'+S.weights.join('% / ')+'%'});
+ h+=B(232,254,88,27,'对比候选','quiet',ok?openCandidates:null,{size:12,tip:'查看同样达标的其他方案，逐项对比差值'});
+ if(S.editing){['占地','建筑件数','供电','折算原矿'].forEach((t,i)=>{const y=293+i*40;h+=T(36,y,67,28,t,{size:12})+T(279,y,41,28,S.weights[i],{size:13,cls:'teal',align:'right'});
+   h+=`<input type="range" min="0" max="100" value="${S.weights[i]}" style="position:absolute;left:106px;top:${y+4}px;width:172px;accent-color:#5ce1c6" oninput="this.parentNode.querySelectorAll('.wv')[${i}].textContent=this.value" onchange="S.weights[${i}]=+this.value;S.preset=4;draw()">`});
+  h=h.replace(/(<div class="t teal"[^>]*>)(\d+)(<\/div>)/g,'$1<span class="wv">$2</span>$3');
+  h+=T(36,452,284,26,'松开即应用，全部为零时使用均衡',{size:12,cls:'mute'})+B(36,482,284,32,'应用并收起','sel',()=>{S.preset=4;S.editing=false;draw()},{size:13});
+ }else{h+=Title(36,285,132,30,'设备等级',14)+B(237,285,83,28,'全部自动','quiet',()=>toast('设备等级已全部改为自动'),{size:12});
+  [['熔炉','电弧熔炉'],['制造台','制造台 Mk.I'],['研究站','矩阵研究站'],['传送带','传送带'],['分拣器','分拣器']].forEach((r,i)=>{h+=choice(317+41.4*i,r[0],'自动',['自动','I 级','II 级','III 级'],33)})}
+ const sprays=['关','增产剂 Mk.I','增产剂 Mk.II','增产剂 Mk.III'];
+ h+=Rule(36,527,284)+choice(539,'增产剂',sprays[S.spray],sprays,31,i=>{S.spray=i;draw()},S.spray);
+ if(!S.spray)h+=T(36,583,286,29,'开启增产后可选择效果与自喷环',{size:12,cls:'mute'})+T(36,618,286,35,'选择增产剂等级后，可开启内置自喷环。',{size:12,cls:'ghost'});
+ else h+=B(36,578,67,31,S.layered?'分工序 ✓':'全部喷',S.layered?'sel':'',()=>{S.layered=!S.layered;draw()},{size:12,tip:S.layered?'比较不喷、分工序喷和全喷，取更省的方案。点击改为全部喷涂。':'每道工序都喷涂。点击改为分工序比较。'})+Sel(110,578,210,31,'额外产出',[{t:'额外产出',on:1},{t:'生产加速'}].map(o=>({...o,f:()=>toast('增产效果：'+o.t)})))+T(36,618,286,35,'生成药带后，可在此开启内置自喷环。',{size:12,cls:'ghost'});
+ // centre
+ h+=Tabs(354,65,737,37,['图纸预览','物流与布局'],S.tab,i=>{S.tab=i;draw()});
+ h+=S.tab==0?previewPanel(m,ok):logisticsPanel();
+ h+=Rule(355,608,736);
+ h+=S.focus?B(358,621,382,33,'定位  '+S.focus+'    ·    点击取消高亮','sel',()=>{S.focus='';draw()},{size:13}):T(358,617,391,43,ok?'建议赤道附近铺设    ·    建造用料已备齐':'按目标自动计算占地、进料和设备',{size:13,cls:'mute'});
+ h+=B(908,619,183,39,'建造',ok?'primary':'',ok?()=>toast('已打开游戏内蓝图放置（预览中仅提示）'):null,{size:14});
+ if(!S.hideRoute)h+=routePanel(m);
+ return h};
+function metric(x,t,v,c='ice'){return T(x,509,134,23,t,{size:12,cls:'mute'})+T(x,531,141,30,v,{size:16,bold:1,cls:c})}
+function previewPanel(m,ok){let h=`<div class="well" style="left:354px;top:112px;width:737px;height:386px;border-radius:12px">`;
+ if(!ok){h+=`<div class="abs" style="left:340px;top:42px">${ico(S.product,57)}</div>`+T(48,110,641,46,m.rate>10000?'每分钟超过 10,000 件，请分批规划':'输入大于零的目标或算式',{size:16,bold:1,cls:'gold',align:'center'})+T(35,156,666,37,'例如  180    或    60 × 3',{size:13,cls:'mute',align:'center'})+'</div>';return h}
+ h+=`<div class="abs" style="left:12px;top:5px">${ico(S.product,30)}</div>`+Title(50,4,149,34,S.product,14)+T(206,5,206,32,'一体图     31 × 17 格     '+m.parts+' 件',{size:13,cls:'mute'});
+ h+=T(414,5,124,31,'传送带   1 条带',{size:13,cls:'teal',align:'right'})+B(550,6,85,29,'供料试算','',()=>toast('在右侧填写各带头的实际到货量'),{size:13,tip:'填写各带头的实际到货量，看能产出多少'})+B(644,6,78,29,'放大','sel',()=>toast('打开放大视图：可拖动、看负载、改设备档位'),{size:13});
+ h+=Rule(12,41,711)+T(16,49,130,26,'带头进料 / 分',{size:12,cls:'mute'});
+ [['铁矿',m.rate*1.5],['铜矿',m.rate*.5]].forEach((f,i)=>{h+=`<div class="row" style="left:10px;right:auto;width:147px;top:${76+25*i}px;height:24px;${S.focus==f[0]?'background:var(--sel)':''}">${ico(f[0],20)}<span style="flex:1;font-size:12px">${f[0]}</span><span class="blue" style="font-size:12px">${n(Math.round(f[1]*10)/10)}</span></div>`});
+ h+=`<div class="abs" style="left:161px;top:46px">${blueprint(560,298)}</div>`;
+ h+=Rule(12,348,711)+T(16,351,515,31,'线内   分流器 × 0    集装机 × 0       卫星配电站 × 0    电塔 × 6',{size:12,cls:'mute'})+T(524,351,196,31,'研究站 '+m.labs+' 台 / 8 组 · 最高 3 层',{size:12,cls:'teal',align:'right'})+'</div>';
+ h+=metric(358,'预计产量 / 分',n(m.rate),'teal')+metric(507,'占地',n(m.area)+' 格')+metric(655,'建造用料',n(m.parts)+' 件');
+ h+=T(803,509,56,23,'总功率',{size:12,cls:'mute'})+B(861,508,78,24,'配电方案','',()=>go('power'),{size:12})+T(803,531,141,30,m.mw+' MW',{size:16,bold:1})+metric(951,'原矿当量 / 分',n(m.raw),'teal');
+ h+=T(358,559,404,22,'设备 '+m.mw+' MW + 辅助/物流 '+m.aux+' MW（估算总计 '+(m.mw+m.aux).toFixed(2)+' MW）',{size:12,cls:'blue'});
+ const r=S.ref!=null&&S.ref!==S.preset?metrics(S.ref):null,d=x=>(x>0?'+':'')+(Math.round(x*100)/100);
+ h+=T(358,581,404,24,r?'较'+PRESETS[S.ref==5?4:Math.min(S.ref,3)]+'   '+d(m.area-r.area)+' 格   '+d(m.parts-r.parts)+' 件   设备 '+d(m.mw-r.mw)+' MW   '+d(m.raw-r.raw)+' 矿/分':'成品设备 '+m.labs+' 台    ·    原料 2 种    ·    传送带 58 件',{size:12,cls:'mute'});
+ h+=T(766,563,322,39,'带头标记为每分钟需求',{size:12,cls:'blue',align:'right'});return h}
+const TREE=[['磁线圈',0,1,'自制',1],['磁铁',1,1,'自制',1],['铁矿',2,1,'采集',0],['铜块',1,.5,'共用',0],['电路板',0,1,'自制',1],['铁块',1,1,'自制',1],['铁矿',2,1,'采集',0],['铜块',1,.5,'自制',1],['铜矿',2,.5,'采集',0]];
+S.outside=new Set();S.folded=new Set();
+function routePanel(m){let h=R(1108,66,276,597,'card','border-radius:12px')+Tabs(1114,70,264,34,['合成路线','本星产能'],S.routeTab,i=>{S.routeTab=i;draw()});
+ if(S.routeTab==1){h+=T(1121,113,102,30,'近1分 14:32:08',{size:12,cls:'blue'})+B(1226,114,83,28,'资源盘点','',()=>toast('盘点本星系已探测矿点'),{size:12})+B(1315,114,57,28,'刷新','sel',()=>toast('已刷新本星产能'),{size:12});
+  h+=T(1120,145,250,25,'需求 / 可接 / 缺口    ·    每分钟',{size:12})+T(1120,169,254,23,'供应点有货时，按实产减实耗估算',{size:12,cls:'mute'});
+  [['磁线圈',m.rate,60,'部分可接'],['电路板',m.rate,0,'自制'],['铁矿',m.rate*1.5,240,'本星'],['铜矿',m.rate*.5,30,'部分可接']].forEach((r,i)=>{const gap=Math.max(0,r[1]-r[2]),y=198+73*i;
+   h+=`<div class="card" style="left:1118px;top:${y}px;width:257px;height:68px;border-radius:6px;background:${i%2?'var(--side)':'var(--strip)'}"><div class="abs" style="left:5px;top:5px">${ico(r[0],18)}</div>`+T(27,1,145,25,r[0],{size:13})+T(167,1,78,23,r[3],{size:12,cls:gap?'blue':'teal',align:'right'})+T(9,22,240,23,n(r[1])+'  /  '+n(r[2])+'  /  '+n(gap),{size:12,cls:gap?'gold':'teal'})+T(9,43,170,22,'产 '+n(r[2]+12)+'   耗 12',{size:11,cls:'mute'})+(gap&&i!=2?B(187,41,63,23,r[2]?'补差额':'补产','sel',()=>toast('切到补产：'+r[0]+' '+n(gap)+' / 分，保存后接回主线'),{size:12}):'')+'</div>'});
+  return h+Rule(1120,621,252)+T(1121,626,251,30,'悬停查看名义产能与库存，需核对物流',{size:12,cls:'mute'})}
+ h+=Sel(1119,112,149,27,'用量    '+['每轮','每分','每秒'][S.routeScale],['每轮','每分','每秒'].map((t,i)=>({t,on:i==S.routeScale,f:()=>{S.routeScale=i;draw()}})));
+ if(S.outside.size)h+=B(1294,112,80,27,'恢复自动','quiet',()=>{S.outside.clear();draw()},{size:12});
+ const unit=v=>S.routeScale==0?'×'+n(+(v/30).toFixed(2)):n(+(S.routeScale==2?v/60:v).toFixed(2));
+ h+=`<div class="card" data-act="${act(()=>{S.focus=S.focus==S.product?'':S.product;S.tab=0;draw()})}" style="left:1119px;top:146px;width:254px;height:34px;border-radius:6px;background:var(--sel);cursor:pointer"><div class="abs" style="left:7px;top:6px">${ico(S.product,21)}</div>${Title(34,1,139,32,S.product,14)}${T(173,0,70,34,unit(m.rate),{size:13,cls:'teal',align:'right'})}</div>`;
+ let skip=-1,y=185;TREE.forEach((r,i)=>{if(skip>=0&&r[1]>skip)return;skip=-1;const [name,depth,k,st0,exp]=r;const out=S.outside.has(name)&&depth>0;const st=out?'外接':st0;const x=1118+4+Math.min(depth,5)*8+10;const closed=S.folded.has(i);if(closed)skip=depth;
+  h+=`<div class="abs" style="left:${x-10}px;top:${y}px;width:1px;height:${i==TREE.length-1?15:31}px;background:var(--line)"></div><div class="abs" style="left:${x-10}px;top:${y+15}px;width:9px;height:1px;background:var(--line)"></div>`;
+  h+=`<div class="row" data-act="${act(()=>{if(depth>0&&exp||st0=='共用'){out?S.outside.delete(name):S.outside.add(name);toast(out?name+' 改为自制，重新计算':name+' 改为外接，重新计算');}else{S.focus=name;S.tab=0};draw()})}" data-tip="${name}\n用于上一级    ${unit(m.rate*k)}\n${exp?'点名称外接，点图标定位':'点击在图中定位'}" style="left:${x}px;right:auto;width:${1375-x}px;top:${y+1}px;height:28px;cursor:pointer;background:${S.focus==name?'#27597c':out?'#155151':depth==0?'var(--strip)':i%2?'#102036':'var(--panel)'};padding:0 6px">`+
+   (exp?`<span class="btn" data-act="${act(()=>{closed?S.folded.delete(i):S.folded.add(i);draw()})}" style="position:static;width:22px;height:22px;background:var(--panel);color:var(--blue)">${closed?'+':'−'}</span>`:'')+ico(name,20)+`<span style="flex:1;font-size:12px;${out?'color:var(--teal)':''}">${name}</span><span style="font-size:12px">${unit(m.rate*k)}</span><span style="width:30px;text-align:right;font-size:12px;color:${out||st=='采集'?'var(--mute)':st=='共用'?'var(--blue)':'var(--blue)'}">${st}</span></div>`;y+=31});
+ h+=T(1120,592,254,26,'点图标定位，点名称切换外接',{size:12,cls:'mute'})+Rule(1120,621,252)+T(1122,626,79,30,S.outside.size?'外接 '+S.outside.size+' 种':'',{size:12,cls:'teal'});
+ return h+B(1287,628,84,26,S.folded.size?'全部展开':'全部收起','quiet',()=>{if(S.folded.size)S.folded.clear();else TREE.forEach((r,i)=>{if(r[4]&&r[1]==0)S.folded.add(i)});draw()},{size:12})}
+function logisticsPanel(){const L=S.L||(S.L={station:0,out:0,grid:0,route:0,form:0,rev:0,hist:0});let h=`<div class="well" style="left:354px;top:112px;width:737px;height:484px;border-radius:10px">`;
+ const row=(y,label,cap,items,key,note,strong)=>T(16,y,76,30,label,{size:13,cls:strong?'':'mute'})+Sel(94,y,203,32,cap,items.map((t,i)=>({t,on:i==L[key],f:()=>{L[key]=i;draw()}})))+T(314,y,397,32,note,{size:13,cls:'mute'});
+ h+=row(13,'物流接入',['纯带','行星物流站','星际物流站'][L.station],['纯带','行星物流站','星际物流站'],'station','使用传送带接入原料',1);
+ h+=row(51,'成品出口',['直出','分两路','集装','自动'][L.out],['直出','分两路','集装','自动'],'out','只改变成品带，仓储和运输自行接入');
+ h+=Rule(16,92,704)+row(101,'供电',['自动','仅电塔','卫星优先','仅卫星'][L.grid],['自动','仅电塔','卫星优先','仅卫星'],'grid','按科技和背包搭配供电设备',1);
+ h+=row(140,'线内运输',['自动','直连','分流','集装'][L.route],['自动','直连','分流','集装'],'route','本图采用直连，省去额外设备');
+ h+=Rule(16,202,704)+row(214,'布局排列',['自动','普通排','共带 / 直连','短排续建','窄纬带'][L.form],['自动','普通排','共带 / 直连','短排续建','窄纬带'],'form','');
+ h+=T(372,214,70,32,'走向',{size:13,cls:'mute'})+Sel(445,214,217,32,['左进右出','右进左出'][L.rev],['左进右出','右进左出'].map((t,i)=>({t,on:i==L.rev,f:()=>{L.rev=i;draw()}})));
+ h+=T(16,257,74,30,'宽度上限',{size:13,cls:'mute'})+B(94,257,203,32,'不限   ∨','',()=>toast('选择宽度预设或逐格调整'),{size:13})+T(372,257,74,30,'高度上限',{size:13,cls:'mute'})+B(450,257,203,32,'不限   ∨','',()=>toast('选择高度预设或逐格调整'),{size:13});
+ h+=T(17,300,700,30,'点宽高上限选择预设或逐格调整。窄纬带会比较两个方向。',{size:12,cls:'mute'})+Rule(16,377,704);
+ h+=B(16,384,174,32,'参考本地蓝图  '+(L.hist?'开':'关'),L.hist?'sel':'',()=>{L.hist=!L.hist;draw()},{size:13})+T(203,380,504,39,L.hist?'参考 6 张    平均排长 8 台    间距 1 格    单机占地 9.4 格':'启用后按同产品蓝图比较间距、带长、分流和直连。收藏权重更高。',{size:13,cls:L.hist?'blue':'mute'});
+ h+=B(16,434,163,32,'配船与功耗  ›','',()=>toast('本方案没有物流塔，无需配置运输机或运输船。'),{size:13})+T(187,428,384,44,'设备 9.6 MW + 辅助/物流 0.42 MW（估算总计 10.02 MW）',{size:12,cls:'blue'})+B(577,434,130,32,'高级调整  ›','',()=>toast('进入一体工厂高级调整'),{size:13});
+ return h+'</div>'}
+function openCandidates(){closeLayer();const W=win.offsetWidth,H=win.offsetHeight,w=570,h=610,c=metrics(),p=metrics(1);
+ const rows=[['占地 / 格',c.area,p.area],['件数',c.parts,p.parts],['页数',1,1],['最大单页 / 件',c.parts,p.parts],['设备功率 / MW',c.mw,p.mw],['含辅助物流 / MW',+(c.mw+c.aux).toFixed(2),+(p.mw+p.aux).toFixed(2)],['原矿当量 / 分',c.raw,p.raw],['外料种类',2,2],['外料合计 / 分',c.rate*2,c.rate*2],['物流塔',0,0],['外接带口',2,2],['高架带段',4,7],['带内转弯',6,9]];
+ let t=`<div class="modal" data-close></div><div class="menu" style="left:${(W-w)/2}px;top:${(H-h)/2}px;width:${w}px;height:${h}px;padding:0">`+Title(16,8,440,30,'对比候选  ·  '+S.product,17)+B(488,9,66,28,'关闭','',closeLayer,{size:13});
+ t+=T(16,40,538,26,'核对库存和分页后，按占地 30%、件数 25%、设备功率 20%、原矿 25% 选图。',{size:13,cls:'blue'})+T(187,68,116,24,'当前 · '+PRESETS[S.preset==5?4:Math.min(S.preset,3)],{size:13,bold:1,cls:'teal',align:'right'})+T(310,68,116,24,'省地',{size:13,bold:1,align:'right'})+T(433,68,119,24,'当前减备选',{size:13,cls:'mute',align:'right'});
+ rows.forEach((r,i)=>{const y=94+22*i;if(i%2==0)t+=R(10,y,550,22,'card','border-radius:0;background:var(--strip)');t+=T(16,y,170,22,r[0],{size:13,cls:'mute'})+T(187,y,116,22,n(r[1]),{size:13,cls:'teal',align:'right'})+T(310,y,116,22,n(r[2]),{size:13,align:'right'})+T(433,y,119,22,(r[1]-r[2]>0?'+':'')+n(+(r[1]-r[2]).toFixed(3)),{size:13,cls:'mute',align:'right'})});
+ t+=T(16,517,538,30,'满供模拟达标。物流按满载往返估算，功率按满负荷与同时充电估算。',{size:13,cls:'mute'})+B(16,560,40,33,'‹','',()=>toast('备选 3 / 3'))+T(58,560,113,33,'备选 1 / 3',{size:14,align:'center'})+B(173,560,40,33,'›','',()=>toast('备选 2 / 3'))+B(408,560,146,33,'切换至省地','sel',()=>{closeLayer();S.ref=S.preset;S.preset=1;draw();toast('已切换为「省地」')},{size:14});
+ layer.innerHTML=t+'</div>'}
+// flyout menu anchored under the clicked selector, like OpenFlyout()
+function menu(el,items,width){closeLayer();const k=+win.dataset.k||1,wr=win.getBoundingClientRect(),r=el.getBoundingClientRect();
+ const x=Math.min((r.left-wr.left)/k,win.offsetWidth-width-9),y=(r.bottom-wr.top)/k+7;
+ let t=`<div class="modal" data-close style="background:transparent"></div><div class="menu" style="left:${x}px;top:${y}px;width:${width}px">`;
+ items.forEach(it=>{t+=`<div class="mi ${it.on?'on':''}" data-act="${act(()=>{closeLayer();it.f&&it.f()})}"><span>${it.t}</span><span class="mute" style="font-size:12px">${it.note||(it.on?'✓':'')}</span></div>`});
+ layer.innerHTML=t+'</div>'}
+function closeLayer(){const had=layer.innerHTML!=='';layer.innerHTML='';return had}
+// ---------- Secondary pages (same skin, same header) ----------
+function header(title,detail,w){return `<div class="btn" data-act="${act(back)}" style="left:20px;top:13px;width:78px;height:31px;font-size:13px">‹  ${S.trail[S.trail.length-1]=='home'?'首页':'返回'}</div>`+Title(115,8,412,42,title,23)+(detail?T(w-442,9,315,40,detail,{size:13,cls:'mute',align:'right'}):'')+Rule(20,57,w-40)}
+function grid(x,y,w,h,list,cols,pitch,cell){const cw=(w-15+5)/cols-5;return `<div class="scroll" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><div style="position:relative;height:${Math.ceil(list.length/cols)*pitch}px">${list.map((it,i)=>`<div class="abs" style="left:${(cw+5)*(i%cols)}px;top:${pitch*Math.floor(i/cols)}px;width:${cw}px;height:${pitch-2}px">${cell(it,i,cw)}</div>`).join('')}</div></div>`}
+const cellRow=(name,i,on,f,right='')=>`<div class="row" data-act="${act(f)}" style="inset:0;cursor:pointer;background:${on?'var(--sel)':Math.floor(i/6)%2?'#102036':'var(--panel)'};${on?'box-shadow:inset 3px 0 var(--teal)':''}" onmouseover="this.style.filter='brightness(1.3)'" onmouseout="this.style.filter=''">${ico(name,21)}<span style="flex:1;font-size:${name.length>=8?12:13}px;${on?'color:var(--teal);font-weight:700':''}">${name}</span>${right}</div>`;
+PAGES.products=()=>{const all=Object.keys(ITEMS),cats=['全部','常用','材料','建筑','矩阵'];const list=all.filter((n,i)=>S.prodTab==0||S.prodTab==4?(S.prodTab==0||n.endsWith('矩阵')):S.prodTab==3?/台|炉|站|塔|带|器|机|厂|板|仓/.test(n):S.prodTab==1?S.recent.includes(n)||i<14:!/台|炉|站|塔|带|器|机|厂|仓/.test(n));
+ return header('选择产品','',1112)+T(225,11,148,37,list.length+' / '+all.length+' 种',{size:13,cls:'mute'})+Opts(398,13,586,33,cats,S.prodTab,i=>{S.prodTab=i;draw()})
+ +`<div class="input" style="left:19px;top:67px;width:344px;height:35px"><input placeholder="搜产品名称、简称或编号"></div>`+B(370,68,61,33,'搜索','sel',()=>{})
+ +['蓝','红','黄','紫','绿','白'].map((m,i)=>{const nm=Object.keys(ITEMS)[i];return `<div class="btn ${S.product==nm?'sel':''}" data-act="${act(()=>toProduct(nm))}" style="left:${447+108*i}px;top:68px;width:103px;height:33px;justify-content:flex-start;padding-left:10px;font-size:13px">${ico(nm,22)}${m}糖</div>`}).join('')
+ +grid(20,113,1072,513,list,8,27,(nm,i)=>cellRow(nm,i,nm==S.product,()=>toProduct(nm)))};
+const MALL=['传送带','分拣器','小型储物仓','电力感应塔','风力涡轮机','制造台 Mk.I','电弧熔炉','采矿机','矩阵研究站','抽水站','化工厂','物流配送器','行星物流运输站','星际物流运输站','极速传送带','集装分拣器','卫星配电站','火力发电厂','太阳能板','蓄电器','喷涂机','四向分流器','自动集装机','战场分析基站'];
+PAGES.choose=()=>{const sets=[['黄带与分拣器',['传送带','分拣器']],['开局三件',['传送带','分拣器','制造台 Mk.I']],['开局四件',['传送带','分拣器','小型储物仓','电力感应塔']],['共线七件',['传送带','分拣器','小型储物仓','电力感应塔','风力涡轮机','制造台 Mk.I','电弧熔炉']],['基础工厂',['采矿机','电弧熔炉','制造台 Mk.I','矩阵研究站','风力涡轮机']],['物流升级',['极速传送带','集装分拣器','物流配送器','行星物流运输站','星际物流运输站']]];
+ const list=S.mallTab==5?MALL.filter(x=>S.mall.has(x)):MALL;let h=header('建筑超市','已选 '+S.mall.size+' 种建筑',1112);
+ h+=`<div class="input" style="left:19px;top:67px;width:281px;height:35px"><input placeholder="搜建筑名称、简称或编号"></div>`+B(307,68,60,33,'搜索','sel',()=>{})+Opts(382,68,710,33,['常用','物流','生产','供电','全部','已选 '+S.mall.size],S.mallTab,i=>{S.mallTab=i;draw()});
+ h+=T(21,111,113,25,'快捷组合',{size:14,bold:1})+T(21,136,113,21,'替换勾选',{size:12,cls:'mute'});
+ sets.forEach((s,i)=>{h+=`<div class="card" data-act="${act(()=>{S.mall=new Set(s[1]);draw();toast('已替换为「'+s[0]+'」')})}" data-tip="${s[1].join('、')}" style="left:${126+162*i}px;top:111px;width:156px;height:51px;border-radius:6px;background:var(--strip);cursor:pointer">${T(9,1,137,24,s[0],{size:13})}<div class="abs" style="left:7px;top:25px;display:flex;gap:0">${s[1].map(x=>ico(x,19)).join('')}</div></div>`});
+ h+=grid(20,174,1072,396,list,5,33,(nm,i,cw)=>{const on=S.mall.has(nm);return cellRow(nm,i*1.2,on,()=>{on?S.mall.delete(nm):S.mall.add(nm);draw()},on?'<span class="teal">✓</span>':'<span style="width:13px;height:13px;border:1px solid #62839b;border-radius:3px"></span>')});
+ h+=Rule(20,578,1072)+B(20,591,94,34,'清空勾选','',()=>{S.mall.clear();draw()})+T(136,591,491,34,'每种建筑勾选一次，生产设备按目标自动安排',{size:13,cls:'mute'});
+ return h+(S.mall.size?T(651,590,241,36,'一张图，自动接好内部传送带',{size:13,cls:'teal',align:'right'})+B(905,590,187,36,'下一步：设目标  →','primary',()=>toast('下一步：设置成品箱上限'),{size:14}):T(757,591,329,34,'请至少勾选一种建筑',{size:13,cls:'mute',align:'right'}))};
+PAGES.library=()=>{const groups=['当前阶段','各阶段精选','全部','我的定制','发电阵列','黑雾回收','收藏'];const g=groups[S.lib];const list=BOOKS.filter(b=>S.lib==2||b[2]==g);
+ let h=header('蓝图库',list.length+' / '+BOOKS.length+' 张',1112)+B(20,69,151,33,'刷新','',()=>toast('已刷新 '+BOOKS.length+' 张蓝图'))+`<div class="input" style="left:193px;top:68px;width:459px;height:35px"><input placeholder="搜索所有蓝图，试试「黄糖」或「大塔」"></div>`+B(661,69,68,33,'搜索','sel',()=>{})+T(760,69,329,33,g,{size:13,cls:'blue',align:'right'})+`<div class="abs" style="left:182px;top:68px;width:1px;height:553px;background:var(--line)"></div>`;
+ groups.forEach((n,i)=>{h+=`<div class="row" data-act="${act(()=>{S.lib=i;draw()})}" style="left:20px;right:auto;width:151px;top:${117+36*i+(i>=2?6:0)}px;height:32px;cursor:pointer;background:${i==S.lib?'var(--sel)':'var(--panel)'};${i==S.lib?'box-shadow:inset 3px 0 var(--teal)':''}"><span style="flex:1;${i==S.lib?'color:var(--teal)':''}">${n}</span><span class="mute" style="font-size:12px">${n=='全部'?BOOKS.length:BOOKS.filter(b=>b[2]==n).length}</span></div>`});
+ return h+grid(194,115,898,510,list,2,34,(b,i)=>`<div class="row" data-act="${act(()=>toast('打开蓝图详情：'+b[0]))}" style="inset:0;cursor:pointer;background:${Math.floor(i/2)%2?'#102036':'var(--panel)'}">${ico(b[1],23)}<span style="flex:1">${b[0]}</span><span class="${i%3?'teal':'gold'}" style="font-size:12px">${i%3?'建筑已齐':'缺 12 件'}</span></div>`)};
+PAGES.monitor=()=>{const tabs=['工厂诊断','星球供需','施工验收','科技建议'];let h=`<div class="btn" data-act="${act(back)}" style="left:20px;top:13px;width:78px;height:31px">‹  首页</div>`+Title(114,5,208,25,'工厂监测',19)+T(114,29,211,23,'本星  ·  采样 6 次',{size:12,cls:'mute'})+Tabs(331,8,445,47,tabs,S.mon,i=>{S.mon=i;draw()});
+ if(S.mon!=0)return h+T(40,224,824,87,tabs[S.mon]+'：沿用同一套标题栏和配色，内容与现版一致。',{size:16,cls:'mute',align:'center'});
+ h+=Opts(32,75,840,33,['全部','供电','等料','积货','物流'],S.diag,i=>{S.diag=i;draw()},16);
+ h+=T(36,114,538,34,'首要原因   12 台设备等 铜块   ·   名义缺 45 / 分',{size:13,cls:'gold'})+B(582,114,116,34,'定位设备','',()=>toast('已在星球上标记设备'))+B(708,114,161,34,'一键补产差额','sel',()=>{S.product='铜块';go('calc')},{size:14});
+ [['铜块','制造台 Mk.I 等料    × 12','gold'],['磁线圈','积货    × 4','blue'],['传送带','高密度 92%    × 3','blue']].forEach((r,i)=>{h+=`<div class="row" style="left:32px;right:auto;width:840px;top:${155+46*i}px;height:43px;background:${i%2?'#102036':'var(--panel)'}">${ico(r[0],25)}<div style="flex:1;line-height:1.3"><b>${r[0]}</b><br><span class="mute" style="font-size:12px">示例 #1824   距你 46 米</span></div><span class="${r[2]}" style="width:330px">${r[1]}</span><span class="btn" style="position:static;width:91px;height:31px" data-act="${act(()=>toast('已标记'))}">定位</span><span class="btn sel" style="position:static;width:104px;height:31px" data-act="${act(()=>{S.product=r[0]=='传送带'?'磁线圈':r[0];go('calc')})}">规划产线</span></div>`});
+ return h+Rule(32,507,840)+B(32,519,151,46,'重新采样','',()=>toast('重新采样中…'),{size:16})+T(301,517,295,49,'共 3 项',{size:13,cls:'mute',align:'center'})};
+PAGES.power=()=>header('发电阵列','主菜单试算 · 原版额定值',904)+Opts(22,68,860,37,['火力发电厂','微型聚变发电站','人造恒星','射线接收站'],0,()=>toast('切换设备'),15)
+ +T(24,123,108,35,'目标发电功率',{size:14})+`<div class="input" style="left:131px;top:122px;width:140px;height:37px"><input value="200"></div>`+Opts(278,123,104,35,['MW','GW'],0,()=>{})
+ +T(24,174,98,32,'燃料',{size:13,cls:'mute'})+['煤矿','精炼油','氢'].map((f,i)=>`<div class="btn ${i?'':'sel'}" style="left:${24+181*(i%2)}px;top:${208+44*Math.floor(i/2)}px;width:176px;height:38px;justify-content:flex-start;padding-left:9px">${ico(f,24)}${f}</div>`).join('')
+ +B(24,515,358,46,'生成发电阵列','sel',()=>toast('已生成：48 台 · 发电 205 MW'),{size:16})+`<div class="well" style="left:401px;top:122px;width:481px;height:235px">${T(12,4,354,32,'本图 12 台 · 86 件 · 铺设 4 次',{size:13})}</div>`
+ +T(404,363,476,31,'48 台 · 发电 205 MW · 344 件',{size:16,cls:'teal'})+B(404,515,230,46,'保存全部图样','',()=>toast('已保存 1 张至「发电阵列」'),{size:14})+B(644,515,238,46,'复制本图','sel',()=>toast('蓝图已复制，铺设 4 次'),{size:14});
+PAGES.salvage=()=>header('黑雾回收','掉落物回收',904)+T(24,68,54,30,'基站',{size:13,cls:'mute'})+Opts(75,68,223,30,['1 站','2 站','3 站','4 站'],1,()=>{})+Opts(315,68,243,30,['同料共线','各站独立'],0,()=>{})
+ +`<div class="well" style="left:315px;top:107px;width:564px;height:301px">${T(13,5,441,30,'6 个出口    省 6 个出口    ·    54 件    ·    23 × 14 格',{size:13})}</div>`+T(316,416,561,31,'同种共用一条带，从图上沿接走。堵带时换高速带或改独立。',{size:13,cls:'blue'})
+ +B(512,517,164,43,'保存蓝图','',()=>toast('已保存到「我的定制／黑雾回收」'),{size:14})+B(689,517,184,43,'进档后可放置','',null,{size:14});
+// ---------- events ----------
+win.addEventListener('click',e=>{if(e.target.closest('[data-close]')){closeLayer();return}const a=e.target.closest('[data-act]');if(!a)return;e.stopPropagation();const f=acts[+a.dataset.act];if(f)f(a)});
+let tipTimer,tipEl;
+win.addEventListener('mouseover',e=>{const a=e.target.closest('[data-tip]');clearTimeout(tipTimer);if(tipEl){tipEl.remove();tipEl=null}if(!a)return;
+ tipTimer=setTimeout(()=>{const k=+win.dataset.k||1,wr=win.getBoundingClientRect(),r=a.getBoundingClientRect();tipEl=document.createElement('div');tipEl.className='tip';tipEl.textContent=a.dataset.tip;layer.appendChild(tipEl);
+  let x=((r.left+r.right)/2-wr.left)/k-tipEl.offsetWidth/2,y=(r.bottom-wr.top)/k+7;if(y+tipEl.offsetHeight>win.offsetHeight-8)y=(r.top-wr.top)/k-tipEl.offsetHeight-7;
+  tipEl.style.left=Math.max(9,Math.min(x,win.offsetWidth-tipEl.offsetWidth-9))+'px';tipEl.style.top=y+'px'},200)});
+win.addEventListener('mouseout',e=>{if(e.target.closest('[data-tip]')){clearTimeout(tipTimer);if(tipEl){tipEl.remove();tipEl=null}}});
+document.addEventListener('keydown',e=>{if(e.key==='F8'){e.preventDefault();toggle()}else if(e.key==='Escape'&&!S.hidden)back()});
+window.addEventListener('resize',fit);
+$('#notesBtn').onclick=()=>{const on=$('#notes').classList.toggle('show');$('#notesBtn').classList.toggle('on',on);stage.classList.toggle('notes',on);fit()};
+$('#notes').innerHTML=`<h2>这次改了什么</h2><p>只动界面和文案，规划算法、蓝图生成和存档读写没改。</p>
+<h3>首页：入口从 30 多个减到 13 个</h3><ul><li>三个主任务：<b>产线规划 · 建筑超市 · 蓝图库</b></li><li>发电阵列、工厂监测、黑雾回收收进一排<b>工具</b></li><li>「最近使用」和「常用精选」合并为<b>最近与常用</b>，一组 12 个</li><li>「继续建造」改成整条横幅，有任务时才出现</li><li>去掉单独的「工厂监测」长条和重复的「发电阵列 ›」按钮</li></ul>
+<h3>产线规划：同类控件放一起</h3><ul><li>五种偏好一行：<b>均衡 · 省地 · 省电 · 省矿 · 施工</b>（<span class="was">施工优先</span> 原来单独一个按钮）</li><li><span class="was">候选详情</span> → <b>对比候选</b></li><li><span class="was">收起路线</span> 按钮移进右上角「更多」：分页建造 · 隐藏合成路线 · 恢复默认设置</li><li><span class="was">分层 ✓ / 全链</span> → <b>分工序 ✓ / 全部喷</b>，悬停有说明</li><li><span class="was">实供试算</span> → <b>供料试算</b>，<span class="was">放大编辑</span> → <b>放大</b></li><li><span class="was">预计出货</span> → <b>预计产量</b>，<span class="was">折算原矿</span> → <b>原矿当量</b>（和 README 一致）</li><li><span class="was">路线 常规默认</span> → <b>路线 · 常规</b></li></ul>
+<h3>外观</h3><ul><li>每页顶部统一标题栏：返回、标题、关闭在同一条上</li><li>配色收敛：只有当前选择和主操作用青色，提醒用琥珀色，说明文字用蓝色</li><li>窗口圆角和描边更轻，阴影更柔</li></ul>
+<h3>没改的</h3><ul><li>22 个页面和所有功能都还在，Esc 返回、F8 开关不变</li><li>配置项 Planning.Preset 的取值不变</li></ul>
+<h3>预览说明</h3><p>图标是占位色块，数字是示意值。蓝图画面是示意图，游戏里仍按真实蓝图绘制。</p>`;
+draw();
+</script>
+</body>
+</html>

@@ -28,6 +28,7 @@ namespace FactoryCompass {
         readonly int[] draftWeights=new int[4];
         bool editingWeights;
         static readonly string[] PresetTitles={"均衡","省地省件","省电","省原矿"};
+        static readonly string[] PresetShort={"均衡","省地","省电","省矿","施工"};
         static readonly string[] WeightTitles={"占地","建筑件数","供电","折算原矿"};
         Objective? referenceMetrics;
         double referenceRate;
@@ -94,19 +95,27 @@ namespace FactoryCompass {
             }catch(InvalidOperationException e){label.text=e.Message;}
         }
         bool WeightControls(){
-            Options(body,36,219,284,30,PresetTitles,WeightIndex<4?WeightIndex:-1,PickWeights,12);
-            var toggleWeight=ButtonAt(body,(editingWeights?"▾ ":"▸ ")+"自定义权重"+(WeightIndex==4?"  ✓":""),36,254,135,27,delegate{
+            // Five goals in one row. Construction-first used to sit apart
+            // from the presets although it is picked the same way.
+            int[] goals={0,1,2,3,5};
+            string[] hints={"占地、件数、功率和原矿兼顾","优先少占地、少用建筑","优先低功耗设备","优先少耗原矿，含增产剂折算","优先少拆页、少接口、走带清晰"};
+            float step=(284+4)/5f;
+            for(int i=0;i<goals.Length;i++){
+                int goal=goals[i];
+                var chip=ButtonAt(body,PresetShort[i],36+step*i,219,step-4,30,()=>PickWeights(goal),WeightIndex==goal?1:0,12);
+                HintOn(chip,hints[i]);
+            }
+            var toggleWeight=ButtonAt(body,"自定义权重"+(WeightIndex==4?" ✓":"")+(editingWeights?"  ▾":"  ▸"),36,254,140,27,delegate{
                 editingWeights=!editingWeights;
                 for(int k=0;k<4;k++)draftWeights[k]=Mathf.Clamp(custom[k].Value,0,100);
                 Dirty();
             },WeightIndex==4?1:5,12);
             var w=CurrentWeights;
-            HintOn(toggleWeight,"占地 / 件数 / "+(WeightIndex==5?"总功率":"设备功率")+" / 原矿 / 施工    "+
+            HintOn(toggleWeight,"当前权重    ·    占地 / 件数 / "+(WeightIndex==5?"总功率":"设备功率")+" / 原矿 / 施工    ·    "+
                 string.Join(" / ",new[]{w.Area,w.Parts,w.Power,w.Raw,w.Construction}.Select(x=>x.ToString("P0")).ToArray()));
-            var build=ButtonAt(body,"施工优先",176,254,78,27,()=>PickWeights(5),WeightIndex==5?1:5,12);
-            HintOn(build,"施工占 60%，兼顾分页、接线、走带、外料和物流。占地、件数、总功率和原矿各占 10%。");
             bool ready=HasAlternatives;
-            ButtonAt(body,"候选详情",259,254,61,27,ready?(Action)(()=>ShowAlternatives(0)):null,ready?0:4,12);
+            var compare=ButtonAt(body,"对比候选",232,254,88,27,ready?(Action)(()=>ShowAlternatives(0)):null,ready?5:4,12);
+            HintOn(compare,ready?"查看同样达标的其他方案，逐项对比差值":"生成图纸后可对比候选方案");
             weightDrawing=null;
             if(!editingWeights)return false;
             var live=Label(body,"松开即应用，全部为零时使用均衡",36,452,284,26,12,Mute);
@@ -154,7 +163,7 @@ namespace FactoryCompass {
             const int width=570,height=610;
             var layer=Box(flyout,"Costs",(window.rect.width-width)/2,(window.rect.height-height)/2,width,height);
             var card=FloatCard(layer,width,height);
-            Title(card,"达标候选  ·  "+World.Name(lineUi.Product),16,8,440,30,17);
+            Title(card,"对比候选  ·  "+World.Name(lineUi.Product),16,8,440,30,17);
             ButtonAt(card,"关闭",488,9,66,28,delegate{CloseFlyout();},0,13);
             string reason=w.Construction>0?"施工占 60%，综合分页、接线、走带、外料和物流。占地、件数、总功率和原矿各占 10%。":
                 string.Format("核对库存和分页后，按占地 {0:P0}、件数 {1:P0}、设备功率 {2:P0}、原矿 {3:P0} 选图。",w.Area,w.Parts,w.Power,w.Raw);
