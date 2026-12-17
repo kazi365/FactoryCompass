@@ -83,17 +83,25 @@ namespace FactoryCompass {
                 default:return "检查 "+item+" 回流带和出口";
             }
         }
+        // The main cause is the one place on the page allowed to look urgent.
         void DiagnosisBar(Diagnosis cause,int y,string empty){
-            if(cause==null){Label(body,empty,36,y,831,34,13,Mute);return;}
-            Label(body,"首要原因   "+DiagnosisText(cause),36,y,538,34,13,Gold);
-            if(cause.Entity>0)ButtonAt(body,"定位设备",582,y,116,34,
+            if(cause==null){
+                var calm=Round(body,32,y-1,840,36,Panel,8);
+                Label(calm,"✓  "+empty,14,0,800,36,13,Teal);
+                return;
+            }
+            var bar=Round(body,32,y-1,840,36,C(0x2b2617),8);
+            Round(bar,0,0,4,36,Gold,2);
+            Label(bar,"首要原因",14,0,70,36,13,Gold,TextAnchor.MiddleLeft,true);
+            Label(bar,DiagnosisText(cause),86,0,462,36,13,Ice);
+            if(cause.Entity>0)ButtonAt(bar,"定位设备",550,3,116,30,
                 ()=>MarkEntity(diagnosticsUi.Scan.Factory,cause.Entity),0,13);
             if(cause.Action==Remedy.AddPower)
-                ButtonAt(body,"一键补电",708,y,161,34,()=>OpenPower(cause.Amount),1,14);
+                ButtonAt(bar,"一键补电",676,3,161,30,()=>OpenPower(cause.Amount),1,13);
             else if(cause.Action==Remedy.MakeItem){
                 if(planner.Recipes.ContainsKey(cause.Item))
-                    ButtonAt(body,"一键补产差额",708,y,161,34,()=>Gap(cause.Item,cause.Amount),1,14);
-                else ButtonAt(body,"查看矿源",708,y,161,34,()=>ViewResource(cause.Item),0,14);
+                    ButtonAt(bar,"一键补产差额",676,3,161,30,()=>Gap(cause.Item,cause.Amount),1,13);
+                else ButtonAt(bar,"查看矿源",676,3,161,30,()=>ViewResource(cause.Item),0,13);
             }
         }
         void InspectItem(Observation row){
@@ -105,14 +113,18 @@ namespace FactoryCompass {
             Section("工厂诊断",diagnosticsUi.Scan.Factory==null?"只读检查":"本星  ·  采样 "+diagnosticsUi.Scan.Samples+" 次");
             if(diagnosticsUi.Scan.Factory==null){
                 Icon(body,GameIds.Dispenser,413,165,78);
-                Center(body,"降落到行星，再打开工厂诊断",45,246,814,56,22,Ice,true);
-                Center(body,"连续观察供电、等料、积货和配送。选择缺少的零件可直接规划产线。",42,309,820,49,16,Mute);
+                Center(body,"降落到行星后开始诊断",45,246,814,56,22,Ice,true);
+                Center(body,"持续观察供电、等料、积货和物流。缺什么零件，可以直接去规划产线。",42,309,820,49,14,Mute);
                 return;
             }
-            Options(body,32,75,840,33,new[]{"全部","供电","等料","积货","物流"},diagnosticsUi.DiagnosticTab,
-                delegate(int k){diagnosticsUi.DiagnosticTab=k;Top("scan");Dirty();},16);
-            var rows=diagnosticsUi.Scan.Rows.Where(q=>diagnosticsUi.DiagnosticTab==0||q.Group==diagnosticsUi.DiagnosticTab).ToList();
-            DiagnosisBar(PlanetCause(),114,"本星暂无持续异常。电网缺口按各电网当前缺额求和。");
+            // Each filter says how many problems it holds before it is clicked.
+            string[] groups={"全部","供电","等料","积货","物流"};
+            var all=diagnosticsUi.Scan.Rows;
+            var captions=groups.Select((g,k)=>{int n=k==0?all.Count:all.Count(q=>q.Group==k);return n>0?g+"  "+n:g;}).ToArray();
+            Options(body,32,75,840,33,captions,diagnosticsUi.DiagnosticTab,
+                delegate(int k){diagnosticsUi.DiagnosticTab=k;Top("scan");Dirty();},14);
+            var rows=all.Where(q=>diagnosticsUi.DiagnosticTab==0||q.Group==diagnosticsUi.DiagnosticTab).ToList();
+            DiagnosisBar(PlanetCause(),115,"本星暂无持续异常");
             Rows(body,"scan",32,155,840,290,rows.Count,46,(host,i)=>{
                 var r=rows[i];
                 var row=Round(host,0,0,host.sizeDelta.x,43,RowTone(i),5);
@@ -128,16 +140,16 @@ namespace FactoryCompass {
                     var pos=f.entityPool[r.Entity].pos;
                     dist="   距你 "+Mathf.RoundToInt(Vector3.Distance(pos,GameMain.mainPlayer.position))+" 米";
                 }
-                Label(row,"示例 #"+r.Entity+dist,45,21,226,21,12,Mute);
+                Label(row,"例 #"+r.Entity+dist,45,21,226,21,12,Mute);
                 Label(row,UpgradeTip(r),278,21,326,21,12,Mute);
                 if(r.Entity>0)ButtonAt(row,"定位",614,6,91,31,delegate{MarkEntity(f,r.Entity);},0,15);
                 if(r.Item>0&&planner.Recipes.ContainsKey(r.Item))
                     ButtonAt(row,"规划产线",713,6,104,31,delegate{InspectItem(r);},1,15);
             });
             if(rows.Count==0)Center(body,diagnosticsUi.Scan.Samples<3?"正在采样，连续出现三次才提示…":"本次未发现持续异常",32,237,840,83,18,Teal);
-            Label(body,"加工 "+diagnosticsUi.Scan.Workshops+"    研究站 "+diagnosticsUi.Scan.Labs+"    物流塔 "+diagnosticsUi.Scan.Stations+"    需求箱 "+diagnosticsUi.Scan.Boxes+"    "+(diagnosticsUi.Scan.Partial?"轮查":"带路 ")+diagnosticsUi.Scan.Paths+" 条    ·    高密度不一定堵塞",36,449,835,40,14,Mute);
-            Rule();ButtonAt(body,"重新采样",32,519,151,46,OpenScan,0,16);
-            Center(body,"共 "+rows.Count+" 项",301,517,295,49,13,Mute);
+            Label(body,"已检查  加工 "+diagnosticsUi.Scan.Workshops+"  ·  研究站 "+diagnosticsUi.Scan.Labs+"  ·  物流塔 "+diagnosticsUi.Scan.Stations+"  ·  需求箱 "+diagnosticsUi.Scan.Boxes+"  ·  "+(diagnosticsUi.Scan.Partial?"轮查带路 ":"带路 ")+diagnosticsUi.Scan.Paths+" 条",36,449,835,40,12,Mute);
+            Rule();ButtonAt(body,"重新采样",32,519,151,40,OpenScan,0,14);
+            Right(body,"连续三次出现才列出，高密度不一定堵塞",420,519,452,40,12,Ghost);
         }
     }
 }

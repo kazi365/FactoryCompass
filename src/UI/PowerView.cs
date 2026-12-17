@@ -100,7 +100,7 @@ namespace FactoryCompass {
                     int k=j,id=fuels[j];
                     var entry=Round(body,24+181*(j%2),208+44*(j/2),176,38,k==plantFuel?Selected:Panel,5);
                     Icon(entry,id,9,7,24);
-                    Label(entry,World.Name(id)+(World.Item(id)?"":" · 锁"),39,0,134,38,13,!World.Item(id)?Gold:k==plantFuel?Teal:Ice);
+                    Label(entry,World.Name(id)+(World.Item(id)?"":" · 未解锁"),39,0,134,38,13,!World.Item(id)?Ghost:k==plantFuel?Teal:Ice);
                     ActionOn(entry,()=>{plantFuel=k;ResetPower();});
                 }
             }
@@ -114,11 +114,13 @@ namespace FactoryCompass {
                 Options(body,96,418,286,32,new[]{"最高档","I","II","III"},plantBelt,k=>{plantBelt=k;ResetPower();},13);
             }
             Label(body,ray?"按当前太阳赤纬及固定连续系数估算，不含增产。":"按满载耗料计算，不含增产与供料设施自用电。",24,466,363,34,12,Mute);
-            ButtonAt(body,"生成发电阵列",24,515,358,46,GeneratePower,1,16);
+            // Generate is the main action until there is a result; then copying is.
+            ButtonAt(body,generation==null?"生成发电阵列":"重新生成",24,515,358,46,GeneratePower,generation==null?2:0,15);
+            Tile(body,392,122,1,440,LineC);
             var map=Border(body,401,122,481,235,Ink,LineC,8);
             var p=generation;
             if(p==null){
-                Center(map,powerError==""?"选择设备与目标功率后生成蓝图":powerError,16,63,449,105,14,powerError==""?Mute:Gold);
+                Center(map,powerError==""?"选好设备和目标功率，点「生成发电阵列」":powerError,16,63,449,105,14,powerError==""?Mute:Gold);
                 Label(body,photon?"此模式只生产光子，目标按射线接收功率计算。":"可输入 200、1.2 * 1000 或 1.2 GW。",404,373,477,32,14,Ice);
                 return;
             }
@@ -137,7 +139,7 @@ namespace FactoryCompass {
                 int copies=(int)Math.Ceiling(p.FuelRate/10000);
                 ButtonAt(body,copies==1?"去规划燃料产线":"规划燃料 · 同线建 "+copies+" 次",606,461,276,36,
                     ()=>Gap(p.Fuel,p.FuelRate/copies),0,14);
-            }else if(feed)Label(body,"采集原料 · 需外部持续供应",610,461,267,36,13,Gold);
+            }else if(feed)Label(body,"采集原料 · 需外部持续供应",610,461,267,36,12,Mute);
             ButtonAt(body,"保存全部图样",404,515,230,46,delegate{
                 int saved=0;
                 foreach(var part in p.Sheets)
@@ -146,7 +148,7 @@ namespace FactoryCompass {
             },0,14);
             ButtonAt(body,"复制本图",644,515,238,46,delegate{
                 GUIUtility.systemCopyBuffer=bp.ToBase64String();Alert("蓝图已复制，铺设 "+sheet.Copies+" 次");
-            },1,14);
+            },2,15);
         }
     }
 }

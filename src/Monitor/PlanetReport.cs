@@ -72,13 +72,13 @@ namespace FactoryCompass {
                 string help=r.Use>r.Make&&donor!=null?"可查 "+donor.Name+" 供应库存 "+donor.Supply:"星际供应库存 "+r.Supply+"    需求站现货 "+r.Request;
                 Label(row,"产 "+r.Make+"     耗 "+r.Use+"     净 "+(r.Make-r.Use),265,0,342,22,13,r.Use>r.Make?Gold:Teal);
                 Label(row,help,265,21,343,21,12,Mute);
-                if(planner.Recipes.ContainsKey(r.Item))ButtonAt(row,"试算",616,6,94,31,delegate{Gap(r.Item,Math.Max(1,Math.Abs(r.Use-r.Make)));},0,15);
-                ButtonAt(row,"指路",717,6,100,31,delegate{if(World.Playing){GameMain.mainPlayer.navigation.indicatorAstroId=r.Planet;Hide();}},1,15);
+                if(planner.Recipes.ContainsKey(r.Item))ButtonAt(row,"去规划",616,6,94,31,delegate{Gap(r.Item,Math.Max(1,Math.Abs(r.Use-r.Make)));},0,13);
+                ButtonAt(row,"导航",717,6,100,31,delegate{if(World.Playing){GameMain.mainPlayer.navigation.indicatorAstroId=r.Planet;Hide();}},1,13);
             });
-            if(rows.Count==0)Center(body,World.Playing?"暂无匹配记录，请更换筛选条件。":"进入存档后可查看各个已建厂星球的产销。",40,203,824,145,18,Mute);
-            Label(body,"净消耗可能由进口或库存补足。供应库存为远程供应槽现货，未扣在途订单。",35,448,831,37,15,Mute);
-            Rule();Center(body,"共 "+rows.Count+" 项",342,519,220,45,13,Mute);
-            ButtonAt(body,"查看本星问题",663,516,209,52,OpenScan,2,17);
+            if(rows.Count==0)Center(body,World.Playing?"没有匹配的记录，换个筛选条件试试":"进入存档后，可查看各个已建厂星球的产销",40,203,824,145,14,Mute);
+            Label(body,"净消耗可能由进口或库存补足。供应库存为远程供应槽现货，未扣在途订单。",35,448,831,37,12,Mute);
+            Rule();Label(body,"共 "+rows.Count+" 项",34,519,220,40,13,Mute);
+            ButtonAt(body,"查看本星问题  ›",703,519,169,40,OpenScan,0,14);
         }
         bool MonitorReady(){return hasJob&&World.Playing&&GameMain.localPlanet!=null&&GameMain.localPlanet.factory!=null&&job.World==Location()&&Here(job.Session);}
         void SetBaseline(){
@@ -98,13 +98,13 @@ namespace FactoryCompass {
         void MonitorPage(){
             Section("施工验收",hasJob&&(job.Pages.Single||job.Pages.Modular)&&!job.Pages.IntegratedMall?"设备周期计数    ·    每 3 秒刷新":"本星近一分钟   ·   每 3 秒刷新");
             if(!MonitorReady()){
-                Center(body,"进入存档，打开本星的建造页面后再验收。",49,179,806,136,19,Ice);
+                Center(body,"在本星建好一套蓝图后，从建造页的「更多」里打开验收",49,179,806,136,16,Ice);
                 Rule();ButtonAt(body,"回到首页",662,516,210,52,delegate{StartHome();Dirty();},2,17);return;
             }
             var intent=PlanSpec.Parse(job.Spec);
             if((job.Pages.Single||job.Pages.Modular)&&!job.Pages.IntegratedMall&&!intent.Refill){PlantMonitor(intent);return;}
             Label(body,(job.Pages.IntegratedMall?"一体超市":"已标记 "+job.Done.Count+" / "+job.Pages.Level.Count+" 张")+"    ·    "+(intent.Refill?"看全星库存":"看本星相对建造前的产量变化"),34,69,811,36,14,Blue);
-            DiagnosisBar(PlanetCause(),106,"暂无本星持续异常。");
+            DiagnosisBar(PlanetCause(),107,"本星暂无持续异常");
             Rows(body,"watch",32,148,840,285,diagnosticsUi.WatchList.Count,40,(host,i)=>{
                 var r=diagnosticsUi.WatchList[i];int id=r.Item;
                 long prior=0;diagnosticsUi.Baseline.TryGetValue(id,out prior);long now=intent.Refill?r.Inventory:r.Make-prior;
@@ -116,11 +116,13 @@ namespace FactoryCompass {
                 string deviation=goal>0?DiagnosticClosedLoop.Deviation(now,goal).ToString("+0.0%;-0.0%;0.0%"):"—";
                 Label(row,"目标 "+Num(goal)+(intent.Refill?"    库存 ":"    增量 ")+now+"   "+deviation,194,0,248,37,13,now>=goal?Teal:Gold);
                 Label(row,"本星产 / 耗  "+r.Make+" / "+r.Use,445,0,159,37,12,Mute);
-                if(now<goal&&!intent.Refill)ButtonAt(row,"补差额",608,4,97,29,()=>Gap(id,goal-Math.Max(0,now)),0,15);
-                ButtonAt(row,"查原因",713,4,100,29,OpenScan,1,15);
+                if(now<goal&&!intent.Refill)ButtonAt(row,"补差额",608,4,97,29,()=>Gap(id,goal-Math.Max(0,now)),0,13);
+                ButtonAt(row,"查原因",713,4,100,29,OpenScan,1,13);
             });
-            Label(body,"基准为首次打开这套蓝图时的全星产量。旧厂波动、进出口、库存和统计延迟都会影响结果。",35,437,829,49,15,Mute);
-            Rule();ButtonAt(body,"重新记基准",32,518,157,46,delegate{diagnosticsUi.Basis="";SetBaseline();RefreshMonitor();},0,16);
+            Label(body,"基准为首次打开这套蓝图时的全星产量。旧厂波动、进出口、库存和统计延迟都会影响结果。",35,437,829,49,12,Mute);
+            Rule();
+            var rebase=ButtonAt(body,"重新记基准",32,519,157,40,delegate{diagnosticsUi.Basis="";SetBaseline();RefreshMonitor();},0,14);
+            HintOn(rebase,"以现在的全星产量为起点，重新计算增量");
             ButtonAt(body,"返回建造",662,516,210,52,ResumeJob,2,17);
         }
     }
