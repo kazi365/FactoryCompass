@@ -92,6 +92,38 @@ foreach ($i in 1..3) {
 
 相对第 3 步，两个路径的 P90 和最大值均下降。均衡的三次最大值为 4820.68、4762.85、4807.23 毫秒，均来自微型聚变发电站，仍高于上轮的 4640 毫秒参考值。末版与第 3 步的 1008 个用例成本、拓扑、供料表和 3086 页蓝图的压缩数据全部一致。比对排除了创建时间和相关校验码。
 
+## 开局超市的首件与补满时间
+
+基线为 `430f9ea`。使用原版配方、一级带爪、每种建筑一组的限容箱，从空带空箱启动。
+150 和 300 指单页建筑件数上限。混合上限按 5、6 种限 150 件，7、8 种限 300 件。
+出齐时间取每种货架第一件入箱时间的最大值。P90 取升序第 ⌈0.9 × 组数⌉ 项，单位为秒。
+
+| 组合 | 次数 | 出齐 P90 | 最慢出齐 | 出齐提前 | 补满提前 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 常用 | 64 | 526 → 198 | 725 → 567 | 14 | 14 |
+| 5 至 8 种混合上限 | 255 | 565 → 198 | 1039 → 567 | 78 | 79 |
+| 5 至 8 种统一限 300 件 | 255 | 377 → 116 | 675 → 550 | 50 | 51 |
+| 4 种分别限 150 与 300 件 | 各 210 | 均为 70 | 均为 90 | 0 | 0 |
+
+各套有重叠。满供下逐组合比较，外接物料集合相同，出齐和补满均没有变慢。混合上限中仍有 18 个六货架组合需外接零件。
+单个货架的先后顺序会变化。`starter-63` 的采矿机从 675 秒提前到 67 秒，分拣器从 10 秒变为 79 秒。
+整组从 675 秒缩短到 89 秒，补满从 1243 秒缩短到 1128 秒，单页从 202 件增到 228 件。
+该图铁矿供给为每分钟 300 个时出齐用 89 秒。空仓持续供 180 个时出齐用 1089 秒，对照为 908 秒。
+满供成绩不代表矿量不足时的实际体验。以上均为离线仿真。
+
+在仓库根目录使用与产线复测相同的 `$game`、`$fixture`，每组使用新的导出目录。
+
+```powershell
+$shop = './test/StarterShopChecks.ps1'
+pwsh -NoProfile -File $shop -GameRoot $game -Fixture $fixture -Blueprints "$run/core"
+pwsh -NoProfile -File $shop -GameRoot $game -Fixture $fixture -Blueprints "$run/wide" -Exhaustive
+pwsh -NoProfile -File $shop -GameRoot $game -Fixture $fixture -Blueprints "$run/large" -Exhaustive -LargerCap
+pwsh -NoProfile -File $shop -GameRoot $game -Fixture $fixture -Blueprints "$run/four" -Four
+pwsh -NoProfile -File $shop -GameRoot $game -Fixture $fixture -Blueprints "$run/four300" -Four -LargerCap
+```
+
+对照各组额外指定 `-Source` 指向基线的 `src`，并加 `-Baseline`。逐行核对两侧 `shop.csv` 的场景、货架 ID、上限、进料和出货时间。通过 `TopologyChecks.ps1 -ReadPages` 回读后，可用 `TopologyReport.compare(old, new, True)` 复核图纸与统计。
+
 ## 历史版本
 
 v0.3.1 的对照版本为 **v0.3.0**。全量基准含 151 个原版产物和 17 个压力场景，每组 168 项。另行运行 [布局回归](LayoutTesting.md) 和 [隔离沙盒原生预检](NativePreflight.md)，分别检验单页布局和指定页面在游戏中的放置条件。

@@ -42,6 +42,10 @@ namespace FactoryCompass {
             double rate=ShopLaneRate(draft.Pages[0].buildings,reduced);
             return set.LimitedRefill(plan,stock,reduced,rate/2,stop);
         }
+        internal static FlowResult RefillBy(Draft draft,SupplyChain plan,Stock stock,Func<bool> stop,int last){
+            var set=RefillCandidate(draft,plan,stock);
+            return set.SimulateFlow(plan,stock,stop,false,0,false,null,firstDeadline:last);
+        }
     }
     internal sealed partial class Layout {
         // Each finite shelf contributes whole recipe cycles. Roll shared
@@ -57,6 +61,12 @@ namespace FactoryCompass {
                 if(input==null)return 0;
                 int port=Array.IndexOf(n.Recipe.In,input.Id);
                 return port<0?0:Batch.Cycles[n.Id]*n.Recipe.Qty[port];
+            }
+            internal int BranchOrder(Need n){
+                bool left=Load(n,Left)>0,right=Load(n,Right)>0;
+                if(left&&right)return 2;
+                if(left)return 0;
+                return right?1:3;
             }
             internal bool CanAddFeeder(Stock stock){
                 if(End==null||Shelves.Count(f=>Load(f,Right)>0)<2)return false;
@@ -243,7 +253,8 @@ namespace FactoryCompass {
                 }
                 if(group.Count==0)continue;
                 var lane=new Track(item.Id,y);
-                lane.Supply(source,2,-sign);
+                if(source.localOffset_y<0)lane.Supply(source,0,sign);
+                else lane.Supply(source,2,-sign);
                 foreach(var b in group)
                     lane.Load(b,y>0?0:2,y>0?-sign:sign);
                 Wire(lane,start,(int)group.Last().localOffset_x);
@@ -252,10 +263,12 @@ namespace FactoryCompass {
         BlueprintBuilding ShelfMachine(Need n,int x,int y,int copy=0){
             return Machine(n.Machines[Math.Min(copy,n.Machines.Count-1)],x,y);
         }
-        enum WorkshopFeed { Bus, Individual, Pairs }
+        enum WorkshopFeed { Bus, Individual, Pairs, SingleFirst }
         sealed class ShelfFeed {
             internal WorkshopFeed Route;
-            internal bool Extra,Reverse,Exchange;
+            internal bool Extra,Reverse,Exchange,SingleTap,Mirror,SingleBridgeTap,FoldKilns;
+            internal int WorkshopAt=-1;
+            internal int Cap;
         }
         Draft DrawShelves(ShelfNetwork net,int anchor,int count,int split,bool borrowFeed,ShelfFeed feed=null){
             var shelves=net.Shelves;
@@ -265,22 +278,28 @@ namespace FactoryCompass {
             int commonY=top-2,oreY=top+2;
             var ore=new Track(net.Common.Recipe.In[0],oreY){FromRight=feed!=null&&feed.Reverse};
             bool exchange=feed!=null&&feed.Exchange;
+            bool mirror=feed!=null&&feed.Mirror;
+            if(mirror&&(borrowFeed||net.Left==null||net.Right==null))return null;
+            int direction=mirror?-1:1;
             var inputs=new List<Track>{ore};
             var consumers=new List<BlueprintBuilding>();
             var users=new Dictionary<Need,BlueprintBuilding>();
             var makers=new List<BlueprintBuilding>();
             int first=net.Single==null?shelves.Count:shelves.FindIndex(n=>net.Load(n,net.Single)>0);
+            int workshopAt=feed!=null&&feed.WorkshopAt>=0?feed.WorkshopAt:
+                Math.Max(first,shelves.FindLastIndex(n=>net.Load(n,net.Single)>0));
             var route=feed==null?WorkshopFeed.Bus:feed.Route;
             int served=0;
             int column=0;
             for(int i=0;i<=shelves.Count;i++){
                 // A workshop may sit between consumers and use both sides.
                 // With duplicates, one workshop serves each end of the group.
-                int copies=count==1&&i==Math.Max(first,shelves.FindLastIndex(n=>net.Load(n,net.Single)>0))?1:
+                int copies=count==1&&i==workshopAt?1:
                     count>1&&i==first?count-1:count>1&&i==shelves.Count?1:0;
                 if(route!=WorkshopFeed.Bus){
                     bool needs=i>0&&net.Load(shelves[i-1],net.Single)>0;
-                    copies=needs&&(route==WorkshopFeed.Individual||served%2==0)?1:0;
+                    bool startPair=route==WorkshopFeed.SingleFirst?served==0||served%2==1:served%2==0;
+                    copies=needs&&(route==WorkshopFeed.Individual||startPair)?1:0;
                     if(needs)served++;
                 }
                 for(int j=0;j<copies;j++){
@@ -297,9 +316,13 @@ namespace FactoryCompass {
                 .Select(x=>users[x]).ToList();
             if(net.Kiln!=null){
                 var kiln=ShelfMachine(net.Kiln,-4,0);
-                var stone=new Track(net.Kiln.Recipe.In[0],2);stone.Load(kiln,0);
+                // Two kilns can face one another across the same inlet.
+                // Keep the two intake taps west of the first product tap.
+                bool fold=net.OtherKiln!=null&&feed!=null&&feed.FoldKilns;
+                var stone=new Track(net.Kiln.Recipe.In[0],fold?-2:2);
+                stone.Load(kiln,fold?2:0,fold?1:0);
                 if(net.OtherKiln!=null){
-                    var next=ShelfMachine(net.OtherKiln,-7,0);
+                    var next=ShelfMachine(net.OtherKiln,fold?-4:-7,fold?-4:0);
                     stone.Load(next,0);
                     ShelfBranch(net.OtherKiln,next,customers(net.OtherKiln),-2);
                 }
@@ -312,7 +335,8 @@ namespace FactoryCompass {
                     // Each workshop supplies one or both adjacent machines.
                     // Do not stretch a direct sorter across an unrelated bin.
                     for(int i=0;i<clients.Count;i++){
-                        var maker=makers[route==WorkshopFeed.Pairs?i/2:i];
+                        int index=route==WorkshopFeed.Individual?i:(i+(route==WorkshopFeed.SingleFirst?1:0))/2;
+                        var maker=makers[index];
                         if(Math.Abs(maker.localOffset_x-clients[i].localOffset_x)!=4)return null;
                         SideTransfer(maker,clients[i],net.Single.Id);
                     }
@@ -341,16 +365,17 @@ namespace FactoryCompass {
                 var mid=ShelfMachine(net.Bridge,anchor,top);
                 var raw=new Track(net.Bridge.Recipe.In[0],oreY+1);
                 raw.Load(mid,0);
-                if(!borrowFeed||net.Batch.Total[net.Bridge.Id]>net.Minutes*ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2))
+                if((feed==null||!feed.SingleBridgeTap)&&(!borrowFeed||
+                    net.Batch.Total[net.Bridge.Id]>net.Minutes*ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2)))
                     raw.Load(mid,0,-1);
                 inputs.Insert(0,raw);
                 if(net.Left!=null){
-                    var left=ShelfMachine(net.Left,anchor-4,top);
+                    var left=ShelfMachine(net.Left,anchor-4*direction,top);
                     if(borrowFeed){
                         lo=anchor-5;shared=left;
                     }else{
                         lo=anchor-8;
-                        var feeder=ShelfMachine(net.Common,lo,top);
+                        var feeder=ShelfMachine(net.Common,anchor-8*direction,top);
                         ore.Load(feeder,0);
                         SideTransfer(feeder,left,net.Common.Id,2);
                     }
@@ -358,16 +383,16 @@ namespace FactoryCompass {
                     ShelfBranch(net.Left,left,customers(net.Left),exchange?2:commonY-1);
                 }
                 if(net.Right!=null){
-                    var right=ShelfMachine(net.Right,anchor+4,top);
+                    var right=ShelfMachine(net.Right,anchor+4*direction,top);
                     hi=anchor+8;
-                    var end=ShelfMachine(net.End,hi,top);
+                    var end=ShelfMachine(net.End,anchor+8*direction,top);
                     ore.Load(end,0);
                     SideTransfer(end,right,net.End.Id);
                     SideTransfer(mid,right,net.Bridge.Id);
                     if(feed!=null&&feed.Extra){
                         // Feed the other face of the intermediate directly.
                         // Both furnaces draw from the same finite ore belt.
-                        var extra=ShelfMachine(net.End,anchor+4,top+4);
+                        var extra=ShelfMachine(net.End,anchor+4*direction,top+4);
                         ore.Load(extra,2,1);
                         Arm(new End(extra,2,0),new End(right,0,0),net.End.Id);
                     }
@@ -406,7 +431,7 @@ namespace FactoryCompass {
                 }
                 foreach(var machine in sinks){
                     lane.Load(machine,0,machine==sinks.Last()?-sign:machine==sinks[0]?sign:0);
-                    if(machine!=light&&makers.Contains(machine)&&commonY>3)lane.Load(machine,0,sign);
+                    if(machine!=light&&makers.Contains(machine)&&commonY>3&&(feed==null||!feed.SingleTap))lane.Load(machine,0,sign);
                 }
                 if(shared!=null&&side==0){
                     lane.Load(shared,2,1);
@@ -420,6 +445,7 @@ namespace FactoryCompass {
             }
             shortShop=shortLinks=true;
             if(!Connect(false,true))return null;
+            if(feed!=null&&feed.Cap>0&&parts.Count>=feed.Cap)return null;
             row.Feeds=inputs.Select(l=>l.Item).ToArray();
             foreach(int id in row.Feeds){
                 var belt=parts.Single(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]==id);
@@ -558,6 +584,243 @@ namespace FactoryCompass {
                 }
             }
         }
+        void TestShelfSplit(SupplyChain plan,ShelfNetwork net,ShelfChoice original,int limit,Func<bool> stop,
+            int anchor,int count,int split,bool borrow,ShelfFeed feed,ref ShelfChoice best){
+            if(stop!=null&&stop())throw new OperationCanceledException();
+            try{
+                feed.Cap=limit;
+                var page=new Layout(s.Fresh()).DrawShelves(net,anchor,count,split,borrow,feed);
+                // Preserve buildability, just as ShelfChoice.BetterThan does.
+                // With an empty bag, Short counts every part on the page.
+                if(page==null||(original.Sheet.Short==0&&page.Short!=0))return;
+                var bp=page.Pages.Single();
+                if(limit>0&&bp.buildings.Length>limit)return;
+                var flow=ChainSheets.RefillBy(page,plan,s,stop,Math.Min(feed.FoldKilns?600:240,best.Last));
+                if(flow==null||flow.Fulfilment<.999999||flow.Seconds>original.Fill||
+                    flow.First.Count!=net.Shelves.Count)return;
+                var pick=new ShelfChoice{Sheet=page,Parts=bp.buildings.Length,Area=bp.dragBoxSize_x*bp.dragBoxSize_y,
+                    Last=flow.First.Values.Max(),Fill=flow.Seconds,
+                    Repeated=flow.FirstTwoMinutes.All(p=>p.Value+1e-6>=Math.Min(2,s.Limits[p.Key]))};
+                if(pick.Last<best.Last||pick.Last==best.Last&&pick.BetterThan(best,limit))best=pick;
+            }catch(InvalidDataException){}
+            catch(InvalidOperationException){}
+        }
+        // With an odd number of customers, giving the lightest one its
+        // own workshop can put the heavy pair on the other iron supply.
+        // Use the gap to serve a shelf that needs only the first branch.
+        void SplitOddGroup(SupplyChain plan,ShelfNetwork net,List<Need> shelves,int target,int minimum,
+            int limit,Func<bool> stop,ShelfChoice original,ref ShelfChoice best){
+            var clients=shelves.Where(n=>net.Load(n,net.Single)>0)
+                .OrderBy(n=>net.Load(n,net.Single)).ThenBy(n=>n.Id).ToList();
+            int count=(clients.Count+1)/2;
+            if(clients.Count<3||clients.Count%2==0||count<net.Single.Machines.Count)return;
+            var ends=shelves.Where(n=>net.Load(n,net.Kiln)>0).ToList();
+            if(ends.Any(clients.Contains))return;
+            var rest=shelves.Except(ends).Except(clients).ToList();
+            var gap=rest.Where(n=>net.Load(n,net.Left)>0&&net.Load(n,net.Right)==0).ToList();
+            var tail=rest.Except(gap).OrderByDescending(n=>net.Load(n,net.OtherKiln)>0)
+                .ThenBy(n=>n.Recipe.In.Length).ThenBy(n=>n.Id);
+            net.Shelves=ends.Concat(clients.Take(1)).Concat(gap).Concat(clients.Skip(1)).Concat(tail).ToList();
+            int columns=net.Shelves.Count+count;
+            int center=2*(columns-1);
+            foreach(int total in new[]{Math.Max(minimum,target-1),target}.Distinct()){
+                net.Furnaces=total;
+                foreach(int split in new[]{columns/3,columns/2,columns-columns/3}.Distinct())
+                foreach(int anchor in new[]{center-1,center+1})
+                foreach(bool exchange in new[]{true,false}){
+                    var feed=new ShelfFeed{Route=WorkshopFeed.SingleFirst,SingleTap=true,Extra=net.CanAddFeeder(s),Exchange=exchange};
+                    TestShelfSplit(plan,net,original,limit,stop,anchor,count,split,false,feed,ref best);
+                }
+            }
+        }
+        // Keep both kiln users near the end socket. Alternate single-branch
+        // consumers ahead of the ones needing both intermediates. This
+        // leaves the rear aisle free for a workshop inside or just beyond
+        // the group, even when another maker cannot fit on the page.
+        void ShortBranches(SupplyChain plan,ShelfNetwork net,List<Need> shelves,int target,int minimum,
+            int limit,Func<bool> stop,ShelfChoice original,ref ShelfChoice best){
+            var head=shelves.Where(n=>net.Load(n,net.Kiln)>0||net.Load(n,net.OtherKiln)>0)
+                .OrderByDescending(n=>net.Load(n,net.Kiln)>0).ThenBy(n=>n.Recipe.In.Length).ThenBy(n=>n.Id).ToList();
+            var rest=shelves.Except(head).ToList();
+            Func<Need,bool> left=n=>net.Load(n,net.Left)>0,right=n=>net.Load(n,net.Right)>0;
+            Func<Need,bool> wheel=n=>net.Load(n,net.Single)>0;
+            var ranks=new[]{
+                rest.OrderBy(wheel).ThenBy(net.BranchOrder).ThenBy(n=>n.Id),
+                rest.OrderByDescending(n=>right(n)&&!wheel(n)).ThenByDescending(wheel)
+                    .ThenByDescending(right).ThenByDescending(left).ThenBy(n=>n.Id),
+                rest.OrderByDescending(wheel).ThenBy(n=>net.Load(n,net.Single)).ThenBy(n=>n.Id),
+                rest.OrderByDescending(n=>left(n)&&right(n)).ThenByDescending(left).ThenByDescending(wheel).ThenBy(n=>n.Id),
+                rest.OrderByDescending(n=>right(n)&&!left(n)).ThenByDescending(wheel).ThenByDescending(left).ThenBy(n=>n.Id),
+                rest.OrderByDescending(n=>right(n)&&!wheel(n)).ThenByDescending(n=>net.Load(n,net.Single)).ThenBy(n=>n.Id)
+            };
+            var seen=new HashSet<string>();
+            int columns=shelves.Count+1,center=2*(columns-1);
+            int near=center%4==0?2:1;
+            foreach(var rank in ranks){
+                var order=head.Concat(rank).ToList();
+                if(!seen.Add(String.Join(",",order.Select(n=>n.Id))))continue;
+                net.Shelves=order;
+                int start=order.FindIndex(n=>wheel(n)),end=order.FindLastIndex(n=>wheel(n));
+                foreach(int total in new[]{Math.Max(target-1,minimum),minimum}.Distinct()){
+                    net.Furnaces=total;
+                    bool small=total==minimum;
+                    foreach(int at in new[]{end+1,end,start,start+1}.Distinct()){
+                        var feed=new ShelfFeed{WorkshopAt=at,SingleBridgeTap=true,SingleTap=small};
+                        TestShelfSplit(plan,net,original,limit,stop,center-near,1,columns/3,false,feed,ref best);
+                        TestShelfSplit(plan,net,original,limit,stop,center-near,1,columns/2,false,feed,ref best);
+                        TestShelfSplit(plan,net,original,limit,stop,center+1,1,columns/2,false,feed,ref best);
+                        feed.Exchange=true;
+                        TestShelfSplit(plan,net,original,limit,stop,center+1,1,(columns+1)/2,false,feed,ref best);
+                        feed.Mirror=true;
+                        TestShelfSplit(plan,net,original,limit,stop,center-near,1,columns/3,false,feed,ref best);
+                        TestShelfSplit(plan,net,original,limit,stop,center+5,1,columns/2,false,feed,ref best);
+                        feed.Exchange=false;feed.SingleTap=false;
+                        TestShelfSplit(plan,net,original,limit,stop,center+5,1,columns/2-1,false,feed,ref best);
+                        feed.Mirror=false;feed.Exchange=true;
+                        TestShelfSplit(plan,net,original,limit,stop,center+3,1,columns/2,false,feed,ref best);
+                        if(net.OtherKiln!=null&&best.Last>90){
+                            feed.FoldKilns=true;
+                            foreach(bool mirror in new[]{true,false}){
+                                feed.Mirror=mirror;
+                                feed.Exchange=false;
+                                TestShelfSplit(plan,net,original,limit,stop,center+near,1,(columns+1)/2,false,feed,ref best);
+                                TestShelfSplit(plan,net,original,limit,stop,center-near,1,columns/3,false,feed,ref best);
+                                feed.Exchange=true;
+                                TestShelfSplit(plan,net,original,limit,stop,center+1,1,columns/2,false,feed,ref best);
+                            }
+                        }
+                        if(best.Last<=60&&best.Repeated)return;
+                    }
+                }
+            }
+        }
+        // On longer rows, several shared inputs can each reach their first
+        // customer and still leave a downstream bin empty for minutes. Give
+        // paired workshops one pickup each and stagger the two fan-outs
+        // relative to the cut on the common lane.
+        void SpreadShelves(SupplyChain plan,ShelfNetwork net,List<Need> shelves,int target,int minimum,
+            int limit,Func<bool> stop,ref ShelfChoice best){
+            var original=best;
+            int clients=shelves.Count(n=>net.Load(n,net.Single)>0);
+            int least=net.Single==null?0:net.Single.Machines.Count;
+            bool both=net.Left!=null&&net.Right!=null;
+            var lead=shelves.OrderByDescending(n=>net.Load(n,net.Kiln)>0);
+            var light=lead.ThenByDescending(n=>net.Load(n,net.Right)>0&&net.Load(n,net.Left)==0&&net.Load(n,net.Single)==0);
+            var orders=new[]{
+                light.ThenByDescending(n=>net.Load(n,net.OtherKiln)>0).ThenByDescending(n=>net.Load(n,net.Single)>0)
+                    .ThenByDescending(n=>net.Load(n,net.Left)>0).ThenByDescending(n=>net.Load(n,net.Right)>0).ThenBy(n=>n.Id),
+                lead.ThenByDescending(n=>net.Load(n,net.OtherKiln)>0).ThenBy(n=>net.Load(n,net.Single)>0)
+                    .ThenBy(n=>net.Load(n,net.Left)>0).ThenByDescending(n=>net.Load(n,net.Right)>0).ThenBy(n=>n.Id),
+                lead.ThenBy(n=>net.Load(n,net.Single)>0).ThenByDescending(n=>net.Load(n,net.Right)>0)
+                    .ThenByDescending(n=>net.Load(n,net.Left)>0).ThenBy(n=>n.Id),
+                light.ThenBy(n=>net.Load(n,net.Single)>0).ThenByDescending(n=>net.Load(n,net.Left)>0)
+                    .ThenByDescending(n=>net.Load(n,net.Right)>0).ThenBy(n=>n.Id),
+                lead.ThenByDescending(n=>net.Load(n,net.OtherKiln)>0).ThenByDescending(n=>net.Load(n,net.Single)>0)
+                    .ThenBy(n=>net.Load(n,net.Single)).ThenBy(n=>n.Id)
+            };
+            var seen=new HashSet<string>();
+            bool tight=limit>0&&limit-original.Parts<=12;
+            if(tight&&both&&least==1){
+                ShortBranches(plan,net,shelves,target,minimum,limit,stop,original,ref best);
+                if(best.Last>120&&net.OtherKiln!=null&&shelves.Count(n=>net.Load(n,net.OtherKiln)>0)==1){
+                    var firstKiln=net.Kiln;
+                    net.Kiln=net.OtherKiln;net.OtherKiln=firstKiln;
+                    ShortBranches(plan,net,shelves,target,minimum,limit,stop,original,ref best);
+                    net.OtherKiln=net.Kiln;net.Kiln=firstKiln;
+                }
+                if(best.Last<=90)return;
+            }
+            if(both&&!tight&&clients>=3){
+                SplitOddGroup(plan,net,shelves,target,minimum,limit,stop,original,ref best);
+                if(best.Last<=90&&best.Repeated)return;
+            }
+            int budget=tight?180:340;
+            foreach(var order in orders){
+                if(budget<=0)break;
+                net.Shelves=order.ToList();
+                if(!seen.Add(String.Join(",",net.Shelves.Select(n=>n.Id))))continue;
+                int first=net.Shelves.FindIndex(n=>net.Load(n,net.Single)>0);
+                foreach(var route in new[]{WorkshopFeed.Pairs,WorkshopFeed.Bus}){
+                    int count=route==WorkshopFeed.Pairs?(clients+1)/2:least;
+                    if(count<least||route==WorkshopFeed.Pairs&&clients<2)continue;
+                    int columns=shelves.Count+count;
+                    int mid=2*(columns-1)+(net.Right==null?4:net.Left==null?-4:0);
+                    var ways=new[]{-1};
+                    if(route==WorkshopFeed.Bus&&least==1&&clients>=2)ways=new[]{-1,first,first+1,net.Shelves.Count}.Distinct().ToArray();
+                    foreach(int total in new[]{Math.Max(minimum,target-1),target,minimum}.Distinct()){
+                        net.Furnaces=total;
+                        bool extra=net.CanAddFeeder(s)&&!tight;
+                        foreach(int place in ways)
+                        foreach(int split in new[]{columns/3,columns/2,columns-columns/3}.Distinct())
+                        foreach(int anchor in (tight?new[]{mid-1,mid+1}:new[]{4*split+3,mid-1,mid+1}).Distinct())
+                        foreach(bool exchange in both?new[]{true,false}:new[]{false}){
+                            if(best.Last<=60&&best.Repeated)return;
+                            if(budget--<=0)break;
+                            var feed=new ShelfFeed{Route=route,Extra=extra,Exchange=exchange,
+                                SingleTap=true,WorkshopAt=place,SingleBridgeTap=tight};
+                            TestShelfSplit(plan,net,original,limit,stop,anchor,count,split,false,feed,ref best);
+                            if(tight&&net.Left!=null&&total==minimum)
+                                TestShelfSplit(plan,net,original,limit,stop,anchor,count,split,true,feed,ref best);
+                        }
+                    }
+                }
+            }
+            if(best.Last<=90)return;
+            // Put users of a single branch first, then alternate the two
+            // shared intermediates. The highest-volume plain consumer goes
+            // on the far end, out of the way of the downstream sorters.
+            if(!both)return;
+            var clustered=lead.ThenByDescending(n=>net.Load(n,net.OtherKiln)>0)
+                .ThenBy(n=>net.Load(n,net.Kiln)>0||net.Load(n,net.OtherKiln)>0?n.Recipe.In.Length:0);
+            var groups=new[]{
+                clustered.ThenBy(n=>net.Load(n,net.Single)>0).ThenBy(net.BranchOrder)
+                    .ThenBy(n=>n.Id),
+                clustered.ThenBy(n=>net.Load(n,net.Single)>0).ThenByDescending(n=>net.Load(n,net.Left)>0).ThenBy(n=>n.Id),
+                clustered.ThenBy(n=>net.Load(n,net.Single)>0).ThenByDescending(n=>net.Load(n,net.Single)).ThenBy(n=>n.Id),
+                clustered.ThenBy(n=>net.Load(n,net.Single)>0).ThenBy(n=>net.Load(n,net.Left)>0).ThenByDescending(n=>net.Load(n,net.Right)>0).ThenBy(n=>n.Id)
+            };
+            var tried=new HashSet<string>();
+            budget=tight?320:300;
+            int frozen=net.OtherKiln==null?0:1;
+            int span=shelves.Count-frozen;
+            int columns2=shelves.Count+least;
+            int center=2*(columns2-1);
+            // Try each base order once, then one swap at a time. Never
+            // move the first kiln customer away from its direct sorter.
+            int[] cuts={columns2/3,columns2/2,columns2-columns2/3,(columns2+1)/2};
+            int delta=center%4==2?1:2;
+            for(int move=0;move<span*span&&budget>0;move++){
+                int a=frozen+move/span,b=frozen+move%span;
+                if(move!=0&&a>=b)continue;
+                foreach(var group in groups){
+                    var order=group.ToList();
+                    if(move!=0){var temp=order[a];order[a]=order[b];order[b]=temp;}
+                    if(!tried.Add(String.Join(",",order.Select(n=>n.Id))))continue;
+                    net.Shelves=order;
+                    int gear=order.FindIndex(n=>net.Load(n,net.Single)>0);
+                    int last=order.FindLastIndex(n=>net.Load(n,net.Single)>0);
+                    int[] positions={last+1,last,gear+1,(gear+last+1)/2};
+                    int count=Math.Max(minimum,target-1);
+                    foreach(int total in new[]{count,target,minimum}.Distinct()){
+                        net.Furnaces=total;
+                        bool extra=!tight&&net.CanAddFeeder(s);
+                        for(int k=0;k<(move==0?10:4);k++){
+                            if(best.Last<=60&&best.Repeated||budget--<=0)return;
+                            int slot=k%cuts.Length;
+                            int place=least==1&&gear>=0?positions[slot]:-1;
+                            int split=cuts[slot];
+                            int offset=slot<2?-delta:delta;
+                            if(k>=4)offset=k%2==0?1:-1;
+                            var feed=new ShelfFeed{Route=WorkshopFeed.Bus,Extra=extra,Exchange=k<3||k>=6,
+                                SingleTap=slot==3,WorkshopAt=place,SingleBridgeTap=tight,Mirror=slot<2};
+                            TestShelfSplit(plan,net,original,limit,stop,center+offset,least,split,false,feed,ref best);
+                            feed.Mirror=!feed.Mirror;
+                            TestShelfSplit(plan,net,original,limit,stop,center-offset,least,split,false,feed,ref best);
+                        }
+                    }
+                }
+            }
+        }
         Draft ShelfRows(SupplyChain plan,ChainSheets sheets,int limit,Func<bool> stop){
             var net=ShelfGraph(plan);
             if(net==null)return null;
@@ -623,6 +886,8 @@ namespace FactoryCompass {
                 if((limit<=0||original.Parts<=limit)&&(best.Last>original.Last||
                     original.Last<=90&&best.Fill>original.Fill+60))best=original;
             }
+            if(shelves.Count>=5&&best.Last>90&&(limit<=0||best.Parts<=limit))
+                SpreadShelves(plan,net,shelves,target,minimum,limit,stop,ref best);
             sheets.Balanced=true;
             return best.Sheet;
         }

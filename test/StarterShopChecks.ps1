@@ -27,7 +27,7 @@ $null=New-Item -ItemType Directory -Path $scratch
 $file=Join-Path $scratch "StarterShopTests.dll"
 try {
     $defines='/define:FC020,FC030'
-    if($Four -and !$Baseline){$defines+=',STARTER_COLD'}
+    if(!$Baseline){$defines+=',STARTER_COLD'}
     & $csc $defines /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ @refs "/out:$file" @units @tests
     if($LASTEXITCODE){throw 'compile starter shop tests'}
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))

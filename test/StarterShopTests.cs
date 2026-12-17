@@ -69,6 +69,34 @@ public static partial class ChainTests{
  const string ShopHeader="case,name,ids,limit,pages,parts,width,height,belts,raised,first,full,starved,fill,firstByProduct,feeds,recipes,boundary";
  static readonly int[] PowerShop={2901,2301,2302,2204};
 #if STARTER_COLD
+ static void CheckLongRow(ShopPlan plan,int[] ids,string key){
+  var v=plan.Service;
+  string note=key+" "+ShopStats(plan);
+  A(v.First.Values.Max()<=600,"last first item "+note);
+  if(plan.Stock.Limit==150&&ids.SequenceEqual(new[]{2001,2201,2303,2302,2301,2901}))
+   A(plan.External.Count==0&&v.Seconds<=1156,"shared kiln inlet "+note);
+  if(ids.SequenceEqual(new[]{2011,2101,2201,2203,2303,2302,2301,2901})){
+   A(plan.External.Count==0&&plan.Layout.Balanced&&v.First.Values.Max()<=90&&v.Seconds<=1243,note);
+   A(ids.All(id=>v.FirstTwoMinutes[id]+1e-6>=2),"first two minutes "+note);
+   A(plan.Layout.ShopDraw(plan.Chain,1001)<=340&&plan.Layout.ShopDraw(plan.Chain,1002)<=60&&
+     plan.Layout.ShopDraw(plan.Chain,1005)<=120,"ore draw "+note);
+   var replay=plan.Layout.Forecast(plan.Chain,plan.Stock);
+   A(replay.Seconds==v.Seconds&&ids.All(id=>v.First[id]==replay.First[id]),"complete refill replay "+note);
+   var normal=plan.Layout.LimitedRefill(plan.Chain,plan.Stock,1001,300);
+   A(normal.First.Count==ids.Length&&normal.First.Values.Max()<=90&&normal.Seconds<=1243&&
+     normal.Fulfilment>=.999999,"300 iron/min "+note);
+   var half=plan.Layout.LimitedRefill(plan.Chain,plan.Stock,1001,180);
+   A(half.First.Count==ids.Length&&half.Fulfilment>=.999999,"half-belt iron "+note);
+   Console.WriteLine("Eight shelves "+note+" first="+String.Join(" ",ids.Select(id=>id+"="+v.First[id]))+
+    " min at 120s="+v.FirstTwoMinutes.Values.Min().ToString("F2")+
+    " 300 iron/min last="+normal.First.Values.Max()+" full="+normal.Seconds+
+    " half-belt last="+half.First.Values.Max()+" full="+half.Seconds);
+  }
+  if(ids.SequenceEqual(new[]{2001,2101,2203,2303,2302,2301})||
+     ids.SequenceEqual(new[]{2001,2101,2203,2303,2301,2901})){
+   A(plan.External.Count==0&&v.First.Values.Max()<=120&&v.Seconds<=1420,"shared gear "+note);
+  }
+ }
  static void CheckPowerShop(Planner p,Stock basic){
   foreach(int limit in new[]{150,300}){
    var s=EarlyShop(p,basic,PowerShop,limit);
@@ -176,6 +204,9 @@ public static partial class ChainTests{
     if(!baseline){
      CheckBus(plan);
      CheckRefill(plan,ids,s.Limit,"variant "+group+" "+ShopStats(plan));
+#if STARTER_COLD
+     CheckLongRow(plan,ids,key);
+#endif
      var page=plan.Layout.Layouts.Pages.Single();
      if(plan.External.Count==0)CheckStarterFeed(page,s,"variant "+group);
      else A(!largerCap&&size==6&&plan.Layout.Constraints.Any(c=>c.Contains("外接"))&&

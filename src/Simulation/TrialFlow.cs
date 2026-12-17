@@ -281,7 +281,8 @@ namespace FactoryCompass
 
         FlowResult SimulateFlow(SupplyChain plan, Stock inventory, Func<bool> cancel, bool inspect,
             int duration, bool rejectBlocked, IDictionary<int, double> supplyPerMinute, bool limitExports = false, int sampleSeconds = 0,
-            IDictionary<int,double> headRates = null, bool passOnly = false, DeliveryReplay replay = null, bool omitLoads = false)
+            IDictionary<int,double> headRates = null, bool passOnly = false, DeliveryReplay replay = null, bool omitLoads = false,
+            int firstDeadline = 0)
         {
             if(Modular&&Trial!=null)return Trial;
             if(IsFractionator)return ForecastFraction(inventory,cancel);
@@ -917,6 +918,10 @@ namespace FactoryCompass
                     if(second==120||full&&second<120)
                         result.FirstTwoMinutes=new Dictionary<int,double>(result.Made);
                     if(full){result.Seconds=second;break;}
+                    // Only an internal shelf layout trial sets this bound.
+                    // A missed first arrival is irreversible. Never publish
+                    // a partial forecast or shortcut the winning refill.
+                    if(second==firstDeadline&&result.First.Count<sink.Count)return null;
                     continue;
                 }
                 if (outlet != null)
