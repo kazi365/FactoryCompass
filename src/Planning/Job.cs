@@ -57,6 +57,11 @@ namespace FactoryCompass {
         PlanSpec CurrentSpec(){
             var extra=(sheets.Single||sheets.Modular)&&!sheets.IntegratedMall?lineUi.LineSpec:new PlanSpec();
             var selected=new Dictionary<int,int>(lineUi.LockedRecipes);
+            // A shop records only the steps explicitly set to self-supply.
+            // Reopening uses current technology to select their recipes.
+            if(sheets.IntegratedMall&&shopResult!=null&&shopResult.Layout==sheets)
+                selected=shopResult.Chain.Steps.Where(n=>!n.IsFinal&&shopSelf.Contains(n.Id))
+                    .ToDictionary(n=>n.Id,n=>n.Recipe.Id);
             if(sheets.Modular)
                 foreach(var part in sheets.Units)selected[part.Key]=part.Value.First().Recipe;
             return new PlanSpec{AirBridge=extra.AirBridge,SprayRecipes=extra.SprayRecipes,KeepOrder=extra.KeepOrder,KeepLanes=extra.KeepLanes,MixedBelts=extra.MixedBelts,SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,

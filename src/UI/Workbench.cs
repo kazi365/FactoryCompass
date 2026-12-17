@@ -167,12 +167,17 @@ namespace FactoryCompass {
                 bool local=plan.Supply.ContainsKey(id)&&Local(id).Covers(plan.Supply[id]);
                 string state=edge.Return?"回流":local?"本星":edge.External?"外接":edge.Shared?"共用":
                     edge.Expandable?"自制":edge.Byproduct?"副产":id<=GameIds.LastRawResource?"采集":"外供";
-                Right(leaf,state,w-38,0,32,28,12,edge.Return?Gold:local||edge.External?Teal:edge.Toggle?Blue:Mute);
-                if(edge.Toggle)ActionOn(leaf,()=>ToggleFeed(id,edge.External));
-                else ActionOn(leaf,()=>FocusRoute(id));
+                if(edge.Toggle){
+                    var badge=Round(leaf,w-36,2,33,24,desk.Inside.Contains(id)||planner.External.Contains(id)?Selected:Ink,5);
+                    Center(badge,state,0,0,33,24,12,local||edge.External?Teal:Blue);
+                    ActionOn(leaf,()=>ToggleFeed(id,edge.External));
+                }else{
+                    Right(leaf,state,w-38,0,32,28,12,edge.Return?Gold:local||edge.External?Teal:Mute);
+                    ActionOn(leaf,()=>FocusRoute(id));
+                }
                 RouteCard(leaf,plan,id,edge,state);
             },false);
-            Label(tree,!all.Any(e=>e.Toggle)?"点图标定位设备或物流":"点图标定位，点名称切换外接",12,526,254,26,12,Mute);
+            Label(tree,!all.Any(e=>e.Toggle)?"点图标定位设备或物流":"点图标定位，点名称切换自制或外接",12,526,254,26,12,Mute);
             Tile(tree,12,555,252,1,LineC);
             if(special)Label(tree,"按图纸满载计算，回流不计入进料",14,560,247,30,12,Mute);
             else{

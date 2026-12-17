@@ -46,8 +46,8 @@ namespace FactoryCompass {
         void OpenPlanning(){OpenOrder(null);}
         void OpenOrder(PlanSpec restored){
             if(!lineUi.FactoryMode){
-                // A restored order keeps its quantities, not obsolete routing,
-                // borrowed stock or an old selection of manual suppliers.
+                // Restore material choices for integrated shops only. Recheck
+                // local availability and unlocked recipes in the current save.
                 ResetFactory();mallUi.MallMode=1;mallUi.MallShape=mallUi.MallFeed=0;
                 mallUi.MallTier=0;mallUi.ExternalSender=false;
                 mallUi.Refill=true;mallUi.RateTargets=new Dictionary<int,double>();
@@ -57,6 +57,7 @@ namespace FactoryCompass {
                     wideShopTowers=restored.Narrow;
                     shopMode=restored.Dock>0?restored.Dock+3:restored.Mode==2?3:restored.Feed;
                     buy.UnionWith(restored.Buy);
+                    shopSelf.UnionWith(restored.Recipes.Keys.Except(buy));
                 }
                 foreach(int id in mallUi.Basket.Keys.ToArray())mallUi.Basket[id]=1;
             }
@@ -171,7 +172,7 @@ namespace FactoryCompass {
                 for(int i=0;i<speeds.Length;i++){
                     try{
                         var candidate=new ShopPlanner(planner,candidateStock,ProductionKind,orders,speeds[i],outside,inside,local).Choose(stop);
-                        if(automatic&&mode>=3&&s.Bag(ShopDevice(mode))<(mode==3?candidate.External.Count:candidate.Layout.Docks))break;
+                        if(automatic&&mode>=3&&s.Bag(ShopDevice(mode))<(mode==3?candidate.Layout.Layouts.Strips[0].Feeds.Length:candidate.Layout.Docks))break;
                         bool fits=s.Limit<=0||candidate.Layout.Parts<=s.Limit;
                         bool previous=chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit);
                         if(chosen==null||fits&&!previous||fits&&previous&&ShopPlanner.CompareService(candidate,chosen)<0||
@@ -206,11 +207,11 @@ namespace FactoryCompass {
             bool exact=count==row.InletQuantities.Count;
             string channel=sheets.TowerIn?"需求槽":sheets.Bots?"需求箱":"入口";
             string unit=batch?" 件":" / 分";
-            bool rawBatch=batch&&!old&&shopResult!=null&&shopResult.Layout==sheets&&shopResult.External.Count==0;
+            bool rawBatch=batch&&!old&&shopResult!=null&&shopResult.Layout==sheets&&row.Feeds.Any(ShopPlanner.Raw);
             Section("进料明细",batch?"按本批备货量":"按每分钟目标");
             string note=old?"旧图保留原有带头，重新规划可合并入口":sheets.TowerIn?
                 "物流塔已设为需求，在供货端设置供应并配备运输机":sheets.Bots?
-                "每种零件一个配送箱，需同星供货并配备配送运输机":"按带头图标接入，每种原料只有一个入口";
+                "每种材料一个配送箱，需同星供货并配备配送运输机":"按带头图标接入，每种原料只有一个入口";
             Label(body,note,33,70,805,34,14,Blue);
             Rows(body,"ports",32,113,840,335,count,33,(host,i)=>{
                 int id=old?heads[i].parameters[0]:row.Feeds[i];

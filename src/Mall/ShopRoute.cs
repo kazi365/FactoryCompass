@@ -10,29 +10,31 @@ namespace FactoryCompass {
         readonly HashSet<int> shopSelf=new HashSet<int>(),shopFolded=new HashSet<int>();
         int shopTab;
 
-        // Automatic is the default. One compact selector also allows a
-        // deliberate all-ore layout or a specific available logistics bank.
+        // The selector sets defaults. Only "恢复自动" clears material choices.
         int shopMode;
         bool wideShopTowers;
-        static readonly string[] ShopLabels={"自动","纯原矿","零件总线","配送箱","行星物流塔","星际物流塔"};
+        static readonly string[] ShopLabels={"自动","原矿优先","零件总线","配送箱","行星物流塔","星际物流塔"};
         static int ShopDevice(int mode){
             return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;
         }
         void ShopSelector(){
             int actual=shopResult==null?0:sheets.TowerIn?3+shopResult.Stock.Dock:sheets.Bots?3:
                 shopResult.External.Count==0?1:2;
-            Selector(body,198,75,235,34,(shopMode==0&&actual>0?"自动 · ":"")+ShopLabels[shopMode>0?shopMode:actual],delegate{
+            string caption=ShopLabels[shopMode];
+            if(shopMode==0&&actual>0)caption+=" · "+(actual<=2?ShopPlanner.FeedName(sheets.Layouts.Strips[0].Feeds):ShopLabels[actual]);
+            else if(shopMode>0&&buy.Count+shopSelf.Count>0)caption+=" · 已调整";
+            Selector(body,198,75,235,34,caption,delegate{
                 var entries=new List<MenuEntry>();
                 for(int i=0;i<ShopLabels.Length;i++){
                     int k=i;
                     if(i>=3&&World.Playing&&(!World.Item(ShopDevice(i))||i==3&&!GameMain.history.dispenserUnlocked))continue;
                     entries.Add(new MenuEntry(ShopLabels[k],delegate{
-                        shopMode=k;buy.Clear();shopSelf.Clear();shopFolded.Clear();ComputePlan(true);
+                        if(shopMode!=k)ChangeShopRoute(()=>shopMode=k);
                     },shopMode==k));
                 }
                 if(shopMode>=4||actual>=4||wideShopTowers)
                     entries.Add(new MenuEntry("保守塔距（18 / 28 格）",delegate{
-                        wideShopTowers=!wideShopTowers;ComputePlan(true);
+                        ChangeShopRoute(()=>wideShopTowers=!wideShopTowers);
                     },wideShopTowers));
                 return entries;
             });
@@ -53,15 +55,26 @@ namespace FactoryCompass {
             Top("shop-tree");Top("shop-feed");
         }
         void SetShopFeed(int id,bool external){
+            ChangeShopRoute(delegate{
+                if(id==0){buy.Clear();shopSelf.Clear();shopFolded.Clear();return;}
+                if(external){shopSelf.Remove(id);buy.Add(id);}
+                else{buy.Remove(id);shopSelf.Add(id);}
+                shopFolded.Remove(id);
+            });
+        }
+        void ChangeShopRoute(Action edit){
             var before=new HashSet<int>(buy);
             var prior=new HashSet<int>(shopSelf);
-            if(id==0){buy.Clear();shopSelf.Clear();}
-            else if(external){shopSelf.Remove(id);buy.Add(id);}
-            else{buy.Remove(id);shopSelf.Add(id);}
-            shopFolded.Remove(id);
+            var folded=new HashSet<int>(shopFolded);
+            int mode=shopMode;
+            bool wide=wideShopTowers,canRestore=shopResult!=null;
+            edit();
             ComputePlan(true);
+            if(!canRestore)return;
             Action<string> restore=reason=>{
+                shopMode=mode;wideShopTowers=wide;
                 buy.Clear();buy.UnionWith(before);shopSelf.Clear();shopSelf.UnionWith(prior);
+                shopFolded.Clear();shopFolded.UnionWith(folded);
                 ComputePlan(true);
                 Alert(reason+" 已保留原路线。");
             };
@@ -93,7 +106,10 @@ namespace FactoryCompass {
             var tree=Round(body,893,70,318,545,Panel,11);
             TabStrip(tree,7,5,304,34,new[]{"合成路线","进料合计"},shopTab,k=>{shopTab=k;Dirty();});
             if(shopResult==null||sheets==null||chain==null){
-                Center(tree,shopSearch!=null?"正在核对供料和产量…":"调整目标后重新计算用量",14,188,290,35,15,Mute);return;
+                Center(tree,shopSearch!=null?"正在核对供料和产量…":"调整目标后重新计算用量",14,188,290,35,15,Mute);
+                if(shopSearch==null&&buy.Count+shopSelf.Count>0)
+                    ButtonAt(tree,"恢复自动",104,236,110,30,()=>SetShopFeed(0,false),1,13);
+                return;
             }
             var counts=new ShopDemand(chain,sheets.Shelf);
             bool totals=shopTab==1;
@@ -119,15 +135,15 @@ namespace FactoryCompass {
             },false);
             Tile(tree,13,484,292,1,LineC);
             int assumed=shopResult.Required;
-            string note=sheets.TowerIn?"物流塔 × "+sheets.Docks+"，每种零件一个需求槽":
-                sheets.Bots?"同星配送，每种零件一个需求箱":
-                shopResult.External.Count>0?"零件总线 · 每种一个带头，无需熔炉":"纯原矿 · 图内集中熔炼、加工零件";
+            string note=sheets.TowerIn?"物流塔 × "+sheets.Docks+"，每种材料一个需求槽":
+                sheets.Bots?"同星配送，每种材料一个需求箱":
+                ShopPlanner.FeedName(counts.Incoming.Keys)+" · 每种材料一个带头";
             if(sheets.TowerIn&&sheets.Docks>1)
                 note="物流塔 × "+sheets.Docks+" · "+(Layout.CompactTowers(sheets.Layouts.Pages[0])?Layout.EquatorAdvice:"已用保守塔距");
             if(shopResult.OrePreviewParts>0)
                 note="外接 "+shopResult.External.Count+" 种零件 · 纯原矿图 "+shopResult.OrePreviewParts+" 件超限";
             Label(tree,note,13,487,293,26,12,Blue);
-            string help=assumed>0?"请确认 "+assumed+" 种零件有外部供应":"悬停查看本支用量和全部工序合计";
+            string help="点材料名切换自制或外接"+(assumed>0?" · 确认 "+assumed+" 种外供":"，箭头展开工序");
             Label(tree,help,13,510,293,26,12,assumed>0?Gold:Mute);
         }
         void DrawShopLine(RectTransform host,ShopLine line,ShopDemand counts,bool totals){
@@ -137,8 +153,7 @@ namespace FactoryCompass {
             if(!shopFeeds.TryGetValue(id,out feed))feed=new LocalFeed();
             double need=n.Import;
             bool external=n.Recipe==null&&need>1e-7,localSource=external&&feed.Covers(need);
-            bool toggle=shopMode!=1&&!n.IsFinal&&id>GameIds.LastRawResource&&planner.Recipes.ContainsKey(id)&&
-                (n.Recipe!=null||external)&&id!=GameIds.Hydrogen&&id!=GameIds.Deuterium&&id!=GameIds.Photon;
+            bool toggle=!n.IsFinal&&ShopPlanner.Component(id)&&planner.Recipes.ContainsKey(id)&&(n.Recipe!=null||external);
             int gap=Math.Min(line.Depth,4)*9;
             int width=(int)host.sizeDelta.x-gap;
             string status=line.Root?"成品":line.Shared?"共用":n.Recipe!=null?"自制":
@@ -157,9 +172,14 @@ namespace FactoryCompass {
             Icon(cell,id,icon,5,20);
             Label(cell,World.Name(id),icon+24,0,width-icon-126,30,12,line.Root?Teal:Ice);
             Right(cell,CompactRate(line.Quantity),width-102,0,59,30,12,Ice);
-            Right(cell,status,width-41,0,35,30,12,tone);
-            if(toggle)ActionOn(cell,()=>SetShopFeed(id,!external));
-            else if(line.Root)ActionOn(cell,fold);
+            if(toggle){
+                var badge=Round(cell,width-40,3,36,24,buy.Contains(id)||shopSelf.Contains(id)?Selected:Ink,5);
+                Center(badge,status,0,0,36,24,12,tone);
+                ActionOn(cell,()=>SetShopFeed(id,!external));
+            }else{
+                Right(cell,status,width-41,0,35,30,12,tone);
+                if(line.Root)ActionOn(cell,fold);
+            }
             DataHint(cell,delegate{
                 string unit=counts.Batch?" 件":" / 分";
                 var info=new HintInfo{Title=World.Name(id),Item=id,Status=status};
@@ -172,7 +192,7 @@ namespace FactoryCompass {
                     var parts=sheets.Layouts.Pages[0].buildings;
                     double belt=ChainSheets.ShopLaneRate(parts,id);
                     if(belt>0)info.Add("单层带速",Num(belt/60)+" 件/秒");
-                    if(counts.Batch&&ShopPlanner.Raw(id)&&shopResult.External.Count==0)
+                    if(counts.Batch&&ShopPlanner.Raw(id))
                         info.Add("设备满负荷进料",Num(sheets.ShopDraw(shopResult.Chain,id))+" / 分");
                     var arm=parts.Where(a=>Stock.Arms.Contains(a.itemId)&&a.filterId==id)
                         .OrderBy(a=>ArmTransport.Rate(shopResult.Stock,a)).FirstOrDefault();
@@ -185,7 +205,7 @@ namespace FactoryCompass {
                     if(n.IsFinal&&sheets.Trial!=null&&sheets.Trial.First.TryGetValue(id,out first))
                         info.Add("预计首件入箱",ShopDuration(first));
                 }
-                if(toggle)info.Action=external?"点名称改为自制":"点名称改为外接";
+                if(toggle)info.Action=external?"点击改为自制，所有货架共用":"点击改为外接，所有货架共用";
                 return info;
             });
         }

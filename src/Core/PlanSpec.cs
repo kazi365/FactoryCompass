@@ -52,7 +52,7 @@ namespace FactoryCompass {
             bool network=layout||Routing!=0||Grid!=0;
             bool ports=network||Outlet!=0;
             bool live=ports||BeltTier>0||ArmTier>0;
-            bool extra=live||Factory||Variant!=0||Height!=0||Spray!=0;
+            bool extra=live||Factory||Variant!=0||Height!=0||Spray!=0||Recipes.Count>0;
             string raw=string.Join("|",new[]{v9?"FC9":v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
                 External?"1":"0",UsePlanet?"1":"0",Refill?"1":"0",Choice,Show(Orders),Show(Limits),Show(Rates),Show(Buy),Show(Confirmed)});
             return !extra?raw:raw+"|"+(Factory?1:0)+"|"+Spray+"|"+Grade+"|"+Variant+"|"+Height+"|"+Show(Machines)+"|"+Show(Recipes)+(live?"|"+BeltTier+"|"+ArmTier:"")+(ports?"|"+Outlet:"")+(network?"|"+Routing+"|"+Grid:"")+(layout?"|"+Dock+"|"+RowSpan+"|"+SiteWidth+"|"+SiteHeight+"|"+(Cluster?1:0)+"|"+(Reverse?1:0)+"|"+Show(Trade.Where(k=>k.Value>0).ToDictionary(k=>k.Key,k=>k.Value))+"|"+DockSide:"")+(advanced?"|"+(Narrow?1:0)+"|"+(SelfSpray?1:0):"")+(v8?"|"+DockStack+"|"+(DockWarper?1:0)+"|"+(Fractionate?1:0)+"|"+LoopRecipe:"")+(v9?"|"+(SprayRecipes==null?"*":Show(SprayRecipes))+"|"+(KeepOrder?1:0)+"|"+(KeepLanes?1:0)+"|"+(MixedBelts?1:0)+"|"+(AirBridge?1:0):"");

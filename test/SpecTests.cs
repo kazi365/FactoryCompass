@@ -12,6 +12,11 @@ class SpecTests {
             try{PlanSpec.Parse(bad);}catch(InvalidDataException){continue;}throw new Exception("bad settings accepted");
         }
         if(PlanSpec.Hash(raw+"8") == PlanSpec.Hash(raw+"12"))throw new Exception("metadata collision");
+        var shop=new PlanSpec{Choice="JB8",Mode=1,Feed=1,Refill=true};
+        shop.Orders[2305]=1;shop.Buy.Add(2304);shop.Recipes[1124]=33;
+        var saved=PlanSpec.Parse(shop.Encode());
+        if(saved.Factory||saved.Feed!=1||!saved.Buy.SetEquals(shop.Buy)||saved.Recipes[1124]!=33)
+            throw new Exception("shop supply overrides");
         string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".fcplan");
         try{
             PlanSpec.Save(path,raw);PlanSpec.Save(path,raw);

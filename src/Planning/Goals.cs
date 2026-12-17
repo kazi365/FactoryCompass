@@ -98,7 +98,7 @@ namespace FactoryCompass {
                     status=sheets.Constraints[0];warn=true;
                 }else if(t!=null&&mallUi.Refill){
                     int first=t.First.Values.DefaultIfEmpty(0).Max();
-                    bool ore=MallGoals&&shopResult!=null&&shopResult.Layout==sheets&&shopResult.External.Count==0;
+                    bool ore=MallGoals&&inputs.Any(ShopPlanner.Raw);
                     status=(MallGoals&&first>0?(ore?"供料充足时约 ":"预计 ")+ShopDuration(first)+" 全品出货    ·    ":"预计 ")+(t.Seconds>=60?t.Seconds/60+" 分 ":"")+(t.Seconds%60>0?t.Seconds%60+" 秒":"")+"备齐";
                 }else if(t!=null)status="预计达到目标产量";
                 if(World.Playing&&sheets.Missing>0){
@@ -111,7 +111,7 @@ namespace FactoryCompass {
             string summary=raw==""?"":"进料    "+raw;
             if(MallGoals&&shopResult!=null){
                 string kind=sheets.TowerIn?"物流塔 × "+sheets.Docks:sheets.Bots?"配送箱 × "+inputs.Length:
-                    (shopResult.External.Count==0?"纯原矿":"零件总线")+" · "+inputs.Length+" 个带头";
+                    ShopPlanner.FeedName(inputs)+" · "+inputs.Length+" 个带头";
                 summary=kind+"    "+raw;
             }
             Label(body,summary,34,MallGoals?554:512,593,26,13,Mute);
