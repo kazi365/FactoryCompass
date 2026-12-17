@@ -1,5 +1,99 @@
 # FactoryCompass 原版基准
 
+## v0.3.5 第二轮蓝图规划
+
+对照为 `d5940a3`，配方快照 SHA-256 为
+`BC020116CCF10796E261E8C1F597E33E484DB2997A1F4217D4E435AC0FD34CCD`。
+每档 151 个原版产物加 17 个压力场景。箭头左边为对照，右边为本轮结果。
+面积按全部蓝图页的宽乘高相加。件数包含塔、带、爪和电力设施。功耗只统计生产设备，原矿按各场景的每分钟当量求和。
+
+| 模式 | 满供 / 六小时 strict | 面积 | 件数 | 页数 | 塔数 | 设备 MW | 原矿 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Balanced | 168 / 168 | 278077 → 270215 | 109382 → 108422 | 539 → 530 | 525 → 517 | 7898.190 → 7863.285 | 267102.27 → 267040.22 |
+| Compact | 168 / 168 | 243511 → 234232 | 98258 → 94404 | 493 → 489 | 468 → 463 | 8822.700 → 8709.210 | 271107.55 → 278662.38 |
+| Economy | 168 / 168 | 337820 → 327786 | 128175 → 124685 | 536 → 528 | 490 → 482 | 5984.790 → 5983.170 | 267212.99 → 268131.34 |
+| Resources | 168 / 168 | 344590 → 337298 | 135716 → 133831 | 570 → 559 | 548 → 538 | 7271.250 → 7276.125 | 256903.79 → 256852.34 |
+| Manual | 168 / 168 | 279874 → 277947 | 111957 → 111244 | 505 → 494 | 449 → 439 | 9421.350 → 9419.910 | 391498.76 → 391498.76 |
+| Construction | 168 / 168 | 250002 → 250002 | 98825 → 98825 | 486 → 486 | 463 → 463 | 8669.355 → 8669.355 | 268207.40 → 268207.40 |
+
+### 复测与审计
+
+在仓库根目录用 PowerShell 7 运行。`$game` 为游戏目录，`$fixture` 为原版 TSV，`$run` 为新的导出目录。
+对照使用同一份测试工具，在 Benchmark 参数中额外指定 `-Source` 指向对应版本的 `src`。
+Manual 采用均衡权重并关闭自动喷涂。施工优先保留独立的施工成本选择。
+
+```powershell
+$null = New-Item -ItemType Directory -Force -Path $run
+$modes = 'Balanced','Compact','Economy','Resources','Manual','Construction'
+foreach ($mode in $modes) {
+    $preset = if ($mode -eq 'Manual') { 'Balanced' } else { $mode }
+    $base = Join-Path $run $mode
+    $spray = @()
+    if ($mode -ne 'Manual') { $spray = @('-AutoSpray') }
+    pwsh -NoProfile -File ./test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Preset $preset -Csv "$base.csv" -SupplyCsv "$base-feed.csv" -Blueprints "$base-pages" @spray
+    if ($LASTEXITCODE) { throw "Benchmark $mode" }
+    pwsh -NoProfile -File ./test/LayoutStats.ps1 -GameRoot $game -Folder "$base-pages" -Csv "$base-stats.csv"
+    if ($LASTEXITCODE) { throw "LayoutStats $mode" }
+    pwsh -NoProfile -File ./test/TopologyChecks.ps1 -GameRoot $game -Fixture $fixture -Output "$base-pages" -ReadPages
+    if ($LASTEXITCODE) { throw "TopologyChecks $mode" }
+}
+python -B test/PortAudit.py $run --modes $modes
+python -B test/PresetAudit.py $run
+python -B -m unittest discover -s test -p 'test_*.py'
+```
+
+`beltTier`、`armTier` 汇总全部页面实际安装的等级。混用时按升序写成 `1+3`，没有该类建筑填 `0`。审计用拓扑节点复核，仍可读取旧表。
+
+`python -B test/PresetAudit.py $run --check-dominance` 单独检查六档的所有有序配对。面积、件数、设备功耗、原矿均不高且至少一项更低，页数与塔数均不增加，即构成支配。只要存在一对就返回 1，并写出全部明细。基线 81 对涉及 43 个被支配档位与场景组合，本轮 45 对涉及 26 个组合。只看四个自动预设为 24 → 5 对。严格诊断包含不同工艺和独立档位，不能用同一工艺、可读性或高架带等替换条件过滤。报告模式仍输出 `dominance.csv`、`spray.csv`、`multipage.csv`、`small-pages.csv` 和 `summary.json`。
+
+喷涂密度取均衡有喷涂机的场景与同一场景 Manual 配对。逐场景面积除以设备数后计算中位数，总面积除以总设备数得到加权值。叠层研究站逐层计数，小页指多页方案中设备数 ≤ 2 的页。喷涂拟合的取样与重算见 [SprayFit.py](SprayFit.py)。
+
+对纯排布步骤逐档执行 `python -B test/CompareBenchmark.py $previous/Balanced.csv $run/Balanced.csv --out $run/diff-Balanced --check-costs`，再对另外四档重复。涉及工艺取舍时执行 `python -B test/ScoreChanges.py $previous $run`。分数为面积、件数、设备功耗和原矿四个新旧比值的加权和，每项 ≤ 1。均衡仍不增加功耗和原矿，不放弃已有喷涂。省原矿逐项不增加原矿。原有 `LineAcceptance.py`、`verify.ps1`、`OptimizationChecks.ps1`、`ModuleSupplyChecks.ps1` 和 `-LayoutChecks` 继续独立运行。
+
+以下验收用 `$before` 指向 d5940a3 的导出，`$previous` 指向上一步导出。单独启动 PowerShell 进程，避免复用已加载的测试程序集。
+
+```powershell
+pwsh -NoProfile -File ./test/verify.ps1 -GameRoot $game
+pwsh -NoProfile -File ./test/OptimizationChecks.ps1 -GameRoot $game -Fixture $fixture
+pwsh -NoProfile -File ./test/ModuleSupplyChecks.ps1 -GameRoot $game -Fixture $fixture
+pwsh -NoProfile -File ./test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -LayoutChecks -Csv "$run/layout.csv" -Blueprints "$run/layout-pages"
+python -B test/LineAcceptance.py $previous $run "$run/layout.csv" --original $before
+```
+
+### 固定带爪矩阵
+
+```powershell
+$tiers = Join-Path $run 'tiers'
+$null = New-Item -ItemType Directory -Force -Path $tiers
+pwsh -NoProfile -File ./test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -FixedTiers -AutoSpray -Csv "$tiers/matrix.csv" -SupplyCsv "$tiers/strict.csv" -Blueprints "$tiers/pages"
+pwsh -NoProfile -File ./test/TopologyChecks.ps1 -GameRoot $game -Fixture $fixture -Output "$tiers/pages" -ReadPages
+pwsh -NoProfile -File ./test/LayoutStats.ps1 -GameRoot $game -Folder "$tiers/pages" -Csv "$tiers/stats.csv"
+```
+
+从现有 `base-*` 用例重建，未核对上轮临时清单。铁块、钢材每分钟 360，硫酸、电动机、电磁涡轮、电路板、处理器、太阳帆、压制胶囊每分钟 6，电磁矩阵、信息矩阵、宇宙矩阵每分钟 10。每种产物跑 3 级传送带 × 4 级分拣器。检查序列化、实际带爪等级、满供和 21,600 秒按量供料。均衡自动喷涂下 144/144 通过，两项各 144，合计 372 页。固定一级分拣器的宇宙矩阵在原基线三种带速均无法成图。回归保留这三组。
+
+### 单进程冷规划
+
+每个版本用独立进程轮流运行均衡自动喷涂与 Manual，各三轮。每次只生成主 CSV。用 `ms` 计算 168 项的 P50、第 152 小值和最大值，再分别取三轮中位数。并发导出、布局审计和游戏内操作不参与统计。均衡代表共享冷搜索，其他三个自动预设和施工优先未单独串行计时。下表单位为毫秒。
+
+```powershell
+foreach ($i in 1..3) {
+    pwsh -NoProfile -File ./test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Preset Balanced -AutoSpray -Csv "$run/Balanced-$i.csv"
+    if ($LASTEXITCODE) { throw "Balanced $i" }
+    pwsh -NoProfile -File ./test/Benchmark.ps1 -GameRoot $game -Fixture $fixture -Preset Balanced -Csv "$run/Manual-$i.csv"
+    if ($LASTEXITCODE) { throw "Manual $i" }
+}
+```
+
+| 路径 | d5940a3 P50 / P90 / 最大 | 第 3 步 | 第 4 步 | 一级分拣器修复后 |
+| --- | ---: | ---: | ---: | ---: |
+| Balanced | 104.415 / 1590.74 / 3775.05 | 113.885 / 2222.67 / 6337.51 | 116.910 / 1971.12 / 4777.19 | 115.145 / 1988.70 / 4807.23 |
+| Manual | 48.020 / 925.59 / 3409.26 | 47.805 / 1142.01 / 5837.73 | 55.985 / 1042.60 / 4431.08 | 49.090 / 1040.73 / 4409.14 |
+
+相对第 3 步，两个路径的 P90 和最大值均下降。均衡的三次最大值为 4820.68、4762.85、4807.23 毫秒，均来自微型聚变发电站，仍高于上轮的 4640 毫秒参考值。末版与第 3 步的 1008 个用例成本、拓扑、供料表和 3086 页蓝图的压缩数据全部一致。比对排除了创建时间和相关校验码。
+
+## 历史版本
+
 v0.3.1 的对照版本为 **v0.3.0**。全量基准含 151 个原版产物和 17 个压力场景，每组 168 项。另行运行 [布局回归](LayoutTesting.md) 和 [隔离沙盒原生预检](NativePreflight.md)，分别检验单页布局和指定页面在游戏中的放置条件。
 
 ## v0.3.0 基线
