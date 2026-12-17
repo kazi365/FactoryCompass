@@ -94,6 +94,33 @@ public static partial class ChainTests {
         return string.Join("\n",pick.Layouts.Pages.Select(b=>b.ToBase64String().Split('"')[1]).ToArray());
     }
 
+    static void SharedLeaderChecks(Func<OptimizeWeights,AutoPlan> setup,
+        Dictionary<int,LocalFeed> local,HashSet<int> inside){
+        // A compacted solar sail and a power-saving machine substitution.
+        // Both must be reachable from Balanced without a second search.
+        foreach(var id in new[]{1501,2206}){
+            var pool=new RecipeSearch.Cache();
+            var seed=setup(id==1501?OptimizeWeights.Compact:OptimizeWeights.Economy);
+            seed.Product=id;
+            AutoPlan.Result other=null;
+            new RecipeSearch(seed,local,inside,pool).Run(()=>false,(m,r)=>other=r);
+            var task=setup(OptimizeWeights.Balanced);
+            task.Product=id;
+            var search=new RecipeSearch(task,local,inside,pool);
+            AutoPlan model=null; AutoPlan.Result result=null;
+            A(search.TryCached((m,r)=>{model=m;result=r;}) && search.SampledDirections==0 &&
+                result.Tested==0 && result.Forecasts==0,"shared leader warm "+id);
+            var q=result.Pick;
+            A(AutoPlan.Verified(q) && q.Area<=(id==1501?464:460) && q.Parts<=(id==1501?167:142) &&
+                q.Power<=(id==1501?4.92:4.77)+1e-9 && !q.DominantLayout(other.Pick),"shared leader costs "+id);
+            Eq(RecipeSearch.Route(model,result).MW,q.Power);
+            Eq(result.Current.TotalMW,q.TotalMW);
+            A(result.Alternatives!=null && result.Equipment.Weights==OptimizeWeights.Balanced,"shared leader context");
+            pool.Detach(q);
+            A(pool.Count==0,"shared leader eviction");
+        }
+    }
+
     static void StarterPageChecks(Stock basic){
         // Synthetic tradeoff: the low-power recipe needs parallel copies,
         // the faster recipe fits a single page at the same input rate.
@@ -160,6 +187,8 @@ public static partial class ChainTests {
         var times=profiles.Select(v=>new List<double>()).ToArray();
         var results=new AutoPlan.Result[profiles.Length];
         var clock=new Stopwatch();
+        ChainSheets construction=null;
+        int buildHits=0;
         // Interleave all six weight settings. Time construction, exact input
         // signature, LRU lookup, ranking and publication on the frozen model.
         for(int pass=0;pass<22;pass++)for(int i=0;i<profiles.Length;i++){
@@ -170,8 +199,18 @@ public static partial class ChainTests {
             bool hit=warm.TryCached((m,r)=>results[i]=r);
             clock.Stop();
             A(hit&&warm.CacheHit&&warm.SampledDirections==0&&results[i].Tested==0&&results[i].Forecasts==0,"unexpected search "+names[i]);
-            if(pass>0)times[i].Add(clock.Elapsed.TotalMilliseconds);
+            if(pass>0){
+                times[i].Add(clock.Elapsed.TotalMilliseconds);
+                var build=new RecipeSearch(setup(OptimizeWeights.Build),local,inside,pool);
+                AutoPlan.Result result=null;
+                A(build.TryCached((m,r)=>result=r) && build.CacheHit && build.SampledDirections==0 &&
+                    result.Tested==0 && result.Forecasts==0 && (construction==null || result.Pick==construction),
+                    "interleaved construction "+names[i]);
+                construction=result.Pick;
+                buildHits++;
+            }
         }
+        Console.WriteLine("CACHE interleaved Construction hits={0}/{1}",buildHits,21*profiles.Length);
         for(int i=0;i<profiles.Length;i++){
             var cold=new RecipeSearch(setup(profiles[i]),local,inside);
             AutoPlan.Result independent=null;
@@ -186,6 +225,7 @@ public static partial class ChainTests {
         }
 
         ConstructionChecks(setup,pool,local,inside);
+        SharedLeaderChecks(setup,local,inside);
         Action<string,Action<AutoPlan>> miss=(name,mutate)=>{
             var model=setup(balanced);mutate(model);
             A(!new RecipeSearch(model,local,inside,pool).TryCached((m,r)=>{}),"stale hit "+name);

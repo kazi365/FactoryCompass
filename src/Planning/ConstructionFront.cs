@@ -112,39 +112,29 @@ namespace FactoryCompass {
             // sees preset winners plus finite-feed layouts that four-axis
             // pruning could otherwise discard. Only scan on the cold worker.
             void ComposeConstruction(Option[] measured,Stock stock,Func<bool> stop,ref int forecasts){
-                var winners=new Dictionary<ChainSheets,int>();
-                for(int i=0;i<OptimizeWeights.Presets.Length;i++){
+                var leaders=new ChainSheets[OptimizeWeights.Presets.Length];
+                for(int i=0;i<leaders.Length;i++){
                     if(stop())throw new OperationCanceledException();
-                    Select(Preview(stock,OptimizeWeights.Presets[i]),0,0,(m,r)=>{
-                        if(!winners.ContainsKey(r.Pick))winners.Add(r.Pick,i);
-                    });
+                    Select(Preview(stock,OptimizeWeights.Presets[i]),0,0,(m,r)=>leaders[i]=r.Pick);
                 }
-                var points=new List<ConstructionCost>();
-                var options=new Dictionary<ConstructionCost,Option>();
-                Action<Option,ChainSheets> capture=(o,page)=>{
+                var pool=new List<MeasuredLayout>();
+                var seen=new HashSet<ChainSheets>();
+                Action<Option,ChainSheets> capture=(o,q)=>{
                     if(stop())throw new OperationCanceledException();
-                    var q=Refined(page);
-                    var m=o.Model;
-                    if(costs.ContainsKey(q)||!AutoPlan.Verified(q)||!Buildable(q,stock)||
-                       PlantBalance.At(q.Trial.Rate,m.Product)<m.PerMinute*FlowResult.Target)return;
-                    int preset;
-                    bool winner=winners.TryGetValue(q,out preset);
-                    var cost=new ConstructionCost(q,m.Product,winner?preset:-1,stop);
-                    costs.Add(q,cost);
-                    if(winner||q.PackedSupply){
-                        points.Add(cost);
-                        options.Add(cost,o);
+                    if(!seen.Contains(q) && CanPublish(o.Model,q,stock)){
+                        seen.Add(q);
+                        pool.Add(new MeasuredLayout(o,q));
                     }
                 };
                 foreach(var o in measured){
                     var q=Page(o);
-                    capture(o,q);
-                    if(q==compactSource)capture(o,compactLayout);
+                    capture(o,Refined(q));
+                    if(q==compactSource)capture(o,Refined(compactLayout));
                 }
-                if(points.Count==0)return;
+                int selectable=pool.Count;
                 if(stock.AutoSpray && stock.SprayRecipes==null && stock.Spray!=2){
-                    var source=points.Where(c=>c.Preset>=0 && c.Pages==1 && c.Towers==0)
-                        .OrderBy(c=>c.Preset).Select(c=>options[c]).FirstOrDefault(o=>o.Auto.Count==0 &&
+                    var source=pool.Where(c=>leaders.Contains(c.Page) && c.Page.Layouts.Pages.Count==1 && c.Page.Facilities.Towers.Count==0)
+                        .OrderBy(c=>Array.IndexOf(leaders,c.Page)).Select(c=>c.Owner).FirstOrDefault(o=>o.Auto.Count==0 &&
                             o.Model.Chain!=null && o.Model.Stock.Spray==1 && o.Result.Pick.Single &&
                             o.Result.Pick.Coaters>1 && !o.Result.Pick.SpecialLine);
                     if(source!=null){
@@ -152,6 +142,36 @@ namespace FactoryCompass {
                         if(extra!=null)capture(extra,extra.Result.Pick);
                     }
                 }
+                // Freeze construction membership before admitting pre-fit and
+                // pre-refinement candidates for the four-axis comparison.
+                int constructionCount=pool.Count;
+                foreach(var o in measured){
+                    capture(o,o.Result.Pick);
+                    capture(o,Page(o));
+                    if(Page(o)==compactSource)capture(o,compactLayout);
+                }
+                IndexLayouts(pool,selectable,stop);
+                // A preset button in the comparison panel must still replay
+                // the graph it names, even when several leaders now coincide.
+                var published=(ChainSheets[])leaders.Clone();
+                for(int i=0;i<leaders.Length;i++){
+                    if(leaders[i]==null)continue;
+                    var better=Improvement(leaders[i],OptimizeWeights.Presets[i]);
+                    if(better!=null)published[i]=better.Page;
+                }
+                var points=new List<ConstructionCost>();
+                var options=new Dictionary<ConstructionCost,Option>();
+                for(int i=0;i<pool.Count;i++){
+                    var o=pool[i].Owner;
+                    var q=pool[i].Page;
+                    var cost=new ConstructionCost(q,o.Model.Product,Array.IndexOf(published,q),stop);
+                    costs.Add(q,cost);
+                    if(i<constructionCount && (leaders.Contains(q)||q.PackedSupply)){
+                        points.Add(cost);
+                        options.Add(cost,o);
+                    }
+                }
+                if(points.Count==0)return;
                 var ranked=AutoPlan.Rank(points,OptimizeWeights.Build,stock.Narrow);
                 alternatives=ranked.AsReadOnly();
                 constructionChoice=options[ranked[0]];

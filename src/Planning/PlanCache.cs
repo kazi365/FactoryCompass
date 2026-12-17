@@ -105,7 +105,7 @@ namespace FactoryCompass {
             readonly Dictionary<Draft,ChainSheets> fitted = new Dictionary<Draft,ChainSheets>();
             ChainSheets compactSource,compactLayout;
             internal bool Contains(ChainSheets pick){
-                return pick==compactLayout||pick==constructionLayout||fitted.ContainsValue(pick)||refinements.ContainsValue(pick)||
+                return pick==compactLayout||pick==constructionLayout||costs.ContainsKey(pick)||fitted.ContainsValue(pick)||refinements.ContainsValue(pick)||
                     rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);
             }
             Option Anchor(Stock stock, OptimizeWeights w){
@@ -211,8 +211,9 @@ namespace FactoryCompass {
                 var w=stock.Weights;
                 if(w.Construction>0 && constructionChoice!=null)
                     return PublishChoice(constructionChoice,constructionLayout,stock,tested,forecasts,0,publish);
-                // The original winner gives an upper bound on the costs of
-                // changing process. Rank *real* packed pages inside that bound.
+                // Keep the historic stagger/compact policy when establishing
+                // the process and its cost ceiling. The final layout pass can
+                // cross preset boundaries without changing these anchors.
                 var anchor=Anchor(stock,w);
                 var guard=Page(anchor);
                 // A very small block can skew area/part normalization enough to
@@ -308,7 +309,19 @@ namespace FactoryCompass {
                 }
                 var choice=options.First(o=>Page(o)==pick);
                 if (compact && pick==compactSource) pick=compactLayout;
-                return PublishChoice(choice,Refined(pick),stock,tested,forecasts,coatedAlternative,publish);
+                pick=Refined(pick);
+                var better=Improvement(pick,w);
+                if(better!=null){
+                    choice=better.Owner;
+                    pick=better.Page;
+                    if(pick.Coaters>0)coatedAlternative=0;
+                }
+                return PublishChoice(choice,pick,stock,tested,forecasts,coatedAlternative,publish);
+            }
+            static bool CanPublish(AutoPlan m,ChainSheets pick,Stock stock){
+                double rate;
+                return AutoPlan.Verified(pick) && pick.Trial.Rate.TryGetValue(m.Product,out rate) &&
+                    rate>=m.PerMinute*FlowResult.Target && Buildable(pick,stock);
             }
             bool PublishChoice(Option choice,ChainSheets pick,Stock stock,int tested,int forecasts,
                 double coatedAlternative,Action<AutoPlan,AutoPlan.Result> publish){
@@ -317,9 +330,7 @@ namespace FactoryCompass {
                 var m=choice.Model;
                 // The graph is read-only until Detach. Never write current
                 // weights or per-run counters into another preview's snapshot.
-                double rate;
-                if(!AutoPlan.Verified(pick)||!pick.Trial.Rate.TryGetValue(m.Product,out rate)||
-                    !(rate>=m.PerMinute*FlowResult.Target)||!Buildable(pick,stock))return false;
+                if(!CanPublish(m,pick,stock))return false;
                 var input=Preview(m.Stock,w);
                 var equipment=Preview(r.Pick.Modular && pick.Single ? m.Stock : r.Equipment,w);
                 var model=new AutoPlan{Stock=input,Product=m.Product,PerMinute=m.PerMinute,Chain=m.Chain,
