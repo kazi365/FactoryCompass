@@ -1,6 +1,6 @@
 # 原生蓝图精化与施工优先
 
-本页说明 v0.3.5 之后的工作区变更。沿用原版简中数据、旧图读取和现有版本号。基准操作见 [Benchmark](Benchmark.md)、[布局验收](LayoutTesting.md) 和 [原生预检](NativePreflight.md)。
+本页说明 v0.3.6 的规划变更。沿用原版简中数据，兼容旧图读取。基准操作见 [Benchmark](Benchmark.md)、[布局验收](LayoutTesting.md) 和 [原生预检](NativePreflight.md)。
 
 ## 从既有成图出发
 

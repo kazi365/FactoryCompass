@@ -190,7 +190,7 @@ exit 5";
 #endif
 
     public sealed partial class Assistant {
-        internal const string PluginVersion = "0.3.5";
+        internal const string PluginVersion = "0.3.6";
         internal const string DefaultFeedUrl = "https://42.193.243.223/factorycompass/latest.json";
         internal const string DefaultDownloadPage = "https://42.193.243.223/factorycompass/";
 
