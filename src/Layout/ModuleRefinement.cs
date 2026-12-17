@@ -80,42 +80,68 @@ namespace FactoryCompass {
             return false;
         }
 
-        void JoinBanks(AutoPlan model,List<ModulePage> pages,Func<bool> stop,ref int forecasts){
+        static bool SlotsFit(ModulePage a,ModulePage b,Need[] group,Stock setup){
+            HashSet<int> external;
+            var exports=ModuleRates(group,1,out external);
+            if(exports.Count==0)return false;
+            int lanes=setup.Dock==1 || setup.DockWarper?4:5;
+            if(group.Any(n=>setup.Applies(n.Recipe)))external.Add(GameIds.Proliferator(setup.Grade));
+            int towers=Math.Min(2,a.Pick.Docks+b.Pick.Docks);
+            return external.Count+exports.Count<=lanes*towers;
+        }
+
+        // The initial transfer-ordered pass supplies the historical floor.
+        // Repack the surviving small pages only after all process decisions.
+        void JoinBanks(AutoPlan model,List<ModulePage> pages,Func<bool> stop,ref int forecasts,bool pack){
             if(pages.Count<3)return;
             var setup=ModuleStock(model.Chain,model.Stock,false);
             setup.Limit=LargestPage;
             var trials=new ChainSheets();
-            int budget=8;
-            // Stable tie order is the original construction order. Build up
-            // to nine layouts for each disjoint pair and simulate at most two.
-            foreach(var link in Links(pages,stop).OrderByDescending(e=>e.Transfer).ThenByDescending(e=>e.Shared)){
-                if(stop())throw new OperationCanceledException();
-                if(pages.Count<3||budget==0)break;
-                int i=pages.IndexOf(link.Earlier),j=pages.IndexOf(link.Later);
-                if(i<0||j<0)continue;
-                // Very large pairs would need to erase more than a third
-                // of their bill to fit. Spend the probes on smaller cuts.
-                if(pages[i].Pick.Parts+pages[j].Pick.Parts>1.5*setup.Limit)continue;
-                int target=JointIndex(pages,i,j);
-                if(target<0)continue;
-                budget--;
+            int budget=pack?Math.Max(8,Layouts.Pages.Count):8;
+            var tried=new HashSet<Tuple<ModulePage,ModulePage>>();
+            bool repeat;
+            do{
+                repeat=false;
+                var links=Links(pages,stop);
+                var ordered=pack?links.OrderBy(e=>Math.Min(e.Earlier.Pick.Parts,e.Later.Pick.Parts))
+                    .ThenByDescending(e=>e.Transfer>0).ThenByDescending(e=>e.Transfer+e.Shared)
+                    .ThenBy(e=>e.Earlier.Pick.Parts+e.Later.Pick.Parts):
+                    links.OrderByDescending(e=>e.Transfer).ThenByDescending(e=>e.Shared);
                 var users=pages.SelectMany(p=>p.Pick.NetInlets.Keys,(p,id)=>new{id,p}).ToLookup(x=>x.id,x=>x.p);
-                if(Indirect(pages[i],pages[j],users)||Indirect(pages[j],pages[i],users))continue;
-                var pair=new[]{pages[j],pages[i]};
-                var group=pair.SelectMany(p=>p.Group).ToArray();
-                int over=int.MaxValue,fewer;
-                string failure="";
-                ModulePage merged;
-                try{
-                    merged=TryModule(model.Chain,setup,group,1,trials,stop,true,ref over,ref failure,
-                        out fewer,pair,true);
-                }catch(InvalidOperationException){continue;}
-                 catch(InvalidDataException){continue;}
-                if(merged==null)continue;
-                pages.RemoveAt(j);
-                pages.RemoveAt(i);
-                pages.Insert(target,merged);
-            }
+                foreach(var link in ordered){
+                    if(stop())throw new OperationCanceledException();
+                    if(pages.Count<3||budget==0)break;
+                    if(pack && tried.Contains(Tuple.Create(link.Earlier,link.Later)))continue;
+                    int i=pages.IndexOf(link.Earlier),j=pages.IndexOf(link.Later);
+                    if(i<0||j<0)continue;
+                    if(pages[i].Pick.Parts+pages[j].Pick.Parts>(pack?1:1.5)*setup.Limit)continue;
+                    int target=JointIndex(pages,i,j);
+                    if(target<0)continue;
+                    if(!pack)budget--;
+                    var pair=new[]{pages[j],pages[i]};
+                    var group=pair.SelectMany(p=>p.Group).ToArray();
+                    if(pack && !SlotsFit(pages[i],pages[j],group,setup))continue;
+                    if(Indirect(pages[i],pages[j],users)||Indirect(pages[j],pages[i],users))continue;
+                    if(pack){
+                        tried.Add(Tuple.Create(pages[i],pages[j]));
+                        budget--;
+                    }
+                    int over=int.MaxValue,fewer;
+                    string failure="";
+                    ModulePage merged;
+                    try{
+                        merged=TryModule(model.Chain,setup,group,1,trials,stop,true,ref over,ref failure,
+                            out fewer,pair,true);
+                    }catch(InvalidOperationException){continue;}
+                     catch(InvalidDataException){continue;}
+                    if(merged==null)continue;
+                    pages.RemoveAt(j);
+                    pages.RemoveAt(i);
+                    pages.Insert(target,merged);
+                    if(pack){repeat=true;break;}
+                    users=pages.SelectMany(p=>p.Pick.NetInlets.Keys,(p,id)=>new{id,p}).ToLookup(x=>x.id,x=>x.p);
+                }
+            }while(repeat && pages.Count>=3 && budget>0);
             forecasts+=trials.ModuleTrials;
         }
 
@@ -134,15 +160,17 @@ namespace FactoryCompass {
             }
         }
 
-        internal ChainSheets RefineModules(AutoPlan model,Func<bool> stop,ref int forecasts,ModuleSamples samples=null,bool shared=false){
+        internal enum ModulePass { Initial, SharedCoating, SmallPages }
+        internal ChainSheets RefineModules(AutoPlan model,Func<bool> stop,ref int forecasts,ModuleSamples samples=null,
+            ModulePass pass=ModulePass.Initial){
             if(stop())throw new OperationCanceledException();
             var stock=model.Stock;
             if(!Modular||BeltCopies||moduleChecks.Count==0||model.Chain==null||
                 stock.Feed!=0||stock.DockSide!=0||stock.Outlet!=0||stock.KeepOrder||stock.KeepLanes)return this;
             var pages=new List<ModulePage>(moduleChecks);
             try{
-                if(!shared)JoinBanks(model,pages,stop,ref forecasts);
-                PolishBanks(pages,stop,ref forecasts,shared);
+                if(pass!=ModulePass.SharedCoating)JoinBanks(model,pages,stop,ref forecasts,pass==ModulePass.SmallPages);
+                if(pass!=ModulePass.SmallPages)PolishBanks(pages,stop,ref forecasts,pass==ModulePass.SharedCoating);
                 if(pages.SequenceEqual(moduleChecks))return this;
                 Stock chosen;
                 var next=AssembleModules(model.Chain,stock,stop,out chosen,true,this,false,null,null,pages);

@@ -272,16 +272,11 @@ namespace FactoryCompass {
             return null;
         }
 
-        static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
-            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,ModulePage[] adjacent=null,bool refine=false){
-            fewerAt=-1;
-            bool belts=s.Dock==0;
-            var local=s.Fresh();
-            if(belts)local.Bag=id=>s.Bag(id)/banks;
-            local.Feed=0;
-            local.RecipeIds=group.ToDictionary(n=>n.Id,n=>n.Recipe.Id);
+        // The cheap packing screen and the full subplan must agree about
+        // which imports disappear and which products still need export slots.
+        static Dictionary<int,double> ModuleRates(Need[] group,int banks,out HashSet<int> external){
             var balance=group.ToDictionary(n=>n.Id,n=>n.Rate/banks);
-            var external=new HashSet<int>();
+            external=new HashSet<int>();
             foreach(var n in group){
                 var f=n.Recipe;
                 double cycles=n.Rate/banks/(n.Gain*f.Amount(n.Id));
@@ -291,7 +286,19 @@ namespace FactoryCompass {
                     else external.Add(id);
                 }
             }
-            local.Rates=balance.Where(p=>p.Value>1e-7).ToDictionary(p=>p.Key,p=>p.Value);
+            return balance.Where(p=>p.Value>1e-7).ToDictionary(p=>p.Key,p=>p.Value);
+        }
+
+        static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
+            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,ModulePage[] adjacent=null,bool refine=false){
+            fewerAt=-1;
+            bool belts=s.Dock==0;
+            var local=s.Fresh();
+            if(belts)local.Bag=id=>s.Bag(id)/banks;
+            local.Feed=0;
+            local.RecipeIds=group.ToDictionary(n=>n.Id,n=>n.Recipe.Id);
+            HashSet<int> external;
+            local.Rates=ModuleRates(group,banks,out external);
             if(!belts&&group.Length>1){
                 int slots=s.Dock==1||s.DockWarper?4:5;
                 if(adjacent==null ? external.Count>slots||local.Rates.Count>slots :
