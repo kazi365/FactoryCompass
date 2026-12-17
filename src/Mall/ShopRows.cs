@@ -84,6 +84,7 @@ namespace FactoryCompass {
         sealed class ShopTap {
             internal ShopCell Cell;
             internal int Id,Offset;
+            internal int Weight=1;
             internal List<int> Relays;
             internal bool Supply;
             internal int X {get{return Cell.X+Offset;}}
@@ -104,6 +105,7 @@ namespace FactoryCompass {
         // No consumer may precede the last producer feeding its trunk.
         List<ShopCell> ShopCells(SupplyChain plan){
             var cells=new List<ShopCell>();
+            double twoTiles=s.RecipeIds.Count==0?double.MaxValue:ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2);
             var pending=plan.Steps.ToList();
             var prior=new Need[2];
             while(pending.Count>0){
@@ -112,10 +114,15 @@ namespace FactoryCompass {
                 var next=ready.OrderBy(n=>n.IsFinal&&n.Input<1e-7?1:0)
                     .ThenByDescending(n=>Match(n,prior[side])*2+Match(n,prior[1-side]))
                     .ThenByDescending(n=>n.Level).ThenBy(n=>n.Id).First();
+                // A chosen recipe can turn a light input into the busiest one.
+                // Favor the near lane when a two-tile sorter would throttle it.
+                double cycles=s.RecipeIds.ContainsKey(next.Id)?
+                    next.Rate/(next.Machines.Count*next.Gain*next.Recipe.Amount(next.Id)):0;
                 foreach(var job in next.Machines){
                     side=cells.Count%2;
                     var cell=new ShopCell{Item=next,Job=job,Side=side,X=cells.Count/2*5};
-                    foreach(int id in job.Input)cell.Ports.Add(new ShopTap{Cell=cell,Id=id});
+                    for(int i=0;i<job.Input.Length;i++)
+                        cell.Ports.Add(new ShopTap{Cell=cell,Id=job.Input[i],Weight=cycles*job.Qty[i]>twoTiles+1e-7?2:1});
                     if(next.Input>1e-7)cell.Ports.Add(new ShopTap{Cell=cell,Id=next.Id,Supply=true});
                     cells.Add(cell);prior[side]=next;
                 }
@@ -206,7 +213,7 @@ namespace FactoryCompass {
             // Sort by relative demand, so the materials used predominantly
             // on one side lie nearest to it. Shared lanes occupy the middle.
             int rank=0;
-            foreach(var row in rows.OrderByDescending(r=>r.Sum(l=>l.Ports.Sum(t=>t.Cell.Side==0?1:-1)))){
+            foreach(var row in rows.OrderByDescending(r=>r.Sum(l=>l.Ports.Sum(t=>t.Cell.Side==0?t.Weight:-t.Weight)))){
                 foreach(var l in row)l.Y=slots[rank];
                 rank++;
             }
@@ -556,6 +563,34 @@ namespace FactoryCompass {
             cells.AddRange(sources);cells.AddRange(sinks);
             cells.AddRange(end.Skip(split));return true;
         }
+        // Two independent groups, each with ore smelters, a silicon smelter
+        // and one consumer. Moving only the second group's smelters preserves
+        // the order of all other ingredients and their consumers.
+        static void DivideSilicon(List<ShopCell> cells){
+            var ore=cells.Where(c=>c.Item.Id==GameIds.SiliconOre).ToList();
+            var ingots=cells.Where(c=>c.Item.Id==GameIds.HighPuritySilicon).ToList();
+            var consumers=cells.Where(c=>c.Job.Input.Contains(GameIds.HighPuritySilicon)).ToList();
+            if(ore.Count<2||ingots.Count!=2||consumers.Count!=2||
+                cells.Count(c=>c.Job.Input.Contains(GameIds.SiliconOre))!=2||
+                ingots.Any(c=>c.Job.Input.Length!=1||c.Job.Input[0]!=GameIds.SiliconOre))
+                throw new InvalidOperationException("硅石分路需要两组独立的冶炼工序");
+            var second=ore.Skip(ore.Count/2).Concat(ingots.Skip(1)).ToList();
+            cells.RemoveAll(second.Contains);
+            cells.InsertRange(cells.IndexOf(consumers[1]),second);
+        }
+        // Reserve the whole corridor while routing. Only split once the
+        // actual tap positions are known. Never join across the first pickup.
+        static IEnumerable<ShopLane> SiliconSegments(IEnumerable<ShopLane> lanes){
+            foreach(var lane in lanes){
+                if(lane.Id!=GameIds.SiliconOre&&lane.Id!=GameIds.HighPuritySilicon){yield return lane;continue;}
+                var taps=lane.Ports.OrderBy(t=>t.X).ToList();
+                int cut=taps.FindIndex(t=>!t.Supply)+1;
+                if(cut<2||taps.Count-cut<2||taps[cut].X-taps[cut-1].X<2)
+                    throw new InvalidOperationException("硅石两路进料间距不足");
+                yield return new ShopLane{Id=lane.Id,Y=lane.Y,Ports=taps.Take(cut).ToList()};
+                yield return new ShopLane{Id=lane.Id,Y=lane.Y,Ports=taps.Skip(cut).ToList()};
+            }
+        }
         internal Draft ShopBus(SupplyChain plan,ChainSheets sheets,int limit,Func<bool> stop){
             if(s.Spray!=0||plan.Steps.Any(n=>!ShopPlanner.OnBus(n)))
                 throw new InvalidOperationException("超市仅支持单产物制造、熔炼和化工中间品");
@@ -563,7 +598,9 @@ namespace FactoryCompass {
             if(starter!=null)return starter;
             var cells=ShopCells(plan);
             chemicalShop=cells.Any(c=>c.Chemical);
-            westShop=!chemicalShop&&s.ShopPattern!=Stock.StraightShop&&plan.Active.Count(n=>n.Import>1e-7)>6&&cells.Count>=4;
+            bool divided=s.ShopPattern==Stock.SplitSilicon;
+            if(divided)DivideSilicon(cells);
+            westShop=!divided&&!chemicalShop&&s.ShopPattern!=Stock.StraightShop&&plan.Active.Count(n=>n.Import>1e-7)>6&&cells.Count>=4;
             if(westShop){
                 var visits=cells.SelectMany(c=>c.Job.Input).ToLookup(i=>i);
                 var first=cells.Where(c=>c.Job.Input.All(id=>plan.Nodes[id].Recipe==null))
@@ -574,7 +611,7 @@ namespace FactoryCompass {
                 else westShop=false;
             }
             bool paired=!chemicalShop&&s.ShopPattern>0&&PairEnds(cells,s.ShopPattern);
-            if(!paired)ClusterShop(cells);
+            if(!paired&&!divided)ClusterShop(cells);
             else for(int i=0;i<cells.Count;i++){cells[i].Side=i%2;cells[i].X=i/2*5;}
             var lanes=ShopLanes(cells);
             // Adjacent workshops with one producer and one consumer can
@@ -624,11 +661,13 @@ namespace FactoryCompass {
             var demand=new ShopDemand(plan,targets);
             var record=new StripInfo{Form=demand.Batch?8:9,Orders=orders,Delivery=s.Mode==2,Ore=ShopPlanner.IsOre(plan)};
             var heads=new List<BlueprintBuilding>();
-            foreach(var l in lanes.Values.Where(l=>!l.Import)){
+            IEnumerable<ShopLane> routed=lanes.Values;
+            if(divided)routed=SiliconSegments(routed).ToList();
+            foreach(var l in routed.Where(l=>!l.Import)){
                 if(l.Ports.Where(t=>t.Supply).Max(t=>t.X)>=l.Ports.Where(t=>!t.Supply).Min(t=>t.X))
                     throw new InvalidOperationException("总线的供料端必须先于取料端");
             }
-            foreach(var l in lanes.Values.OrderByDescending(l=>l.Y).ThenBy(l=>l.First)){
+            foreach(var l in routed.OrderByDescending(l=>l.Y).ThenBy(l=>l.First)){
                 int start=l.Import?-3:l.Ports.Min(t=>t.X),end=l.Ports.Max(t=>t.X);
                 var byX=l.Ports.ToLookup(t=>t.X);
                 BlueprintBuilding last=null;
@@ -703,7 +742,7 @@ namespace FactoryCompass {
             // letting a single sorter throttle several downstream workshops.
             var demand=inputs.Select(h=>lanes[h.parameters[0]].Ports.Count).ToArray();
             int high=Array.IndexOf(demand,demand.Max());
-            bool fast=s.ShopPattern==Stock.ParallelDepot;
+            bool fast=s.ShopPattern==Stock.ParallelDepot||s.ShopPattern==Stock.SplitSilicon;
             int rear=fast?1-high%2:1;
             var boost=demand.Select(count=>fast&&count>=5).ToArray();
             // Rear belts must pass at their original y through the gap

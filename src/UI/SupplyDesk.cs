@@ -7,12 +7,16 @@ using UnityEngine.UI;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
+        sealed class RouteEdit {
+            internal HashSet<int> External,Inside;
+            internal Dictionary<int,int> Ingredients;
+        }
         sealed class SupplyDesk {
             internal Dictionary<int,LocalFeed> Local=new Dictionary<int,LocalFeed>();
             internal bool Online;
             internal string TimeLabel="";
             internal readonly HashSet<int> Inside=new HashSet<int>();
-            internal HashSet<int> Before,BeforeInside;
+            internal RouteEdit Before;
             internal Action<bool> Return;
             internal string Split="";
             internal int Feeder,Minimum;
@@ -33,7 +37,7 @@ namespace FactoryCompass {
             if(!keepSurvey)surveySnapshot=null;
             desk.Online=false;
             desk.Local=new Dictionary<int,LocalFeed>();
-            desk.Before=desk.BeforeInside=null;desk.Return=null;desk.Feeder=0;desk.Split="";
+            desk.Before=null;desk.Return=null;desk.Feeder=0;desk.Split="";
             lineUi.FocusItem=0;lineUi.RouteTab=keepSurvey?1:0;
             Top("supply");
         }
@@ -123,11 +127,23 @@ namespace FactoryCompass {
         }
         void ClearFeedOverrides(){
             desk.Inside.Clear();
+            planner.ClearIngredientRecipes(lineUi.Product);
             planner.External.RemoveWhere(k=>k>GameIds.LastRawResource);
             planner.External.UnionWith(new[]{GameIds.Hydrogen,GameIds.Deuterium,GameIds.Photon});
         }
         void RememberFeeds(){
-            desk.Before=new HashSet<int>(planner.External);desk.BeforeInside=new HashSet<int>(desk.Inside);
+            desk.Before=new RouteEdit{External=new HashSet<int>(planner.External),Inside=new HashSet<int>(desk.Inside),
+                Ingredients=planner.Choices.Where(p=>p.Key!=lineUi.Product).ToDictionary(p=>p.Key,p=>p.Value)};
+        }
+        void ChooseIngredient(int id,int recipe){
+            if(recipe==planner.ChosenRecipe(id)&&(id==GameIds.SiliconOre||recipe==0||!planner.External.Contains(id)))return;
+            var previous=desk.Before;
+            RememberFeeds();
+            if(!planner.ChooseRecipe(id,recipe)){
+                desk.Before=previous;Alert("配方已变化或尚未解锁，请重新选择");return;
+            }
+            if(id!=GameIds.SiliconOre&&recipe!=0&&planner.External.Remove(id))desk.Inside.Add(id);
+            lineUi.Folded.Remove(id);Schedule();
         }
         void ToggleFeed(int id,bool outside){
             RememberFeeds();
@@ -137,15 +153,18 @@ namespace FactoryCompass {
         }
         void UndoFeeds(){
             if(desk.Before==null)return;
-            planner.External.Clear();planner.External.UnionWith(desk.Before);desk.Before=null;
-            desk.Inside.Clear();desk.Inside.UnionWith(desk.BeforeInside);desk.BeforeInside=null;
+            var edit=desk.Before;desk.Before=null;
+            planner.External.Clear();planner.External.UnionWith(edit.External);
+            desk.Inside.Clear();desk.Inside.UnionWith(edit.Inside);
+            planner.ClearIngredientRecipes(lineUi.Product);
+            foreach(var pair in edit.Ingredients)planner.Choices[pair.Key]=pair.Value;
             notice="";Footer();
             lineUi.Folded.Clear();Top("route");Schedule();
         }
         void SupplyFooter(RectTransform tree,string message){
             Tile(tree,12,555,252,1,LineC);
-            if(desk.Before!=null)ButtonAt(tree,"撤销外接",177,562,86,26,UndoFeeds,1,12);
-            Label(tree,desk.Before==null?message:"已调整供料方式",13,560,desk.Before==null?251:158,30,12,Mute);
+            if(desk.Before!=null)ButtonAt(tree,"撤销调整",177,562,86,26,UndoFeeds,1,12);
+            Label(tree,desk.Before==null?message:"已调整合成路线",13,560,desk.Before==null?251:158,30,12,Mute);
         }
         // Work from the rounded blueprint target, even when the rate field
         // contains a fractional value or an expression in items/second.
@@ -180,13 +199,14 @@ namespace FactoryCompass {
                 r.GetComponent<Image>().raycastTarget=true;
                 Icon(r,id,5,5,18);
                 Label(r,World.Name(id),27,1,w-112,25,13,Ice);
-                string status=plan.Supply.ContainsKey(id)&&f.Covers(need)?"本星":edge.External?"已外接":!edge.Toggle?"外供":f.Covers(need)?"可外接":f.Available>0?"部分可接":"自制";
+                string status=id==GameIds.SiliconOre&&edge.Toggle?(edge.External?"采集":"石矿冶炼"):
+                    plan.Supply.ContainsKey(id)&&f.Covers(need)?"本星":edge.External?"已外接":!edge.Toggle?"外供":f.Covers(need)?"可外接":f.Available>0?"部分可接":"自制";
                 Right(r,status,w-88,1,78,23,12,f.Covers(need)?Teal:Blue);
                 Label(r,CompactRate(need)+"  /  "+CompactRate(f.Available)+"  /  "+CompactRate(gap),9,22,w-12,23,12,gap>.000001?Gold:Teal);
                 string actual=f.Measured?"产 "+CompactRate(f.Made)+"   耗 "+CompactRate(f.Used):"暂无产耗记录";
                 if(f.Net>0&&f.Stock==0)actual+="   无货源";
                 Label(r,actual,9,43,w-86,22,11,Mute);
-                if(edge.Toggle&&desk.Return==null&&gap>1e-7&&planner.Get(id)!=null)
+                if(edge.Toggle&&id!=GameIds.SiliconOre&&desk.Return==null&&gap>1e-7&&planner.Get(id)!=null)
                     ButtonAt(r,f.Available>0?"补差额":"补产",w-70,41,63,23,()=>StartFeeder(id,need,f),1,12);
                 DataHint(r,delegate{
                     var info=new HintInfo{Item=id,Title=World.Name(id),Status=status};
@@ -217,7 +237,7 @@ namespace FactoryCompass {
             bool seconds=lineUi.Seconds,coat=lineUi.CoatFeed,reverse=lineUi.ReverseLine,history=lineUi.LikeHistory,warper=lineUi.DockWarper;
             var choices=new Dictionary<int,int>(planner.Choices);var byType=new Dictionary<int,int>(planner.ByType);
             var byProduct=new Dictionary<int,int>(planner.ByProduct);var trades=new Dictionary<int,int>(lineUi.Trades);
-            var folded=new HashSet<int>(lineUi.Folded);var previous=desk.Before;var oldInside=desk.BeforeInside;
+            var folded=new HashSet<int>(lineUi.Folded);var previous=desk.Before;
             var inside=new HashSet<int>(desk.Inside);
             var feeds=new HashSet<int>(planner.External);string rate=rateField.text;
             desk.Return=connect=>{
@@ -231,15 +251,15 @@ namespace FactoryCompass {
                 manualLoop=restoreLoop;planner.Preference=preference;planner.Choices=choices;planner.ByType=byType;planner.ByProduct=byProduct;
                 lineUi.Trades.Clear();foreach(var q in trades)lineUi.Trades.Add(q.Key,q.Value);
                 planner.External.Clear();planner.External.UnionWith(feeds);desk.Before=previous;
-                desk.Inside.Clear();desk.Inside.UnionWith(inside);desk.BeforeInside=oldInside;
-                if(connect){desk.Inside.Remove(id);if(planner.External.Add(id)){desk.Before=feeds;desk.BeforeInside=inside;}}
+                desk.Inside.Clear();desk.Inside.UnionWith(inside);
+                if(connect&&!planner.External.Contains(id)){RememberFeeds();desk.Inside.Remove(id);planner.External.Add(id);}
                 lineUi.Folded.Clear();lineUi.Folded.UnionWith(folded);
                 lineUi.Tab=PlanTab.Preview;lineUi.RouteTab=1;lineUi.HideRoute=false;
                 rateField.text=rate;Top("route");Top("supply");Schedule();
                 if(connect)Alert("主线已外接 "+World.Name(id)+"，请用传送带或物流站接入补产图。");
             };
             notice="";Footer();
-            desk.Feeder=id;desk.Minimum=(int)Math.Ceiling(gap-1e-8);desk.Before=desk.BeforeInside=null;lineUi.Product=id;
+            desk.Feeder=id;desk.Minimum=(int)Math.Ceiling(gap-1e-8);desk.Before=null;lineUi.Product=id;
             desk.Split="本星 "+CompactRate(localFeed.Available)+" + 需补 "+CompactRate(desk.Minimum)+" / 分，保存后用带或塔接回主线";
             lineUi.Folded.Clear();lineUi.Tab=PlanTab.Preview;lineUi.Detail=LogisticsDetail.None;
             lineUi.RouteTab=0;lineUi.Seconds=false;planner.External.Remove(id);

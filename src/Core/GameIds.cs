@@ -13,6 +13,7 @@ namespace FactoryCompass {
         internal const int Water = 1000;
         internal const int IronOre = 1001;
         internal const int CopperOre = 1002;
+        internal const int SiliconOre = 1003;
         internal const int Stone = 1005;
         internal const int MonopoleMagnet = 1016;
 
@@ -20,6 +21,7 @@ namespace FactoryCompass {
         internal const int Magnet = 1102;
         internal const int Steel = 1103;
         internal const int CopperIngot = 1104;
+        internal const int HighPuritySilicon = 1105;
         internal const int StoneBrick = 1108;
         internal const int Glass = 1110;
         internal const int Prism = 1111;
@@ -126,6 +128,7 @@ namespace FactoryCompass {
     }
 
     internal static class RecipeIds {
+        internal const int SiliconFromStone = 34;
         internal const int BasicBelt = 84;
         internal const int BasicSorter = 85;
     }

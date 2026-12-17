@@ -36,6 +36,10 @@ namespace FactoryCompass {
         internal RecipeSearch(AutoPlan model,Dictionary<int,LocalFeed> supplies,HashSet<int> forcedInside,Cache pool=null){
             cache=pool;epoch=pool==null?0:pool.Generation;
             root=model;local=supplies;inside=new HashSet<int>(forcedInside);
+            // Keep the consumers too. A loaded supply of the parent must not
+            // turn a manually selected child recipe into an invisible import.
+            foreach(int id in model.Recipes.Choices.Keys)
+                if(id!=model.Product&&!model.Outside.Contains(id))inside.Add(id);
             manual=new HashSet<int>(model.Outside.Where(id=>id!=GameIds.Hydrogen&&
                 id!=GameIds.Deuterium&&id!=GameIds.Photon));
             order=new Dictionary<int,int>{{model.Product,1}};
@@ -202,6 +206,10 @@ namespace FactoryCompass {
         void Generate(Func<bool> stop){
             var initial=new Dictionary<int,int>(root.Stock.RecipeIds);
             var product=root.Product;
+            // Raw resources stop the graph unless the stock explicitly specifies a process.
+            if(product!=GameIds.SiliconOre&&!initial.ContainsKey(GameIds.SiliconOre)&&
+                root.Recipes.ChosenRecipe(GameIds.SiliconOre)==RecipeIds.SiliconFromStone)
+                initial[GameIds.SiliconOre]=RecipeIds.SiliconFromStone;
             if(root.Stock.Fractionate||root.Stock.LoopRecipe>0){Special();return;}
             int pin;initial.TryGetValue(product,out pin);
             var top=root.Recipes.Ranked(product,pin);
@@ -230,6 +238,17 @@ namespace FactoryCompass {
                 }
             }
             Special();
+            // An alternate recipe higher up can remove a whole chosen branch.
+            // Explicit parent choices and imports already constrain every path.
+            // A pin below such a cut stays dormant until its branch returns.
+            if(options.Count>1&&root.Recipes.Choices.Count>0){
+                int[] selected=root.Recipes.Choices.Keys.Where(id=>id!=product&&!root.Outside.Contains(id)).ToArray();
+                if(selected.Length>0){
+                    Func<Option,int> matched=o=>o.Demand==null?0:selected.Count(o.Model.Stock.RecipeIds.ContainsKey);
+                    int most=options.Max(matched);
+                    if(most>0)options.RemoveAll(o=>matched(o)<most);
+                }
+            }
         }
         static bool Buildable(ChainSheets q,Stock stock){
             return q.Layouts.Pages.All(bp=>ChainSheets.FitsPage(bp,stock));

@@ -97,7 +97,7 @@ namespace FactoryCompass {
         }
         void ResetControls(){
             preset.Value=0;editingWeights=false;referenceMetrics=null;autoSpray.Value=true;
-            desk.Inside.Clear();desk.Before=desk.BeforeInside=null;lineUi.RouteTab=0;lineUi.RouteScale=1;
+            desk.Inside.Clear();desk.Before=null;lineUi.RouteTab=0;lineUi.RouteScale=1;
             lineUi.Folded.Clear();Top("route");Defaults();lineUi.CoatFeed=false;lineUi.StationMode=lineUi.DockSide=lineUi.DockStack=lineUi.LoopRecipe=lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=0;
             lineUi.DockWarper=lineUi.Fractionate=false;
             ResetPlanTabs();
@@ -110,18 +110,62 @@ namespace FactoryCompass {
             ClearFeedOverrides();
             lineUi.Folded.Clear();Top("route");Schedule();
         }
+        bool HasIngredientRecipes(RecipeEdge edge){
+            return edge.Toggle&&!edge.Return&&planner.HasIngredientChoices(edge.Item);
+        }
+        string IngredientRestriction(int id,Formula f,bool shop){
+            if(id==GameIds.SiliconOre&&f.Id!=RecipeIds.SiliconFromStone)return "不支持";
+            if(!World.Known(f.Id)||!World.Item(id))return "未解锁";
+            int kind=ProductionKind(f.Type);
+            if(shop&&!ShopPlanner.OnBus(f,kind,false))return f.Out.Length>1?"有副产":"需专线";
+            if(kind<0||kind>=Stock.Pools.Length||f.In.Length<1||f.In.Length>6||
+                f.Out.Length>2||f.In.Distinct().Count()!=f.In.Length)return "不支持";
+            return Stock.Pools[kind].Any(World.Item)?"":"缺设备";
+        }
+        List<MenuEntry> IngredientMenu(int id,bool external,int current,int pin,bool shop){
+            Action<int,int> choose=shop?(Action<int,int>)ChooseShopRecipe:ChooseIngredient;
+            if(id==GameIds.SiliconOre){
+                var smelt=planner.Recipes[id].First(f=>f.Id==RecipeIds.SiliconFromStone);
+                string block=IngredientRestriction(id,smelt,shop);
+                return new List<MenuEntry>{
+                    new MenuEntry("直接采集",()=>choose(id,0),external,id,"默认"),
+                    new MenuEntry("石矿冶炼  ·  石矿×"+smelt.Qty[0]+" → 硅石×"+smelt.Amount(id),
+                        block==""?(Action)(()=>choose(id,smelt.Id)):null,!external,GameIds.Stone,block)
+                };
+            }
+            var list=new List<MenuEntry>{new MenuEntry(external?"自动配方（保持外接）":"自动配方",
+                ()=>choose(id,0),pin==0)};
+            foreach(var f in planner.Recipes[id]){
+                int recipe=f.Id;
+                string reason=IngredientRestriction(id,f,shop);
+                string inputs=string.Join(" + ",f.In.Select((item,k)=>World.Name(item)+"×"+f.Qty[k]).ToArray());
+                string note=reason!=""?reason:external?"转自制":recipe==current?"使用中":"#"+recipe;
+                list.Add(new MenuEntry(World.RecipeName(recipe)+"  ·  "+inputs,
+                    reason==""?(Action)(()=>choose(id,recipe)):null,recipe==pin,f.In.FirstOrDefault(),note));
+            }
+            return list;
+        }
+        Action IngredientButton(RectTransform leaf,int x,int id,bool external,int current,bool shop){
+            int pin=shop?ShopRecipe(id):planner.ChosenRecipe(id);
+            bool pinned=pin!=0&&!external;
+            var button=Round(leaf,x,shop?3:2,32,24,pinned?Selected:Ink,5);
+            Center(button,id==GameIds.SiliconOre?"来源":"配方",0,0,32,24,12,pinned?Teal:Blue);
+            Action open=()=>OpenFlyout(button,IngredientMenu(id,external,current,pin,shop),420);
+            ActionOn(button,open);
+            return open;
+        }
         void RecipeTree(Plan plan){
             if(lineUi.HideRoute)return;
             var tree=Round(body,1108,66,276,597,Panel,12);
             var all=planner.Route(plan,lineUi.Product);
             var rows=lineUi.Folded.Count==0?all:planner.Route(plan,lineUi.Product,lineUi.Folded);
-            int external=all.Where(e=>e.External).Select(e=>e.Item).Distinct().Count();
+            int external=all.Where(e=>e.External&&e.Item!=GameIds.SiliconOre).Select(e=>e.Item).Distinct().Count();
             int fromPlanet=plan.Supply.Count(p=>Local(p.Key).Covers(p.Value));
             bool special=plan.Seed.Count>0||lineUi.Fractionate;
             TabStrip(tree,6,4,264,34,new[]{"合成路线","本星产能"},lineUi.RouteTab,SupplyTab);
             if(lineUi.RouteTab==1){LocalSupplies(tree);return;}
             ChoiceList(tree,11,46,149,27,new[]{"每轮","每分","每秒"},lineUi.RouteScale,k=>{lineUi.RouteScale=k;Dirty();},"用量    ");
-            if(desk.Inside.Count>0||planner.External.Any(id=>id>GameIds.LastRawResource&&
+            if(desk.Inside.Count>0||planner.Choices.Keys.Any(k=>k!=lineUi.Product)||planner.External.Any(id=>id>GameIds.LastRawResource&&
                 id!=GameIds.Hydrogen&&id!=GameIds.Deuterium&&id!=GameIds.Photon))ButtonAt(tree,"恢复自动",186,46,80,27,ResetFeedChoices,5,12);
             var target=Round(tree,11,80,254,34,Selected,6);
             Icon(target,lineUi.Product,7,6,21);
@@ -133,10 +177,12 @@ namespace FactoryCompass {
             Right(target,(lineUi.RouteScale==0?"×":"")+CompactRate(output),173,0,70,34,13,Teal);
             ActionOn(target,()=>FocusRoute(lineUi.Product));RouteCard(target,plan,lineUi.Product,null,special?"满载出货":"成品",batch);
             if(rows.Count==0)Center(tree,"当前配方没有可展开的原料",11,142,254,30,13,Mute);
+            bool hasRecipes=all.Any(HasIngredientRecipes);
+            int indent=hasRecipes?5:8;
             Rows(tree,"route",10,119,257,406,rows.Count,31,(row,i)=>{
                 var edge=rows[i];int id=edge.Item;
                 int width=(int)row.sizeDelta.x;
-                int shift=4+Math.Min(edge.Depth,5)*8;
+                int shift=4+Math.Min(edge.Depth,5)*indent;
                 // Keep the parent branch visible between its siblings, including
                 // when the scroll view starts halfway through a subtree.
                 int level=edge.Depth;
@@ -144,7 +190,7 @@ namespace FactoryCompass {
                     var ancestor=rows[j];
                     if(ancestor.Depth>=level)continue;
                     level=ancestor.Depth;
-                    if(!ancestor.Last&&level<5)Tile(row,4+level*8,0,1,31,LineC);
+                    if(!ancestor.Last&&level<5)Tile(row,4+level*indent,0,1,31,LineC);
                 }
                 Tile(row,shift,0,1,edge.Last?15:31,LineC);
                 Tile(row,shift,15,9,1,LineC);
@@ -152,38 +198,49 @@ namespace FactoryCompass {
                 var leaf=Round(row,x,1,width-x-1,28,lineUi.FocusItem==id?C(0x27597c):edge.External?C(0x155151):edge.Depth==0?Strip:RowTone(i),5);
                 int w=width-x-1;
                 bool closed=lineUi.Folded.Contains(id);
-                if(edge.Expandable)ButtonAt(leaf,closed?"+":"−",0,1,26,26,delegate{
+                bool choose=HasIngredientRecipes(edge);
+                int foldWidth=choose?20:26;
+                if(edge.Expandable)ButtonAt(leaf,closed?"+":"−",0,1,foldWidth,26,delegate{
                     if(!lineUi.Folded.Remove(id))lineUi.Folded.Add(id);
                     Dirty();
                 },5,13);
-                int iconX=edge.Expandable?26:1;
-                var hit=Round(leaf,iconX,1,26,26,lineUi.FocusItem==id?Teal:Ink,5);
-                Icon(hit,id,4,4,18);
+                int iconX=edge.Expandable?foldWidth:1,iconWidth=choose?22:26;
+                var hit=Round(leaf,iconX,1,iconWidth,26,lineUi.FocusItem==id?Teal:Ink,5);
+                Icon(hit,id,(iconWidth-18)/2,4,18);
                 if(edge.Toggle)ActionOn(hit,()=>FocusRoute(id));
-                int nameX=iconX+28;
-                Label(leaf,World.Name(id),nameX,0,w-nameX-82,28,12,edge.External?Teal:Ice);
+                int nameX=iconX+iconWidth+2;
+                Label(leaf,World.Name(id),nameX,0,w-nameX-(choose?118:82),28,12,edge.External?Teal:Ice);
+                Action open=null;
+                if(choose){
+                    Line stage;
+                    open=IngredientButton(leaf,w-116,id,edge.External,plan.Steps.TryGetValue(id,out stage)?stage.Formula.Id:0,false);
+                }
                 string amount=(lineUi.RouteScale==0?"×":"")+CompactRate(edge.Amount(lineUi.RouteScale));
                 Right(leaf,amount,w-83,0,46,28,12,Ice);
                 bool local=plan.Supply.ContainsKey(id)&&Local(id).Covers(plan.Supply[id]);
-                string state=edge.Return?"回流":local?"本星":edge.External?"外接":edge.Shared?"共用":
+                bool silicon=id==GameIds.SiliconOre&&choose;
+                string state=silicon?(edge.External?"采集":"冶炼"):edge.Return?"回流":local?"本星":edge.External?"外接":edge.Shared?"共用":
                     edge.Expandable?"自制":edge.Byproduct?"副产":id<=GameIds.LastRawResource?"采集":"外供";
                 if(edge.Toggle){
-                    var badge=Round(leaf,w-36,2,33,24,desk.Inside.Contains(id)||planner.External.Contains(id)?Selected:Ink,5);
+                    bool manual=silicon?!edge.External:desk.Inside.Contains(id)||planner.External.Contains(id);
+                    var badge=Round(leaf,w-36,2,33,24,manual?Selected:Ink,5);
                     Center(badge,state,0,0,33,24,12,local||edge.External?Teal:Blue);
-                    ActionOn(leaf,()=>ToggleFeed(id,edge.External));
+                    ActionOn(leaf,silicon?open:()=>ToggleFeed(id,edge.External));
                 }else{
                     Right(leaf,state,w-38,0,32,28,12,edge.Return?Gold:local||edge.External?Teal:Mute);
                     ActionOn(leaf,()=>FocusRoute(id));
                 }
                 RouteCard(leaf,plan,id,edge,state);
             },false);
-            Label(tree,!all.Any(e=>e.Toggle)?"点图标定位设备或物流":"点图标定位，点名称切换自制或外接",12,526,254,26,12,Mute);
+            Label(tree,rows.Any(e=>e.Item==GameIds.SiliconOre&&e.Toggle)?"点硅石「来源」切换采集或石矿冶炼":
+                hasRecipes?"点「配方」换工艺，点名称切换自制或外接":
+                !all.Any(e=>e.Toggle)?"点图标定位设备或物流":"点图标定位，点名称切换自制或外接",12,526,254,26,12,Mute);
             Tile(tree,12,555,252,1,LineC);
             if(special)Label(tree,"按图纸满载计算，回流不计入进料",14,560,247,30,12,Mute);
             else{
                 if(fromPlanet>0)Label(tree,"本星 "+fromPlanet+" 种",14,560,79,30,12,Teal);
                 else if(external>0)Label(tree,"外接 "+external+" 种",14,560,79,30,12,Teal);
-                if(desk.Before!=null)ButtonAt(tree,"撤销外接",88,562,86,26,UndoFeeds,1,12);
+                if(desk.Before!=null)ButtonAt(tree,"撤销调整",88,562,86,26,UndoFeeds,1,12);
                 if(all.Any(e=>e.Expandable)){
                     bool folded=all.Any(e=>e.Expandable&&lineUi.Folded.Contains(e.Item));
                     ButtonAt(tree,folded?"全部展开":"全部收起",179,562,84,26,delegate{
@@ -216,21 +273,21 @@ namespace FactoryCompass {
             int id=lineUi.Product;
             ChoiceList(body,354,13,152,33,new[]{"常规默认","优先稀有矿","省电省地"},(int)planner.Preference,k=>{
                 planner.Preference=(RoutePreference)k;
-                planner.Choices.Clear();manualLoop=0;Schedule();
+                planner.Choices.Remove(id);manualLoop=0;Schedule();
             },"路线  ");
-            var fs=planner.Recipes[id];int index;
-            int pin=manualLoop!=0?manualLoop:planner.Choices.TryGetValue(id,out index)?fs[index].Id:0;
+            var fs=planner.Recipes[id];
+            int pin=manualLoop!=0?manualLoop:planner.ChosenRecipe(id);
             var ids=fs.Select(f=>f.Id).Concat(planner.LoopRecipesFor(id).Select(f=>f.Id)).ToList();
             if(id==GameIds.Deuterium)ids.Add(115);
             if(ids.Count<2)return;
             Selector(body,514,13,200,33,pin==0?"自动配方":World.RecipeName(pin),delegate{
-                var list=new List<MenuEntry>{new MenuEntry("自动配方",()=>{planner.Choices.Remove(id);manualLoop=0;Schedule();},pin==0)};
+                var list=new List<MenuEntry>{new MenuEntry("自动配方",()=>{planner.ChooseRecipe(id,0);manualLoop=0;Schedule();},pin==0)};
                 foreach(int key in ids){
                     int recipe=key,ix=fs.FindIndex(f=>f.Id==recipe);
                     bool known=World.Known(recipe);
                     list.Add(new MenuEntry(World.RecipeName(recipe),!known?null:(Action)(()=>{
-                        planner.Choices.Remove(id);manualLoop=ix<0?recipe:0;
-                        if(ix>=0)planner.Choices[id]=ix;
+                        if(!planner.ChooseRecipe(id,ix<0?0:recipe)){Alert("配方尚未解锁");return;}
+                        manualLoop=ix<0?recipe:0;
                         if(manualLoop!=0&&manualLoop!=115&&planner.Spray==1&&!planner.Loops[manualLoop].Productive)planner.Spray=2;
                         Schedule();
                     }),pin==recipe,0,known?"#"+recipe:"未解锁"));
@@ -362,11 +419,15 @@ namespace FactoryCompass {
                 if(!valid)Center(map,"例如  180    或    60 × 3",35,156,666,37,13,Mute);
                 if(valid&&lineUi.Invalid!=""){
                     Center(map,"在合成路线中选择已有原料，或降低目标后再试",36,155,664,32,13,Mute);
-                    var goods=planner.Route(theoretical,lineUi.Product).Where(e=>e.Toggle).Select(e=>e.Item).ToList();
+                    var goods=planner.Route(theoretical,lineUi.Product).Where(e=>e.Toggle&&!e.External).Select(e=>e.Item).ToList();
                     var f=planner.Get(lineUi.Product);
-                    if(f!=null&&f.In.Any(k=>goods.Contains(k)&&!planner.External.Contains(k)))
+                    if(f!=null&&f.In.Any(goods.Contains))
                         ButtonAt(map,"接入现成的配方原料",251,199,232,38,delegate{
-                            RememberFeeds();foreach(int k in f.In)if(goods.Contains(k)){desk.Inside.Remove(k);planner.External.Add(k);}
+                            RememberFeeds();
+                            foreach(int k in f.In)if(goods.Contains(k)){
+                                if(k==GameIds.SiliconOre)planner.ChooseRecipe(k,0);
+                                else{desk.Inside.Remove(k);planner.External.Add(k);}
+                            }
                             Schedule();
                         },1,14);
                     if(theoretical.Steps.ContainsKey(lineUi.Product))

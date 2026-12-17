@@ -66,6 +66,12 @@ namespace FactoryCompass {
         SupplyChain full;
         ShopPlan best,compact;
         string error="";
+        // A three-tower layout cannot be offered as an oversized preview.
+        // Keep this distinct from an impossible recipe or a missing port.
+        internal sealed class PageLimit : InvalidOperationException {
+            internal PageLimit(string message):base(message){}
+        }
+        PageLimit overLimit;
         internal const int TowerLimit=3;
         internal const string GroupAdvice="请把共用零件的建筑分到同一组，分组生成超市。";
         internal static int FeedLimit(Stock s){
@@ -79,6 +85,10 @@ namespace FactoryCompass {
             orders=selection.Keys.ToDictionary(i=>i,i=>1);
             external=new HashSet<int>(outside.Except(orders.Keys));
             keep=new HashSet<int>(inside);keep.UnionWith(orders.Keys);
+            // An explicit process must stay on the bus, even when the planet
+            // supplies a consumer. Manual imports suspend the choice.
+            foreach(int id in stock.RecipeIds.Keys)
+                if(CanSelectRecipe(id)&&!external.Contains(id))keep.Add(id);
             supplies=local;
         }
         SupplyChain Graph(HashSet<int> buy,bool estimate,int parallel=0){
@@ -95,6 +105,7 @@ namespace FactoryCompass {
         // One decision per material across all shelves. The preset supplies
         // the defaults for the rest of the graph.
         internal static bool Raw(int id){return id>=GameIds.Water&&id<=GameIds.LastRawResource;}
+        internal static bool CanSelectRecipe(int id){return id==GameIds.SiliconOre||Component(id);}
         internal static bool Component(int id){
             return id>GameIds.LastRawResource&&id!=GameIds.Hydrogen&&id!=GameIds.Deuterium&&id!=GameIds.Photon;
         }
@@ -106,8 +117,11 @@ namespace FactoryCompass {
             return !ids.Any(Raw)?"零件总线":ids.All(Raw)?"纯原矿":"原矿 + 零件";
         }
         internal static bool OnBus(Need n){
-            return n.Recipe!=null&&n.Recipe.Out.Length==1&&
-                (n.Kind==0||n.Kind==1||n.Kind==3&&!n.IsFinal&&n.Recipe.In.Length<=3);
+            return OnBus(n.Recipe,n.Kind,n.IsFinal);
+        }
+        internal static bool OnBus(Formula recipe,int kind,bool final){
+            return recipe!=null&&recipe.Out.Length==1&&
+                (kind==0||kind==1||kind==3&&!final&&recipe.In.Length<=3);
         }
         // A mixed bus can spend most of its startup filling an unrelated
         // branch. Shorten the deepest optional inputs first. Keep at least
@@ -195,6 +209,7 @@ namespace FactoryCompass {
                 if(!known.Add(string.Join(",",feeds.Select(n=>n.Id))))continue;
                 TryLayout(edge);
             }
+            if(best==null&&overLimit!=null)throw overLimit;
             if(best==null)throw new InvalidOperationException(error!=""?error:
                 tower?"三塔最多接入 "+FeedLimit(stock)+" 种材料。"+GroupAdvice:"这组配方无法接通，请调整材料或恢复自动。");
             var chosen=Accelerate(best);
@@ -249,6 +264,13 @@ namespace FactoryCompass {
             // trunk before reserving the first pair for single-use items.
             if(stock.Dock>0&&!Prompt(best)&&selected.External.Count>6&&maxCopies>=2)
                 TryLayout(selected.External,maxCopies,Stock.StraightShop);
+            // On a finite order the first consumer can take the entire slow
+            // stone-smelting stream until its bin fills. Try separate feeds.
+            Need ore;
+            if(!Prompt(best)&&stock.RecipeIds.ContainsKey(GameIds.SiliconOre)&&
+                selected.Chain.Nodes.TryGetValue(GameIds.SiliconOre,out ore)&&ore.Machines.Count>=2&&
+                selected.Chain.Steps.Count(n=>n.Recipe.In.Contains(GameIds.HighPuritySilicon))==2)
+                TryLayout(selected.External,2,Stock.SplitSilicon);
         }
         ShopPlan TryLayout(HashSet<int> buy,int parallel=0,int pattern=0){
             try{
@@ -266,11 +288,16 @@ namespace FactoryCompass {
                 // cheap shared upstream stage can starve its last customer.
                 if(Fits(option)&&sheet.Units.Values.Sum(u=>u.Count)<=32)
                     option.Service=sheet.Forecast(plan,s,canceled);
+                if(pattern==Stock.SplitSilicon&&(best.Service==null||option.Service==null||option.Service.Fulfilment<.999999||
+                    option.Service.First.Count!=sheet.Shelf.Count||option.Service.Seconds>best.Service.Seconds||
+                    option.Service.First.Values.Max()>=best.Service.First.Values.DefaultIfEmpty(0).Max()||
+                    sheet.Constraints.Count>best.Layout.Constraints.Count))return null;
                 if(pattern==0&&parallel==0&&Fits(option)&&
                     (compact==null||sheet.Parts<compact.Layout.Parts))compact=option;
                 if(best==null||Better(option,best))best=option;
                 return option;
-            }catch(InvalidOperationException ex){if(error=="")error=ex.Message;}
+            }catch(PageLimit ex){overLimit=ex;}
+            catch(InvalidOperationException ex){if(error=="")error=ex.Message;}
             catch(System.IO.InvalidDataException ex){if(error=="")error=ex.Message;}
             return null;
         }

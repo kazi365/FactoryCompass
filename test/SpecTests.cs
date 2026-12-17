@@ -17,6 +17,15 @@ class SpecTests {
         var saved=PlanSpec.Parse(shop.Encode());
         if(saved.Factory||saved.Feed!=1||!saved.Buy.SetEquals(shop.Buy)||saved.Recipes[1124]!=33)
             throw new Exception("shop supply overrides");
+        if(saved.ShopRecipes.Count!=0||saved.Encode()!=shop.Encode())throw new Exception("legacy shop recipe became pinned");
+        shop.ShopRecipes[1113]=62;shop.ShopRecipes[1124]=35;shop.ShopRecipes[1003]=34;
+        var pinned=PlanSpec.Parse(shop.Encode());
+        if(!pinned.Encode().StartsWith("FC10|")||pinned.Encode()!=shop.Encode()||pinned.Recipes[1124]!=33||
+            pinned.ShopRecipes[1124]!=35||pinned.ShopRecipes[1113]!=62||pinned.ShopRecipes[1003]!=34)
+            throw new Exception("shop recipe roundtrip");
+        foreach(string bad in new[]{shop.Encode().Replace("1124=35","1124=0"),shop.Encode().Replace("JB8","SB1")}){
+            try{PlanSpec.Parse(bad);}catch(InvalidDataException){continue;}throw new Exception("bad shop recipe accepted");
+        }
         string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".fcplan");
         try{
             PlanSpec.Save(path,raw);PlanSpec.Save(path,raw);

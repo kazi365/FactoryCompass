@@ -61,7 +61,7 @@ namespace FactoryCompass {
         public Dictionary<int,Request> Prep=new Dictionary<int,Request>();
         public int BeltTier,ArmTier,Grade=3,Doses=60;
         public bool Single,IntegratedMall;
-        internal const int ParallelDepot=-1,StraightShop=-2;
+        internal const int ParallelDepot=-1,StraightShop=-2,SplitSilicon=-3;
         internal int ShopPattern; // 0 clustered, 1..4 facing pairs
         internal int ShopParallel; // spare parallel workshops for shared intermediates
         internal int ShopBoundary=0; // 0 automatic, 1 ores, 2 components

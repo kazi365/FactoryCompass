@@ -122,6 +122,33 @@ namespace FactoryCompass {
     public enum RoutePreference { Standard, Rare, Economy }
     public sealed class Planner {
         public RoutePreference Preference;
+        // The route tree and the top selector share one choice per product.
+        // The UI passes stable recipe IDs, while Choices stores list indices.
+        internal int ChosenRecipe(int item){
+            int index;List<Formula> options;
+            return Choices.TryGetValue(item,out index)&&Recipes.TryGetValue(item,out options)&&
+                index>=0&&index<options.Count?options[index].Id:0;
+        }
+        internal bool HasIngredientChoices(int item){
+            List<Formula> options;
+            if(!Recipes.TryGetValue(item,out options))return false;
+            // Silicon has one recipe plus a gathering source.
+            return item==GameIds.SiliconOre
+                ?options.Any(f=>f.Id==RecipeIds.SiliconFromStone&&f.In.Length==1&&f.In[0]==GameIds.Stone)
+                :options.Count>1;
+        }
+        internal bool ChooseRecipe(int item,int recipe){
+            if(recipe==0){Choices.Remove(item);return true;}
+            List<Formula> options;
+            if(!Recipes.TryGetValue(item,out options))return false;
+            int index=options.FindIndex(f=>f.Id==recipe);
+            if(index<0||Known!=null&&!Known(recipe))return false;
+            Choices[item]=index;
+            return true;
+        }
+        internal void ClearIngredientRecipes(int product){
+            foreach(int id in Choices.Keys.Where(k=>k!=product).ToArray())Choices.Remove(id);
+        }
         internal static bool RareInput(Formula f){
             return f.In.Any(i=>i>=1011&&i<=GameIds.MonopoleMagnet);
         }
@@ -239,8 +266,10 @@ namespace FactoryCompass {
             for(int i=0;i<f.In.Length;i++){
                 int id=f.In[i];
                 bool recycle=special&&plan.Seed.ContainsKey(id);
-                bool toggle=!special&&!path.Contains(id)&&id>GameIds.LastRawResource&&Recipes.ContainsKey(id);
-                bool outside=toggle&&(plan.FromLayout?plan.Supply.ContainsKey(id):External.Contains(id));
+                bool silicon=id==GameIds.SiliconOre;
+                bool toggle=!special&&!path.Contains(id)&&(silicon?HasIngredientChoices(id):
+                    id>GameIds.LastRawResource&&Recipes.ContainsKey(id));
+                bool outside=toggle&&(plan.FromLayout||silicon?plan.Supply.ContainsKey(id):External.Contains(id));
                 bool build=!special&&!outside&&!path.Contains(id)&&plan.Steps.ContainsKey(id);
                 bool shared=build&&!expanded.Add(id);
                 rows.Add(new RecipeEdge{Item=id,Parent=parent,Depth=depth,Quantity=f.Qty[i],PerMinute=plan.Runs(stage)*f.Qty[i],
@@ -267,7 +296,8 @@ namespace FactoryCompass {
             Formula f=Get(id);
             Machine m=f==null ? null : GetMachine(f.Type,id);
             bool loop=stack.Contains(id) || stack.Count>=48;
-            if(m==null || loop || (f.Out.Length==2&&a.Steps.Values.Any(x=>x.Product!=id&&x.Formula.Id==f.Id)) || (stack.Count>0 && (!Chain || External.Contains(id)))) {
+            bool supplied=id==GameIds.SiliconOre?ChosenRecipe(id)!=RecipeIds.SiliconFromStone:External.Contains(id);
+            if(m==null || loop || (f.Out.Length==2&&a.Steps.Values.Any(x=>x.Product!=id&&x.Formula.Id==f.Id)) || (stack.Count>0 && (!Chain || supplied))) {
                 Plan.Add(a.Supply,id,rate); a.Loop|=loop; return;
             }
             bool gain=Spray==1 && f.Productive;

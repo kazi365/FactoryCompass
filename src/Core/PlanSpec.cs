@@ -17,6 +17,7 @@ namespace FactoryCompass {
         public bool Cluster,Reverse,Narrow,SelfSpray,DockWarper,Fractionate;
         public Dictionary<int,int> Trade=new Dictionary<int,int>();
         public Dictionary<int,int> Machines=new Dictionary<int,int>(),Recipes=new Dictionary<int,int>();
+        public Dictionary<int,int> ShopRecipes=new Dictionary<int,int>();
         public int Tier,Mode,Shape,Feed,Goal;
         public bool External,UsePlanet,Refill;
         public string Choice="";
@@ -45,7 +46,8 @@ namespace FactoryCompass {
             return string.Join(",",items.OrderBy(p=>p).Select(p=>p.ToString()).ToArray());
         }
         public string Encode(){
-            bool v9=AirBridge||SprayRecipes!=null||KeepOrder||KeepLanes||MixedBelts||Rates.Values.Any(v=>v!=Math.Truncate(v));
+            bool v10=ShopRecipes.Count>0;
+            bool v9=v10||AirBridge||SprayRecipes!=null||KeepOrder||KeepLanes||MixedBelts||Rates.Values.Any(v=>v!=Math.Truncate(v));
             bool v8=v9||DockStack>1||DockWarper||Fractionate||LoopRecipe>0;
             bool advanced=v8||Narrow||SelfSpray;
             bool layout=advanced||Dock>0||RowSpan>0||Cluster||Reverse||SiteWidth>0||SiteHeight>0;
@@ -53,9 +55,10 @@ namespace FactoryCompass {
             bool ports=network||Outlet!=0;
             bool live=ports||BeltTier>0||ArmTier>0;
             bool extra=live||Factory||Variant!=0||Height!=0||Spray!=0||Recipes.Count>0;
-            string raw=string.Join("|",new[]{v9?"FC9":v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
+            string raw=string.Join("|",new[]{v10?"FC10":v9?"FC9":v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
                 External?"1":"0",UsePlanet?"1":"0",Refill?"1":"0",Choice,Show(Orders),Show(Limits),Show(Rates),Show(Buy),Show(Confirmed)});
-            return !extra?raw:raw+"|"+(Factory?1:0)+"|"+Spray+"|"+Grade+"|"+Variant+"|"+Height+"|"+Show(Machines)+"|"+Show(Recipes)+(live?"|"+BeltTier+"|"+ArmTier:"")+(ports?"|"+Outlet:"")+(network?"|"+Routing+"|"+Grid:"")+(layout?"|"+Dock+"|"+RowSpan+"|"+SiteWidth+"|"+SiteHeight+"|"+(Cluster?1:0)+"|"+(Reverse?1:0)+"|"+Show(Trade.Where(k=>k.Value>0).ToDictionary(k=>k.Key,k=>k.Value))+"|"+DockSide:"")+(advanced?"|"+(Narrow?1:0)+"|"+(SelfSpray?1:0):"")+(v8?"|"+DockStack+"|"+(DockWarper?1:0)+"|"+(Fractionate?1:0)+"|"+LoopRecipe:"")+(v9?"|"+(SprayRecipes==null?"*":Show(SprayRecipes))+"|"+(KeepOrder?1:0)+"|"+(KeepLanes?1:0)+"|"+(MixedBelts?1:0)+"|"+(AirBridge?1:0):"");
+            string encoded=!extra?raw:raw+"|"+(Factory?1:0)+"|"+Spray+"|"+Grade+"|"+Variant+"|"+Height+"|"+Show(Machines)+"|"+Show(Recipes)+(live?"|"+BeltTier+"|"+ArmTier:"")+(ports?"|"+Outlet:"")+(network?"|"+Routing+"|"+Grid:"")+(layout?"|"+Dock+"|"+RowSpan+"|"+SiteWidth+"|"+SiteHeight+"|"+(Cluster?1:0)+"|"+(Reverse?1:0)+"|"+Show(Trade.Where(k=>k.Value>0).ToDictionary(k=>k.Key,k=>k.Value))+"|"+DockSide:"")+(advanced?"|"+(Narrow?1:0)+"|"+(SelfSpray?1:0):"")+(v8?"|"+DockStack+"|"+(DockWarper?1:0)+"|"+(Fractionate?1:0)+"|"+LoopRecipe:"")+(v9?"|"+(SprayRecipes==null?"*":Show(SprayRecipes))+"|"+(KeepOrder?1:0)+"|"+(KeepLanes?1:0)+"|"+(MixedBelts?1:0)+"|"+(AirBridge?1:0):"");
+            return v10?encoded+"|"+Show(ShopRecipes):encoded;
         }
         static int Number(string raw,int low,int high){
             int n;
@@ -77,7 +80,8 @@ namespace FactoryCompass {
         public static PlanSpec Parse(string raw){
             if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
             var t=raw.Split('|');
-            bool v9=t.Length==46&&t[0]=="FC9";
+            bool v10=t.Length==47&&t[0]=="FC10";
+            bool v9=v10||t.Length==46&&t[0]=="FC9";
             bool v8=v9||(t.Length==40||t.Length==41)&&t[0]=="FC8";
             bool advanced=v8||t.Length==37&&t[0]=="FC7";
             bool layout=advanced||t.Length==35&&t[0]=="FC6";
@@ -105,6 +109,11 @@ namespace FactoryCompass {
                 if(v9){
                     if(t[41]!="*")p.SprayRecipes=Set(t[41]);
                     p.KeepOrder=Number(t[42],0,1)!=0;p.KeepLanes=Number(t[43],0,1)!=0;p.MixedBelts=Number(t[44],0,1)!=0;p.AirBridge=Number(t[45],0,1)!=0;
+                }
+                if(v10){
+                    if(p.Factory||p.Choice.Length!=3||!"89".Contains(p.Choice[2])||t[46].Length==0)
+                        throw new InvalidDataException("超市配方配置有误");
+                    p.ShopRecipes=Pairs(t[46],65535);
                 }
                 if(live){p.BeltTier=Number(t[22],0,3);p.ArmTier=Number(t[23],0,4);}
             }

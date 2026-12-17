@@ -58,11 +58,19 @@ namespace FactoryCompass {
                     shopMode=restored.Dock>0?restored.Dock+3:restored.Mode==2?3:restored.Feed;
                     buy.UnionWith(restored.Buy);
                     shopSelf.UnionWith(restored.Recipes.Keys.Except(buy));
+                    foreach(var pair in restored.ShopRecipes){
+                        if(ShopPlanner.CanSelectRecipe(pair.Key)&&!mallUi.Basket.ContainsKey(pair.Key)&&
+                            planner.HasIngredientChoices(pair.Key)&&
+                            planner.Recipes[pair.Key].Any(f=>f.Id==pair.Value&&IngredientRestriction(pair.Key,f,true)==""))
+                            shopRecipes.Add(pair.Key,pair.Value);
+                    }
                 }
                 foreach(int id in mallUi.Basket.Keys.ToArray())mallUi.Basket[id]=1;
             }
             CheckPlace();savedRevision="";Top("goals");
             ComputePlan(true);Go(Page.Goals);
+            if(!lineUi.FactoryMode&&restored!=null&&restored.ShopRecipes.Count>shopRecipes.Count)
+                Alert("有 "+(restored.ShopRecipes.Count-shopRecipes.Count)+" 个子配方当前不可用，已改用自动配方。");
         }
         void ComputePlan(bool refresh=false){
             CancelGoalSearch();planIssue="";shopResult=null;chain=null;sheets=null;mallUi.Choices.Clear();
@@ -148,6 +156,7 @@ namespace FactoryCompass {
             var recipes=new Planner{Recipes=planner.Recipes,Machines=planner.Machines,Known=known.Contains};
             foreach(var loop in planner.Loops)recipes.Loops.Add(loop.Key,loop.Value);
             var orders=new Dictionary<int,int>(mallUi.Basket);
+            s.RecipeIds=new Dictionary<int,int>(shopRecipes);
             var outside=new HashSet<int>(buy);
             var inside=new HashSet<int>(shopSelf);
             var localFeeds=shopFeeds;
@@ -178,6 +187,10 @@ namespace FactoryCompass {
                         if(chosen==null||fits&&!previous||fits&&previous&&ShopPlanner.CompareService(candidate,chosen)<0||
                             !fits&&!previous&&candidate.Layout.Parts<chosen.Layout.Parts)chosen=candidate;
                         if(fits)break;
+                    }catch(ShopPlanner.PageLimit ex){
+                        // Try the next equipment count with the same recipes and bin targets.
+                        issue=ex.Message;
+                        if(s.Limits.Count==0)break;
                     }catch(InvalidOperationException ex){issue=ex.Message;break;}
                 }
                 if(chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit)&&

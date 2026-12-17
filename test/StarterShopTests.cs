@@ -19,12 +19,15 @@ public static partial class ChainTests{
 #if STARTER_COLD
  static void CheckShopOverrides(Planner p,Stock basic){
   var local=new Dictionary<int,LocalFeed>{{1402,new LocalFeed{Stock=100,Made=1000,Measured=true}}};
+  var pins=new Dictionary<int,int>();
+  int partLimit=300;
   Func<int[],int,int[],int[],ShopPlan> build=(ids,mode,buy,make)=>{
-   var s=EarlyShop(p,basic,ids,300);
+   var s=EarlyShop(p,basic,ids,partLimit);
+   s.RecipeIds=new Dictionary<int,int>(pins);
    s.ShopBoundary=Math.Min(2,mode);
    if(mode==3){s.Mode=2;s.CanDeliver=true;}
    if(mode>=4)s.Dock=mode-3;
-   if(ids.Contains(2305)){s.Unlocked=basic.Unlocked;s.BeltTier=s.ArmTier=3;s.Tier=0;}
+   if(ids.Contains(2305)||ids.Contains(2205)){s.Unlocked=basic.Unlocked;s.BeltTier=s.ArmTier=3;s.Tier=0;}
    var o=new ShopPlanner(p,s,i=>i,Basket(ids),1,new HashSet<int>(buy),new HashSet<int>(make),local).Choose();
    CheckBus(o,true);
    A(o.Layout.Parts<=s.Limit&&o.Service!=null&&o.Service.Fulfilment>=.999999&&
@@ -54,7 +57,90 @@ public static partial class ChainTests{
    var outside=build(mk3,mode,new[]{2304,1305,1115,1113,1124},new int[0]);
    A(outside.Layout.Units.ContainsKey(1402)&&!outside.Layout.Units.ContainsKey(1124)&&
      outside.External.SetEquals(new[]{2304,1305,1115,1113,1124}),"external tubes replace plant and its inputs");
+   // A local broadband supply must not cut away the selected nanotube process.
+   pins[1124]=35;
+   var high=build(mk3,mode,new int[0],new int[0]);
+   var bill=new ShopDemand(high.Chain,high.Layout.Shelf).Incoming;
+   var page=high.Layout.Layouts.Pages.Single();
+   A(high.Layout.Units.ContainsKey(1402)&&high.Chain.Nodes[1124].Recipe.Id==35&&
+     page.buildings.Any(b=>b.recipeId==35)&&page.buildings.All(b=>b.recipeId!=33)&&
+     bill[1015]==2400&&!bill.ContainsKey(1124),"rare nanotubes on the actual Mk.III bus");
+   pins[1113]=62;
+   var both=build(mk3,mode,new int[0],new int[0]);
+   A(both.Chain.Nodes[1124].Recipe.Id==35&&both.Chain.Nodes[1113].Recipe.Id==62&&
+     new ShopDemand(both.Chain,both.Layout.Shelf).Incoming[1013]==400,"independent sibling recipes");
+   pins.Remove(1113);
+   var suspended=build(mk3,mode,new[]{1124},new int[0]);
+   A(!suspended.Layout.Units.ContainsKey(1124)&&suspended.External.Contains(1124),"import suspends the recipe");
+   pins[1124]=33;
+   var normal=build(mk3,mode,new int[0],new int[0]);
+   A(normal.Chain.Nodes[1124].Recipe.Id==33&&
+     !new ShopDemand(normal.Chain,normal.Layout.Shelf).Incoming.ContainsKey(1015),"switch back to standard nanotubes");
+   pins.Clear();
   }
+  // A local supply of high-purity silicon must not hide the selected ore source.
+  local[1105]=new LocalFeed{Stock=100,Made=1000,Measured=true};
+  foreach(int mode in Enumerable.Range(0,6)){
+   var solar=new[]{2205};
+   var mined=build(solar,mode,new int[0],new[]{1105});
+   var ore=new ShopDemand(mined.Chain,mined.Layout.Shelf).Incoming;
+   A(ore[1003]==1000&&!ore.ContainsKey(1005)&&!mined.Layout.Units.ContainsKey(1003),"solar panels gather silicon by default");
+   pins[1003]=34;
+   var smelt=build(solar,mode,new int[0],new int[0]);
+   var stone=new ShopDemand(smelt.Chain,smelt.Layout.Shelf).Incoming;
+   A(stone[1005]==10000&&!stone.ContainsKey(1003)&&!stone.ContainsKey(1105)&&
+     smelt.Layout.Layouts.Pages.Single().buildings.Any(b=>b.recipeId==34),"solar panels smelt stone on the bus");
+   pins.Clear();
+  }
+  var pair=new[]{2205,2305};
+  var imports=new[]{2304,1305,1115,1104,1301};
+  pins[1003]=34;pins[1113]=37;pins[1124]=35;
+  partLimit=900;
+  foreach(int mode in Enumerable.Range(0,6)){
+   var split=build(pair,mode,imports,new[]{1105});
+   var incoming=new ShopDemand(split.Chain,split.Layout.Shelf).Incoming;
+   A(split.Service.First.Values.Max()<=180&&incoming[1005]==26000&&incoming[1015]==2400&&
+     !incoming.ContainsKey(1003)&&split.Layout.Shelf[2205]==50&&split.Layout.Shelf[2305]==50,
+     "solar panels and Mk.III must both get silicon before either bin fills");
+  }
+  partLimit=550;
+  var tight=build(pair,0,imports,new[]{1105});
+  A(tight.Stock.ShopPattern!=Stock.SplitSilicon&&tight.Chain.Nodes[1003].Recipe.Id==34,
+    "keep stone smelting on a smaller shared bus when separate lines exceed the cap");
+  pins.Clear();partLimit=300;
+  local.Remove(1105);
+  pins[1124]=35;
+  var shared=build(new[]{2305,2211},2,new[]{1107,1205,1303,2304,1305,1113,1115},new int[0]);
+  A(shared.Chain.Steps.Count(n=>n.Recipe.In.Contains(1124))==2&&
+    new ShopDemand(shared.Chain,shared.Layout.Shelf).Incoming[1015]==3600,"shelves share one nanotube recipe");
+  var tower=shared.Stock.Fresh();tower.Dock=1;tower.RecipeIds=new Dictionary<int,int>{{1124,33}};
+  Func<double,ShopPlan> size=rate=>new ShopPlanner(p,tower,i=>i,Basket(new[]{2305,2211}),rate,
+    shared.External,new HashSet<int>(),local).Choose();
+  ShopPlan fitted;
+  try{fitted=size(1);}
+  catch(ShopPlanner.PageLimit){fitted=size(.5);}
+  CheckBus(fitted,true);
+  A(fitted.Layout.Parts<=tower.Limit&&fitted.Chain.Nodes[1124].Recipe.Id==33&&
+    fitted.Layout.Shelf[2305]==50&&fitted.Layout.Shelf[2211]==50&&fitted.Service.Fulfilment>=.999999,
+    "smaller three-tower plan preserves both bin targets and the recipe");
+  var known=p.Known;
+  bool denied=false;
+  try{
+   p.Known=id=>id!=35&&(known==null||known(id));
+   build(mk3,2,new int[0],new int[0]);
+  }catch(InvalidOperationException ex){denied=ex.Message.Contains("科技未解锁");}
+  finally{p.Known=known;}
+  A(denied,"a locked shop recipe cannot fall back to an import or an alternate");
+  A(!ShopPlanner.OnBus(p.Recipes[1123].Single(f=>f.Id==32),3,false),"a coproduct needs a dedicated line");
+  var preview=EarlyShop(p,basic,mk3,0);
+  preview.InGame=false;preview.Unlocked=basic.Unlocked;preview.Tier=preview.Grid=preview.ArmTier=preview.BeltTier=0;
+  preview.RecipeIds=new Dictionary<int,int>{{1124,35},{1113,62}};
+  var rare=BuildEarly(p,preview,mk3);
+  CheckBus(rare,true);
+  var intake=rare.Layout.Layouts.Pages.Single().buildings.Where(b=>Stock.IsArm(b.itemId)&&
+    b.filterId==1015&&b.outputObj.recipeId==35).Sum(b=>ArmTransport.Rate(preview,b));
+  A(intake>=48&&rare.Layout.TransportBound>=.999999&&rare.Service.Fulfilment>=.999999,
+    "the two rare recipes need a short Mk.I sorter for spiniform crystals");
   var locked=EarlyShop(p,basic,four,300);locked.Unlocked=id=>id!=1101&&basic.Unlocked(id);
   bool rejected=false;
   try{new ShopPlanner(p,locked,i=>i,Basket(four),1,new HashSet<int>(),new HashSet<int>{1101},local).Choose();}

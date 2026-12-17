@@ -240,6 +240,83 @@ public static partial class ChainTests {
         A(plan!=null&&source.Outside.Count==(outside>0?1:0),"missing plan or automatic feed became a manual override");
         return plan;
     }
+    static void IngredientChoices(){
+        // Mk.III -> particle broadband -> nanotubes. Keep unrelated inputs
+        // external to exercise the actual recipes without a full LDB dump.
+        var p=Make();
+        p.Machines[3]=new List<Machine>{new Machine(GameIds.ChemicalPlant,1,.72)};
+        Recipe(p,0,47,2305,240,1,2304,1,1402,8,1305,2);
+        Recipe(p,0,36,1402,480,1,1124,2,1113,2,1115,1);
+        Recipe(p,3,33,1124,240,2,1123,3,1106,1);
+        Recipe(p,3,35,1124,240,2,1015,6);
+        Recipe(p,1,37,1113,120,1,1105,1);
+        Recipe(p,0,62,1113,90,2,1013,1);
+        // These are imports in this trimmed fixture. Without confirmed
+        // supplies, the automatic planner can validly prefer raw crystals.
+        var feeds=new Dictionary<int,LocalFeed>{
+            {1123,new LocalFeed{Stock=100,Made=360,Measured=true}},
+            {1106,new LocalFeed{Stock=100,Made=120,Measured=true}},
+            {1105,new LocalFeed{Stock=100,Made=240,Measured=true}}
+        };
+        var basic=Selected(p,2305,15,feeds);
+        Eq(360,basic.Supply[1123]);Eq(120,basic.Supply[1106]);
+        A(p.ChooseRecipe(1124,35)&&p.ChooseRecipe(1113,37),"choose two ingredients");
+        feeds[1402]=new LocalFeed{Stock=100,Made=1000,Measured=true};
+        feeds[1124]=new LocalFeed{Stock=100,Made=1000,Measured=true};
+        p.Preference=RoutePreference.Rare;
+        var rare=Selected(p,2305,15,feeds);
+        A(rare.Steps[1124].Formula.Id==35&&rare.Steps[1113].Formula.Id==37,"ingredient choices lost to preference or local supply");
+        Eq(120,rare.Required(1402));Eq(240,rare.Required(1124));Eq(720,rare.Supply[1015]);
+        A(!rare.Supply.ContainsKey(1106)&&!rare.Supply.ContainsKey(1123),"stale inputs after ingredient change");
+        A(p.Route(rare,2305).Any(e=>e.Item==1015&&e.Parent==1124),"missing nested route");
+        feeds.Remove(1402);feeds.Remove(1124);
+        var external=Selected(p,2305,15,feeds,1124);
+        A(!external.Steps.ContainsKey(1124)&&external.Supply.ContainsKey(1124),"external input lost to ingredient choice");
+        A(p.ChooseRecipe(1124,0)&&p.ChosenRecipe(1113)==37,"individual reset changed sibling");
+        p.Preference=RoutePreference.Standard;
+        A(Selected(p,2305,15,feeds).Steps[1124].Formula.Id==33,"auto recipe not restored");
+        p.Known=r=>r!=35;
+        A(!p.ChooseRecipe(1124,35)&&!p.ChooseRecipe(1124,36)&&p.ChosenRecipe(1124)==0,"locked or unrelated ingredient recipe");
+        A(p.ChooseRecipe(2305,47),"choose product");
+        p.ClearIngredientRecipes(2305);
+        A(p.ChosenRecipe(2305)==47&&p.Choices.Count==1,"reset changed product choice");
+        p.Choices.Clear();p.Known=r=>true;
+        Recipe(p,3,31,1123,180,2,1109,3,1116,1);
+        p.Add(new Formula{Id=32,Type=3,Ticks=120,In=new[]{1011},Qty=new[]{2},
+            Out=new[]{1123,1120},Yield=new[]{2,1}});
+        p.Preference=RoutePreference.Rare;
+        feeds.Clear();
+        A(p.ChooseRecipe(1123,31),"choose graphene");
+        var branch=Selected(p,1124,60,feeds);
+        A(branch.Steps[1124].Formula.Id==33&&branch.Steps[1123].Formula.Id==31,"automatic parent hid selected ingredient");
+        A(p.ChooseRecipe(1124,35)&&!Selected(p,1124,60,feeds).Steps.ContainsKey(1123),"explicit parent override");
+        A(p.ChooseRecipe(1124,33)&&Selected(p,1124,60,feeds).Steps[1123].Formula.Id==31,"return to previous branch");
+        Console.WriteLine("Nested Mk.III ingredient recipe checks OK");
+    }
+    static void SiliconSource(){
+        var p=Make();
+        Recipe(p,1,59,1105,120,1,1003,2);
+        A(!p.HasIngredientChoices(1003),"missing silicon recipe must not offer smelting");
+        Recipe(p,1,34,1003,600,1,1005,10);
+        p.External.Add(1003);
+        var local=new Dictionary<int,LocalFeed>{{1003,new LocalFeed{Made=1000,Stock=100,Measured=true}}};
+        var raw=Selected(p,1105,100,local);
+        Eq(200,raw.Supply[1003]);Eq(200,p.Calculate(1105,100).Supply[1003]);
+        A(p.Route(raw,1105).Any(e=>e.Item==1003&&e.Toggle&&e.External),"gather silicon by default");
+        p.Known=r=>r!=34;
+        A(!p.ChooseRecipe(1003,34),"locked silicon smelting");
+        p.Known=r=>true;
+        A(p.ChooseRecipe(1003,34),"choose stone smelting");
+        var smelt=Selected(p,1105,100,local);
+        Eq(2000,smelt.Supply[1005]);Eq(2000,p.Calculate(1105,100).Supply[1005]);
+        A(smelt.Steps[1003].Formula.Id==34&&!smelt.Supply.ContainsKey(1003)&&
+            p.Route(smelt,1105).Any(e=>e.Item==1003&&e.Toggle&&!e.External&&e.Expandable)&&
+            p.Route(smelt,1105).Any(e=>e.Item==1005&&!e.Toggle),"stone source in blueprint and tree");
+        A(p.ChooseRecipe(1003,0),"restore gathering");
+        Eq(200,Selected(p,1105,100,local).Supply[1003]);
+        Eq(100,Selected(p,1003,10,local).Supply[1005]);
+        Console.WriteLine("Silicon source, unlock, local supply, reset and direct target OK");
+    }
     static void AutomaticRecipes(){
         var p=Make();var feeds=new Dictionary<int,LocalFeed>();
         var board=new LocalFeed{Nominal=600,Inventory=600,Stock=50,Made=100,Used=40};
@@ -602,7 +679,7 @@ public static partial class ChainTests {
         Console.WriteLine("Integrated mall checks OK");
     }
     public static void Run(){
-        AutomaticSelection();AutomaticRecipes();
+        AutomaticSelection();AutomaticRecipes();IngredientChoices();SiliconSource();
         ShopLimits();IntegratedMalls();
         var p=Make();var s=Inventory(p);
         var trio=Basket(2001,2011,2303);

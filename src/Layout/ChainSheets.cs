@@ -77,7 +77,7 @@ namespace FactoryCompass {
             bp.desc=description.Length>186?description.Substring(0,185)+"…":description;
             if(source.Limit>0&&shop.Parts>source.Limit){
                 string message="整图 "+shop.Parts+" 件，当前蓝图上限 "+source.Limit+" 件。"+ShopPlanner.GroupAdvice;
-                if(shop.Docks>=ShopPlanner.TowerLimit)throw new InvalidOperationException(message);
+                if(shop.Docks>=ShopPlanner.TowerLimit)throw new ShopPlanner.PageLimit(message);
                 shop.Constraints.Insert(0,message);
             }
             return shop;

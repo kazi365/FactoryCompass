@@ -161,7 +161,9 @@ namespace FactoryCompass {
                 Line stage;
                 if((edge==null||!edge.Return)&&plan.Steps.TryGetValue(id,out stage)){
                     string recipe=World.RecipeName(stage.Formula.Id);
-                    if(recipe!=info.Title)info.Add("配方",recipe);
+                    if(edge!=null&&HasIngredientRecipes(edge))
+                        info.Add(planner.Choices.ContainsKey(id)?"指定配方":"自动配方",recipe);
+                    else if(recipe!=info.Title)info.Add("配方",recipe);
                     info.Add("理论设备",World.Name(stage.Machine.Id)+" × "+Num(stage.Count));
                     info.Add("理论功率",Num(Math.Round(stage.MW,2))+" MW");
                     if(HasLayout&&lineUi.Displayed.Pick.Units.ContainsKey(id)){
@@ -174,6 +176,9 @@ namespace FactoryCompass {
                     info.Add("本星可接",RouteRate(Local(id).Available));
                 if(plan.Seed.ContainsKey(id))info.Add("单台启动",Num(plan.Seed[id])+" 件");
                 info.Action=edge!=null&&edge.Toggle?(edge.External?"点名称改自制":"点名称外接")+"    ·    点图标定位":"点击在图中定位";
+                if(edge!=null&&HasIngredientRecipes(edge))
+                    info.Action=id==GameIds.SiliconOre?"点「来源」选择采集或石矿冶炼":
+                        edge.External?"选配方改为自制，点名称切换供料":"点「配方」切换，点名称外接";
                 return info;
             });
         }

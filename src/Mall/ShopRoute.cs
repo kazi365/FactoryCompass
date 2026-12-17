@@ -8,6 +8,11 @@ namespace FactoryCompass {
         ShopPlan shopResult;
         Dictionary<int,LocalFeed> shopFeeds=new Dictionary<int,LocalFeed>();
         readonly HashSet<int> shopSelf=new HashSet<int>(),shopFolded=new HashSet<int>();
+        // Exact recipe IDs are shared by the shelves, independent of the line calculator.
+        readonly Dictionary<int,int> shopRecipes=new Dictionary<int,int>();
+        Action shopUndo;
+        bool ShopEdited {get{return buy.Count+shopSelf.Count+shopRecipes.Count>0;}}
+        int ShopRecipe(int id){int recipe;return shopRecipes.TryGetValue(id,out recipe)?recipe:0;}
         int shopTab;
 
         // The selector sets defaults. Only "恢复自动" clears material choices.
@@ -22,7 +27,7 @@ namespace FactoryCompass {
                 shopResult.External.Count==0?1:2;
             string caption=ShopLabels[shopMode];
             if(shopMode==0&&actual>0)caption+=" · "+(actual<=2?ShopPlanner.FeedName(sheets.Layouts.Strips[0].Feeds):ShopLabels[actual]);
-            else if(shopMode>0&&buy.Count+shopSelf.Count>0)caption+=" · 已调整";
+            else if(shopMode>0&&ShopEdited)caption+=" · 已调整";
             Selector(body,198,75,235,34,caption,delegate{
                 var entries=new List<MenuEntry>();
                 for(int i=0;i<ShopLabels.Length;i++){
@@ -51,30 +56,52 @@ namespace FactoryCompass {
         }
         void ResetShopRoute(){
             shopMode=0;wideShopTowers=false;
-            shopTab=0;shopSelf.Clear();shopFolded.Clear();shopResult=null;
+            shopTab=0;shopSelf.Clear();shopFolded.Clear();shopRecipes.Clear();shopUndo=null;shopResult=null;
             Top("shop-tree");Top("shop-feed");
         }
         void SetShopFeed(int id,bool external){
             ChangeShopRoute(delegate{
-                if(id==0){buy.Clear();shopSelf.Clear();shopFolded.Clear();return;}
+                if(id==0){buy.Clear();shopSelf.Clear();shopFolded.Clear();shopRecipes.Clear();return;}
                 if(external){shopSelf.Remove(id);buy.Add(id);}
                 else{buy.Remove(id);shopSelf.Add(id);}
                 shopFolded.Remove(id);
             });
         }
-        void ChangeShopRoute(Action edit){
+        void ChooseShopRecipe(int id,int recipe){
+            if(ShopRecipe(id)==recipe&&(recipe==0||!buy.Contains(id)))return;
+            if(recipe!=0){
+                var f=planner.Recipes[id].FirstOrDefault(r=>r.Id==recipe);
+                if(f==null||IngredientRestriction(id,f,true)!=""){Alert("该配方当前无法在超市使用");return;}
+            }
+            ChangeShopRoute(delegate{
+                if(recipe==0)shopRecipes.Remove(id);
+                else{shopRecipes[id]=recipe;buy.Remove(id);}
+                shopFolded.Remove(id);
+            });
+        }
+        Action CaptureShopRoute(){
             var before=new HashSet<int>(buy);
             var prior=new HashSet<int>(shopSelf);
             var folded=new HashSet<int>(shopFolded);
+            var recipes=new Dictionary<int,int>(shopRecipes);
             int mode=shopMode;
-            bool wide=wideShopTowers,canRestore=shopResult!=null;
-            edit();
-            ComputePlan(true);
-            if(!canRestore)return;
-            Action<string> restore=reason=>{
+            bool wide=wideShopTowers;
+            return delegate{
                 shopMode=mode;wideShopTowers=wide;
                 buy.Clear();buy.UnionWith(before);shopSelf.Clear();shopSelf.UnionWith(prior);
                 shopFolded.Clear();shopFolded.UnionWith(folded);
+                shopRecipes.Clear();foreach(var pair in recipes)shopRecipes.Add(pair.Key,pair.Value);
+            };
+        }
+        void ChangeShopRoute(Action edit,bool undo=false){
+            var before=shopResult!=null?CaptureShopRoute():null;
+            var previous=shopUndo;
+            edit();
+            ComputePlan(true);
+            if(before==null)return;
+            shopUndo=undo?null:before;
+            Action<string> restore=reason=>{
+                before();shopUndo=previous;
                 ComputePlan(true);
                 Alert(reason+" 已保留原路线。");
             };
@@ -107,17 +134,19 @@ namespace FactoryCompass {
             TabStrip(tree,7,5,304,34,new[]{"合成路线","进料合计"},shopTab,k=>{shopTab=k;Dirty();});
             if(shopResult==null||sheets==null||chain==null){
                 Center(tree,shopSearch!=null?"正在核对供料和产量…":"调整目标后重新计算用量",14,188,290,35,15,Mute);
-                if(shopSearch==null&&buy.Count+shopSelf.Count>0)
+                if(shopSearch==null&&ShopEdited)
                     ButtonAt(tree,"恢复自动",104,236,110,30,()=>SetShopFeed(0,false),1,13);
                 return;
             }
             var counts=new ShopDemand(chain,sheets.Shelf);
             bool totals=shopTab==1;
             string basis=counts.Batch?"本批用量  ·  件":"每分钟用量";
-            Label(tree,basis,14,42,174,31,13,Blue);
-            if(buy.Count+shopSelf.Count>0)
+            Label(tree,basis,14,42,116,31,13,Blue);
+            if(shopUndo!=null)
+                ButtonAt(tree,"撤销调整",132,44,78,27,()=>ChangeShopRoute(shopUndo,true),1,12);
+            if(ShopEdited)
                 ButtonAt(tree,"恢复自动",214,44,90,27,()=>SetShopFeed(0,false),5,12);
-            else Right(tree,"进料 "+counts.Incoming.Count+" 种",185,42,118,31,12,Mute);
+            else Right(tree,"进料 "+counts.Incoming.Count+" 种",212,42,91,31,12,Mute);
             var lines=new List<ShopLine>();
             if(totals){
                 foreach(var pair in counts.Incoming.OrderByDescending(k=>k.Value).ThenBy(k=>k.Key))
@@ -143,8 +172,29 @@ namespace FactoryCompass {
             if(shopResult.OrePreviewParts>0)
                 note="外接 "+shopResult.External.Count+" 种零件 · 纯原矿图 "+shopResult.OrePreviewParts+" 件超限";
             Label(tree,note,13,487,293,26,12,Blue);
-            string help="点材料名切换自制或外接"+(assumed>0?" · 确认 "+assumed+" 种外供":"，箭头展开工序");
+            // Smelted silicon is no longer an inlet. Keep its source control
+            // outside the totals so the stone row remains an actual stone bill.
+            Need silicon;
+            if(totals&&chain.Nodes.TryGetValue(GameIds.SiliconOre,out silicon)&&
+                silicon.Recipe!=null&&ShopHasRecipes(silicon)){
+                var source=Round(tree,13,512,122,29,Strip,5);
+                Label(source,"硅石",8,0,30,29,12,Ice);
+                Action open=IngredientButton(source,42,silicon.Id,false,silicon.Recipe.Id,true);
+                Center(source,"冶炼",79,0,38,29,12,Teal);
+                ActionOn(source,open);
+                if(assumed>0)Right(tree,"确认 "+assumed+" 种外供",143,512,160,29,12,Gold);
+                return;
+            }
+            bool recipes=lines.Any(l=>ShopHasRecipes(l.Node));
+            string help=lines.Any(l=>l.Node.Id==GameIds.SiliconOre&&ShopHasRecipes(l.Node))?
+                "点硅石「来源」切换采集或石矿冶炼":recipes?"配方全超市共用，点名称切换供料":"点材料名切换自制或外接";
+            if(assumed>0)help+=" · 确认 "+assumed+" 种外供";
+            else if(!recipes)help+="，箭头展开工序";
             Label(tree,help,13,510,293,26,12,assumed>0?Gold:Mute);
+        }
+        bool ShopHasRecipes(Need n){
+            return !n.IsFinal&&ShopPlanner.CanSelectRecipe(n.Id)&&(n.Recipe!=null||n.Import>1e-7)&&
+                planner.HasIngredientChoices(n.Id);
         }
         void DrawShopLine(RectTransform host,ShopLine line,ShopDemand counts,bool totals){
             var n=line.Node;int id=n.Id;
@@ -153,10 +203,11 @@ namespace FactoryCompass {
             if(!shopFeeds.TryGetValue(id,out feed))feed=new LocalFeed();
             double need=n.Import;
             bool external=n.Recipe==null&&need>1e-7,localSource=external&&feed.Covers(need);
-            bool toggle=!n.IsFinal&&ShopPlanner.Component(id)&&planner.Recipes.ContainsKey(id)&&(n.Recipe!=null||external);
+            bool choose=ShopHasRecipes(n),silicon=choose&&id==GameIds.SiliconOre;
+            bool toggle=silicon||!n.IsFinal&&ShopPlanner.Component(id)&&planner.Recipes.ContainsKey(id)&&(n.Recipe!=null||external);
             int gap=Math.Min(line.Depth,4)*9;
             int width=(int)host.sizeDelta.x-gap;
-            string status=line.Root?"成品":line.Shared?"共用":n.Recipe!=null?"自制":
+            string status=silicon?(external?"采集":"冶炼"):line.Root?"成品":line.Shared?"共用":n.Recipe!=null?"自制":
                 !external?"副产":localSource?"本星":id<=GameIds.LastRawResource?"采集":"外接";
             Color tone=line.Root||localSource?Teal:external&&id>GameIds.LastRawResource?Gold:n.Recipe!=null?Blue:Mute;
             if(gap>0){Tile(host,gap-6,0,1,16,LineC);Tile(host,gap-6,16,6,1,LineC);}
@@ -170,12 +221,14 @@ namespace FactoryCompass {
             }
             int icon=line.Branch?25:4;
             Icon(cell,id,icon,5,20);
-            Label(cell,World.Name(id),icon+24,0,width-icon-126,30,12,line.Root?Teal:Ice);
+            Label(cell,World.Name(id),icon+24,0,width-icon-(choose?164:126),30,12,line.Root?Teal:Ice);
+            Action openMenu=choose?IngredientButton(cell,width-138,id,external,n.Recipe==null?0:n.Recipe.Id,true):null;
             Right(cell,CompactRate(line.Quantity),width-102,0,59,30,12,Ice);
             if(toggle){
-                var badge=Round(cell,width-40,3,36,24,buy.Contains(id)||shopSelf.Contains(id)?Selected:Ink,5);
+                bool manual=silicon?!external:buy.Contains(id)||shopSelf.Contains(id);
+                var badge=Round(cell,width-40,3,36,24,manual?Selected:Ink,5);
                 Center(badge,status,0,0,36,24,12,tone);
-                ActionOn(cell,()=>SetShopFeed(id,!external));
+                ActionOn(cell,silicon?openMenu:()=>SetShopFeed(id,!external));
             }else{
                 Right(cell,status,width-41,0,35,30,12,tone);
                 if(line.Root)ActionOn(cell,fold);
@@ -199,13 +252,15 @@ namespace FactoryCompass {
                     if(arm!=null)info.Add("最慢单臂 "+ArmTransport.Span(arm)+" 格",
                         (ArmTransport.Rate(shopResult.Stock,arm)/60).ToString("0.##")+" 件/秒");
                 }else if(n.Recipe!=null&&sheets.Units.ContainsKey(id)){
-                    info.Add("配方",World.RecipeName(n.Recipe.Id));
+                    info.Add(choose?(ShopRecipe(id)>0?"指定配方":"自动配方"):"配方",World.RecipeName(n.Recipe.Id));
                     info.Add("图内设备",sheets.Units[id].Count+" 台");
                     int first;
                     if(n.IsFinal&&sheets.Trial!=null&&sheets.Trial.First.TryGetValue(id,out first))
                         info.Add("预计首件入箱",ShopDuration(first));
                 }
                 if(toggle)info.Action=external?"点击改为自制，所有货架共用":"点击改为外接，所有货架共用";
+                if(choose)info.Action=silicon?"点「来源」切换，所有货架共用":
+                    external?"选配方改为自制，所有货架共用":"点「配方」切换，所有货架共用";
                 return info;
             });
         }

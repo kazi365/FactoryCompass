@@ -298,6 +298,9 @@ public static partial class ChainTests {
         miss("coating space",m=>m.Stock.NarrowCoating=true);
         miss("shelf spacing",m=>m.Stock.TightShelves=true);
         miss("recipe",m=>m.Stock.RecipeIds=new Dictionary<int,int>{{1804,1}});
+        A(p.ChooseRecipe(1124,35),"select ingredient for cache check");
+        miss("ingredient recipe",m=>{});
+        p.ChooseRecipe(1124,0);
         p.Preference=RoutePreference.Rare;miss("route",m=>{});p.Preference=RoutePreference.Standard;
         local[1001]=new LocalFeed{Inventory=1};miss("planet",m=>{});local.Clear();
         inside.Add(1120);miss("inside",m=>{});inside.Clear();
