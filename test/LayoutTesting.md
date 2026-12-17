@@ -72,3 +72,28 @@ v0.3.1 在上述 20 张基础上增加 `OptimizationChecks.ps1 -ScaleBlueprints`
 v0.3.0 使用上述 8 张单页和 12 张几何样图进行预检。**20/20 页首次通过**，每页 `accepted=1` 且 `condition` 为空。复测时为两个目录分别生成清单，逐项核对 `native.csv` 与清单，并确认日志有正确的隔离路径、`NATIVE DONE`、`END` 和 `built=0`。缺页或中途退出不能计为通过。
 
 预检检查指定位置的原生粘贴条件，未建造生产线。产量与堵塞由离线仿真给出。真实地形、供电、持续供货、取料和跨塔运输仍需在实际工厂验收。
+
+## 共轨布局与外接口验收
+
+[MiddleBus.cs](../src/Layout/MiddleBus.cs) 为 4 至 12 道工序、至多 15 台设备的无喷涂小型纯带链搜索双排布置。先连独占边，再枚举行序、朝向与有限个候选位置。两排能共用同一条带，物料不同的线段只能使用互不重叠的区间。中轨预留 5% 运力，多工序串行带追加消费者时预留 2%。跨距按实际分拣器校验，取放能力不足时尝试近轨或多爪独立带。成本排序只用来缩小候选范围。最终接受前检查带宽、往返几何、供电、满供和 21,600 秒按量供料。
+
+混排架在消除直连口后重算带高，可翻转直连链、在同排重新插入不同宽度的块、向相邻排空位迁移。塔模块保留同侧进出，默认按行星塔 18 格、星际塔 28 格布置。合并相邻页前重建子图，扣掉内部流量，再按实际槽位和可用件数挑选候选。将整套物流塔的实测输出按各页需求占比重新分配。若有分支达不到目标，最多再替换一次受影响的模块并复核整套。单页、自动增产、库存与场地限制仍需同时满足。
+
+### 从导出文件复验
+
+三个输入目录分别对应原版 0.3.4、上次提交 3e2b28f 和待测代码。每档目录需要配套的 Mode.csv、Mode-feed.csv 和 Mode-pages，Mode 依次替换为 Balanced、Compact、Economy、Resources、Manual。在空目录中用 Benchmark.ps1 输出蓝图和两份 CSV。用 TopologyChecks.ps1 的 -ReadPages 读取每档实际蓝图，确保 nodes.csv 与导出文件对应。
+
+~~~powershell
+foreach ($mode in 'Balanced','Compact','Economy','Resources','Manual') {
+    $argsForPreset = if ($mode -eq 'Manual') { @{Preset='Balanced'} } else { @{Preset=$mode;AutoSpray=$true} }
+    & .\test\Benchmark.ps1 -GameRoot $game -Fixture $fixture -Csv "$new\$mode.csv" -Blueprints "$new\$mode-pages" -SupplyCsv "$new\$mode-feed.csv" @argsForPreset
+    & .\test\TopologyChecks.ps1 -GameRoot $game -Fixture $fixture -Output "$new\$mode-pages" -ReadPages
+}
+& .\test\Benchmark.ps1 -GameRoot $game -Fixture $fixture -LayoutChecks -Csv "$new\layout.csv" -Blueprints "$new\layout-pages"
+python -B .\test\LineAcceptance.py $previous $new "$new\layout.csv" --original $release
+python -B .\test\LayoutBoard.py $previous $new "$new\index.html"
+~~~
+
+[LineAcceptance.py](LineAcceptance.py) 按用例编号对齐五档数据，检查原有达标项、单页、满供、限量供料、均衡档功耗与原矿、塔距和机器区外占比。耗时取冷规划列 ms 的中位数、最近秩 P90 和最大值，另行记录运行环境与并发负载。[PortAudit.py](PortAudit.py) 在往返解码后的无塔页上检查带头、成品带尾及副产物带尾。内侧端点沿出厂方向逐格投射，包含机器占位、供电设施和各高度带段的投影。受阻即返回失败。旧基线分析可单独传 --baseline 保留历史缺陷清单。当前版验收不传该选项。
+
+[LayoutBoard.py](LayoutBoard.py) 生成可离线打开的自包含 HTML。对照图的功耗和原矿来自整套基准，喷涂机和赤道限定来自实际页。工序或台数不同的页面不显示单页降幅。实线红圈标记被挡端口，虚线红圈标记未靠边但可直出的端口。原生验收另按 [NativePreflight.md](NativePreflight.md) 执行，核对每个文件和沙盒记录后再签收。

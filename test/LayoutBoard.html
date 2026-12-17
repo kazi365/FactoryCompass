@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FactoryCompass · 产线蓝图对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#09131f;color:#eaf1fb;font:14px/1.5 "Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,main{max-width:1900px;margin:auto;padding:18px 3.5vw 0}header,.row,.tools,.note,.actions,.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;padding-bottom:16px;border-bottom:1px solid #21334a}
+b{font-weight:600}.brand{font:600 18px system-ui;letter-spacing:.4px}.brand i{color:#68efd0}
+h1{font-size:25px;letter-spacing:.4px;margin:0}small,.muted,.note{color:#98adbf}small{font-size:13px}
+select,input,button{background:#122137;color:#dceaf6;border:1px solid #304663;padding:8px 12px;border-radius:6px;font:inherit;max-width:100%}
+button,select{cursor:pointer}button:hover,select:hover,button.active{border-color:#65dfc0;color:#65dfc0}
+button:disabled{cursor:default;opacity:.4}input:focus,button:focus-visible,select:focus-visible{outline:2px solid #65dfc0}
+.actions{margin-top:14px;gap:6px}.actions button{padding:5px 11px;font-size:13px}
+.row{justify-content:space-between;margin-top:24px}#stamp{font-size:16px;font-weight:600}#stamp.warn{color:#ffc77e}.ok{color:#5be3bf}.bad{color:#ff777f!important;font-weight:700}
+.totals{margin:14px 0 12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.total{background:#101f32;border-top:3px solid #729bbf;padding:11px 18px 14px;border-radius:5px}.total+div{border-color:#5be3bf}
+.line{column-gap:18px;margin-top:6px;font-size:14px}.line:first-child{margin-top:0;font-size:15px}.line b{color:#b9cbde}.line:first-child b{color:#94c5ff}.total+div .line:first-child b{color:#5be3bf}
+.note{justify-content:space-between;margin:8px 0 12px}.legend{display:flex;flex-wrap:wrap;gap:10px 16px}.legend span:before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;background:var(--c);border-radius:2px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#canvas{background:#0b1625;position:relative;border:1px solid #283d59;border-radius:4px;overflow:auto;max-height:80vh}canvas{display:block;width:100%;cursor:zoom-in}#canvas.zoom canvas{width:auto;cursor:zoom-out}
+footer{font-size:13px;color:#92a6bf;margin:16px 0 25px}.find{width:175px}#case{max-width:310px}
+@media(max-width:950px){.totals{grid-template-columns:1fr;gap:6px}.line{font-size:13px}.row{margin-top:18px}#case{width:100%}}
+</style>
+<header><div class="brand"><i>◈</i> FactoryCompass　<small>二维布局验收</small></div><small id="coverage"></small></header>
+<main>
+<div class="tools">
+<select aria-label="权重预设" id="mode"></select>
+<input aria-label="检索蓝图" placeholder="输入名称或编号" class="find" id="search" type="search">
+<select aria-label="选择产线" id="case"></select>
+<button id="previous" title="上一页">‹</button><select aria-label="选择页号" id="number"></select><button id="next" title="下一页">›</button>
+<span class="muted" id="matches"></span>
+</div>
+<div class="actions" id="shortcuts"></div>
+<div class="row"><div class="tools"><h1 id="title"></h1><span class="muted" id="target"></span></div><span id="stamp"></span></div>
+<div class="totals" id="totals"></div>
+<div class="bar">
+<div class="note legend" id="legend"></div>
+<div class="tools"><button id="zoom">原尺寸</button><button id="save">保存当前对照图</button></div>
+</div>
+<div id="canvas"><canvas id="sheet" aria-label="同一比例的两版蓝图"></canvas></div>
+<footer>坐标来自往返解码后的蓝图。点击图面放大，使用左右方向键翻页。实线红圈标记外引受阻，虚线红圈标记未到外圈但有直通路径的带口。<br>
+功耗与原矿折价采用整套基准口径，喷涂机与赤道限定按当前页统计。比较同工序页时显示单页占地变化，工序变化时请以整套指标为准。喷涂机减少提示复核，实际增产效果请结合原矿折价判断。</footer>
+</main>
+<script>
+const [label,db]=/*COMPARISON*/null
+const $=id=>document.getElementById(id)
+const labels={Balanced:'均衡',Compact:'省地省件',Economy:'省电',Resources:'省原矿',Manual:'手动 · 关闭自动增产'}
+const priority=['base-3005','base-1502','base-3008','base-1406','base-1107','base-6004','base-5111','base-6005','base-2315']
+const fmt=n=>n.toLocaleString('zh-CN',{maximumFractionDigits:3})
+const mode=$('mode'),cases=$('case'),number=$('number'),search=$('search')
+const canvas=$('sheet'),c=canvas.getContext('2d')
+const legends=[['地面带','#418fbd'],['高架与坡段','#f59050'],['分拣器','#f7d464'],['物流塔','#caa6ff'],['喷涂机','#e678bc'],['原料带头','#43efb7'],['出货带尾','#ff7793'],['实圈受阻 · 虚圈可直出','#ff334c']]
+for(const [t,col] of legends){const s=document.createElement('span');s.style.setProperty('--c',col);s.textContent=t;$('legend').append(s)}
+let epoch=0
+function append(parent,tag,t,flag=false){
+ const e=document.createElement(tag);e.textContent=t;if(flag)e.className='bad';parent.append(e);return e
+}
+function panel(name,whole,old,q,prior,comparable){
+ const p=append($('totals'),'div','');p.className='total'
+ const a=append(p,'div','');a.className='line'
+ append(a,'b',name+' · 整套')
+ for(const [key,unit] of [['area',' 格'],['pages',' 页'],['towers',' 塔'],['MW',' MW']])
+   append(a,'span',fmt(whole[key])+unit,whole[key]>old[key]+1e-7)
+ const r=append(p,'div','');r.className='line'
+ append(r,'span','原矿折价 '+fmt(whole.raw),whole.raw>old.raw+1e-7)
+ append(r,'span','整套喷涂机 '+whole.spray,whole.spray<old.spray)
+ append(r,'span','赤道限定 '+whole.eq+' 页',whole.eq>old.eq)
+ const line=append(p,'div','');line.className='line'
+ if(!q){append(line,'b','此版无对应页');return}
+ append(line,'b','本页')
+ append(line,'span',q.w+' × '+q.h+' 格',comparable&&q.area>prior.area)
+ append(line,'span','直连 '+q.direct+' 处')
+ append(line,'span','外接口 '+q.ports.length+' 个')
+ append(line,'span','受阻 '+q.buried+' 个',q.buried>0)
+ append(line,'span','内侧可直出 '+q.ports.filter(p=>!p.edge&&!p.hit).length+' 个')
+}
+function draw(key,name,a,b,item,notice){
+ const red='#ff727e',green='#57e1b8',muted='#a5b8d2',bright='#f5f9ff'
+ let ext=Math.max(a?.w||0,b?.w||0),high=Math.max(a?.h||0,b?.h||0)
+ const unit=Math.min(38,Math.floor(2260/(ext+6)),Math.floor(3850/(high+6)))
+ const pw=Math.max(780,unit*(ext+6)),w=pw*2+68,h=Math.max((high+6)*unit+350,790)
+ canvas.width=w;canvas.height=h
+ function rect(x,y,w,h,color){c.fillStyle=color;c.fillRect(x,y,w,h)}
+ function text(t,x,y,px,col=bright,align='left',weight=500){c.fillStyle=col;c.font=weight+' '+px+'px "Microsoft YaHei",sans-serif';c.textAlign=align;c.textBaseline='middle';c.fillText(t,x,y)}
+ function line(x,y,X,Y,col,thick){c.beginPath();c.moveTo(x,y);c.lineTo(X,Y);c.strokeStyle=col;c.lineWidth=thick;c.stroke()}
+ rect(0,0,w,h,'#091321')
+ text(name+'    '+key+'    ·    '+labels[mode.value],25,40,26,bright,'left',700)
+ text(notice,w-24,40,24,$('stamp').className==='bad'?red:item.changed?'#ffc77e':green,'right',700)
+ const scene=(q,other,total,old,offset,accent,stage)=>{
+ const compare=other&&!item.changed
+ rect(offset,79,pw,h-160,'#101f32');rect(offset,79,pw,4,accent)
+ text(stage,offset+20,111,22,accent,'left',650)
+ function metrics(cells,x,y,font){
+   for(const [v,warning] of cells){
+     text(v,x,y,font,warning?red:bright,'left',warning?700:500)
+     x+=c.measureText(v).width+25
+   }
+ }
+ metrics([['整套 '+fmt(total.area)+' 格',total.area>old.area],[total.towers+' 塔',total.towers>old.towers],[fmt(total.MW)+' MW',total.MW>old.MW+1e-7],['原矿折价 '+fmt(total.raw),total.raw>old.raw+1e-7]],offset+20,147,19)
+ if(!q){text('分页重组 · 此版无对应页',offset+pw/2,h*.56,25,muted,'center');return}
+ metrics([['喷涂机 '+q.spray,compare&&q.spray<other.spray||total.spray<old.spray],['赤道限定 '+(q.equator?'是':'否'),q.equator&&(!other||!other.equator)],['外接受阻 '+q.buried,q.buried],['直连 '+q.direct]],offset+20,181,19)
+ metrics([[q.w+' × '+q.h+' = '+q.area+' 格',compare&&q.area>other.area],[q.machines+' 台设备'],[q.belts+' 节带',compare&&q.belts>other.belts],['高架 '+q.raised+' 节',compare&&q.raised>other.raised],[q.towers+' 塔',compare&&q.towers>other.towers],[q.items.length+' 件',compare&&q.items.length>other.items.length]],offset+20,215,18)
+ const n=q.items,belts=n.filter(v=>v[0]=='belt'),m=n.filter(v=>v[0]=='machine')
+ const x0=offset+(pw-(q.w-1)*unit)/2,y0=(h+156+(q.h-1)*unit)/2
+ const X=x=>x0+unit*x,Y=y=>y0-unit*y
+ rect(X(-.5),Y(q.h-.5),q.w*unit,q.h*unit,'#0a1727')
+ for(let x=0;x<=q.w;x++)line(X(x-.5),Y(-.5),X(x-.5),Y(q.h-.5),x%5?'#15273d':'#213952',1)
+ for(let y=0;y<=q.h;y++)line(X(-.5),Y(y-.5),X(q.w-.5),Y(y-.5),y%5?'#15273d':'#213952',1)
+ const poly=(x,y,u,v,col,l)=>{
+   const angle=Math.atan2(v-y,u-x)
+   c.save();c.translate(x,y);c.rotate(angle);c.beginPath();c.moveTo(l,0);c.lineTo(-l*.8,-l*.78);c.lineTo(-l*.8,l*.78);c.fillStyle=col;c.fill();c.restore()
+ }
+ c.lineCap='round'
+ for(const high of [false,true])for(const p of belts){
+    let [kind,id,title,x,y,z,x2,y2,z2,a,b]=p,tar=n[b]
+    if(!tar||tar[0]!='belt')continue
+    if((z>.01||tar[5]>.01)!=high)continue
+    let dx=X(x),dy=Y(y),tx=X(tar[3]),ty=Y(tar[4])
+    line(dx,dy,tx,ty,'#060e18',unit*.40)
+    line(dx,dy,tx,ty,high?'#f59050':'#418fbd',unit*.275)
+    poly((dx+tx)/2,(dy+ty)/2,tx,ty,high?'#ffe0ae':'#a9e4ff',unit*.117)
+ }
+ for(const [kind,id,l,x,y,z,x2,y2,z2,a,b,mark] of n)if(kind==='arm'){
+   line(X(x),Y(y),X(x2),Y(y2),'#141923',unit*.29)
+   line(X(x),Y(y),X(x2),Y(y2),'#f7d464',unit*.13)
+   poly((X(x)+X(x2))*.5,(Y(y)+Y(y2))*.5,X(x2),Y(y2),'#fee387',unit*.22)
+ }else if(kind==='pole'){
+   c.beginPath();c.arc(X(x),Y(y),unit*.21,0,Math.PI*2);c.strokeStyle='#d2d9f1';c.lineWidth=2;c.stroke()
+ }
+ for(const [kind,id,l,x,y,z,x2,y2,z2,a,b,mark,yaw] of n){
+   const tower=[2103,2104].includes(id)
+
+   if(kind==='building'&&!tower){
+     rect(X(x)-unit*.34,Y(y)-unit*.34,unit*.68,unit*.68,id==2313?'#e678bc':'#6b819c')
+     text(id==2313?'喷':id==2020?'分':'·',X(x),Y(y),unit*.48,'#05131d','center',700)
+   }
+   if((kind!=='machine'&&!tower)||z>0)continue
+   const [mw,mh]=tower?[4,4]:id===2310?[9,5]:id==2308?[3,7]:[2309,2317].includes(id)?[7,4]:[2901,2902,2314].includes(id)?[5,5]:[3,3]
+   const rotate=Math.round(yaw/90)%2!=0
+   const cw=((rotate?mh:mw)-.36)*unit,ch=((rotate?mw:mh)-.36)*unit
+   const cx=X(x),cy=Y(y),stack=m.filter(d=>d[3]==x&&d[4]==y).length
+   c.fillStyle=tower?'#4c3278':mw>3?'#1c4257':'#17484b'
+   c.strokeStyle=tower?'#caa6ff':mw>3?'#80cee8':'#54e3bd';c.lineWidth=Math.max(1.5,unit*.075)
+   c.beginPath();c.roundRect(cx-cw/2,cy-ch/2,cw,ch,tower?unit*1.6:unit*.32);c.fill();c.stroke()
+   let label=tower?(id==2103?'行星塔':'星际塔'):l+(stack>1?' ×'+stack:'')
+   const max=Math.max(3,Math.floor(cw/(unit*.55))),rows=[]
+   for(let j=0;j<label.length;j+=max)rows.push(label.slice(j,j+max))
+   const font=Math.floor(Math.min(unit*.64,cw/(Math.min(label.length,max)+.3),ch/(rows.length*1.25)))
+   rows.forEach((r,k)=>text(r,cx,cy+(k-(rows.length-1)/2)*font*1.18,font,bright,'center',650))
+ }
+ for(const port of q.ports){
+   const {x,y,face,hit,edge,output}=port
+   const col=output?'#ff7793':'#43efb7'
+   const [dx,dy]=[[0,1],[1,0],[0,-1],[-1,0]][face]
+   const u=dx===0?x:dx>0?q.w-1:0,v=dy===0?y:dy>0?q.h-1:0
+   if(!edge){
+      c.setLineDash([4,5]);line(X(x),Y(y),X(u),Y(v),hit?'#ff334c':col,Math.max(2,unit*.09));c.setLineDash([])
+   }
+   rect(X(x)-unit*.25,Y(y)-unit*.25,unit*.50,unit*.50,col)
+   if(!edge){
+     if(!hit)c.setLineDash([6,4])
+     c.beginPath();c.arc(X(x),Y(y),Math.max(10,unit*.8),0,Math.PI*2)
+     c.strokeStyle='#ff334c';c.lineWidth=hit?Math.max(4,unit*.16):Math.max(2,unit*.09);c.stroke();c.setLineDash([])
+   }
+ }
+ }
+ scene(a,a,item.a,item.a,22,'#96aecb',label+'    /    第 '+number.value+' 页')
+ scene(b,a,item.b,item.a,pw+46,green,'共轨优化    /    第 '+number.value+' 页')
+ let dx=27
+ for(const [l,col] of legends){rect(dx,h-49,16,16,col);text(l,dx+27,h-41,19);dx+=l.length*19+58}
+ text('同一网格比例',w-28,h-41,18,muted,'right')
+}
+async function update(){
+ const ticket=++epoch,k=cases.value,i=Number(number.value)-1,item=db[mode.value][k]
+ if(!item)return
+ const bin=Uint8Array.from(atob(item.drawings[i]),s=>s.charCodeAt(0))
+ const plain=new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))
+ const [a,b]=await new Response(plain).json()
+ if(ticket!==epoch)return
+ const key=k+'-'+(i+1)
+ document.querySelectorAll('.actions button').forEach(x=>x.classList.toggle('active',x.dataset.item===k))
+ $('previous').disabled=i===0;$('next').disabled=i+1===item.drawings.length
+ $('title').textContent=item.name
+ $('target').textContent=item.rate+' / 分　·　'+key
+ const delta=item.changed?0:100*(1-b.area/a.area)
+ const notice=item.regroup?'分页重组·请看整套总指标':item.changed?'工序或台数变化·请看整套总指标':
+   Math.abs(delta)<.05?'单页占地持平':('单页占地'+(delta>0?'减少 ':'增加 ')+Math.abs(delta).toFixed(1)+'%')
+ $('stamp').textContent=notice;$('stamp').className=item.changed?'warn':delta<-.05?'bad':'ok'
+ $('totals').replaceChildren()
+ panel(label,item.a,item.a,a,a,false)
+ panel('共轨优化',item.b,item.a,b,a,!item.changed)
+ draw(key,item.name,a,b,item,notice)
+ location.hash=mode.value+'/'+k+'/'+number.value
+ canvas.dataset.key=key
+}
+function switchCase(page=1){
+ const rec=db[mode.value][cases.value]
+ number.replaceChildren()
+ if(!rec)return
+ for(let i=1;i<=rec.drawings.length;i++)number.add(new Option(i+' / '+rec.drawings.length,i))
+ number.value=Math.min(rec.drawings.length,Math.max(Number(page)||1,1))
+ update()
+}
+function select(key=cases.value,page=1){
+ const source=db[mode.value],term=search.value.trim().toLowerCase()
+ cases.replaceChildren()
+ for(const [k,row] of Object.entries(source)){
+   if((row.name+k).toLowerCase().includes(term))cases.add(new Option(row.name+' · '+k,k))
+ }
+ $('matches').textContent=cases.length?'共 '+cases.length+' 条产线':'没有匹配的产线'
+ if([...cases.options].some(x=>x.value===key))cases.value=key
+ if(cases.length)switchCase(page)
+ else{epoch++;$('title').textContent='没有匹配的产线';$('totals').replaceChildren();c.clearRect(0,0,canvas.width,canvas.height);$('stamp').textContent=$('target').textContent='';number.replaceChildren()}
+ for(const id of ['previous','next','save','zoom'])if(!cases.length||id==='save'||id==='zoom')$(id).disabled=!cases.length
+}
+for(const m of Object.keys(db))mode.add(new Option(labels[m]||m,m))
+const all=Object.values(db).flatMap(o=>Object.values(o))
+$('coverage').textContent=Object.keys(db).length+' 档　/　'+all.length+' 项　/　'+all.reduce((t,r)=>t+r.b.pages,0)+' 张新版蓝图　·　外接受阻 '+all.reduce((t,r)=>t+r.b.buried,0)+' 口'
+for(const k of priority){
+ const rec=db[mode.value][k]
+ if(!rec)continue
+ const btn=append($('shortcuts'),'button',rec.name)
+ btn.dataset.item=k
+ btn.onclick=()=>{search.value='';select(k,k==='base-2315'?5:1)}
+}
+mode.onchange=()=>select(cases.value,number.value)
+search.oninput=()=>select()
+cases.onchange=()=>switchCase()
+number.onchange=update
+$('previous').onclick=()=>{number.selectedIndex--;update()}
+$('next').onclick=()=>{number.selectedIndex++;update()}
+window.addEventListener('keydown',e=>{
+ if(['SELECT','INPUT'].includes(e.target.tagName))return
+ if(e.key==='ArrowLeft')$('previous').click()
+ if(e.key==='ArrowRight')$('next').click()
+})
+canvas.onclick=$('zoom').onclick=()=>{$('zoom').textContent=$('canvas').classList.toggle('zoom')?'适应宽度':'原尺寸'}
+$('save').onclick=()=>{
+ const a=document.createElement('a');a.download=mode.value+'-'+canvas.dataset.key+'.png'
+ a.href=canvas.toDataURL();a.click()
+}
+const [preset,requested,position]=location.hash.slice(1).split('/')
+if(Object.hasOwn(db,preset))mode.value=preset
+select(requested||priority[0],position||1)
+</script></html>

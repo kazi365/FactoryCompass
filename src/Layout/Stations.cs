@@ -284,7 +284,9 @@ namespace FactoryCompass {
         void Mount(TowerLane[] lanes,List<List<TowerLane>> packs,int edge,int side){
             // West bank feeds the plant. East bank exports. Up to 3 facing ports
             // plus up to 3 north/south wrap ports per tower keep strictly monotonic Y.
-            bool wide=s.Narrow||s.SiteWidth>0||s.SiteHeight>0;
+            // The normal station bank must be usable outside the equatorial
+            // strip. Only an explicit narrow-site request can shrink it.
+            bool wide=s.WestBank ? !s.Narrow : s.Narrow||s.SiteWidth>0||s.SiteHeight>0;
             int pitch=TowerPitch(s.Dock==2,wide),last=-999;
             bool feed=side<0;
             // One straight connection needs no wrapping corridor. The

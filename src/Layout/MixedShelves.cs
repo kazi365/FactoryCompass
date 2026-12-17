@@ -56,6 +56,22 @@ namespace FactoryCompass
             return Math.Max(9, (int)Math.Round(Math.Max(Math.Sqrt(cells * aspect), cells / 43.0)));
         }
 
+        // Direct links use only lateral sockets. Remove their old belt
+        // taps before choosing the nearest available rails and row height.
+        static void ResetTaps(Band b)
+        {
+            int first=PadY(b.N.Kind);
+            b.Top=b.Bottom=first-1;
+            int up=0,down=0;
+            foreach(var tap in b.Positions.OrderByDescending(t=>t.Rate)){
+                bool north=tap.Dy>0;
+                tap.Port=north?up++:down++;
+                tap.Dy=(north?1:-1)*(first+tap.Port);
+                b.Top=Math.Max(b.Top,tap.Dy);
+                b.Bottom=Math.Max(b.Bottom,-tap.Dy);
+            }
+        }
+
         List<Block> Blocks()
         {
             var map = rows.ToDictionary(b => b, b => new Block());
@@ -68,6 +84,7 @@ namespace FactoryCompass
                 var a = c.Sources[0].Row; var b = c.Sinks[0].Row;
                 var left = map[a]; var right = map[b];
                 if (a.N.Kind > 1 || b.N.Kind > 1 || a.Jobs.Count != 1 || b.Jobs.Count != 1 ||
+                    c.Sinks[0].Rate>ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2)+1e-7 ||
                     left == right || left.Width + right.Width + 1 > targetSpan) continue;
                 if (left.Stages.Last() == a && right.Stages.First() == b)
                     left.Stages.AddRange(right.Stages);
@@ -75,6 +92,9 @@ namespace FactoryCompass
                     left.Stages.InsertRange(0,right.Stages);
                 else continue;
                 foreach (var stage in right.Stages) map[stage] = left;
+                a.Positions.Remove(c.Sources[0]);
+                b.Positions.Remove(c.Sinks[0]);
+                ResetTaps(a);ResetTaps(b);
                 left.Size();
                 joinsDirect.Add(c);
                 paths.Remove(c);
@@ -156,10 +176,10 @@ namespace FactoryCompass
         // coater spine. In this case the west-facing spray inlet and the
         // sorter run are the same belt, with no intervening connector.
         bool aligned;
-        bool CloseFeed { get { return aligned && !s.SelfSpray && (s.Shelves==1 || rows.Count==1); } }
+        bool CloseFeed { get { return aligned && !s.SelfSpray && (s.Shelves==1 || s.Shelves==6 || rows.Count==1); } }
         void PlaceSpine(List<Block> blocks)
         {
-            drugColumn = drugLeft = s.Shelves == 1 || blocks.Count==1 ? 2 : 3;
+            drugColumn = drugLeft = s.Shelves == 1 || s.Shelves==6 || blocks.Count==1 ? 2 : 3;
             int y = 1;
             boardWidth = 0;
             foreach (var block in blocks.OrderBy(b=>b.Level))
@@ -167,11 +187,12 @@ namespace FactoryCompass
                 block.X = drugColumn + 3;
                 block.Y = y + block.Bottom;
                 boardWidth = Math.Max(boardWidth,block.X + block.Width + 1);
-                y += block.Height + s.Shelves - 1;
+                y += block.Height + (s.Shelves==6 ? 0 : s.Shelves==7 ? 2 : s.Shelves - 1);
             }
             boardTop = y + 1;
         }
 
+        readonly List<List<Rack>> racks=new List<List<Rack>>();
         int drugColumn, boardTop, boardWidth;
         void PlaceShelves(List<Block> blocks, int marginX, int marginY)
         {
@@ -192,12 +213,14 @@ namespace FactoryCompass
                 widths[side] = Math.Max(widths[side],line.Width);
             }
             int space = s.Shelves>=5 ? 13 : s.Shelves <= 2 ? 7 : 10;
-            if (s.NarrowCoating) space = Math.Max(6,space-3);
+            if (s.NarrowCoating || s.WestBank && s.Shelves==8) space = Math.Max(4,space-5);
             drugColumn = marginX + widths[0] + space;
             boardWidth = 2 * marginX + widths.Sum() + (ink ? space*2+1 : 0);
             boardTop = Math.Max(heights.Max() - aisle + 2 * marginY, 2 * coatCount + 3);
             for (int side = 0; side < panels.Length; ++side)
             {
+                var panel=new List<Rack>();
+                racks.Add(panel);
                 int y = boardTop - 1 - marginY;
                 foreach (var line in panels[side])
                 {
@@ -205,6 +228,8 @@ namespace FactoryCompass
                     int x = side == 1 ? drugColumn + space + 1 : marginX;
                     if (!s.WestBank) x += slack / 2;
                     y -= line.Top;
+                    panel.Add(new Rack {Left=x, Limit=widths[side]-(s.WestBank?0:slack/2),
+                        Gap=gap, Top=line.Top, Bottom=line.Bottom, Y=y, Order=line.Blocks});
                     foreach (var block in line.Blocks)
                     {
                         block.X = x; block.Y = y;
@@ -215,38 +240,94 @@ namespace FactoryCompass
             }
         }
 
-        // At most two deterministic passes. Swap comparable rectangles
-        // only if their incident flow paths get shorter. The two panels of
-        // the drug spine keep their colour and every slot keeps its bounds.
+        // Each shelf owns a fixed vertical envelope. Reflow the horizontal
+        // intervals after every trial, including transfers between shelves.
+        // Unlike a swap of equal rectangles this can move an isolated machine
+        // into residual space opposite its consumer.
+        sealed class Rack
+        {
+            internal int Left, Limit, Top, Bottom, Y, Gap;
+            internal List<Block> Order;
+            internal void Place()
+            {
+                int x=Left;
+                foreach(var b in Order){b.X=x;b.Y=Y;x+=b.Width+Gap;}
+            }
+        }
+
+        sealed class SpanLink
+        {
+            internal Block A,B;
+            internal Band From,To;
+            internal int X1,X2,Y1,Y2;
+            internal int Measure()
+            {
+                X1=A.X+From.Offset+From.Width/2;
+                X2=B.X+To.Offset+To.Width/2;
+                Y1=A.Y;Y2=B.Y;
+                if(Y1>Y2){int x=X1;X1=X2;X2=x;int y=Y1;Y1=Y2;Y2=y;}
+                return Math.Abs(X1-X2)+Y2-Y1;
+            }
+        }
+        static int Wiring(List<SpanLink> edges)
+        {
+            int cost=0;
+            for(int i=0;i<edges.Count;i++){
+                var a=edges[i];cost+=a.Measure();
+                if(a.Y1==a.Y2)continue;
+                for(int j=0;j<i;j++){
+                    var b=edges[j];
+                    if(a.Y1==b.Y1 && a.Y2==b.Y2 && (a.X1-b.X1)*(a.X2-b.X2)<0)cost+=6;
+                }
+            }
+            return cost;
+        }
+
         void ImproveBlocks(List<Block> blocks)
         {
-            if (blocks.Count > 64 || aligned) return;
-            var owner = blocks.SelectMany(block=>block.Stages.Select(b=>new { b,block }))
-                .ToDictionary(pair=>pair.b,pair=>pair.block);
-            var links = blocks.ToDictionary(b=>b,b=>new List<Block>());
-            foreach (var net in paths)
-            {
-                var ports = net.Sources.Concat(net.Sinks).Select(r=>owner[r.Row]).Distinct().ToArray();
-                for (int i=0;i<ports.Length;i++)
-                    for (int j=0;j<i;j++)
-                    {
-                        links[ports[i]].Add(ports[j]); links[ports[j]].Add(ports[i]);
+            if (blocks.Count>50 || aligned) return;
+            var owner=blocks.SelectMany(b=>b.Stages.Select(r=>new { b,r }))
+                .ToDictionary(p=>p.r,p=>p.b);
+            var edges=new List<SpanLink>();
+            foreach(var net in paths)
+            foreach(var a in net.Sources)
+            foreach(var b in net.Sinks)
+                if(owner[a.Row]!=owner[b.Row])edges.Add(new SpanLink{
+                    A=owner[a.Row],B=owner[b.Row],From=a.Row,To=b.Row});
+            if (edges.Count==0 || edges.Count>100)return;
+            int best=Wiring(edges), budget=280;
+            foreach(var panel in racks){
+                for(int pass=0;pass<2;pass++){
+                    foreach(var b in panel.SelectMany(r=>r.Order).ToArray()){
+                        if(b.Stages.Count>1){
+                            b.Stages.Reverse();b.Size();
+                            int cost=Wiring(edges);
+                            if(cost<best)best=cost;
+                            else {b.Stages.Reverse();b.Size();}
+                        }
+                        var source=panel.First(r=>r.Order.Contains(b));
+                        int old=source.Order.IndexOf(b);
+                        source.Order.RemoveAt(old);source.Place();
+                        var chosen=source;int position=old;
+                        foreach(var dest in panel){
+                            if(dest!=source && (source.Order.Count==0 ||
+                                Math.Abs(panel.IndexOf(dest)-panel.IndexOf(source))>1 ||
+                                b.Top>dest.Top || b.Bottom>dest.Bottom ||
+                                dest.Order.Sum(t=>t.Width+dest.Gap)+b.Width>dest.Limit))continue;
+                            for(int i=0;i<=dest.Order.Count && budget>0;i++){
+                                if(dest==source && i==old)continue;
+                                budget--;
+                                dest.Order.Insert(i,b);dest.Place();
+                                int score=Wiring(edges);
+                                if(score<best){best=score;chosen=dest;position=i;}
+                                dest.Order.RemoveAt(i);dest.Place();
+                            }
+                        }
+                        chosen.Order.Insert(position,b);chosen.Place();
+                        if(budget==0)return;
                     }
+                }
             }
-            Func<Block,int> length = a => links[a].Sum(b =>
-                Math.Abs(a.X-b.X+(a.Width-b.Width)/2) + Math.Abs(a.Y-b.Y));
-            for (int pass=0;pass<2;pass++)
-                for (int i=0;i<blocks.Count;i++)
-                    for (int j=0;j<i;j++)
-                    {
-                        var a=blocks[i]; var b=blocks[j];
-                        if (a.Width!=b.Width || a.Top!=b.Top || a.Bottom!=b.Bottom ||
-                            ink && (a.X<drugColumn)!=(b.X<drugColumn)) continue;
-                        int before=length(a)+length(b), x=a.X, y=a.Y;
-                        a.X=b.X; a.Y=b.Y; b.X=x; b.Y=y;
-                        if (length(a)+length(b) < before) continue;
-                        b.X=a.X; b.Y=a.Y; a.X=x; a.Y=y;
-                    }
         }
 
         void PlaceMachines(Block block, PatchBoard board)
@@ -392,6 +473,9 @@ namespace FactoryCompass
         NetRun ConnectNet(Circuit c, PatchBoard board, Dictionary<Circuit,TapRun> gates)
         {
             if ((c.Trunk && !c.Byproduct) || c.Stacked) throw new InvalidOperationException("优先分流保留干线");
+            if(!c.Trunk && c.Sinks.Count>1 &&
+                Math.Max(c.Rate,Math.Max(c.Sources.Sum(r=>r.Rate),c.Sinks.Sum(r=>r.Rate)))>bandwidth*SerialFill+1e-7)
+                throw new InvalidOperationException("共用干线余量不足，改走独立近带");
             var run = new NetRun { Net = c };
             bool merge = c.Trunk;
             foreach (var group in new[] { c.Sources, c.Sinks.Where(t => !t.Spray).ToList(), c.Sinks.Where(t => t.Spray).ToList() })
@@ -471,13 +555,14 @@ namespace FactoryCompass
         {
             ink = coatCount > 0;
             var blocks = Blocks();
-            aligned = ink && s.WestBank && s.Shelves<=2;
+            aligned = ink && s.WestBank && (s.Shelves<=2 || SeparateFolds);
             if (!aligned) coatCount = paths.Count(c => c.Sinks.Any(r=>r.Spray));
             int border = s.WestBank && s.Shelves <= 2 ? 1 : s.Shelves <= 2 ? 2 : 4;
             if (s.TightShelves && !ink) border = s.Shelves%3==0 ? 2 : 1;
+            if (s.WestBank && s.Shelves==8) border=2;
             if (aligned) PlaceSpine(blocks);
             else PlaceShelves(blocks,paths.Any(c=>c.Trunk)?5:border,border);
-            if (s.TightShelves || !ink && s.Shelves >= 5) ImproveBlocks(blocks);
+            if (s.TightShelves || s.Shelves >= 5 && (!ink || s.Shelves%2==0)) ImproveBlocks(blocks);
             if (boardWidth * boardTop > 30000) throw new InvalidOperationException("混排超出搜索范围");
             var board = new PatchBoard(boardWidth,boardTop,s.WestBank);
             foreach (var block in blocks) PlaceMachines(block,board);
@@ -486,6 +571,8 @@ namespace FactoryCompass
                 var a = c.Sources[0].Row; var b = c.Sinks[0].Row;
                 int side = a.Offset < b.Offset ? 1 : 3;
                 Arm(new End(a.Units[0],side,0),new End(b.Units[0],4-side,0),c.Id);
+                if (ArmTransport.Rate(s,parts.Last())+1e-7<c.Sinks[0].Rate)
+                    throw new InvalidOperationException("直连分拣器运力不足");
                 one.Linked++;
             }
             if (aligned)

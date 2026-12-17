@@ -107,15 +107,46 @@ namespace FactoryCompass {
             internal bool Contains(ChainSheets pick){
                 return pick==compactLayout||fitted.ContainsValue(pick)||rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);
             }
+            Option Anchor(Stock stock, OptimizeWeights w){
+                var baseline=reference.AsEnumerable();
+                foreach(var pair in floors){
+                    var a=pair.Key;
+                    if(a.Area!=w.Area||a.Parts!=w.Parts||a.Power!=w.Power||a.Raw!=w.Raw)continue;
+                    var prior=pair.Value.Result.Pick;
+                    var comparable=baseline.Where(o=>{
+                        var x=o.Result.Pick;
+                        return (w.Area>=.42||prior.Staggered||!x.Staggered) && NoWorse(x.Metrics,prior.Metrics)&&
+                            x.Layouts.Pages.Count<=prior.Layouts.Pages.Count&&x.Docks<=prior.Docks&&
+                            x.LargestPage<=prior.LargestPage&&x.Trial.Backpressure<=prior.Trial.Backpressure;
+                    }).ToList();
+                    baseline=comparable.Count>0 ? comparable : new List<Option>{pair.Value};
+                    break;
+                }
+                var initial=AutoPlan.Recommend(baseline.Select(o=>o.Result.Pick),stock.Limit,w);
+                return baseline.First(o=>o.Result.Pick==initial);
+            }
+
             internal int Pack(Func<bool> stop,Front prior,Stock stock){
                 int count=0;
+                // A cold front can contain a dozen variants of the same
+                // process. Spend full packing / supply trials only on real
+                // preset winners. Preserve the other measured points for
+                // exact custom-weight ranking and inventory fallbacks.
+                var leaders=new HashSet<Draft>(OptimizeWeights.Presets.Concat(floors.Keys)
+                    .Select(w=>Anchor(stock,w).Result.Pick.Layouts));
+                // The resource tie-breaker can move a small planar winner
+                // to a coated peer. Fit those eligible points before selection.
+                if(rows.Any(o=>o.Result.Pick.Planar))
+                    foreach(var option in reference.Where(o=>o.Result.Pick.Single && o.Result.Pick.Coaters>0))
+                        leaders.Add(option.Result.Pick.Layouts);
                 foreach(var option in rows.Concat(floors.Values)){
                     if(stop())throw new OperationCanceledException();
                     var before=option.Result.Pick;
                     if(fitted.ContainsKey(before.Layouts))continue;
                     ChainSheets after;
                     if(prior==null||!prior.fitted.TryGetValue(before.Layouts,out after))
-                        after=before.CompactFinal(option.Model,option.Result.Equipment,stop,ref count);
+                        after=leaders.Contains(before.Layouts) || before.Parts<180 ?
+                            before.CompactFinal(option.Model,option.Result.Equipment,stop,ref count) : before;
                     fitted.Add(before.Layouts,after);
                 }
                 var unique=rows.OrderBy(x=>Page(x).Layouts.Pages.Count)
@@ -129,7 +160,7 @@ namespace FactoryCompass {
                 var preview=Preview(stock,OptimizeWeights.Compact);
                 AutoPlan winner=null;
                 AutoPlan.Result selected=null;
-                if (Select(preview,0,0,(m,r)=>{winner=m;selected=r;}) && selected.Pick.Area>=220){
+                if (Select(preview,0,0,(m,r)=>{winner=m;selected=r;}) && selected.Pick.Area>=220 && !selected.Pick.Modular){
                     var before=selected.Pick;
                     var after=before.PackFinal(winner,selected.Equipment,stop,ref count,true);
                     if (after!=before && after.PackedSupply && after.Area<before.Area &&
@@ -171,32 +202,11 @@ namespace FactoryCompass {
                 if(s.SprayRecipes!=null)s.SprayRecipes=new HashSet<int>(s.SprayRecipes);
                 return s;
             }
-            static double RelativeCost(ChainSheets a,ChainSheets b,OptimizeWeights w){
-                return Math.Pow((double)a.Area/Math.Max(1,b.Area),w.Area)*
-                    Math.Pow((double)a.Parts/Math.Max(1,b.Parts),w.Parts)*
-                    Math.Pow((a.Power+.001)/(b.Power+.001),w.Power)*
-                    Math.Pow((a.Raw+.001)/(b.Raw+.001),w.Raw);
-            }
             internal bool Select(Stock stock,int tested,int forecasts,Action<AutoPlan,AutoPlan.Result> publish){
                 var w=stock.Weights;
                 // The original winner gives an upper bound on the costs of
                 // changing process. Rank *real* packed pages inside that bound.
-                var baseline=reference.AsEnumerable();
-                foreach(var pair in floors){
-                    var a=pair.Key;
-                    if(a.Area!=w.Area||a.Parts!=w.Parts||a.Power!=w.Power||a.Raw!=w.Raw)continue;
-                    var prior=pair.Value.Result.Pick;
-                    var comparable=baseline.Where(o=>{
-                        var x=o.Result.Pick;
-                        return (w.Area>=.42||prior.Staggered||!x.Staggered) && NoWorse(x.Metrics,prior.Metrics)&&
-                            x.Layouts.Pages.Count<=prior.Layouts.Pages.Count&&x.Docks<=prior.Docks&&
-                            x.LargestPage<=prior.LargestPage&&x.Trial.Backpressure<=prior.Trial.Backpressure;
-                    }).ToList();
-                    baseline=comparable.Count>0 ? comparable : new List<Option>{pair.Value};
-                    break;
-                }
-                var initial=AutoPlan.Recommend(baseline.Select(o=>o.Result.Pick),stock.Limit,w);
-                var anchor=baseline.First(o=>o.Result.Pick==initial);
+                var anchor=Anchor(stock,w);
                 var guard=Page(anchor);
                 // A very small block can skew area/part normalization enough to
                 // defeat a resource preset. Protect substantial savings before
@@ -226,48 +236,68 @@ namespace FactoryCompass {
                         guard=Page(anchor);
                     }
                 }
+                // A hard parts cap can disqualify an uncompressed, efficient
+                // single line before we know that its folded shape fits.
+                // Reconsider only measured singles, never a high-yield spray
+                // or a cheaper recipe in return for a larger power bill.
+                if(stock.Limit>0 && guard.Layouts.Pages.Count==1 && w.Power>=.15 && w.Raw<.5){
+                    anchor=rows.Where(o=>{
+                        var x=Page(o);
+                        return x.PackedSupply && x.Layouts.Pages.Count==1 && x.LargestPage<=stock.Limit &&
+                            x.Raw<=guard.Raw*1.04 && x.Power*1.5<guard.Power &&
+                            x.Parts<=guard.Parts && x.Area<=guard.Area && x.Docks<=guard.Docks;
+                    }).OrderBy(o=>Page(o).Power).FirstOrDefault()??anchor;
+                    guard=Page(anchor);
+                }
+                // Re-evaluate the page boundary after fitting, across all
+                // sampled directions. A cheaper single can lose on raw area
+                // alone before compaction; preserve it even in manual mode.
+                if(guard.Modular && !guard.BeltCopies){
+                    anchor=rows.Where(o=>{
+                        var x=Page(o);
+                        return x.Single && x.PackedSupply && Buildable(x,stock) &&
+                            x.Missing<=guard.Missing && x.Docks<=guard.Docks &&
+                            x.Power<=guard.Power+1e-7 && x.Raw<=guard.Raw+1e-7 &&
+                            (guard.Coaters==0 || x.Coaters>0);
+                    }).OrderBy(o=>Page(o).Area).ThenBy(o=>Page(o).Parts).FirstOrDefault()??anchor;
+                    guard=Page(anchor);
+                }
                 var options=rows.Where(o=>{
                     var x=Page(o);
                     return (w.Area>=.42||guard.Staggered||!x.Staggered) && NoWorse(x.Metrics,guard.Metrics)&&
                         x.Layouts.Pages.Count<=guard.Layouts.Pages.Count&&x.Docks<=guard.Docks&&
                         x.LargestPage<=guard.LargestPage;
                 }).Concat(new[]{anchor}).Distinct().ToList();
-                // A substantial footprint saving can justify another
-                // machine tier on an independently verified route. Keep the
-                // exact external set, buildability and requested page cap.
-                bool compact = w.Area>=.42;
-                if ((compact || w.Area>=.29) && guard.Area>=500) {
-                    foreach (var o in rows) {
-                        var x=Page(o);
-                        if (!x.PackedSupply || x.Area>=guard.Area*(compact?.98:.78) ||
-                            x.Layouts.Pages.Count>guard.Layouts.Pages.Count || x.Docks>guard.Docks ||
-                            x.Missing>guard.Missing || x.Constraints.Count>guard.Constraints.Count ||
-                            !o.Model.Outside.SetEquals(anchor.Model.Outside) || !Buildable(x,stock)) continue;
-                        // Compare proportional changes against the measured
-                        // anchor. No change of process is free, even when
-                        // shelf packing saves a large fraction of the area.
-                        double powerLimit=compact?1.95:1.48;
-                        if (compact && x.Area<guard.Area*.75 && x.Parts<guard.Parts*.85) powerLimit=2.25;
-                        if (x.Area<guard.Area*.5 && x.Parts<guard.Parts*.55) powerLimit=3.3;
-                        if (RelativeCost(x,guard,w)>=1 || x.Power>guard.Power*powerLimit ||
-                            x.Parts>guard.Parts*1.10 || x.Raw>guard.Raw*2) continue;
-                        if(!options.Contains(o))options.Add(o);
-                    }
-                }
+                // Automatic coating belongs to the chosen process. Geometry
+                // may improve the result, but cannot silently buy space by
+                // discarding its spray budget or increasing raw / power.
+                if (guard.Coaters > 0 && stock.AutoSpray)
+                    options.RemoveAll(o=>Page(o).Coaters==0);
+                bool compact=w.Area>=.42;
                 var pick=AutoPlan.Rank(options.Select(Page).ToList(),stock.Limit,stock.Narrow,w,true).First();
-                if (compact || w.Area>=.29 && pick.Area>=500)
-                    pick=options.Select(Page).Where(x=>x==pick || x.PackedSupply &&
-                        x.Area<pick.Area*(compact?1:.78)).OrderBy(x=>compact?x.Area:RelativeCost(x,guard,w))
-                        .ThenBy(x=>x.Parts).First();
-                // With automatic coating, an uncoated recipe within five
-                // percent of the score can remove a whole supply dependency.
-                // Require actual savings on all three construction metrics.
-                if (w.Area>=.29 && pick.Coaters>0 && stock.AutoSpray) {
-                    double tolerance=RelativeCost(pick,guard,w)*1.05;
-                    pick=options.Select(Page).Where(x=>x.PackedSupply && x.Coaters==0 &&
-                        x.Area<pick.Area && x.Parts<pick.Parts && x.Power<=pick.Power &&
-                        x.Layouts.Pages.Count<=pick.Layouts.Pages.Count && x.Docks<=pick.Docks &&
-                        RelativeCost(x,guard,w)<=tolerance).OrderBy(x=>x.Area).FirstOrDefault()??pick;
+                if (compact) pick=options.Select(Page).Where(x=>x==pick || x.PackedSupply)
+                    .OrderBy(x=>x.Area).ThenBy(x=>x.Parts).First();
+                double coatedAlternative=0;
+                // Only the explicit compact preset can choose the existing
+                // single-page alternative over a tower set. It must also save
+                // parts and production power and pass finite feed. Surface any
+                // coating trade-off to the player at the point of selection.
+                if(w.Area==OptimizeWeights.Compact.Area && w.Parts==OptimizeWeights.Compact.Parts &&
+                    w.Power==OptimizeWeights.Compact.Power && w.Raw==OptimizeWeights.Compact.Raw &&
+                    pick.Modular && !pick.BeltCopies){
+                    var single=rows.Where(o=>{
+                        var x=Page(o);
+                        return x.Single && x.PackedSupply && x.Area<pick.Area && x.Parts<pick.Parts &&
+                            x.Power<=pick.Power && x.Missing<=pick.Missing && Buildable(x,stock) &&
+                            (x.Raw<=pick.Raw || stock.AutoSpray && x.Coaters==0 && pick.Coaters>0 &&
+                                x.Power<=pick.Power*.7 && x.Area<=pick.Area*.8);
+                    }).OrderBy(o=>Page(o).Raw).ThenBy(o=>Page(o).Area).FirstOrDefault();
+                    if(single!=null){
+                        if(Page(single).Coaters==0 && pick.Coaters>0 && Page(single).Raw>pick.Raw)
+                            coatedAlternative=pick.Raw;
+                        options.Add(single);
+                        pick=Page(single);
+                    }
                 }
                 var choice=options.First(o=>Page(o)==pick);
                 if (compact && pick==compactSource) pick=compactLayout;
@@ -279,11 +309,11 @@ namespace FactoryCompass {
                 if(!AutoPlan.Verified(pick)||!pick.Trial.Rate.TryGetValue(m.Product,out rate)||
                     !(rate>=m.PerMinute*FlowResult.Target)||!Buildable(pick,stock))return false;
                 var input=Preview(m.Stock,w);
-                var equipment=Preview(r.Equipment,w);
+                var equipment=Preview(r.Pick.Modular && pick.Single ? m.Stock : r.Equipment,w);
                 var model=new AutoPlan{Stock=input,Product=m.Product,PerMinute=m.PerMinute,Chain=m.Chain,
                     Family=m.Family,Recipes=m.Recipes,Outside=new HashSet<int>(m.Outside)};
                 publish(model,new AutoPlan.Result{Pick=pick,Equipment=equipment,Complete=true,
-                    Tested=tested,Forecasts=forecasts,NoSprayRaw=r.NoSprayRaw,SplitReason=r.SplitReason,
+                    Tested=tested,Forecasts=forecasts,NoSprayRaw=r.NoSprayRaw,CoatedAlternativeRaw=coatedAlternative,SplitReason=pick.Single?"":r.SplitReason,
                     FractionatorCounts=r.FractionatorCounts==null?null:(int[])r.FractionatorCounts.Clone(),
                     AutomaticFeeds=new HashSet<int>(choice.Auto)});
                 return true;

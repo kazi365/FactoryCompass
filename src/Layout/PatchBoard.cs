@@ -25,6 +25,7 @@ namespace FactoryCompass
             readonly int[] used, price, distance, parent, stamp;
             readonly bool[] fixedCell;
             int search, penalty;
+            bool inlet;
             const int Wall = 10000000;
             struct Entry { internal int At, Cost, Score; }
             Entry[] queue;
@@ -67,8 +68,8 @@ namespace FactoryCompass
 
             internal int Estimate(int a, int b)
             {
-                if (a == 0) return Edge(b);
-                if (b == 0) return Edge(a);
+                if (a == 0) return EdgeCost(b,true);
+                if (b == 0) return EdgeCost(a,inlet);
                 return Math.Abs(X(a) - X(b)) + Math.Abs(Y(a) - Y(b));
             }
 
@@ -76,6 +77,14 @@ namespace FactoryCompass
             {
                 int x = X(cell), y = Y(cell);
                 return west ? x : Math.Min(Math.Min(x, width - 1 - x), Math.Min(y, height - 1 - y));
+            }
+
+            int EdgeCost(int cell, bool feed)
+            {
+                if (west) return X(cell);
+                int x = X(cell), y = Y(cell);
+                int preferred = feed ? Math.Min(x,height-1-y) : Math.Min(width-1-x,y);
+                return Math.Min(preferred,Edge(cell)+2);
             }
 
             void Offer(int p, int cost, int prev, int target)
@@ -107,6 +116,16 @@ namespace FactoryCompass
                 return first;
             }
 
+            bool NormalExit(int p, int prior)
+            {
+                // The coating inlet may project beyond the board. A port
+                // running tangent to its rim can then point into the plant.
+                int delta = p - prior % layer;
+                return Math.Abs(delta)<stride ?
+                    delta>0 && X(p)==width-1 || delta<0 && X(p)==0 :
+                    delta>0 && Y(p)==height-1 || delta<0 && Y(p)==0;
+            }
+
             int Fee(int i)
             {
                 return fixedCell[i] ? Wall : used[i] * penalty + price[i];
@@ -118,6 +137,7 @@ namespace FactoryCompass
             bool Find(Gap gap)
             {
                 int target = gap.Target;
+                inlet = gap.Reverse;
                 search++; count = 0;
                 Offer(gap.Source, 0, -1, target);
                 while (count > 0)
@@ -125,7 +145,8 @@ namespace FactoryCompass
                     Entry e = Pop();
                     int i = e.At;
                     if (distance[i] != e.Cost) continue;
-                    if (target == i || target == 0 && i < layer && Edge(i) == 0 && i != gap.Source)
+                    if (target == i || target == 0 && i < layer && Edge(i) == 0 && i != gap.Source &&
+                        (west || NormalExit(i,parent[i])))
                     {
                         Trace(gap, i);
                         return true;
@@ -194,7 +215,7 @@ namespace FactoryCompass
             // proposal before any belt is materialized.
             internal void Connect()
             {
-                var order = links.OrderBy(g => Estimate(g.Source,g.Target)).ToArray();
+                var order = links.OrderBy(g => g.Target == 0 ? Edge(g.Source) : Estimate(g.Source,g.Target)).ToArray();
                 for (int pass = 0; pass < 18; ++pass)
                 {
                     penalty = 28 + pass * 12;

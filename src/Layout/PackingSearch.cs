@@ -9,13 +9,109 @@ namespace FactoryCompass
     {
         internal bool PackedSupply;
 
+        // Slow sorters on shared starter feeds can drain an accumulated
+        // buffer in bursts. Require a proportional response to one limited
+        // inlet as well as steady output with all inlets available.
+        bool StableIntakes(AutoPlan model,Stock stock,Dictionary<int,double> feed,
+            Func<bool> stop,ChainSheets baseline)
+        {
+            // Only compare shortage recovery with a slow-arm constraint.
+            // Auto-selected inexpensive arms in a high-tech plan are not
+            // an early-game equipment limit.
+            var requested=model.Stock;
+            bool limited=requested.ArmTier>0 ? requested.ArmTier<=2 :
+                !requested.Unlocked(GameIds.SorterIII) && !requested.Unlocked(GameIds.PileSorter);
+            if (!limited || stock.Spray!=0 || stock.Dock!=0 || feed.Count<2 ||
+                !Layouts.Pages[0].buildings.Any(b=>b.itemId==GameIds.SorterI || b.itemId==GameIds.SorterII))
+                return true;
+            var plan=model.Chain;
+            int product=model.Product;
+            double goal=model.PerMinute;
+            const double fraction=.6;
+            foreach(var material in feed)
+            {
+                if(stop())throw new OperationCanceledException();
+                var partial=new Dictionary<int,double>(feed);
+                partial[material.Key]*=fraction;
+                var sample=ForecastSupply(plan,stock,partial,stop);
+                if(Math.Abs(PlantBalance.At(sample.Rate,product)/goal-fraction)<=1e-5 &&
+                    sample.Starved.Count>0)continue;
+                sample=ForecastSupply(plan,stock,partial,stop,SupplyWindow);
+                double delivered=PlantBalance.At(sample.Rate,product);
+                // Over the final ten minutes allow at most one buffered
+                // item, and never more than 0.1 percentage point of goal.
+                if(Math.Abs(delivered-goal*fraction)>Math.Min(.1,goal*.001) ||
+                    sample.Starved.Count==0 || sample.SideBlocked>0)
+                {
+                    // A transient improvement must never displace the only
+                    // line that reaches the nominal six-hour target.
+                    return baseline.Single && !baseline.PassSupply(plan,stock,feed,stop,product,goal);
+                }
+            }
+            return true;
+        }
+
         // Preserve the exact, already measured process and page partition.
         // Comparing against its final compact result (rather than the initial
         // unsqueezed plan) also protects small/capped starter blueprints.
         internal ChainSheets CompactFinal(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts)
         {
-            var original = ReferenceFit(model,equipment,stop,ref forecasts);
+            var original = this;
+            if (model.Chain!=null && Single && !Planar && !SpecialLine && !IntegratedMall &&
+                equipment.Dock==0 && equipment.Spray==0 && (equipment.Limit<=0 || equipment.Limit>150 || equipment.Unlocked(GameIds.SorterII)) && AutoPlan.Verified(this))
+            {
+                var facing=TryFacing(model,equipment,stop,ref forecasts);
+                if (facing!=null) return facing;
+            }
+            // The packed geometry does not consume the output of the old
+            // compaction pass. Avoid simulating an unused intermediate.
+            if (!Modular && (Coaters>0 || Parts<240 || equipment.Dock!=0 || Planar || Perimeter ||
+                equipment.Limit>0 && equipment.Limit<=150))
+                original=ReferenceFit(model,equipment,stop,ref forecasts);
+            else if(!Modular) {
+                var packed=PackFinal(model,equipment,stop,ref forecasts,false);
+                if (packed!=this && packed.PackedSupply) return packed;
+                original=ReferenceFit(model,equipment,stop,ref forecasts);
+                if (original==this) return packed;
+            }
             return original.PackFinal(model,equipment,stop,ref forecasts,false);
+        }
+
+        ChainSheets TryFacing(AutoPlan model, Stock stock, Func<bool> stop, ref int forecasts)
+        {
+            var plan=model.Chain;
+            var setup=stock.Fresh();
+            var maps=FloorPlan.Facing(plan,setup,stop);
+            if(maps.Count==0)return null;
+            var inputs=plan.Active.Where(n=>n.Recipe==null && n.Import>1e-8)
+                .ToDictionary(n=>n.Id,n=>n.Import);
+            int attempts=0;
+            foreach(var map in maps){
+                if(stop())throw new OperationCanceledException();
+                try{
+                    var line=AssembleOne(plan,setup.Fresh(),false,false,map);
+                    if (line.Area>=Area || line.Parts>Parts || line.Missing>Missing ||
+                        line.Power>Power+1e-6 || line.TransportBound<.999999 ||
+                        line.NetInlets.Count!=NetInlets.Count ||
+                        NetInlets.Any(p=>Math.Abs(p.Value-PlantBalance.At(line.NetInlets,p.Key))>1e-6))continue;
+                    var page=RoundTripModule(line.Layouts.Pages.Single(),true);
+                    if(!FitsPage(page,stock))continue;
+                    line.Layouts.Pages[0]=page;
+                    forecasts++;
+                    line.Trial=line.ForecastLine(plan,setup,stop,false,true);
+                    if(!AutoPlan.Verified(line))continue;
+                    if(++attempts>3)break;
+                    forecasts++;
+                    if(!line.PassSupply(plan,setup,inputs,stop,model.Product,model.PerMinute) ||
+                        !line.StableIntakes(model,setup,inputs,stop,this))continue;
+                    line.Raw=Raw;
+                    line.PackedSupply=true;
+                    line.FloorArm=setup.ArmTier;
+                    return line;
+                }catch(InvalidOperationException){}
+                 catch(InvalidDataException){}
+            }
+            return null;
         }
 
         internal ChainSheets PackFinal(AutoPlan model,Stock equipment,Func<bool> stop,ref int forecasts,bool tight)
@@ -31,34 +127,23 @@ namespace FactoryCompass
             var inputs = plan.Active.Where(n => n.Recipe == null && n.Import > 1e-8)
                 .ToDictionary(n => n.Id,n => n.Import);
             int trials = 0;
-            FlowResult reference = null;
-            Func<ChainSheets,FlowResult> simulate = line => {
-                trials++;
-                return line.Modular ? line.ForecastModuleSupply(plan,equipment,inputs,stop,SupplyWindow,SupplyWindow/2)
-                    : line.ForecastSupply(plan,equipment,inputs,stop,SupplyWindow,false,SupplyWindow/2);
-            };
+            var rejected=new HashSet<int>();
             Func<ChainSheets,bool> accept = line => {
                 if (line.Parts == 0 || line.Area >= original.Area || line.Missing > original.Missing ||
                     line.Docks > original.Docks || line.Power > original.Power + 1e-6 ||
                     line.NetInlets.Count != original.NetInlets.Count || original.NetInlets.Any(p =>
                         !line.NetInlets.ContainsKey(p.Key) || Math.Abs(line.NetInlets[p.Key]-p.Value)>1e-6)) return false;
-                var limited = simulate(line);
-                if (limited.HasFatalStop)
+                trials++;
+                if (!line.Modular)
+                    line.PackedSupply=line.PassSupply(plan,equipment,inputs,stop,model.Product,model.PerMinute) &&
+                        line.StableIntakes(model,equipment,inputs,stop,original);
+                else
                 {
-                    if (reference == null) reference = simulate(original);
-                    if (limited.FatalBlocked>reference.FatalBlocked || limited.SteadySideBlocked>reference.SteadySideBlocked) return false;
+                    var limited=line.ForecastModuleSupply(plan,equipment,inputs,stop,SupplyWindow,SupplyWindow/2,rejected);
+                    line.PackedSupply=AutoPlan.Safe(limited) &&
+                        PlantBalance.At(limited.Rate,model.Product)>=model.PerMinute*FlowResult.Target;
                 }
-                double rate = PlantBalance.At(limited.Rate,model.Product);
-                if (AutoPlan.Safe(limited) && rate >= model.PerMinute * FlowResult.Target)
-                {
-                    line.PackedSupply = true;
-                    return true;
-                }
-                // A pre-existing shortfall may be improved but never introduced.
-                if (reference == null) reference = simulate(original);
-                return !(AutoPlan.Safe(reference) && PlantBalance.At(reference.Rate,model.Product) >=
-                    model.PerMinute * FlowResult.Target) && rate >= PlantBalance.At(reference.Rate,model.Product)
-                    && limited.Fulfilment >= reference.Fulfilment;
+                return line.PackedSupply;
             };
             try
             {
@@ -73,12 +158,43 @@ namespace FactoryCompass
                         probe.TightShelves=true;
                         candidate=original.Repack(plan,probe,stop,false,ref forecasts,accept);
                     }
+                    // On a long coated line a shared ingredient may fill
+                    // early machines before the tail. If no shelf survives,
+                    // try different return lengths on the serial topology.
+                    // Keep the same recipe, sockets, arm and belt settings.
+                    if(candidate==original && !tight && Coaters>0 && equipment.Dock==0 &&
+                        equipment.RowSpan==0 && equipment.RowPolicy==0 && !equipment.KeepOrder)
+                    {
+                        trials++;
+                        if(!original.PassSupply(plan,equipment,inputs,stop,model.Product,model.PerMinute))
+                            return SerialFallback(model,equipment,stop,ref forecasts,accept);
+                    }
                     return candidate;
+                }
+                // The first pass may have stopped at a long serial layout.
+                // Before committing to a tower boundary, give a small DAG
+                // one chance to fit the very same process on the open grid.
+                if (!BeltCopies && model.Stock.Dock==0 && model.Stock.Feed==0 &&
+                    model.Stock.RowSpan==0 && model.Stock.RowPolicy==0 &&
+                    plan.Steps.Sum(n=>n.Machines.Count)<=40 && plan.Steps.Count()<=20)
+                {
+                    var setup=model.Stock.Fresh();
+                    setup.ArmTier=ModuleTiers(setup,Stock.Arms,setup.ArmTier).First();
+                    setup.BeltTier=ModuleTiers(setup,Stock.Belts,setup.BeltTier).First();
+                    var single=Repack(plan,setup,stop,false,ref forecasts,accept);
+                    if(single!=this && single.PackedSupply)return single;
                 }
                 Stock selected;
                 var packed = Modules(plan,model.Stock,stop,out selected,true,original,tight);
                 forecasts += packed.ModuleTrials;
-                if (AutoPlan.Verified(packed) && accept(packed))
+                bool passed=AutoPlan.Verified(packed) && accept(packed);
+                if (!passed && rejected.Count>0 && !packed.BeltCopies)
+                {
+                    packed=Modules(plan,model.Stock,stop,out selected,true,original,tight,packed,rejected);
+                    forecasts+=packed.ModuleTrials;
+                    passed=AutoPlan.Verified(packed) && accept(packed);
+                }
+                if (passed)
                 {
                     packed.Raw = original.Raw;
                     return packed;
@@ -90,7 +206,57 @@ namespace FactoryCompass
             return original;
         }
 
-        ModulePage PackModule(Stock stock, int index, Func<bool> stop, ref int trials, bool tight, bool autoTower)
+        ChainSheets SerialFallback(AutoPlan model,Stock equipment,Func<bool> stop,
+            ref int forecasts,Func<ChainSheets,bool> accept)
+        {
+            var shortlist=new List<ChainSheets>();
+            for(int v=0;v<6;v++)
+            {
+                if(v==equipment.Variant)continue;
+                if(stop())throw new OperationCanceledException();
+                try
+                {
+                    var trial=equipment.Fresh();
+                    trial.Variant=v;
+                    var page=One(model.Chain,trial,true);
+                    if(Improves(page) && FitsPage(page.Layouts.Pages.Single(),trial) &&
+                        (!trial.Narrow || page.Layouts.Pages[0].dragBoxSize_y<=Layouts.Pages[0].dragBoxSize_y) &&
+                        RaisedBelts(page)<=RaisedBelts(this)*1.25+6)
+                        shortlist.Add(page);
+                }
+                catch(InvalidDataException){}
+                catch(InvalidOperationException){}
+            }
+            foreach(var line in shortlist.OrderBy(c=>c.Area).ThenBy(c=>c.Parts).Take(4))
+            {
+                if(stop())throw new OperationCanceledException();
+                try
+                {
+                    line.Layouts.Pages[0]=RoundTripModule(line.Layouts.Pages[0],true);
+                    forecasts++;
+                    line.Trial=line.ForecastLine(model.Chain,equipment,stop,false,true);
+                    if(!AutoPlan.Verified(line) || !accept(line))continue;
+                    line.Raw=Raw;
+                    return line;
+                }
+                catch(InvalidDataException){}
+                catch(InvalidOperationException){}
+            }
+            return this;
+        }
+
+        static bool ModuleFed(ChainSheets page,SupplyChain sub,Stock setup,
+            Dictionary<int,double> exports,Func<bool> stop)
+        {
+            var feed=sub.Active.Where(n=>n.Recipe==null && n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+            if(exports.Count==1)
+                return page.PassSupply(sub,setup,feed,stop,exports.First().Key,exports.First().Value);
+            var sample=page.ForecastSupply(sub,setup,feed,stop,SupplyWindow,true,SupplyWindow/2);
+            return AutoPlan.Safe(sample) && exports.All(p=>
+                PlantBalance.At(sample.Rate,p.Key)>=p.Value*FlowResult.Target);
+        }
+
+        ModulePage PackModule(Stock stock, int index, Func<bool> stop, ref int trials, bool tight, bool autoTower, ChainSheets exclude=null)
         {
             var old = moduleChecks[moduleChecks.Count-1-index];
             var setup = old.Setup.Fresh();
@@ -108,63 +274,83 @@ namespace FactoryCompass
                     setup.Trade=goods.ToDictionary(id=>id,id=>1);
                 }
             }
-            var inputs = old.Sub.Active.Where(n=>n.Recipe==null && n.Import>1e-8).ToDictionary(n=>n.Id,n=>n.Import);
-            int audited = 0;
-            var page = old.Pick.Repack(old.Sub,setup,stop,true,ref trials,line => {
-                audited++;
-                var trial = line.ForecastSupply(old.Sub,setup,inputs,stop,SupplyWindow,old.Exports.Count>1,SupplyWindow/2);
-                return AutoPlan.Safe(trial);
-            });
-            trials += audited;
+            // A single bad branch must not discard an entire packed factory.
+            // Screen the local flow first for shared or branching subgraphs,
+            // then verify actual measured transfers across all pages together.
+            Func<ChainSheets,bool> verify=pick=>
+                (exclude==null || pick.Area!=exclude.Area || pick.Parts!=exclude.Parts) &&
+                (old.Group.Length==1 && pick.Linked==0 && pick.FeedSplitters==0 ||
+                 ModuleFed(pick,old.Sub,setup,old.Exports,stop));
+            var page = old.Pick.Repack(old.Sub,setup,stop,true,ref trials,verify);
             return new ModulePage { Pick=page, Setup=setup, Sub=old.Sub, Group=old.Group,
                 Exports=old.Exports, Copies=old.Copies, Missing=page.Missing };
+        }
+
+        // For near-equal footprints prefer the shorter outer corridor.
+        // Penalize empty margins, belt count and towers together so a
+        // larger footprint alone can never improve a fully occupied bank.
+        static double BankCost(ChainSheets page)
+        {
+            var units=page.Layouts.Pages[0].buildings.Where(b=>b.recipeId>0).ToArray();
+            if(units.Length==0)return page.Area;
+            double span=(units.Max(b=>b.localOffset_x)-units.Min(b=>b.localOffset_x)+3)*
+                (units.Max(b=>b.localOffset_y)-units.Min(b=>b.localOffset_y)+3);
+            return page.Area+1.6*Math.Max(0,page.Area-span)+.4*page.Parts+55*page.Docks;
         }
 
         // Placement operates on the actual demand graph selected by the
         // process search. No changes of recipe, requested rate or tower tier.
         ChainSheets Repack(SupplyChain plan, Stock stock, Func<bool> stop, bool module, ref int forecasts, Func<ChainSheets,bool> accept)
         {
-            if (IntegratedMall || SpecialLine || Planar || !Single || !AutoPlan.Verified(this) ||
+            if (IntegratedMall || SpecialLine || Planar || !(Single || Modular && !module) || !AutoPlan.Verified(this) ||
                 stock.Outlet == 1 || stock.Outlet == 2 || stock.Feed != 0 || stock.DockSide != 0)
                 return this;
             bool docks = stock.Dock != 0;
             if (!docks && plan.Steps.Count() < 3 && Units.Sum(p => p.Value.Count) < 10) return this;
-            ChainSheets partial = null;
             var candidates = new List<ChainSheets>();
             var probe = stock.Fresh();
             probe.WestBank = docks;
             probe.Outlet = 0;
             int stages = plan.Steps.Count();
             int attempts = stages < 8 ? 3 : 4;
-            if (module && stages == 1) attempts = Area >= 480 ? 5 : stock.Spray > 0 ? 2 : 1;
+            if (module && stages == 1) attempts = Area >= 480 ? 5 : Units.Sum(p=>p.Value.Count)>=6 ? 3 : stock.Spray > 0 ? 2 : 1;
             else if (docks && stages < 8 && Area >= 500) attempts = 5;
             else if (stages >= 8 && stock.Spray > 0) attempts = Area >= 4500 ? 10 : 6;
-            if (stock.Spray == 0 && stock.TightShelves) attempts = 4;
-            if (!docks && stock.Spray == 0 && Area >= 1200 && !stock.TightShelves) attempts = 6;
+            if (module && docks && Area>240) attempts=8;
+            if (stock.Spray == 0 && stock.TightShelves) attempts = Area>=900 ? 10 : 4;
+            if (!docks && stock.Spray == 0 && Area >= 1200 && !stock.TightShelves) attempts = 8;
             // Preserve the normal pitch as a candidate. A narrower
             // approach can prevent a ramp or force a longer detour.
-            int passes = !docks && stock.Spray>0 && stock.TightShelves ? 2 : 1;
+            int passes = !docks && stock.Spray>0 && (stock.TightShelves || stages>=8) ? 2 : 1;
             for (int pass=0; pass<passes; ++pass)
             for (int mode = docks && !stock.TightShelves ? 0 : 1; mode <= attempts; ++mode)
             {
                 if (stop()) throw new OperationCanceledException();
+                if(pass==1 && !stock.TightShelves && mode>4)break;
+                if(module && mode==8 && stock.Spray==0)continue;
                 probe.NarrowCoating = pass==1;
                 probe.Shelves = mode;
                 try
                 {
                     var pick = AssembleOne(plan, probe.Fresh(), false, true, null, true);
                     var bp = pick.Layouts.Pages.Single();
-                    if (pick.Area >= Area || pick.Parts > Parts*1.32 && !docks || pick.Missing > Missing ||
+                    if (pick.Area >= Area || pick.Parts > Parts*1.12 && !docks || pick.Missing > Missing ||
+                        (!docks && pick.Area > Area*.80 && (pick.Parts > Parts*1.03 ||
+                         RaisedBelts(pick)>RaisedBelts(this)*1.25+6)) ||
                         pick.Docks > Docks || pick.Power > Power + 1e-6 ||
                         pick.TransportBound < .999999 || !FitsPage(bp, stock) ||
                         stock.Narrow && bp.dragBoxSize_y > Layouts.Pages[0].dragBoxSize_y) continue;
+                    if (docks && !stock.Narrow && Layout.CompactTowers(bp) && !Layout.CompactTowers(Layouts.Pages[0])) continue;
                     if (module && docks && !ModuleOutputs(bp).SetEquals(ModuleOutputs(Layouts.Pages[0]))) continue;
                     candidates.Add(pick);
                 }
                 catch (InvalidDataException) { }
                 catch (InvalidOperationException) { }
             }
-            foreach (var pick in candidates.OrderBy(p => p.Area).ThenBy(p => p.Parts))
+            // Shortlist before paying for serialization and long validation.
+            // Distinct geometry first, deterministic order within equal cost.
+            int checkedFlows=0;
+            foreach (var pick in candidates.OrderBy(p => module ? BankCost(p) : p.Area).ThenBy(p => p.Parts))
             {
                 if (stop()) throw new OperationCanceledException();
                 try
@@ -178,16 +364,13 @@ namespace FactoryCompass
                     if (!AutoPlan.Verified(pick) || plan.Steps.Where(n=>module||n.IsFinal).Any(n =>
                         PlantBalance.At(pick.Trial.Delivered,n.Id) + 1e-6 < n.Rate * FlowResult.Target)) continue;
                     pick.Raw = Raw;
-                    if (accept == null || accept(pick))
-                    {
-                        if (module || pick.PackedSupply) return pick;
-                        if (partial == null) partial=pick;
-                    }
+                    if (++checkedFlows>(module?3:5)) break;
+                    if (accept(pick)) return pick;
                 }
                 catch (InvalidDataException) { }
                 catch (InvalidOperationException) { }
             }
-            return partial ?? this;
+            return this;
         }
     }
 }

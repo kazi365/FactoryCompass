@@ -188,7 +188,9 @@ namespace FactoryCompass
 
             LowerClearRuns(pinned);
             var removed = new bool[parts.Count];
-            TrimApproaches(incoming, pinned, removed);
+            // A routed edge is the external interface. A projection that is
+            // clear on the ground can still cross a raised lane or a pole.
+            if (!one.Perimeter && s.Shelves == 0) TrimApproaches(incoming, pinned, removed);
             ContractAxis(incoming, pinned, removed, true);
             ContractAxis(incoming, pinned, removed, false);
             if (removed.Contains(true)) RemoveBeltCells(removed);
@@ -233,6 +235,10 @@ namespace FactoryCompass
 
         void TrimApproaches(BlueprintBuilding[] incoming, bool[] pinned, bool[] removed)
         {
+            var overpasses = new HashSet<int>();
+            foreach (var b in parts)
+                if (Stock.Belts.Contains(b.itemId) && b.localOffset_z > 0)
+                    overpasses.Add(GridKey((int)b.localOffset_x,(int)b.localOffset_y));
             foreach (var end in parts)
             {
                 if (removed[end.index] || !Stock.Belts.Contains(end.itemId) || end.inputObj != null ||
@@ -241,7 +247,7 @@ namespace FactoryCompass
                 if (!output && incoming[end.index] != null) continue;
                 var tip = end;
                 // Stop before an arm, turn, port, ramp or grade transition.
-                while (!pinned[tip.index])
+                while (!pinned[tip.index] && !overpasses.Contains(GridKey((int)tip.localOffset_x,(int)tip.localOffset_y)))
                 {
                     var next = output ? incoming[tip.index] : tip.outputObj;
                     if (next == null || next.parameters.Length != 0 || pinned[next.index] ||

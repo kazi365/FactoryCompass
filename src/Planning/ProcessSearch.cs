@@ -231,19 +231,12 @@ namespace FactoryCompass {
                 chosen.Add(front.OrderBy(x=>x.Estimate.Power).First());
                 chosen.Add(front.OrderBy(x=>x.Estimate.Score(leastSpace,min)).First());
                 chosen=chosen.Distinct().Concat(front).Distinct().Take(4).ToList();
-                // An estimate cannot price the pitch of coated taps, the
-                // extra tower slot or a fold. Keep one ordinary supply graph
-                // in the automatic comparison until actual routing is known.
-                if (AutomaticCoating && chosen.Any(o=>o.Model.Stock.Spray!=0)) {
-                    var plain=ranked.FirstOrDefault(o=>o.Model.Stock.Spray==0 && o.Missing==missing);
-                    if (plain!=null && !chosen.Contains(plain)) chosen.Add(plain);
-                }
             }
             chosen.AddRange(all.Where(x=>x.Demand==null));
             // In a live save the unpinned plan can mix machine tiers using
             // inventory left by earlier rows. Keep it as a shortage fallback.
             if(root.Stock.InGame&&!chosen.Contains(options[0]))chosen.Add(options[0]);
-            return chosen.Take(AutomaticCoating && root.Stock.InGame ? 6 : 5).ToList();
+            return chosen.Take(5).ToList();
         }
     }
 }

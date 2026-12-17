@@ -46,6 +46,7 @@ function Get-FactorySources {
     if ($root -eq $current -or $byName.ContainsKey('ShelfRows')) { $units += 'ShelfRows' }
     if ($root -eq $current -or $byName.ContainsKey('SteelPairs')) { $units += 'SteelPairs' }
     if ($root -eq $current -or $byName.ContainsKey('PackingSearch')) { $units += 'PackingSearch','MixedShelves','PatchBoard' }
+    if ($root -eq $current -or $byName.ContainsKey('MiddleBus')) { $units += 'MiddleBus' }
     if (!$legacy) {
         $required = $units + @(
             'Assistant','Industry','PanelState','PlanSpec','Profile','Updater',

@@ -201,7 +201,7 @@ namespace FactoryCompass
             // spray buttons are equivalent for this process.
             internal int[] FractionatorCounts;
             internal int Tested,Forecasts;
-            internal double NoSprayRaw=0;
+            internal double NoSprayRaw=0, CoatedAlternativeRaw;
             internal string SplitReason="";
             internal string Problem = "";
         }
@@ -383,7 +383,7 @@ namespace FactoryCompass
                     // A multi-tap inlet, or an intermediate shared by two
                     // consumers, can be safe at saturation but starve its tail.
                     if(map.Lanes.Any(l=>l.Taps.Count(t=>!t.Supply)>1) ||
-                        map.Links.GroupBy(l=>l.From).Any(g=>g.Count()>1)){
+                        map.Links.Length>0){
                         var feed=Chain.Active.Where(n=>n.Recipe==null&&n.Import>1e-8).ToDictionary(n=>n.Id,n=>n.Import);
                         if(!page.PassSupply(Chain,setup,feed,stop,Product,PerMinute))continue;
                     }

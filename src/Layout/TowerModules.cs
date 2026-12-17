@@ -50,7 +50,7 @@ namespace FactoryCompass {
         }
 
         internal FlowResult ForecastModuleSupply(SupplyChain plan,Stock inventory,
-            IDictionary<int,double> supplyPerMinute,Func<bool> cancel=null,int duration=0,int sampleSeconds=0){
+            IDictionary<int,double> supplyPerMinute,Func<bool> cancel=null,int duration=0,int sampleSeconds=0,ISet<int> rejected=null){
             if(!Modular||moduleChecks.Sum(page=>page.Copies)!=Layouts.Pages.Count)
                 throw new InvalidOperationException("需要完整的拆页产线");
             if(supplyPerMinute==null)throw new ArgumentNullException("supplyPerMinute");
@@ -108,6 +108,7 @@ namespace FactoryCompass {
             int offset=0;
             foreach(var page in moduleChecks){
                 var flow=flows[page];
+                if(rejected!=null && !AutoPlan.Safe(flow))rejected.Add(page.Group[0].Id);
                 int count=page.Copies;
                 result.Nodes+=flow.Nodes*count;
                 result.Seconds=Math.Max(result.Seconds,flow.Seconds);
@@ -150,8 +151,68 @@ namespace FactoryCompass {
                 .ThenBy(t=>t).Concat(new[]{fast}).Distinct().ToArray();
         }
 
+
+        // Join adjacent pages only when their actual material balance can be
+        // served by at most two stations. Build from the subgraph, so internal
+        // flows stop consuming tower slots and every remaining export is real.
+        static ModulePage JointPage(SupplyChain sub, Stock local, Need[] group, ChainSheets set,
+            Func<bool> stop, ModulePage[] old)
+        {
+            var goods = new HashSet<int>(sub.Active.Where(n=>n.Recipe==null && n.Import>0).Select(n=>n.Id));
+            goods.UnionWith(local.Rates.Keys);
+            if (goods.Count>2*(local.Dock==1||local.DockWarper?4:5)) return null;
+            var setup=local.Fresh();
+            setup.WestBank=true;
+            setup.Outlet=0;
+            setup.ShortDock=true;
+            setup.ArmTier=old[0].Setup.ArmTier;
+            setup.BeltTier=old[0].Setup.BeltTier;
+            int area=old.Sum(p=>p.Pick.Area), parts=old.Sum(p=>p.Pick.Parts);
+            int towers=old.Sum(p=>p.Pick.Docks);
+            var choices=new List<ChainSheets>();
+            for(int mode=0;mode<=8;mode++)
+            {
+                if(stop()) throw new OperationCanceledException();
+                setup.Shelves=mode;
+                try
+                {
+                    var pick=AssembleOne(sub,setup.Fresh(),false,true,null,true);
+                    set.ModuleCandidates++;
+                    if(pick.Docks>2 || pick.Docks>towers || pick.Area>area*1.12 || pick.Parts>parts*1.1 ||
+                        pick.Missing>old.Sum(p=>p.Missing) || pick.TransportBound<.999999 ||
+                        !pick.TowerIn || !pick.TowerOut || pick.Docks<1 ||
+                        pick.Power>old.Sum(p=>p.Pick.Power)+1e-6)continue;
+                    var bp=pick.Layouts.Pages.Single();
+                    if(!FitsPage(bp,setup)||!setup.Narrow&&Layout.CompactTowers(bp) ||
+                        !ModuleOutputs(bp).SetEquals(local.Rates.Keys.Concat(pick.Surplus.Keys)))continue;
+                    if(BankCost(pick)>old.Sum(p=>BankCost(p.Pick)))continue;
+                    choices.Add(pick);
+                }
+                catch(InvalidOperationException){}
+                catch(InvalidDataException){}
+            }
+            foreach(var pick in choices.OrderBy(BankCost).ThenBy(p=>p.Parts).Take(2))
+            {
+                if(stop()) throw new OperationCanceledException();
+                try
+                {
+                    pick.Layouts.Pages[0]=RoundTripModule(pick.Layouts.Pages.Single(),false);
+                    set.ModuleTrials++;
+                    pick.Trial=pick.Forecast(sub,setup,stop,false,0,true);
+                    if(!AutoPlan.Verified(pick) || group.Any(n=>
+                        PlantBalance.At(pick.Trial.Delivered,n.Id)<n.Rate*FlowResult.Target)) continue;
+                    if(!ModuleFed(pick,sub,setup,local.Rates,stop))continue;
+                    return new ModulePage {Pick=pick,Exports=local.Rates,Group=group,Missing=pick.Missing,
+                        Sub=sub,Setup=setup.Fresh(),Copies=1};
+                }
+                catch(InvalidOperationException){}
+                catch(InvalidDataException){}
+            }
+            return null;
+        }
+
         static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
-            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt){
+            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,ModulePage[] adjacent=null){
             fewerAt=-1;
             bool belts=s.Dock==0;
             var local=s.Fresh();
@@ -172,7 +233,8 @@ namespace FactoryCompass {
             local.Rates=balance.Where(p=>p.Value>1e-7).ToDictionary(p=>p.Key,p=>p.Value);
             if(!belts&&group.Length>1){
                 int slots=s.Dock==1||s.DockWarper?4:5;
-                if(external.Count>slots||local.Rates.Count>slots)return null;
+                if(adjacent==null ? external.Count>slots||local.Rates.Count>slots :
+                    local.Rates.Count==0 || external.Count+local.Rates.Count>2*slots)return null;
             }
             SupplyChain sub;
             try{
@@ -196,6 +258,7 @@ namespace FactoryCompass {
             if(group.Any(n=>!sub.Nodes.ContainsKey(n.Id)||Math.Abs(sub.Nodes[n.Id].Rate*banks-n.Rate)>1e-5))return null;
             ModulePage best=null;
             local.MixedBelts=s.BeltTier==0;
+            if(adjacent!=null)return JointPage(sub,local,group,set,stop,adjacent);
             var arms=ModuleTiers(local,Stock.Arms,s.ArmTier);
             var shapes=belts&&!local.Cluster&&local.RowPolicy!=1?
                 new[]{0,-1,3,2,1,4,5,6,7,8,9,10,11}:new[]{0,-1,3,2,1,4,5};
@@ -272,7 +335,8 @@ namespace FactoryCompass {
         // Pack from each consumer towards its suppliers: shared intermediates
         // then need fewer dedicated export belts. Reverse the finished pages
         // for construction so suppliers still precede their consumers.
-        internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,bool compactGrid=false,ChainSheets previous=null,bool tight=false){
+        internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,bool compactGrid=false,
+            ChainSheets previous=null,bool tight=false,ChainSheets retry=null,ISet<int> rejected=null){
             // With no station technology, only independent copies of the
             // entire chain are valid. Never leave an intermediate to a
             // nonexistent tower or assume links between the copies.
@@ -295,13 +359,20 @@ namespace FactoryCompass {
             s.Bag=id=>Math.Max(0,original.Bag(id)-set.BillCount(id));
             s.Limit=pageLimit;
             var steps=plan.Steps.ToArray();
+            int packedIndex=0;
+            ModulePage pending=null;
             for(int cursor=0;cursor<steps.Length;){
                 var n=steps[cursor];
                 int banks=belts?2:Math.Max(1,(int)Math.Ceiling(n.Rate/10000));
                 int span=belts?steps.Length:0;
-                while(!belts&&span<5&&cursor+span<steps.Length&&span+1<steps.Length){
+                // Seed with a short row for fast scoring. The final packing pass
+                // extends this boundary across complete groups and measures the
+                // actual slot count after subtracting local consumption.
+                int seedSlots=(s.Dock==2&&!s.DockWarper?5:4);
+                while(previous==null&&!belts&&cursor+span<steps.Length&&span+1<steps.Length&&
+                    span<=seedSlots){
                     var next=steps[cursor+span];
-                    if(next.Rate>10000||next.Machines.Count>6||next.Machines.Count==0&&next.Rate>360)break;
+                    if(next.Rate>10000||next.Machines.Count>seedSlots+2||next.Machines.Count==0&&next.Rate>360)break;
                     span++;
                 }
                 while(true){
@@ -310,9 +381,41 @@ namespace FactoryCompass {
                     string failure="";
                     int over=int.MaxValue,fewerAt=-1;
                     ModulePage selection=null;
-                    if(previous!=null){
-                        selection=previous.PackModule(s,set.moduleChecks.Count,stop,ref set.ModuleTrials,tight,original.Dock==0);
+                    if(retry!=null){
+                        // A downstream branch can be phase-sensitive to real
+                        // measured exports. Keep every passing module frozen;
+                        // reopen the failed groups at their original seams.
+                        var saved=retry.moduleChecks.FirstOrDefault(p=>p.Group[0].Id==n.Id);
+                        if(saved!=null && !rejected.Contains(n.Id))selection=saved;
+                        else {
+                            var source=previous.moduleChecks.First(p=>p.Group[0].Id==n.Id);
+                            selection=previous.PackModule(s,previous.moduleChecks.Count-1-previous.moduleChecks.IndexOf(source),
+                                stop,ref set.ModuleTrials,tight,original.Dock==0,saved==null?null:saved.Pick);
+                        }
                         banks=selection.Copies;
+                    }
+                    else if(previous!=null){
+                        selection=pending??previous.PackModule(s,packedIndex,stop,ref set.ModuleTrials,tight,original.Dock==0);
+                        pending=null;
+                        packedIndex++;
+                        banks=selection.Copies;
+                        // Do not join parallel copies, manual delivery shapes or
+                        // the last two groups of a partition into a pseudo-single.
+                        if(!belts && banks==1 && packedIndex<previous.moduleChecks.Count &&
+                            (set.moduleChecks.Count>0 || packedIndex+1<previous.moduleChecks.Count) &&
+                            s.Outlet==0 && s.Feed==0 && s.DockSide==0)
+                        {
+                            var next=previous.moduleChecks[previous.moduleChecks.Count-1-packedIndex];
+                            int machines=selection.Group.Concat(next.Group).Sum(m=>m.Machines.Count);
+                            if(next.Copies==1 && machines<=20 && selection.Group.Length+next.Group.Length<=11)
+                            {
+                                if(!original.InGame)pending=previous.PackModule(s,packedIndex,stop,ref set.ModuleTrials,tight,original.Dock==0);
+                                var pair=new[]{selection,pending??next};
+                                var merged=TryModule(plan,s,selection.Group.Concat(next.Group).ToArray(),1,set,stop,true,
+                                    ref over,ref failure,out fewerAt,pair);
+                                if(merged!=null){selection=merged;packedIndex++;pending=null;}
+                            }
+                        }
                     }
                     else for(int size=Math.Max(1,span);size>=(belts?steps.Length:1);size--){
                         over=int.MaxValue;

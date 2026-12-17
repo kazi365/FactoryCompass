@@ -190,6 +190,10 @@ namespace FactoryCompass
         readonly List<Circuit> paths = new List<Circuit>();
         readonly Dictionary<int, List<Route>> uses = new Dictionary<int, List<Route>>();
         double bandwidth;
+        // Traditional one-sided serial runs keep 2% free when another
+        // consumer joins. Opposing taps on a middle rail reserve 5%.
+        const double SerialFill=.98;
+        bool SeparateFolds {get{return s.WestBank && (s.Shelves==6 || s.Shelves==7);}}
         int rightEdge, margin, drugLeft, drugRight, coatCount;
         double doseCount;
         bool ink;
@@ -224,7 +228,7 @@ namespace FactoryCompass
             return LinesFor(id, bandwidth);
         }
 
-        List<Circuit> LinesFor(int id, double cap)
+        List<Circuit> LinesFor(int id, double cap, bool independent=false)
         {
             var lines = new List<Circuit>();
             List<Route> input;
@@ -232,7 +236,10 @@ namespace FactoryCompass
                 return lines;
             foreach (var consumer in input.OrderByDescending(x => x.Rate))
             {
-                var line = lines.FirstOrDefault(v => v.Rate + consumer.Rate <= cap + 1e-6);
+                // Leave surge headroom when adding a second consumer. A
+                // dedicated full belt may still serve one high-rate band.
+                double shared=s.Shelves>0 ? Math.Min(cap,bandwidth*SerialFill) : cap;
+                var line = SeparateFolds && independent ? null : lines.FirstOrDefault(v => v.Rate + consumer.Rate <= shared + 1e-7);
                 if (line == null)
                 {
                     line = new Circuit
@@ -412,6 +419,10 @@ namespace FactoryCompass
                 // approach as an alternative to the balanced folds.
                 if (s.WestBank && s.Shelves==2 && plan.Steps.Count()==1)
                     maxWidth = Math.Max(maxWidth,84);
+                // Shape a tower-fed bank around its short return belts.
+                // Offer even folds as well as a single straight run.
+                if(SeparateFolds && stage.Machines.Count>=4 && stage.Kind!=2)
+                    maxWidth=Math.Min(maxWidth,Pitch(stage.Kind)*((stage.Machines.Count+1)/2));
                 if (s.RowSpan >= 12)
                     maxWidth = Math.Min(maxWidth, s.RowSpan);
                 int pitch = Pitch(stage.Kind);
@@ -480,7 +491,7 @@ namespace FactoryCompass
                 double cap = stage.Reused <= 1e-7 && s.Dock > 0 && s.DockSide != 2 ? bandwidth * Math.Max(1, s.StationStack) : bandwidth;
                 // Small shop layouts may use multiple signed inputs for
                 // the same material, avoiding a full-width return belt.
-                var inputs = LinesFor(stage.Id, cap);
+                var inputs = LinesFor(stage.Id, cap, stage.Reused<=1e-7);
                 if (stage.Reused > 1e-7)
                     ReuseSide(stage, inputs);
                 foreach (var circuit in inputs)
@@ -794,6 +805,8 @@ namespace FactoryCompass
                     if (owner.N.Kind >= 3)
                         break;
                 }
+                if (s.Shelves>0 && demand>supplied+1e-6)
+                    throw new InvalidOperationException("取放料跨距超出分拣器运力");
             }
         }
 

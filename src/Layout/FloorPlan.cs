@@ -8,7 +8,7 @@ namespace FactoryCompass
     // A site is a *group* of identical machines. Coordinates describe the
     // centres of buildings, never shifted colliders. Material nets are routed
     // after placement, so unrelated groups can occupy the same row.
-    internal sealed class FloorPlan
+    internal sealed partial class FloorPlan
     {
         internal sealed class Group
         {

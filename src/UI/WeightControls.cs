@@ -139,6 +139,8 @@ namespace FactoryCompass {
                     return count+" 道工序"+(s.Grade==3?"三级":s.Grade==2?"二级":"一级")+"增产，"+saved+"耗药 "+Num(q.Bottles)+" 瓶/分";
                 }
             }
+            if(r.CoatedAlternativeRaw>0)
+                return "省地单页未喷涂，较喷涂拆页多用原矿 "+(q.Raw/r.CoatedAlternativeRaw-1).ToString("P1")+"，可切均衡档对照";
             if(q.Modular)return SplitSummary(r);
             if(same&&WeightIndex==1&&q.Area<referenceMetrics.Value.Area)
                 return "紧凑布局节省 "+Num(referenceMetrics.Value.Area-q.Area)+" 格";
