@@ -183,7 +183,7 @@ namespace FactoryCompass {
             return plans;
         }
 
-        Option MeasureProcess(Option option,Func<bool> stop,ref int tested,ref int forecasts){
+        Option MeasureProcess(Option option,Func<bool> stop,ref int tested,ref int forecasts,ChainSheets.ModuleSamples samples){
             var m=option.Model;
             m.Probes=Bank(m);
             option.Result=null;
@@ -197,7 +197,7 @@ namespace FactoryCompass {
             tested+=result.Tested;forecasts+=result.Forecasts;
             if(!string.IsNullOrEmpty(result.Problem)||m.Chain==null||
                 !AutoPlan.Verified(result.Pick)||!Buildable(result.Pick,root.Stock))return null;
-            var q=result.Pick.CompactFinal(m,result.Equipment,stop,ref forecasts);
+            var q=result.Pick.CompactFinal(m,result.Equipment,stop,ref forecasts,samples);
             if(!AutoPlan.Verified(q)||!Buildable(q,root.Stock)||
                 option.Auto.Any(id=>!q.NetInlets.ContainsKey(id)||!Covers(id,q.NetInlets[id])))return null;
             if(result.Pick.Modular && q.Single)result.Equipment=m.Stock;
@@ -217,7 +217,7 @@ namespace FactoryCompass {
                 var s=o.Model.Stock;
                 return s.Spray==0?"off":s.SprayRecipes==null?"all":string.Join(",",s.SprayRecipes.OrderBy(i=>i));
             }
-            static bool Supplied(MeasuredLayout c,Func<bool> stop,ref int forecasts){
+            static bool Supplied(MeasuredLayout c,Func<bool> stop,ref int forecasts,ChainSheets.ModuleSamples samples){
                 var q=c.Page;
                 if(q.PackedSupply)return true;
                 var m=c.Owner.Model;
@@ -225,7 +225,7 @@ namespace FactoryCompass {
                 var feed=m.Chain.Active.Where(n=>n.Recipe==null && n.Import>1e-8).ToDictionary(n=>n.Id,n=>n.Import);
                 forecasts++;
                 if(!q.Modular)return q.PassSupply(m.Chain,s,feed,stop,m.Product,m.PerMinute);
-                var check=q.ForecastModuleSupply(m.Chain,s,feed,stop,21600,10800);
+                var check=q.ForecastModuleSupply(m.Chain,s,feed,stop,21600,10800,null,samples);
                 return AutoPlan.Safe(check) && PlantBalance.At(check.Rate,m.Product)>=m.PerMinute*FlowResult.Target;
             }
 
@@ -233,7 +233,7 @@ namespace FactoryCompass {
             // across directions and never inject a new point into the historic
             // geometry anchors or into the construction ranking.
             void IndexProcesses(RecipeSearch search,List<MeasuredLayout> pool,ChainSheets[] published,
-                Func<bool> stop,ref int tested,ref int forecasts){
+                Func<bool> stop,ref int tested,ref int forecasts,ChainSheets.ModuleSamples samples){
                 var heavy=pool.Where(c=>published.Contains(c.Page) && c.Page.Coaters>=HeavySpray &&
                     !c.Page.SpecialLine && !c.Page.BeltCopies && c.Owner.Model.Chain!=null).GroupBy(c=>RouteKey(c.Owner)).ToList();
                 foreach(var group in heavy){
@@ -252,7 +252,7 @@ namespace FactoryCompass {
                             foreach(bool paint in new[]{false,true}){
                                 var probe=ranked.FirstOrDefault(o=>(o.Model.Stock.Spray!=0)==paint && !masks.Contains(Mask(o)));
                                 if(probe==null)continue;
-                                var option=search.MeasureProcess(probe,stop,ref tested,ref forecasts);
+                                var option=search.MeasureProcess(probe,stop,ref tested,ref forecasts,samples);
                                 if(option==null || !option.Auto.SetEquals(seed.Auto) ||
                                     !CanPublish(option.Model,option.Result.Pick,search.root.Stock))continue;
                                 var item=new MeasuredLayout(option,option.Result.Pick);
@@ -266,8 +266,15 @@ namespace FactoryCompass {
                     var safe=new List<MeasuredLayout>();
                     foreach(var c in peers){
                         if(stop())throw new OperationCanceledException();
-                        if(!group.Any(a=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Page,c.Page)))continue;
-                        if(Supplied(c,stop,ref forecasts))safe.Add(c);
+                        // With non-negative weights a later point cannot beat a
+                        // verified earlier point that is no dearer on any axis.
+                        // Keep separate masks and eligibility for each leader.
+                        if(!group.Any(a=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Page,c.Page) &&
+                            !safe.Any(p=>Mask(p.Owner)==Mask(c.Owner) && EligibleProcess(a.Page,p.Page) &&
+                                p.Page.Area<=c.Page.Area && p.Page.Parts<=c.Page.Parts &&
+                                p.Page.Power<=c.Page.Power && p.Page.Raw<=c.Page.Raw &&
+                                (c.Page.Coaters==0 || p.Page.Coaters>0))))continue;
+                        if(Supplied(c,stop,ref forecasts,samples))safe.Add(c);
                     }
                     foreach(var a in group){
                         var choices=safe.Where(c=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Page,c.Page)).ToList();

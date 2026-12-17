@@ -92,7 +92,7 @@ namespace FactoryCompass {
 
         // The initial transfer-ordered pass supplies the historical floor.
         // Repack the surviving small pages only after all process decisions.
-        void JoinBanks(AutoPlan model,List<ModulePage> pages,Func<bool> stop,ref int forecasts,bool pack){
+        void JoinBanks(AutoPlan model,List<ModulePage> pages,Func<bool> stop,ref int forecasts,bool pack,ModuleSamples samples){
             if(pages.Count<3)return;
             var setup=ModuleStock(model.Chain,model.Stock,false);
             setup.Limit=LargestPage;
@@ -131,7 +131,7 @@ namespace FactoryCompass {
                     ModulePage merged;
                     try{
                         merged=TryModule(model.Chain,setup,group,1,trials,stop,true,ref over,ref failure,
-                            out fewer,pair,true,pack);
+                            out fewer,pair,true,pack,samples);
                     }catch(InvalidOperationException){continue;}
                      catch(InvalidDataException){continue;}
                     if(merged==null)continue;
@@ -147,11 +147,18 @@ namespace FactoryCompass {
 
         // A module can have several exports and can itself be repeated.
         // Polish one template, then let the assembly pass recreate its copies.
-        static void PolishBanks(List<ModulePage> pages,Func<bool> stop,ref int forecasts,bool shared){
+        static void PolishBanks(List<ModulePage> pages,Func<bool> stop,ref int forecasts,bool shared,ModuleSamples samples){
             foreach(var p in pages.Where(p=>p.Pick.Parts<=2500 && (!shared || p.Pick.Coaters>0))
                 .OrderByDescending(p=>BeltPieces(p.Pick)*p.Copies).Take(shared?pages.Count:5).ToArray()){
                 if(stop())throw new OperationCanceledException();
-                var q=p.Pick.PolishPage(p.Sub,p.Setup,stop,true,ref forecasts,null,shared);
+                // Reuse only the frozen template with its own setup and
+                // demand graph. Reassembly still validates actual transfers.
+                var key=Tuple.Create(p,shared);
+                ChainSheets q;
+                if(samples==null || !samples.Polished.TryGetValue(key,out q)){
+                    q=p.Pick.PolishPage(p.Sub,p.Setup,stop,true,ref forecasts,null,shared);
+                    if(samples!=null && samples.Polished.Count<256)samples.Polished.Add(key,q);
+                }
                 if(q==p.Pick||!AutoPlan.Verified(q)||!q.TowerIn||!q.TowerOut||
                     !ModuleOutputs(q.Layouts.Pages.Single()).SetEquals(p.Exports.Keys.Concat(q.Surplus.Keys))||
                     p.Group.Any(n=>PlantBalance.At(q.Trial.Delivered,n.Id)*p.Copies<n.Rate*FlowResult.Target))continue;
@@ -169,8 +176,8 @@ namespace FactoryCompass {
                 stock.Feed!=0||stock.DockSide!=0||stock.Outlet!=0||stock.KeepOrder||stock.KeepLanes)return this;
             var pages=new List<ModulePage>(moduleChecks);
             try{
-                if(pass!=ModulePass.SharedCoating)JoinBanks(model,pages,stop,ref forecasts,pass==ModulePass.SmallPages);
-                if(pass!=ModulePass.SmallPages)PolishBanks(pages,stop,ref forecasts,pass==ModulePass.SharedCoating);
+                if(pass!=ModulePass.SharedCoating)JoinBanks(model,pages,stop,ref forecasts,pass==ModulePass.SmallPages,samples);
+                if(pass!=ModulePass.SmallPages)PolishBanks(pages,stop,ref forecasts,pass==ModulePass.SharedCoating,samples);
                 if(pages.SequenceEqual(moduleChecks))return this;
                 Stock chosen;
                 var next=AssembleModules(model.Chain,stock,stop,out chosen,true,this,false,null,null,pages);

@@ -26,7 +26,7 @@ namespace FactoryCompass {
         }
         // A page exports only the part of each stage not consumed on this page.
         // Preserve the global recipes, including explicit secondary products.
-        sealed class ModulePage {
+        internal sealed class ModulePage {
             internal ChainSheets Pick;
             internal Dictionary<int,double> Exports;
             internal Need[] Group;
@@ -74,6 +74,12 @@ namespace FactoryCompass {
                 }
             }
             readonly Dictionary<ChainSheets,Observation> rows=new Dictionary<ChainSheets,Observation>();
+            // Only identical frozen pairs from this cold pack can reuse a
+            // negative placement. A changed page or cap is a new trial.
+            internal readonly HashSet<Tuple<SupplyChain,ModulePage,ModulePage,int>> EmptyPairs=
+                new HashSet<Tuple<SupplyChain,ModulePage,ModulePage,int>>();
+            internal readonly Dictionary<Tuple<ModulePage,bool>,ChainSheets> Polished=
+                new Dictionary<Tuple<ModulePage,bool>,ChainSheets>();
             internal int Hits {get;private set;}
 
             // A tower module has neither courier trips nor storage bins.
@@ -211,11 +217,31 @@ namespace FactoryCompass {
         }
 
 
+        // On the optional post-pass rank by empty corridor cells per row.
+        // Inline coating along the west spine needs no separate gate aisle.
+        // Keep the cheapest approaches in original order for stable
+        // ties. Preserve the plain row and the initial partition search.
+        static IEnumerable<int> JointShapes(bool refine,bool pack,bool coated,bool skipNormal,bool constrained){
+            if(!refine)return Enumerable.Range(0,9);
+            var shelves=Enumerable.Range(1,8);
+            var best=shelves.OrderBy(i=>coated && (i<=2 || i==6 || i==7) ? 0 :
+                Layout.ShelfGap(i)+Layout.ShelfAisle(i)).Take(coated?4:3).OrderBy(i=>i).ToArray();
+            IEnumerable<int> modes=skipNormal?Enumerable.Empty<int>():new[]{0}.Concat(best);
+            // Without a spine, prefer square and wide panels to keep the
+            // height of a west-side return low. Keep portrait shapes when
+            // the site itself constrains the aspect ratio.
+            if(pack){
+                var dense=coated?best:shelves.Where(i=>constrained || i%3!=0);
+                modes=modes.Concat(dense.Select(i=>8+i));
+            }
+            return modes;
+        }
+
         // Join adjacent pages only when their actual material balance can be
         // served by at most two stations. Build from the subgraph, so internal
         // flows stop consuming tower slots and every remaining export is real.
         static ModulePage JointPage(SupplyChain sub, Stock local, Need[] group, ChainSheets set,
-            Func<bool> stop, ModulePage[] old, bool refine,bool pack)
+            Func<bool> stop, ModulePage[] old, bool refine,bool pack,ModuleSamples samples,SupplyChain plan)
         {
             var goods = new HashSet<int>(sub.Active.Where(n=>n.Recipe==null && n.Import>0).Select(n=>n.Id));
             goods.UnionWith(local.Rates.Keys);
@@ -231,7 +257,13 @@ namespace FactoryCompass {
             var choices=new List<ChainSheets>();
             // Only try a denser shelf family if the normal tower approaches
             // could not fit the pair. Stop once a verified shape is available.
-            for(int mode=0;mode<=(pack?16:8);mode++)
+            var key=refine && samples!=null ? Tuple.Create(plan,old[0],old[1],setup.Limit) : null;
+            bool skip=pack && key!=null && samples.EmptyPairs.Contains(key);
+            int maxArea=refine?area:(int)(area*1.12);
+            int maxParts=refine?parts:(int)(parts*1.1);
+            if(setup.Limit>0)maxParts=Math.Min(maxParts,setup.Limit);
+            bool constrained=local.SiteWidth>0 || local.SiteHeight>0 || local.Narrow;
+            foreach(int mode in JointShapes(refine,pack,group.Any(n=>local.Applies(n.Recipe)),skip,constrained))
             {
                 if(stop()) throw new OperationCanceledException();
                 bool dense=mode>8;
@@ -240,7 +272,7 @@ namespace FactoryCompass {
                 if(dense){setup.NarrowCoating=true;setup.Variant=0;}
                 try
                 {
-                    var pick=AssembleOne(sub,setup.Fresh(),false,true,null,true,null,dense?3:0);
+                    var pick=AssembleOne(sub,setup.Fresh(),false,true,null,true,null,dense?3:0,maxArea,maxParts);
                     set.ModuleCandidates++;
                     if(pick.Docks>2 || pick.Docks>towers || pick.Area>area*1.12 || pick.Parts>parts*1.1 ||
                         pick.Missing>old.Sum(p=>p.Missing) || pick.TransportBound<.999999 ||
@@ -256,6 +288,7 @@ namespace FactoryCompass {
                 catch(InvalidOperationException){}
                 catch(InvalidDataException){}
             }
+            if(choices.Count==0 && !pack && key!=null)samples.EmptyPairs.Add(key);
             foreach(var pick in choices.OrderBy(BankCost).ThenBy(p=>p.Parts).Take(2))
             {
                 if(stop()) throw new OperationCanceledException();
@@ -296,7 +329,7 @@ namespace FactoryCompass {
 
         static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
             ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,
-            ModulePage[] adjacent=null,bool refine=false,bool pack=false){
+            ModulePage[] adjacent=null,bool refine=false,bool pack=false,ModuleSamples samples=null){
             fewerAt=-1;
             bool belts=s.Dock==0;
             var local=s.Fresh();
@@ -332,7 +365,7 @@ namespace FactoryCompass {
             if(group.Any(n=>!sub.Nodes.ContainsKey(n.Id)||Math.Abs(sub.Nodes[n.Id].Rate*banks-n.Rate)>1e-5))return null;
             ModulePage best=null;
             local.MixedBelts=s.BeltTier==0;
-            if(adjacent!=null)return JointPage(sub,local,group,set,stop,adjacent,refine,pack);
+            if(adjacent!=null)return JointPage(sub,local,group,set,stop,adjacent,refine,pack,samples,plan);
             var arms=ModuleTiers(local,Stock.Arms,s.ArmTier);
             var shapes=belts&&!local.Cluster&&local.RowPolicy!=1?
                 new[]{0,-1,3,2,1,4,5,6,7,8,9,10,11}:new[]{0,-1,3,2,1,4,5};

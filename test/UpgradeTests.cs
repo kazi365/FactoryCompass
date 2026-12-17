@@ -243,6 +243,20 @@ public static partial class ChainTests {
             var graph=Build(p,setup,Basket(product),24);
             var input=setup.Fresh();input.WestBank=true;input.Shelves=1;
             var packed=ChainSheets.AssembleOne(graph,input,false,true,null,true);
+            var capped=ChainSheets.AssembleOne(graph,input.Fresh(),false,true,null,true,
+                maxArea:packed.Area,maxParts:packed.Parts);
+            var candidate=capped.Layouts.Pages.Single();
+            candidate.time=packed.Layouts.Pages.Single().time;
+            A(candidate.ToBase64String()==packed.Layouts.Pages.Single().ToBase64String(),
+                "equal cost caps must preserve the entire shelf");
+            foreach(bool floor in new[]{false,true}){
+                bool rejected=false;
+                try{
+                    ChainSheets.AssembleOne(graph,input.Fresh(),false,true,null,true,
+                        maxArea:floor?1:int.MaxValue,maxParts:floor?int.MaxValue:1);
+                }catch(InvalidOperationException){rejected=true;}
+                A(rejected,"impossible fixed footprint must be rejected");
+            }
             var sheet=RoundTrip(packed.Layouts.Pages.Single());
             Layout.Validate(sheet);Layout.ValidatePowerClearance(sheet);GridCheck(sheet);
             var stations=sheet.buildings.Where(b=>Layout.Tower(b.itemId)).ToList();

@@ -334,7 +334,8 @@ namespace FactoryCompass
                 probe.Shelves = mode;
                 try
                 {
-                    var pick = AssembleOne(plan, probe.Fresh(), false, true, null, true);
+                    var pick = AssembleOne(plan, probe.Fresh(), false, true, null, true,
+                        maxArea:Area-1,maxParts:docks?int.MaxValue:(int)(Parts*1.12));
                     var bp = pick.Layouts.Pages.Single();
                     if (pick.Area >= Area || pick.Parts > Parts*1.12 && !docks || pick.Missing > Missing ||
                         (!docks && pick.Area > Area*.80 && (pick.Parts > Parts*1.03 ||

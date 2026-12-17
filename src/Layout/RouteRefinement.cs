@@ -228,12 +228,15 @@ namespace FactoryCompass
             if(shared && (Coaters==0 || setup.KeepOrder || setup.RowPolicy!=0 ||
                 setup.Feed!=0 || setup.Outlet!=0))return this;
             var candidates=new List<ChainSheets>();
+            int remaining=2;
             Action<Stock,FloorPlan,int> probe=(s,map,pass)=>{
                 if(stop())throw new OperationCanceledException();
                 try{
                     bool alternate=pass>=2 && !(shared && s.Shelves==0);
+                    int cap=candidates.Count<remaining?Area:
+                        candidates.Select(p=>p.Area).OrderBy(a=>a).ElementAt(remaining-1);
                     var line=AssembleOne(plan,s,false,map==null&&(alternate||compactGrid),map,
-                        map==null&&(alternate||denseGrid),null,pass);
+                        map==null&&(alternate||denseGrid),null,pass,cap,Parts);
                     var bp=line.Layouts.Pages[0];
                     if(!FitsPage(bp,setup) || !DominantLayout(line) || shared && line.Coaters>Coaters ||
                         compareLeads && !Layout.Approaches(bp).Fits(approach) ||
@@ -254,10 +257,21 @@ namespace FactoryCompass
                     serial.Shelves=0;
                     probe(serial.Fresh(),null,5);
                     probe(serial,null,6);
+                    // Continuous feeds always outrank shelf proposals. Test
+                    // them immediately, spending the very same two slots.
+                    var line=TryPolish(candidates,plan,setup,stop,module,model,ref forecasts,ref remaining);
+                    if(line!=this || remaining==0)return line;
+                    candidates.Clear();
                 }
                 // Both panels draw from one elevated drug belt. Single-use
                 // module rails also admit a short inline feed at the tower.
-                for(int i=0;i<(module?6:12);i++){
+                // Retain the incumbent shelf family. Rank the other shapes by
+                // drug corridor and aisle width before routing the best four.
+                // Replaying the source on a tower also tests its inline feed.
+                int keep=module || shelfMode>0?6:0;
+                var alternatives=Enumerable.Range(keep,(module?6:12)-keep)
+                    .OrderBy(i=>Layout.CoatingSpace(i+5)+1+(i+5)%3).Take(4).OrderBy(i=>i);
+                foreach(int i in Enumerable.Range(0,keep).Concat(alternatives)){
                     var alt=setup.Fresh();
                     alt.WestBank=module;
                     alt.TightShelves=i%2==0;
@@ -283,13 +297,15 @@ namespace FactoryCompass
                 if(Coaters==0 && !candidates.Any(q=>q.Area<=Area*.8))
                     foreach(var map in FloorPlan.Facing(plan,setup,stop,true).Take(3))probe(setup.Fresh(),map,1);
             }
-            int checkedCount=0;
-            // A continuous serial feed can survive where the shorter shared
-            // shelf starves its last consumer. Validate that topology first.
-            foreach(var line in candidates.OrderBy(q=>shared && q.shelfMode!=0?1:0)
-                .ThenBy(q=>q.Area).ThenBy(q=>q.Parts).ThenBy(RaisedBelts)){
+            return TryPolish(candidates,plan,setup,stop,module,model,ref forecasts,ref remaining);
+        }
+
+        ChainSheets TryPolish(List<ChainSheets> candidates,SupplyChain plan,Stock setup,Func<bool> stop,
+            bool module,AutoPlan model,ref int forecasts,ref int remaining){
+            foreach(var line in candidates.OrderBy(q=>q.Area).ThenBy(q=>q.Parts).ThenBy(RaisedBelts)){
                 if(stop())throw new OperationCanceledException();
-                if(++checkedCount>2)break;
+                if(remaining==0)break;
+                remaining--;
                 try{
                     if(module){
                         line.Layouts.Pages[0]=RoundTripModule(line.Layouts.Pages[0],false);

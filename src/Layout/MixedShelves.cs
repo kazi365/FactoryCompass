@@ -202,9 +202,19 @@ namespace FactoryCompass
 
         readonly List<List<Rack>> racks=new List<List<Rack>>();
         int drugColumn, boardTop, boardWidth;
+        internal static int ShelfGap(int mode){
+            return mode>=7 ? 3 + mode%3 : mode>=5 ? 5 : 2 + mode%2;
+        }
+        internal static int ShelfAisle(int mode){
+            return mode>=5 ? 3 : mode%3==0 ? 2 : 1;
+        }
+        internal static int CoatingSpace(int pass){
+            return pass==5?7:4+pass%5;
+        }
+
         void PlaceShelves(List<Block> blocks, int marginX, int marginY)
         {
-            int gap = s.Shelves>=7 ? 3 + (s.Shelves % 3) : s.Shelves>=5 ? 5 : 2 + (s.Shelves % 2);
+            int gap = ShelfGap(s.Shelves);
             if (s.TightShelves && !ink) gap = s.Shelves%2==0 ? 1 : 2;
             if (s.NarrowCoating) gap = Math.Min(gap,3);
             // Leave enough free tracks to reach a common coater. The dense
@@ -215,7 +225,7 @@ namespace FactoryCompass
             var halves = ink ? Colour(blocks) : new[] { blocks.AsEnumerable() };
             var panels = new[] { new List<Shelf>(), new List<Shelf>() };
             int[] heights = new int[2], widths = new int[2];
-            int aisle = s.Shelves>=5 ? 3 : s.Shelves % 3 == 0 ? 2 : 1;
+            int aisle = ShelfAisle(s.Shelves);
             if (s.TightShelves && !ink) aisle = s.Shelves <= 2 ? 0 : 1;
             if(SharedCoating)aisle=1+Refinement%3;
             else if(Refinement>=2)aisle=Refinement==2?1:0;
@@ -228,7 +238,7 @@ namespace FactoryCompass
             }
             int space = s.Shelves>=5 ? 13 : s.Shelves <= 2 ? 7 : 10;
             if (s.NarrowCoating || s.WestBank && s.Shelves==8) space = Math.Max(4,space-5);
-            if(SharedCoating)space=Refinement==5?7:4+Refinement%5;
+            if(SharedCoating)space=CoatingSpace(Refinement);
             else if(Refinement>=2)space=Refinement==4?6:4;
             drugColumn = marginX + widths[0] + space;
             boardWidth = 2 * marginX + widths.Sum() + (ink ? space*2+1 : 0);
@@ -594,6 +604,45 @@ namespace FactoryCompass
             if (net.Finish) RecordOutput(net,tip);
         }
 
+        // Before the expensive negotiated routing, count only projections
+        // ContractAxis must keep. Padding beyond the outermost rigid center
+        // is excluded. Distinct tap runs reserve disjoint belt cells and each
+        // base has an arm to a pinned belt. Gaps, power and towers cost zero
+        // in this optimistic bound.
+        void CheckShelfRoom(List<NetRun> nets)
+        {
+            var xs=new bool[boardWidth];
+            var ys=new bool[boardTop];
+            int left=xs.Length,right=-1,low=ys.Length,high=-1,bill=0;
+            foreach(var b in parts){
+                if(Stock.IsBelt(b.itemId))continue;
+                bill++;
+                if(Stock.IsArm(b.itemId))continue;
+                int x=(int)b.localOffset_x,y=(int)b.localOffset_y;
+                if(x<0 || x>=xs.Length || y<0 || y>=ys.Length || x!=b.localOffset_x || y!=b.localOffset_y)continue;
+                left=Math.Min(left,x);right=Math.Max(right,x);
+                low=Math.Min(low,y);high=Math.Max(high,y);
+                int dx=FixedPadding(b,true),dy=FixedPadding(b,false);
+                for(int i=Math.Max(0,x-dx);i<=Math.Min(xs.Length-1,x+dx);i++)xs[i]=true;
+                for(int i=Math.Max(0,y-dy);i<=Math.Min(ys.Length-1,y+dy);i++)ys[i]=true;
+            }
+            foreach(var net in nets)
+            foreach(var t in net.Tracks){
+                if(t.Tap==null || t.Makeup)continue;
+                var row=t.Tap.Row;
+                bill+=2*row.Units.Count;
+                int y=t.Tap.Y;
+                if(y<0 || y>=ys.Length || row.Y<0 || row.Y>=ys.Length)continue;
+                low=Math.Min(low,y);high=Math.Max(high,y);
+                for(int i=Math.Min(y,row.Y);i<=Math.Max(y,row.Y);i++)ys[i]=true;
+            }
+            int width=0,height=0;
+            for(int i=left;i<=right;i++)if(xs[i])width++;
+            for(int i=low;i<=high;i++)if(ys[i])height++;
+            if(width*height>MaxArea || bill>MaxParts)
+                throw new InvalidOperationException("固定设备和分拣接点已超过候选上限");
+        }
+
         void PackLine()
         {
             ink = coatCount > 0;
@@ -637,6 +686,7 @@ namespace FactoryCompass
             }
             var gates = aligned ? null : PaintGates(board);
             var nets = paths.Select(c => ConnectNet(c,board,gates)).ToList();
+            if(MaxArea!=int.MaxValue || MaxParts!=int.MaxValue)CheckShelfRoom(nets);
             board.Connect();
             foreach (var run in nets) EmitRun(run,board);
             if (aligned) Coating();

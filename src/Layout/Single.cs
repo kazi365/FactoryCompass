@@ -112,7 +112,9 @@ namespace FactoryCompass
             return AssembleOne(plan, plain, false, compact, null, dense, memo);
         }
 
-        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false, bool compact=false, FloorPlan floor=null, bool dense=false, Layout.PowerMemo memo=null, int refinement=0)
+        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false, bool compact=false,
+            FloorPlan floor=null, bool dense=false, Layout.PowerMemo memo=null, int refinement=0,
+            int maxArea=int.MaxValue,int maxParts=int.MaxValue)
         {
             var set = new ChainSheets(inventory.Facilities)
             {
@@ -120,7 +122,8 @@ namespace FactoryCompass
                 Joined = true,
                 Variant = inventory.Variant
             };
-            var layout = new Layout(inventory) { Coverage = memo, Refinement = refinement };
+            var layout = new Layout(inventory) { Coverage = memo, Refinement = refinement,
+                MaxArea=maxArea,MaxParts=maxParts };
             var whole = floor != null ? layout.FloorLine(floor,set) : compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set, compact, dense);
             set.Append(whole, 0);
             set.ReadUnits(plan);
@@ -1002,6 +1005,23 @@ namespace FactoryCompass
                 blueprint.desc = blueprint.desc.Substring(0, 184) + "…";
         }
 
+        internal int MaxArea=int.MaxValue,MaxParts=int.MaxValue;
+
+        // Power can add buildings or extend an edge. After contraction and
+        // belt stretching it cannot reduce either the bill or the envelope.
+        void CheckRoom(){
+            if(parts.Count>MaxParts)throw new InvalidOperationException("超过候选件数上限");
+            if(MaxArea==int.MaxValue)return;
+            float left=float.PositiveInfinity,right=float.NegativeInfinity;
+            float low=left,high=right;
+            foreach(var b in parts){
+                left=Math.Min(left,b.localOffset_x);right=Math.Max(right,b.localOffset_x);
+                low=Math.Min(low,b.localOffset_y);high=Math.Max(high,b.localOffset_y);
+            }
+            if((Math.Ceiling(right)-Math.Floor(left)+1)*(Math.Ceiling(high)-Math.Floor(low)+1)>MaxArea)
+                throw new InvalidOperationException("超过候选占地上限");
+        }
+
         internal Draft FactoryLine(SupplyChain plan, ChainSheets set, bool compact=false, bool dense=false)
         {
             one = set;
@@ -1058,6 +1078,7 @@ namespace FactoryCompass
             Docks();
             if (compact || Refinement!=0) CompactGrid();
             StretchLines();
+            if(MaxParts!=int.MaxValue || MaxArea!=int.MaxValue)CheckRoom();
             if (parts.Count > LayoutLimits.PageParts)
                 throw new InvalidOperationException(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品");
             if (compact || Coverage==null || shortShop || s.IntegratedMall) GridPower(compactEnds:compact || Refinement!=0);

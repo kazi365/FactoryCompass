@@ -282,6 +282,14 @@ namespace FactoryCompass
         // Every occupied slice is rigid unless all its objects are interior
         // cells of straight, level unit belts along this axis. A single prefix
         // sum then translates every retained object without changing order.
+        static int FixedPadding(BlueprintBuilding b,bool horizontal)
+        {
+            int pad=Math.Max(1,BodyPadding(b,horizontal));
+            // Native assemblers still collide at a three-cell horizontal
+            // pitch when there is no sorter on either facing side.
+            return horizontal && Stock.Pools[0].Contains(b.itemId)?Math.Max(2,pad):pad;
+        }
+
         void ContractAxis(BlueprintBuilding[] incoming, bool[] pinned, bool[] removed, bool horizontal)
         {
             Func<BlueprintBuilding,float> coord = horizontal ?
@@ -315,11 +323,7 @@ namespace FactoryCompass
                     reserve((int)Math.Floor(coord(b)), (int)Math.Ceiling(coord(b)));
                     continue;
                 }
-                int pad = Math.Max(1, BodyPadding(b, horizontal));
-                // All four native assembler models collide at a three-cell
-                // pitch. Retain the fourth cell even if both facing sides
-                // happen to have no sorters.
-                if (horizontal && Stock.Pools[0].Contains(b.itemId)) pad = Math.Max(pad, 2);
+                int pad = FixedPadding(b,horizontal);
                 reserve(x - pad, x + pad);
                 if (Tower(b.itemId)) towers.Add(x);
             }

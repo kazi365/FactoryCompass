@@ -111,7 +111,8 @@ namespace FactoryCompass {
             // Keep the historical four-axis path independent. The larger front
             // sees preset winners plus finite-feed layouts that four-axis
             // pruning could otherwise discard. Only scan on the cold worker.
-            void ComposeConstruction(Option[] measured,RecipeSearch search,Func<bool> stop,ref int tested,ref int forecasts){
+            void ComposeConstruction(Option[] measured,RecipeSearch search,Func<bool> stop,ref int tested,ref int forecasts,
+                ChainSheets.ModuleSamples samples){
                 var stock=search.root.Stock;
                 var leaders=new ChainSheets[OptimizeWeights.Presets.Length];
                 for(int i=0;i<leaders.Length;i++){
@@ -161,8 +162,8 @@ namespace FactoryCompass {
                     if(better!=null)published[i]=better.Page;
                 }
                 if(search.AutomaticCoating && stock.SprayRecipes==null)
-                    IndexProcesses(search,pool,published,stop,ref tested,ref forecasts);
-                FinishLeaders(pool,published,stock,stop,ref forecasts);
+                    IndexProcesses(search,pool,published,stop,ref tested,ref forecasts,samples);
+                FinishLeaders(pool,published,stock,stop,ref forecasts,samples);
                 var points=new List<ConstructionCost>();
                 var options=new Dictionary<ConstructionCost,Option>();
                 for(int i=0;i<pool.Count;i++){

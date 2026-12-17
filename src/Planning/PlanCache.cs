@@ -174,7 +174,7 @@ namespace FactoryCompass {
                     }
                 }
                 RefineLeaders(stock,stop,ref count,samples);
-                ComposeConstruction(measured,search,stop,ref tested,ref count);
+                ComposeConstruction(measured,search,stop,ref tested,ref count,samples);
                 return count;
             }
             ChainSheets Page(Option o){return fitted[o.Result.Pick.Layouts];}

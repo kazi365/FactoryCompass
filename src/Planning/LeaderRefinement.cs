@@ -40,8 +40,7 @@ namespace FactoryCompass
             // never re-normalize scores or move the comparison baseline.
             readonly Dictionary<ChainSheets,ChainSheets> finished=new Dictionary<ChainSheets,ChainSheets>();
             void FinishLeaders(List<MeasuredLayout> pool,ChainSheets[] published,Stock stock,
-                Func<bool> stop,ref int forecasts){
-                var samples=new ChainSheets.ModuleSamples();
+                Func<bool> stop,ref int forecasts,ChainSheets.ModuleSamples samples){
                 foreach(var c in pool.Where(t=>published.Contains(t.Page)).ToArray()){
                     if(stop())throw new OperationCanceledException();
                     var q=c.Page;
