@@ -218,7 +218,7 @@ namespace FactoryCompass {
                 return s.Spray==0?"off":s.SprayRecipes==null?"all":string.Join(",",s.SprayRecipes.OrderBy(i=>i));
             }
             static bool Supplied(MeasuredLayout c,Func<bool> stop,ref int forecasts,ChainSheets.ModuleSamples samples){
-                var q=c.Page;
+                var q=c.Sheets;
                 if(q.PackedSupply)return true;
                 var m=c.Owner.Model;
                 var s=c.Owner.Result.Pick.Modular && q.Single?m.Stock:c.Owner.Result.Equipment;
@@ -234,12 +234,12 @@ namespace FactoryCompass {
             // geometry anchors or into the construction ranking.
             void IndexProcesses(RecipeSearch search,List<MeasuredLayout> pool,ChainSheets[] published,
                 Func<bool> stop,ref int tested,ref int forecasts,ChainSheets.ModuleSamples samples){
-                var heavy=pool.Where(c=>published.Contains(c.Page) && c.Page.Coaters>=HeavySpray &&
-                    !c.Page.SpecialLine && !c.Page.BeltCopies && c.Owner.Model.Chain!=null).GroupBy(c=>RouteKey(c.Owner)).ToList();
+                var heavy=pool.Where(c=>published.Contains(c.Sheets) && c.Sheets.Coaters>=HeavySpray &&
+                    !c.Sheets.SpecialLine && !c.Sheets.BeltCopies && c.Owner.Model.Chain!=null).GroupBy(c=>RouteKey(c.Owner)).ToList();
                 foreach(var group in heavy){
                     if(stop())throw new OperationCanceledException();
                     var seed=group.First().Owner;
-                    var peers=pool.Where(c=>c.Owner.Model.Chain!=null && !c.Page.SpecialLine && !c.Page.BeltCopies &&
+                    var peers=pool.Where(c=>c.Owner.Model.Chain!=null && !c.Sheets.SpecialLine && !c.Sheets.BeltCopies &&
                         RouteKey(c.Owner)==group.Key && c.Owner.Auto.SetEquals(seed.Auto)).ToList();
                     var masks=new HashSet<string>(peers.Select(c=>Mask(c.Owner)));
                     try{
@@ -256,7 +256,7 @@ namespace FactoryCompass {
                                 if(option==null || !option.Auto.SetEquals(seed.Auto) ||
                                     !CanPublish(option.Model,option.Result.Pick,search.root.Stock))continue;
                                 var item=new MeasuredLayout(option,option.Result.Pick);
-                                if(!pool.Any(c=>c.Page==item.Page)){peers.Add(item);pool.Add(item);}
+                                if(!pool.Any(c=>c.Sheets==item.Sheets)){peers.Add(item);pool.Add(item);}
                             }
                         }
                     }catch(InvalidOperationException){
@@ -269,22 +269,22 @@ namespace FactoryCompass {
                         // With non-negative weights a later point cannot beat a
                         // verified earlier point that is no dearer on any axis.
                         // Keep separate masks and eligibility for each leader.
-                        if(!group.Any(a=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Page,c.Page) &&
-                            !safe.Any(p=>Mask(p.Owner)==Mask(c.Owner) && EligibleProcess(a.Page,p.Page) &&
-                                p.Page.Area<=c.Page.Area && p.Page.Parts<=c.Page.Parts &&
-                                p.Page.Power<=c.Page.Power && p.Page.Raw<=c.Page.Raw &&
-                                (c.Page.Coaters==0 || p.Page.Coaters>0))))continue;
+                        if(!group.Any(a=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Sheets,c.Sheets) &&
+                            !safe.Any(p=>Mask(p.Owner)==Mask(c.Owner) && EligibleProcess(a.Sheets,p.Sheets) &&
+                                p.Sheets.Area<=c.Sheets.Area && p.Sheets.Parts<=c.Sheets.Parts &&
+                                p.Sheets.Power<=c.Sheets.Power && p.Sheets.Raw<=c.Sheets.Raw &&
+                                (c.Sheets.Coaters==0 || p.Sheets.Coaters>0))))continue;
                         if(Supplied(c,stop,ref forecasts,samples))safe.Add(c);
                     }
                     foreach(var a in group){
-                        var choices=safe.Where(c=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Page,c.Page)).ToList();
-                        if(choices.Count>0)processes.Add(a.Page,choices);
+                        var choices=safe.Where(c=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Sheets,c.Sheets)).ToList();
+                        if(choices.Count>0)processes.Add(a.Sheets,choices);
                     }
                 }
                 for(int i=0;i<published.Length;i++){
                     if(published[i]==null)continue;
                     var next=ProcessChoice(published[i],OptimizeWeights.Presets[i]);
-                    if(next!=null)published[i]=next.Page;
+                    if(next!=null)published[i]=next.Sheets;
                 }
             }
             static bool EligibleProcess(ChainSheets pick,ChainSheets q){
@@ -300,7 +300,7 @@ namespace FactoryCompass {
                 double score=1;
                 MeasuredLayout best=null;
                 foreach(var c in choices){
-                    var q=c.Page;
+                    var q=c.Sheets;
                     if((balanced || w.Raw>=.5) && q.Raw>pick.Raw)continue;
                     if(balanced && (q.Coaters==0 || q.Power>pick.Power))continue;
                     double value=q.Metrics.Score(w,pick.Metrics);

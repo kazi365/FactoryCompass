@@ -22,8 +22,8 @@ namespace FactoryCompass
             sealed class MeasuredLayout
             {
                 internal readonly Option Owner;
-                internal readonly ChainSheets Page;
-                internal MeasuredLayout(Option owner,ChainSheets page){Owner=owner;Page=page;}
+                internal readonly ChainSheets Sheets;
+                internal MeasuredLayout(Option owner,ChainSheets page){Owner=owner;Sheets=page;}
             }
             sealed class Improvements
             {
@@ -31,7 +31,7 @@ namespace FactoryCompass
                 internal readonly Objective Minimum;
                 internal Improvements(List<MeasuredLayout> choices){
                     Choices=choices;
-                    Minimum=Objective.Min(choices.Select(c=>c.Page.Metrics));
+                    Minimum=Objective.Min(choices.Select(c=>c.Sheets.Metrics));
                 }
             }
             readonly Dictionary<ChainSheets,Improvements> improvements=new Dictionary<ChainSheets,Improvements>();
@@ -41,9 +41,9 @@ namespace FactoryCompass
             readonly Dictionary<ChainSheets,ChainSheets> finished=new Dictionary<ChainSheets,ChainSheets>();
             void FinishLeaders(List<MeasuredLayout> pool,ChainSheets[] published,Stock stock,
                 Func<bool> stop,ref int forecasts,ChainSheets.ModuleSamples samples){
-                foreach(var c in pool.Where(t=>published.Contains(t.Page)).ToArray()){
+                foreach(var c in pool.Where(t=>published.Contains(t.Sheets)).ToArray()){
                     if(stop())throw new OperationCanceledException();
-                    var q=c.Page;
+                    var q=c.Sheets;
                     var o=c.Owner;
                     var m=o.Model;
                     if(m.Chain==null || q.SpecialLine || q.IntegratedMall || q.BeltCopies)continue;
@@ -67,9 +67,9 @@ namespace FactoryCompass
             {
                 for(int i=0;i<selectable;i++){
                     if(stop())throw new OperationCanceledException();
-                    var pick=pool[i].Page;
-                    var better=pool.Where(c=>c.Page.Raw<=pick.Raw+1e-9 && pick.DominantLayout(c.Page) &&
-                        (!c.Page.Staggered || pick.Staggered || c.Page.Readability<=pick.Readability)).ToList();
+                    var pick=pool[i].Sheets;
+                    var better=pool.Where(c=>c.Sheets.Raw<=pick.Raw+1e-9 && pick.DominantLayout(c.Sheets) &&
+                        (!c.Sheets.Staggered || pick.Staggered || c.Sheets.Readability<=pick.Readability)).ToList();
                     if(better.Count>0)improvements.Add(pick,new Improvements(better));
                 }
             }
@@ -80,10 +80,10 @@ namespace FactoryCompass
                 // Stable ties follow cold measurement order. Warm switches
                 // only read scalar metrics, including for custom weights.
                 var best=group.Choices[0];
-                double score=best.Page.Metrics.Score(w,group.Minimum);
+                double score=best.Sheets.Metrics.Score(w,group.Minimum);
                 for(int i=1;i<group.Choices.Count;i++){
                     var next=group.Choices[i];
-                    double value=next.Page.Metrics.Score(w,group.Minimum);
+                    double value=next.Sheets.Metrics.Score(w,group.Minimum);
                     if(value<score){best=next;score=value;}
                 }
                 return best;

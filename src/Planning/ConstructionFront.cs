@@ -135,8 +135,8 @@ namespace FactoryCompass {
                 }
                 int selectable=pool.Count;
                 if(stock.AutoSpray && stock.SprayRecipes==null && stock.Spray!=2){
-                    var source=pool.Where(c=>leaders.Contains(c.Page) && c.Page.Layouts.Pages.Count==1 && c.Page.Facilities.Towers.Count==0)
-                        .OrderBy(c=>Array.IndexOf(leaders,c.Page)).Select(c=>c.Owner).FirstOrDefault(o=>o.Auto.Count==0 &&
+                    var source=pool.Where(c=>leaders.Contains(c.Sheets) && c.Sheets.Layouts.Pages.Count==1 && c.Sheets.Facilities.Towers.Count==0)
+                        .OrderBy(c=>Array.IndexOf(leaders,c.Sheets)).Select(c=>c.Owner).FirstOrDefault(o=>o.Auto.Count==0 &&
                             o.Model.Chain!=null && o.Model.Stock.Spray==1 && o.Result.Pick.Single &&
                             o.Result.Pick.Coaters>1 && !o.Result.Pick.SpecialLine);
                     if(source!=null){
@@ -159,7 +159,7 @@ namespace FactoryCompass {
                 for(int i=0;i<leaders.Length;i++){
                     if(leaders[i]==null)continue;
                     var better=Improvement(leaders[i],OptimizeWeights.Presets[i]);
-                    if(better!=null)published[i]=better.Page;
+                    if(better!=null)published[i]=better.Sheets;
                 }
                 if(search.AutomaticCoating && stock.SprayRecipes==null)
                     IndexProcesses(search,pool,published,stop,ref tested,ref forecasts,samples);
@@ -168,7 +168,7 @@ namespace FactoryCompass {
                 var options=new Dictionary<ConstructionCost,Option>();
                 for(int i=0;i<pool.Count;i++){
                     var o=pool[i].Owner;
-                    var q=pool[i].Page;
+                    var q=pool[i].Sheets;
                     var cost=new ConstructionCost(q,o.Model.Product,Array.IndexOf(published,q),stop);
                     costs.Add(q,cost);
                     if(i<constructionCount && (leaders.Contains(q)||q.PackedSupply)){

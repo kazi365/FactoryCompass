@@ -314,14 +314,14 @@ namespace FactoryCompass {
                 var better=Improvement(pick,w);
                 if(better!=null){
                     choice=better.Owner;
-                    pick=better.Page;
+                    pick=better.Sheets;
                     if(pick.Coaters>0)coatedAlternative=0;
                 }
                 var process=ProcessChoice(pick,w);
                 if(process!=null){
-                    coatedAlternative=process.Page.Coaters==0?pick.Raw:0;
+                    coatedAlternative=process.Sheets.Coaters==0?pick.Raw:0;
                     choice=process.Owner;
-                    pick=process.Page;
+                    pick=process.Sheets;
                 }
                 ChainSheets page;
                 if(finished.TryGetValue(pick,out page))pick=page;
