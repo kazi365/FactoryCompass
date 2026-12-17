@@ -4,8 +4,12 @@ param([Parameter(Mandatory)][string]$GameRoot,[Parameter(Mandatory)][string]$Fix
       [ValidateSet('Standard','Rare','Economy')][string]$Preference='Standard',
       [ValidateSet('Balanced','Compact','Economy','Resources','Construction')][string]$Preset='Balanced',
       [switch]$AutoSpray,[string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),[switch]$LayoutChecks,[string]$SupplyCsv='',
-      [string]$SpraySamples='')
+      [string]$SpraySamples='', [switch]$FixedTiers)
 $ErrorActionPreference='Stop'
+if($FixedTiers){
+    if($LayoutChecks -or $CasePattern -ne '.'){throw 'FixedTiers runs the complete 12 x 3 x 4 matrix separately'}
+    if(!$SupplyCsv){$SupplyCsv=[IO.Path]::ChangeExtension($Csv,'supply.csv')}
+}
 $mg=Join-Path $GameRoot 'DSPGAME_Data\Managed'
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $refs='mscorlib','System','System.Core','netstandard','UnityEngine.CoreModule','Assembly-CSharp'|ForEach-Object {"/r:$mg\$_.dll"}
@@ -53,7 +57,7 @@ try {
         [ChainTests]::SupplyCsv=[IO.Path]::GetFullPath($SupplyCsv)
         'case,id,name,mode,kind,goal,baseline,exact,half,weak,inputs,starved,missing,issue,budget,pages,parts,area,drug,bottles,initial,first,seconds,expected,limited,blocked,side,cut,maxBudget,strict,reserve5,reserveSafe,day,daySafe,oneInput,oneRate'|Set-Content -LiteralPath $SupplyCsv -Encoding utf8
     }
-    [ChainTests]::Benchmark([IO.Path]::GetFullPath($Fixture),[IO.Path]::GetFullPath($Csv),$Blueprints,$CasePattern,$Preference,$LayoutChecks.IsPresent,$Preset,$AutoSpray.IsPresent)
+    [ChainTests]::Benchmark([IO.Path]::GetFullPath($Fixture),[IO.Path]::GetFullPath($Csv),$Blueprints,$CasePattern,$Preference,$LayoutChecks.IsPresent,$Preset,$AutoSpray.IsPresent,$FixedTiers.IsPresent)
     if($SupplyCsv){
         $audited=@(Import-Csv -LiteralPath $SupplyCsv)
         $count=$audited.Count
@@ -62,6 +66,13 @@ try {
         $baseCount=@(Import-Csv -LiteralPath $Csv).Count
         if(!$count -or $count -ne $baseCount -or [ChainTests]::SupplyErrors){
             throw "Supply audit incomplete or invalid. Measured $count of $baseCount, errors $([ChainTests]::SupplyErrors)"
+        }
+        if($FixedTiers){
+            $keys=@($audited.case | Sort-Object -Unique)
+            $short=@($audited | Where-Object { $_.seconds -ne '21600' })
+            if($count -ne 144 -or $keys.Count -ne 144 -or $met -ne 144 -or $short.Count){
+                throw "Fixed tiers require 144 distinct six-hour strict passes, got $met of $count"
+            }
         }
     }
 } finally {

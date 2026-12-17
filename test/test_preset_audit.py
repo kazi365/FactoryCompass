@@ -1,11 +1,12 @@
 """Synthetic checks for the preset audit's comparison and aggregation rules."""
 import sys
 import unittest
+from unittest.mock import patch
 from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from PresetAudit import dominates, same_inlets, spray_table
+from PresetAudit import dominates, installed_tiers, main, same_inlets, spray_table
 
 
 class PresetAuditTests(unittest.TestCase):
@@ -32,6 +33,22 @@ class PresetAuditTests(unittest.TestCase):
         row, = spray_table(runs)
         self.assertEqual((row["areaDelta"], row["machinesDelta"]), (12, 1))
         self.assertEqual(row["perMachine"], row["manualPerMachine"])
+
+    def test_installed_transport_includes_every_tier(self):
+        self.assertEqual(installed_tiers({2003, 2001}, 2000, 3), "1+3")
+        self.assertEqual(installed_tiers({2014}, 2010, 4), "4")
+        self.assertEqual(installed_tiers(set(), 2010, 4), "0")
+        with self.assertRaises(ValueError):
+            installed_tiers({2011}, 2000, 3)
+
+    @patch("builtins.print")
+    @patch("PresetAudit.audit")
+    def test_dominance_exit_includes_non_auto_pairs(self, audit, _print):
+        audit.return_value = {"dominance": {"pairs": 1, "bothAuto": 0}}
+        self.assertEqual(main(["run"]), 0)
+        self.assertEqual(main(["run", "--check-dominance"]), 1)
+        audit.return_value = {"dominance": {"pairs": 0, "bothAuto": 0}}
+        self.assertEqual(main(["run", "--check-dominance"]), 0)
 
 
 if __name__ == "__main__":

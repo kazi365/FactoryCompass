@@ -2,7 +2,7 @@
 
 For each MODE supply MODE.csv, MODE-stats.csv (LayoutStats) and
 MODE-pages/nodes.csv (TopologyChecks -ReadPages). Run, for example:
-    python -B test/PresetAudit.py path/to/run --out path/to/report
+    python -B test/PresetAudit.py path/to/run --out path/to/report --check-dominance
 
 The dominance table contains all ordered pairs. Counts use distinct losing
 (mode, case) keys. Neither inlet equality nor equipment equality is assumed
@@ -55,6 +55,12 @@ def write_csv(path, fields, data):
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
         w.writerows(data)
+
+
+def installed_tiers(ids, base, levels):
+    if any(item <= base or item > base + levels for item in ids):
+        raise ValueError(f"Unexpected transport IDs {ids}")
+    return "+".join(str(item - base) for item in sorted(ids)) or "0"
 
 
 def scan(root, mode, rows):
@@ -117,8 +123,14 @@ def scan(root, mode, rows):
         if (not r["machines"] or r["maxParts"] != r["largest"]
                 or any(r[k] != r["totals"][k] for k in ("area", "parts", "towers", "belts", "coaters"))):
             raise ValueError(f"{mode}/{key}: benchmark totals disagree with pages")
-        for k in ("beltIds", "armIds"):
-            r[k] = " ".join(map(str, sorted(r[k])))
+        for part, base, levels in (("belt", 2000, 3), ("arm", 2010, 4)):
+            ids, tier = part + "Ids", part + "Tier"
+            # Historical exports predate these columns. Validate the full
+            # physical mix whenever either new column is present.
+            if "beltTier" in r or "armTier" in r:
+                if r.get(tier) != installed_tiers(r[ids], base, levels):
+                    raise ValueError(f"{mode}/{key}: {tier} disagrees with topology")
+            r[ids] = " ".join(map(str, sorted(r[ids])))
     return sorted(multi, key=lambda p: (p["case"], p["page"]))
 
 
@@ -171,6 +183,8 @@ def audit(root, out):
     write_csv(out / "multipage.csv", columns, page_rows)
     write_csv(out / "small-pages.csv", columns, (r for r in page_rows if r["machines"] <= 2))
     summary = {}
+    summary["dominance"] = dict(pairs=len(pairs), bothAuto=sum(r["bothAuto"] for r in pairs),
+                                affected=len({(r["mode"], r["case"]) for r in pairs}))
     for mode, group in multi.items():
         affected = {x["case"] for x in pairs if x["mode"] == mode}
         auto = {x["case"] for x in pairs if x["mode"] == mode and x["bothAuto"]}
@@ -189,15 +203,18 @@ def audit(root, out):
     return summary
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--out", type=Path)
-    args = parser.parse_args()
+    parser.add_argument("--check-dominance", action="store_true",
+                        help="Fail on any dominated pair across all six modes, after writing the full audit")
+    args = parser.parse_args(argv)
     report = audit(args.root, args.out or args.root / "preset-audit")
     for name, value in report.items():
         print(name, value)
+    return int(args.check_dominance and report["dominance"]["pairs"] > 0)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

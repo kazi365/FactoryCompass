@@ -57,7 +57,7 @@ public static partial class ChainTests {
     }
     sealed class Scenario {
         public string Name;
-        public int Id,Rate,Special,Cap,Height;
+        public int Id,Rate,Special,Cap,Height,BeltTier,ArmTier;
         public bool Tower,NoStations;
         public int Width;
         public Scenario(string n,int id,int rate,bool tower=false,int special=0,int cap=0,int height=0){
@@ -98,7 +98,25 @@ public static partial class ChainTests {
         yield return new Scenario("flow-1610",1610,6);
         yield return new Scenario("flow-2014",2014,6);
     }
-    public static void Benchmark(string file,string dest,string folder,string pattern,string preference,bool layoutChecks,string preset,bool autoSpray){
+    // Use the production rates of the normal base cases. Each combination
+    // goes through the same planner, blueprint validation and finite supply.
+    static IEnumerable<Scenario> FixedTierCases(Planner p){
+        int[] products={1101,1103,1116,1203,1204,1301,1303,1501,1613,6001,6004,6006};
+        var cases=Scenarios(p).Where(sc=>sc.Name.StartsWith("base-")).ToDictionary(sc=>sc.Id);
+        foreach(int id in products)
+        for(int belt=1;belt<=3;belt++)
+        for(int arm=1;arm<=4;arm++)
+            yield return new Scenario("tier-"+id+"-b"+belt+"-a"+arm,id,cases[id].Rate){
+                BeltTier=belt,ArmTier=arm};
+    }
+    // A zero selector means auto. Report the actual installed tiers across
+    // every page, including mixed runs, rather than a zero from that selector.
+    static string InstalledTiers(HashSet<int> installed,int[] ids){
+        var levels=Enumerable.Range(1,ids.Length).Where(i=>installed.Contains(ids[i-1]))
+            .Select(i=>i.ToString(CultureInfo.InvariantCulture)).ToArray();
+        return levels.Length==0?"0":string.Join("+",levels);
+    }
+    public static void Benchmark(string file,string dest,string folder,string pattern,string preference,bool layoutChecks,string preset,bool autoSpray,bool fixedTiers=false){
         Stock basic;var p=Vanilla(file,out basic);
 #if FC020
         p.Preference=(RoutePreference)Enum.Parse(typeof(RoutePreference),preference,true);
@@ -109,10 +127,11 @@ public static partial class ChainTests {
         int total=0,ok=0,pass=0;
         using(var log=new StreamWriter(dest,false,new System.Text.UTF8Encoding(true))){
             log.AutoFlush=true;
-            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate,preference,width,noStations,preset,raw,blocked,sideBlocked,waiting,processMs,candidates,coaters,bottles,inputs,steadyWaiting,backpressure,fatalBlocked,steadySideBlocked");
-            var scenarios=layoutChecks?LayoutCases():Scenarios(p);
+            log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate,preference,width,noStations,preset,raw,blocked,sideBlocked,waiting,processMs,candidates,coaters,bottles,inputs,steadyWaiting,backpressure,fatalBlocked,steadySideBlocked,beltTier,armTier");
+            var scenarios=fixedTiers?FixedTierCases(p):layoutChecks?LayoutCases():Scenarios(p);
             foreach(var sc in scenarios.Where(v=>Regex.IsMatch(v.Name,pattern))){
                 var s=basic.Fresh();int id=sc.Id;
+                if(fixedTiers){s.BeltTier=sc.BeltTier;s.ArmTier=sc.ArmTier;}
                 s.Limit=sc.Cap;s.SiteHeight=sc.Height;s.SiteWidth=sc.Width;
                 if(sc.NoStations)s.Unlocked=x=>x!=GameIds.PLS&&x!=GameIds.ILS&&basic.Unlocked(x);
                 if(sc.Tower){s.Dock=1;s.StationStack=4;s.Tier=3;}
@@ -218,6 +237,10 @@ public static partial class ChainTests {
                 }catch(Exception e){why=e.Message;}
                 t.Stop();
                 var pieces=q==null?new BlueprintBuilding[0]:q.Layouts.Pages.SelectMany(b=>b.buildings).ToArray();
+                var installed=new HashSet<int>(pieces.Select(b=>(int)b.itemId));
+                string beltTier=InstalledTiers(installed,Stock.Belts),armTier=InstalledTiers(installed,Stock.Arms);
+                if(fixedTiers && why=="" && (beltTier!=sc.BeltTier.ToString() || armTier!=sc.ArmTier.ToString()))
+                    why="Installed transport tiers "+beltTier+"/"+armTier+" do not match pins";
                 bool success=why=="";
 #if FC030
                 bool met=success&&AutoPlan.Safe(q.Trial);
@@ -248,6 +271,7 @@ public static partial class ChainTests {
 #else
                     ,"","","",""
 #endif
+                    ,beltTier,armTier
                 }.Select(Cell).ToArray()));
                 if(layoutChecks)Console.WriteLine("{0}: {1} {2}",sc.Name,met?"OK":"FAILED",success?"rate="+q.Trial.Rate[id]:why);
                 else if(total%25==0||!success)Console.WriteLine("{0}: {1} {2}",total,sc.Name,why);
@@ -255,5 +279,6 @@ public static partial class ChainTests {
         }
         Console.WriteLine("Total {0} valid {1} target {2}",total,ok,pass);
         if(layoutChecks&&(total==0||pass!=total))throw new InvalidOperationException("Layout regression: "+pass+"/"+total);
+        if(fixedTiers && (total!=144 || pass!=total))throw new InvalidOperationException("Fixed transport tiers: "+pass+"/"+total);
     }
 }
