@@ -317,7 +317,7 @@ public static partial class ChainTests {
         Recipe(p,0,48,2301,120,1,1101,4,1301,2,1202,2,1201,2);
         return p;
     }
-    static void CheckBus(ShopPlan plan){
+    static void CheckBus(ShopPlan plan,bool edited=false){
         var q=plan.Layout;
         var bp=q.Layouts.Pages.Single();
         var strip=q.Layouts.Strips.Single();
@@ -327,7 +327,12 @@ public static partial class ChainTests {
         A(feeds.Length==feeds.Distinct().Count()&&inputs.OrderBy(i=>i).SequenceEqual(feeds.OrderBy(i=>i)),"exactly one port per ingredient");
         A(strip.InletQuantities.Count==feeds.Length&&strip.InletQuantities.All(n=>n>0),"complete inlet quantities");
         A(!q.Single&&q.Joined&&q.IntegratedMall,"dedicated shared bus");
-        A(strip.Ore?feeds.All(ShopPlanner.Raw):!feeds.Any(ShopPlanner.Raw)&&plan.Chain.Steps.All(n=>n.Kind==0),"mixed shop boundary");
+        if(edited){
+            A(strip.Ore==feeds.All(ShopPlanner.Raw),"ore label follows actual supply");
+            var bill=new ShopDemand(plan.Chain,q.Shelf).Incoming;
+            A(new HashSet<int>(feeds).SetEquals(bill.Keys),"manual supply matches demand");
+            for(int i=0;i<feeds.Length;i++)Eq(bill[feeds[i]],strip.InletQuantities[i]);
+        }else A(strip.Ore?feeds.All(ShopPlanner.Raw):!feeds.Any(ShopPlanner.Raw)&&plan.Chain.Steps.All(n=>n.Kind==0),"mixed shop boundary");
         A(!q.Bots||heads.Count==0,"no exposed dispenser input belts");
         if(q.TowerIn){
             int slots=plan.Stock.Dock==1||plan.Stock.DockWarper?4:5;

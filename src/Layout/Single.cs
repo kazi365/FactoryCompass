@@ -732,13 +732,7 @@ namespace FactoryCompass
             int kind = band.N.Kind;
             // Port order follows the physical socket transforms. South ports
             // are not consecutively numbered, including on the rotated refinery.
-            if (kind == 3)
-            {
-                if (side == 0)
-                    return Socket(machine, port == 3 ? 7 : port, (port - 1) * .796f, 1.67f);
-                int shift = port == 2 ? -1 : port == 3 ? 2 : port;
-                return Socket(machine, 5 - shift, shift * .796f, -.716f);
-            }
+            if (kind == 3) return ChemicalPort(machine, side, port);
             if (kind == 4)
             {
                 if (side == 0)
@@ -754,6 +748,13 @@ namespace FactoryCompass
                 return Socket(machine, 1 + shift, shift * .796f, -.875f);
             }
             return new End(machine, side, new[] { 0, -1, 1 }[port]);
+        }
+        End ChemicalPort(BlueprintBuilding machine, int side, int port)
+        {
+            if (side == 0)
+                return Socket(machine, port == 3 ? 7 : port, (port - 1) * .796f, 1.67f);
+            int shift = port == 2 ? -1 : port == 3 ? 2 : port;
+            return Socket(machine, 5 - shift, shift * .796f, -.716f);
         }
 
         // A collider releases both outputs in the same cycle. An unrestricted

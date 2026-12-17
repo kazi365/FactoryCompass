@@ -92,39 +92,83 @@ namespace FactoryCompass {
         bool Fits(ShopPlan p){
             return p!=null&&(stock.Limit<=0||p.Layout.Parts<=stock.Limit);
         }
-        // A cut is a boundary for the whole shop, never for one branch.
-        // In particular, the component bus stops before every smelter.
+        // One decision per material across all shelves. The preset supplies
+        // the defaults for the rest of the graph.
         internal static bool Raw(int id){return id>=GameIds.Water&&id<=GameIds.LastRawResource;}
-        static bool Component(int id){
+        internal static bool Component(int id){
             return id>GameIds.LastRawResource&&id!=GameIds.Hydrogen&&id!=GameIds.Deuterium&&id!=GameIds.Photon;
         }
         internal static bool IsOre(SupplyChain plan){
             var ids=plan.Active.Where(n=>n.Import>1e-7).Select(n=>n.Id).ToArray();
-            if(ids.Length>0&&ids.All(Raw))return true;
-            if(ids.Length==0||!ids.All(Component)||plan.Steps.Any(n=>n.Kind!=0))
-                throw new InvalidOperationException("不能混接原矿与零件。请统一使用原矿，或接入已加工的零件。");
-            return false;
+            return ids.Length>0&&ids.All(Raw);
+        }
+        internal static string FeedName(IEnumerable<int> ids){
+            return !ids.Any(Raw)?"零件总线":ids.All(Raw)?"纯原矿":"原矿 + 零件";
+        }
+        internal static bool OnBus(Need n){
+            return n.Recipe!=null&&n.Recipe.Out.Length==1&&
+                (n.Kind==0||n.Kind==1||n.Kind==3&&!n.IsFinal&&n.Recipe.In.Length<=3);
+        }
+        // A mixed bus can spend most of its startup filling an unrelated
+        // branch. Shorten the deepest optional inputs first. Keep at least
+        // one ore inlet and never cross a manually selected step.
+        void ShortenMixedBus(HashSet<int> edge){
+            var current=Graph(edge,true);
+            if(!current.Active.Any(n=>n.Import>1e-7&&Raw(n.Id)))return;
+            var depth=new Dictionary<int,int>();
+            var branches=new List<Need>();
+            foreach(var n in current.Steps.Reverse()){
+                depth[n.Id]=1+n.Recipe.In.Where(depth.ContainsKey).Select(id=>depth[id]).DefaultIfEmpty(0).Max();
+                if(!keep.Contains(n.Id)&&Component(n.Id))branches.Add(n);
+            }
+            int trials=0;
+            foreach(var n in branches.OrderByDescending(n=>depth[n.Id]).ThenByDescending(n=>n.Kind).ThenBy(n=>n.Id)){
+                if(trials>=6||Fits(best)&&Prompt(best))break;
+                if(!current.Nodes.ContainsKey(n.Id))continue;
+                var cut=new HashSet<int>(edge){n.Id};
+                var next=Graph(cut,true);
+                if(!next.Active.Any(a=>a.Import>1e-7&&Raw(a.Id)))continue;
+                edge=cut;current=next;trials++;
+                TryLayout(edge);
+            }
         }
         Func<bool> canceled;
         public ShopPlan Choose(Func<bool> stop=null){
             canceled=stop??(()=>false);
             if(canceled())throw new OperationCanceledException();
             full=Graph(external,true);
-            foreach(var n in full.Steps.Reverse())
-                if(n.Recipe.In.Any(keep.Contains))keep.Add(n.Id);
+            bool edited=full.Active.Any(n=>!n.IsFinal&&(keep.Contains(n.Id)||external.Contains(n.Id)));
+            full.KeepConsumers(keep,external);
+            foreach(var n in full.Active.Where(n=>keep.Contains(n.Id)&&!OnBus(n)))
+                throw new InvalidOperationException(stock.Name(n.Id)+" 无法在超市内自制，"+
+                    (n.Recipe==null?n.Boundary:"该配方需要专用产线")+"。");
             bool tower=stock.Dock>0,delivery=stock.Mode==2;
             bool local=full.Active.Any(n=>Component(n.Id)&&!keep.Contains(n.Id)&&Covered(n));
             int oreParts=0;
-            if(!tower&&!delivery&&stock.ShopBoundary!=2&&external.Count==0){
-                var ore=TryLayout(external);
-                if(ore!=null&&!Fits(ore))oreParts=ore.Layout.Parts;
+            bool preferOre=stock.ShopBoundary==1;
+            if(!tower&&!delivery&&stock.ShopBoundary!=2&&(edited||preferOre||IsOre(full)&&full.Steps.All(n=>n.Kind<=1))){
+                var edge=new HashSet<int>(external);
+                // Stop at the first unsupported process on each path. A
+                // required step was already checked above and cannot be cut.
+                foreach(var n in full.Steps.Where(n=>!OnBus(n)))edge.Add(n.Id);
+                var ore=TryLayout(edge);
+                if(ore==null?preferOre&&edge.Count>0:ore.External.Count>0){
+                    if(Fits(ore))ore=Accelerate(ore);
+                    if(preferOre){
+                        if(Fits(ore)&&Prompt(ore))return ore;
+                        ShortenMixedBus(edge);
+                        if(best!=null)return ore==best?ore:Accelerate(best);
+                    }
+                    if(Fits(ore)&&!local&&Prompt(ore))return ore;
+                }
+                if(ore!=null&&ore.External.Count==0&&!Fits(ore))oreParts=ore.Layout.Parts;
                 // A fully served starter batch may take just over one minute
                 // to start the last shelf. Keep the single ore page if it fits.
                 if(Fits(ore)&&!local&&ServedStarter(ore))return ore;
-                if(ore!=null&&(stock.ShopBoundary==1||Fits(ore)&&!local&&
+                if(ore!=null&&(preferOre||Fits(ore)&&!local&&
                     (stock.Limits.Count==0?ore.Service==null||ore.Service.Fulfilment>=.999:ore.Layout.Balanced&&Prompt(ore))))return Accelerate(ore);
             }
-            if(stock.ShopBoundary==1)throw new InvalidOperationException(error!=""?error:"该组合无法从纯原矿生产。");
+            if(preferOre)throw new InvalidOperationException(error!=""?error:"无法按原矿优先接通这组配方，请调整外接材料。");
             // Simulate cuts at the actual recipes. Common single-step parts
             // can be made at the head of the bus to avoid extra inputs.
             var known=new HashSet<string>();
@@ -143,7 +187,7 @@ namespace FactoryCompass {
                 }
                 var demand=Graph(edge,true);
                 var feeds=demand.Active.Where(n=>n.Import>1e-7).ToArray();
-                if(feeds.Any(n=>!Component(n.Id))||demand.Steps.Any(n=>n.Kind!=0))continue;
+                if(!edited&&(feeds.Any(n=>!Component(n.Id))||demand.Steps.Any(n=>n.Kind!=0)))continue;
                 if(tower){
                     int count=feeds.Count(n=>stock.Dock!=2||!stock.DockWarper||n.Id!=GameIds.SpaceWarper);
                     if(count>FeedLimit(stock))continue;
@@ -152,7 +196,7 @@ namespace FactoryCompass {
                 TryLayout(edge);
             }
             if(best==null)throw new InvalidOperationException(error!=""?error:
-                tower?"三塔最多接入 "+FeedLimit(stock)+" 种零件。"+GroupAdvice:"这组配方无法统一为纯原矿或零件入口，请调整建筑或恢复自动。");
+                tower?"三塔最多接入 "+FeedLimit(stock)+" 种材料。"+GroupAdvice:"这组配方无法接通，请调整材料或恢复自动。");
             var chosen=Accelerate(best);
             if(oreParts>0&&chosen.External.Count>0){
                 chosen.OrePreviewParts=oreParts;
@@ -210,9 +254,8 @@ namespace FactoryCompass {
             try{
                 if(canceled())throw new OperationCanceledException();
                 var plan=Graph(buy,false,parallel);
-                IsOre(plan);
                 var s=stock.Fresh();s.ShopPattern=pattern;
-                var inputs=plan.Active.Where(n=>n.Import>1e-7&&Component(n.Id)).ToList();
+                var inputs=plan.Active.Where(n=>n.Import>1e-7&&!Raw(n.Id)).ToList();
                 var sheet=ChainSheets.Mall(plan,s,canceled);
                 var option=new ShopPlan{
                     Stock=s,Chain=plan,Layout=sheet,

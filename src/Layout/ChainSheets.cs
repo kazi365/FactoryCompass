@@ -40,7 +40,6 @@ namespace FactoryCompass {
             return Mall(plan,source,null);
         }
         internal static ChainSheets Mall(SupplyChain plan,Stock source,Func<bool> stop){
-            bool ore=ShopPlanner.IsOre(plan);
             if(plan.Active.Any(n=>n.Borrow>1e-7))throw new InvalidOperationException("一体超市不能依赖本星的临时余量");
             var s=source.Fresh();
             s.IntegratedMall=true;s.Suite=true;s.Feed=0;s.Shape=0;
@@ -71,7 +70,7 @@ namespace FactoryCompass {
             bp.shortDesc="一体超市 "+name;
             string supply=string.Join("、",draft.Strips[0].Feeds.Select(s.Name).ToArray());
             string mode=shop.TowerIn?(s.Dock==1?"行星塔":"星际塔"):shop.Bots?"配送箱":"传送带";
-            string description=Layout.TowerHint(bp)+(ore?"纯原矿":"零件总线")+" · "+mode+"    "+supply+"。"+
+            string description=Layout.TowerHint(bp)+ShopPlanner.FeedName(draft.Strips[0].Feeds)+" · "+mode+"    "+supply+"。"+
                 (shop.TowerIn?"设置对端供应并补充运输机。":shop.Bots?"设置供货箱并补充配送运输机。":"按带头图标接入。")+
                 "接通电网，从两侧成品箱取货。";
             if(!shop.Bots&&!shop.TowerIn)description+=draft.Strips[0].Form==8?"带头标本批用量。":"带头标每分钟用量。";

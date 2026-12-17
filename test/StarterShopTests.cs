@@ -16,6 +16,71 @@ public static partial class ChainTests{
  static ShopPlan BuildEarly(Planner p,Stock s,int[] ids,double rate=1){
   return new ShopPlanner(p,s,i=>i,Basket(ids),rate,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).Choose();
  }
+#if STARTER_COLD
+ static void CheckShopOverrides(Planner p,Stock basic){
+  var local=new Dictionary<int,LocalFeed>{{1402,new LocalFeed{Stock=100,Made=1000,Measured=true}}};
+  Func<int[],int,int[],int[],ShopPlan> build=(ids,mode,buy,make)=>{
+   var s=EarlyShop(p,basic,ids,300);
+   s.ShopBoundary=Math.Min(2,mode);
+   if(mode==3){s.Mode=2;s.CanDeliver=true;}
+   if(mode>=4)s.Dock=mode-3;
+   if(ids.Contains(2305)){s.Unlocked=basic.Unlocked;s.BeltTier=s.ArmTier=3;s.Tier=0;}
+   var o=new ShopPlanner(p,s,i=>i,Basket(ids),1,new HashSet<int>(buy),new HashSet<int>(make),local).Choose();
+   CheckBus(o,true);
+   A(o.Layout.Parts<=s.Limit&&o.Service!=null&&o.Service.Fulfilment>=.999999&&
+     o.Service.First.Count==ids.Length,"all edited shelves must refill");
+   return o;
+  };
+  var four=new[]{2001,2011,2101,2201};
+  var gear=build(four,1,new[]{1201},new int[0]);
+  A(new HashSet<int>(gear.Layout.Layouts.Strips[0].Feeds).SetEquals(new[]{1001,1002,1005,1201})&&
+    !gear.Layout.Units.ContainsKey(1201)&&gear.Layout.Layouts.Pages[0].desc.Contains("原矿 + 零件"),"external gear on ore bus");
+  var back=build(four,1,new int[0],new[]{1201});
+  A(back.External.Count==0&&back.Layout.Units.ContainsKey(1201),"return gear to ore production");
+  var mk3=new[]{2305};
+  foreach(bool make in new[]{false,true}){
+   var mixed=build(mk3,1,make?new int[0]:new[]{1124},make?new[]{1124}:new int[0]);
+   A(mixed.Layout.Layouts.Strips[0].Feeds.Any(ShopPlanner.Raw)&&mixed.Layout.Units.ContainsKey(1402)&&
+     mixed.Layout.Units.ContainsKey(1124)==make&&mixed.External.Contains(1124)!=make&&
+     mixed.Service.First[2305]<=120,"ore-first Mk.III with only nanotubes pinned");
+  }
+  foreach(int mode in Enumerable.Range(0,6)){
+   var iron=build(four,mode,new[]{1201},new[]{1101});
+   A(iron.External.Contains(1201)&&iron.Layout.Units.ContainsKey(1101)&&
+     iron.Layout.Layouts.Strips[0].Feeds.Contains(1001),"manual smelting survives every mode");
+   var tubes=build(mk3,mode,new[]{2304,1305,1115,1113,1123,1106},new[]{1124});
+   A(tubes.Layout.Units.ContainsKey(1402)&&tubes.Layout.Units.ContainsKey(1124)&&
+     !tubes.External.Contains(1124)&&tubes.Chain.Nodes[1124].Kind==3,"manual chemical production under local broadband");
+   var outside=build(mk3,mode,new[]{2304,1305,1115,1113,1124},new int[0]);
+   A(outside.Layout.Units.ContainsKey(1402)&&!outside.Layout.Units.ContainsKey(1124)&&
+     outside.External.SetEquals(new[]{2304,1305,1115,1113,1124}),"external tubes replace plant and its inputs");
+  }
+  var locked=EarlyShop(p,basic,four,300);locked.Unlocked=id=>id!=1101&&basic.Unlocked(id);
+  bool rejected=false;
+  try{new ShopPlanner(p,locked,i=>i,Basket(four),1,new HashSet<int>(),new HashSet<int>{1101},local).Choose();}
+  catch(InvalidOperationException ex){rejected=ex.Message.Contains("科技未解锁");}
+  A(rejected,"locked manual process must not turn into a silent import");
+ }
+ static void CheckRouteOverrides(Planner p,Stock basic){
+  foreach(RoutePreference preference in Enum.GetValues(typeof(RoutePreference)))
+  foreach(bool onPlanet in new[]{false,true})foreach(bool make in new[]{false,true}){
+   p.Preference=preference;
+   var local=new Dictionary<int,LocalFeed>();
+   if(onPlanet)local[1402]=new LocalFeed{Stock=100,Made=1000,Measured=true};
+   var buy=new HashSet<int>{2304,1305,1113,1115,1123,1106};var keep=new HashSet<int>();
+   if(make)keep.Add(1124);else buy.Add(1124);
+   var root=new AutoPlan{Stock=basic.Fresh(),Recipes=p,Product=2305,PerMinute=15,Outside=buy,Family=i=>i};
+   AutoPlan.Result result=null;AutoPlan selected=null;
+   new RecipeSearch(root,local,keep).Run(()=>false,(m,r)=>{selected=m;result=r;});
+   A(result!=null&&result.Pick!=null,"Mk.III calculator plan");
+   var plan=RecipeSearch.Route(selected,result);
+   var edge=p.Route(plan,2305).Single(e=>e.Item==1124);
+   A(edge.Parent==1402&&edge.Toggle&&edge.External!=make&&plan.Steps.ContainsKey(1124)==make,
+      "preserve individual toggle under every recipe preference");
+   Eq(240,edge.PerMinute);
+  }
+ }
+#endif
  static string ShopStats(ShopPlan o){
   var v=o.Service??o.Layout.Forecast(o.Chain,o.Stock);
   return String.Format("parts={0,3} iron={1} first={2,4} full={3,4} fill={4:P1} feeds={5} x{6}",o.Layout.Parts,o.Layout.Layouts.Pages.Single().buildings.Count(b=>b.recipeId==1),
@@ -234,6 +299,10 @@ public static partial class ChainTests{
   var preview=BuildEarly(p,budget,seven);
   A(preview.External.Count==0&&preview.Layout.Layouts.Pages.Count==1&&
     preview.Layout.Constraints.Any(x=>x.Contains("当前蓝图上限")),"retain explicit ore preview");
+#if STARTER_COLD
+  CheckShopOverrides(p,basic);
+  CheckRouteOverrides(p,basic);
+#endif
   return "Starter shop OK (32 subsets + 32 custom orders, first arrival and full refill by shelf, component boundary, external iron, missing recipe, explicit ore budget)";
  }
 }

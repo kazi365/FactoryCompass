@@ -59,6 +59,15 @@ namespace FactoryCompass {
         readonly HashSet<int> requested;
         public IEnumerable<Need> Active {get{return Order.Where(n=>n.Input+n.Final>1e-7);}}
         public IEnumerable<Need> Steps {get{return Active.Where(n=>n.Rate>1e-7);}}
+        // An automatic cut at a consumer would hide the player's decision
+        // about an ingredient. Order runs from products to ingredients.
+        internal void KeepConsumers(HashSet<int> keep,HashSet<int> supplied){
+            for(int i=Order.Count-1;i>=0;i--){
+                var n=Order[i];
+                if(n.Rate>1e-7&&n.Recipe.In.Any(id=>keep.Contains(id)||supplied.Contains(id)))
+                    keep.Add(n.Id);
+            }
+        }
         public SupplyChain(Planner p,Stock inventory,Func<int,int> kind,Dictionary<int,int> basket,double target,
             ISet<int> external,PlantBalance planet,bool useExisting)
             :this(p,inventory,kind,basket,target,external,planet,useExisting,false) { }

@@ -8,7 +8,7 @@ namespace FactoryCompass {
     internal sealed partial class RecipeSearch {
         readonly AutoPlan root;
         readonly Dictionary<int,LocalFeed> local;
-        readonly HashSet<int> inside;
+        readonly HashSet<int> inside,manual;
         readonly List<Option> options=new List<Option>();
         readonly HashSet<string> seen=new HashSet<string>();
         readonly Dictionary<int,int> order;
@@ -36,6 +36,8 @@ namespace FactoryCompass {
         internal RecipeSearch(AutoPlan model,Dictionary<int,LocalFeed> supplies,HashSet<int> forcedInside,Cache pool=null){
             cache=pool;epoch=pool==null?0:pool.Generation;
             root=model;local=supplies;inside=new HashSet<int>(forcedInside);
+            manual=new HashSet<int>(model.Outside.Where(id=>id!=GameIds.Hydrogen&&
+                id!=GameIds.Deuterium&&id!=GameIds.Photon));
             order=new Dictionary<int,int>{{model.Product,1}};
         }
         bool Known(int recipe){return root.Recipes.Known==null||root.Recipes.Known(recipe);}
@@ -70,9 +72,7 @@ namespace FactoryCompass {
                 LocalFeed f;
                 double available=local.TryGetValue(p.Key,out f)?f.Available:0;
                 bool verified=available+1e-7>=p.Value;
-                bool manual=root.Outside.Contains(p.Key)&&p.Key!=GameIds.Hydrogen&&
-                    p.Key!=GameIds.Deuterium&&p.Key!=GameIds.Photon;
-                if(!verified&&!manual){
+                if(!verified&&!manual.Contains(p.Key)){
                     o.Gap+=p.Value-available;
                     // Do not assume a new rare ore or an unproduced component
                     // is available just because it shortens a blueprint.
@@ -107,7 +107,7 @@ namespace FactoryCompass {
         // Solving this as a boundary change lets the existing priority merge
         // accept a verified local top-up, and still export any excess. Never
         // create a circular dependency or let a manual choice disappear.
-        void BalanceSides(Dictionary<int,int> recipes,SupplyChain plan,int cost,HashSet<int> outside,HashSet<int> automatic){
+        void BalanceSides(Dictionary<int,int> recipes,SupplyChain plan,int cost,HashSet<int> outside,HashSet<int> automatic,HashSet<int> keep){
             if(!root.Stock.Single)return;
             var candidates=new HashSet<int>();
             foreach(var n in plan.Steps){
@@ -115,7 +115,7 @@ namespace FactoryCompass {
                 int side=n.Recipe.Out[0]==n.Id?n.Recipe.Out[1]:n.Recipe.Out[0];
                 Need sink;
                 if(!plan.Nodes.TryGetValue(side,out sink)||sink.IsFinal||sink.Recipe==null||
-                    outside.Contains(side)||inside.Contains(side)||root.Stock.RecipeIds.ContainsKey(side)||
+                    outside.Contains(side)||keep.Contains(side)||root.Stock.RecipeIds.ContainsKey(side)||
                     root.Recipes.Choices.ContainsKey(side)||root.Stock.MachineIds.ContainsKey(side))continue;
                 candidates.Add(side);
             }
@@ -143,8 +143,13 @@ namespace FactoryCompass {
             if(AutomaticCoating)model.Stock.Spray=0;
             var plan=Demand(model);
             if(options.Count==0)foreach(var p in Inputs(plan))baseline[p.Key]=p.Value;
+            var keep=inside;
+            if(inside.Count!=0||manual.Count!=0){
+                keep=new HashSet<int>(inside);
+                plan.KeepConsumers(keep,manual);
+            }
             AddRegular(model,plan,cost,new HashSet<int>());
-            BalanceSides(recipes,plan,cost,root.Outside,new HashSet<int>());
+            BalanceSides(recipes,plan,cost,root.Outside,new HashSet<int>(),keep);
             var original=plan;
             if(local.Count==0)return original;
             // A downstream cut changes the quantities of shared ingredients.
@@ -154,7 +159,7 @@ namespace FactoryCompass {
             var picked=new HashSet<int>();
             for(int round=0;round<24;round++){
                 if(stop())throw new OperationCanceledException();
-                var hit=plan.Steps.FirstOrDefault(n=>!n.IsFinal&&!inside.Contains(n.Id)&&
+                var hit=plan.Steps.FirstOrDefault(n=>!n.IsFinal&&!keep.Contains(n.Id)&&
                     !root.Stock.RecipeIds.ContainsKey(n.Id)&&!root.Recipes.Choices.ContainsKey(n.Id)&&
                     !root.Stock.MachineIds.ContainsKey(n.Id)&&!outside.Contains(n.Id)&&Covers(n.Id,n.Input));
                 if(hit==null)break;
@@ -166,7 +171,7 @@ namespace FactoryCompass {
                 if(picked.Any(id=>need.ContainsKey(id)&&!Covers(id,need[id])))break;
                 plan=next;
                 AddRegular(cut,plan,cost,new HashSet<int>(picked));
-                BalanceSides(recipes,plan,cost,outside,picked);
+                BalanceSides(recipes,plan,cost,outside,picked,keep);
             }
             return original;
         }
