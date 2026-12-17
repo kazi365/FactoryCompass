@@ -127,7 +127,8 @@ namespace FactoryCompass {
                 return baseline.First(o=>o.Result.Pick==initial);
             }
 
-            internal int Pack(Func<bool> stop,Front prior,Stock stock){
+            internal int Pack(Func<bool> stop,Front prior,RecipeSearch search,ref int tested){
+                var stock=search.root.Stock;
                 var samples=new ChainSheets.ModuleSamples();
                 int count=0;
                 // A cold front can contain a dozen variants of the same
@@ -173,7 +174,7 @@ namespace FactoryCompass {
                     }
                 }
                 RefineLeaders(stock,stop,ref count,samples);
-                ComposeConstruction(measured,stock,stop,ref count);
+                ComposeConstruction(measured,search,stop,ref tested,ref count);
                 return count;
             }
             ChainSheets Page(Option o){return fitted[o.Result.Pick.Layouts];}
@@ -316,6 +317,12 @@ namespace FactoryCompass {
                     pick=better.Page;
                     if(pick.Coaters>0)coatedAlternative=0;
                 }
+                var process=ProcessChoice(pick,w);
+                if(process!=null){
+                    coatedAlternative=process.Page.Coaters==0?pick.Raw:0;
+                    choice=process.Owner;
+                    pick=process.Page;
+                }
                 return PublishChoice(choice,pick,stock,tested,forecasts,coatedAlternative,publish);
             }
             static bool CanPublish(AutoPlan m,ChainSheets pick,Stock stock){
@@ -378,7 +385,7 @@ namespace FactoryCompass {
             }catch(OperationCanceledException){}
             catch(Exception ex){
                 if(!stop())publish(root,new AutoPlan.Result{Complete=true,Problem=root.DescribeFailure(ex)});
-            }
+            }finally{probes=null;}
         }
 
         void RunCold(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
@@ -386,7 +393,7 @@ namespace FactoryCompass {
                 var failures=new List<string>();
                 var verified=new List<Option>();
                 var floors=new Dictionary<OptimizeWeights,Option>();
-                var shared=new Dictionary<string,ProbeBank>();
+                var shared=probes=new Dictionary<string,ProbeBank>();
                 Action<OptimizeWeights> sample=w=>{
                     if(stop())throw new OperationCanceledException();
                     var input=root.Stock.Fresh();input.Weights=w;
@@ -411,7 +418,7 @@ namespace FactoryCompass {
                     if(stop())return;
                     if(verified.Count>0){
                         seed=front=MeasuredFront(verified,floors,0);
-                        forecasts+=front.Pack(stop,null,root.Stock);
+                        forecasts+=front.Pack(stop,null,this,ref tested);
                     }
                 }
                 if(axis!=0){
@@ -423,7 +430,7 @@ namespace FactoryCompass {
                     if(verified.Count>0){
                         var prior=front;
                         front=MeasuredFront(verified,floors,previous);
-                        forecasts+=front.Pack(stop,prior,root.Stock);
+                        forecasts+=front.Pack(stop,prior,this,ref tested);
                     }
                 }
                 if(stop())return;

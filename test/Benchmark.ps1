@@ -3,7 +3,8 @@ param([Parameter(Mandatory)][string]$GameRoot,[Parameter(Mandatory)][string]$Fix
       [Parameter(Mandatory)][string]$Csv,[string]$Blueprints='', [string]$CasePattern='.',
       [ValidateSet('Standard','Rare','Economy')][string]$Preference='Standard',
       [ValidateSet('Balanced','Compact','Economy','Resources','Construction')][string]$Preset='Balanced',
-      [switch]$AutoSpray,[string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),[switch]$LayoutChecks,[string]$SupplyCsv='')
+      [switch]$AutoSpray,[string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),[switch]$LayoutChecks,[string]$SupplyCsv='',
+      [string]$SpraySamples='')
 $ErrorActionPreference='Stop'
 $mg=Join-Path $GameRoot 'DSPGAME_Data\Managed'
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -32,6 +33,10 @@ try {
         # planner, simulation, and test helpers unchanged.
         $units=@($units)+@((Get-FactorySources).ByName['Objectives'])
     }
+    if($SpraySamples){
+        if(!$sources.ByName.ContainsKey('PlanCache')){throw 'Spray samples need automatic coating support'}
+        $defines+=',FC_SPRAY_SAMPLES'
+    }
     if($SupplyCsv){
         if(!$sources.ByName.ContainsKey('SteelPairs')){throw 'Supply checks require finite inputs'}
         $tests+=@(Join-Path $PSScriptRoot 'SupplyChecks.cs')
@@ -40,6 +45,10 @@ try {
     & $csc $defines /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ @refs "/out:$file" @units @tests
     if($LASTEXITCODE){throw 'compile benchmark'}
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
+    if($SpraySamples){
+        [ChainTests]::SpraySamples=[IO.Path]::GetFullPath($SpraySamples)
+        'case,recipe,inputs,units,rows,applies'|Set-Content -LiteralPath $SpraySamples -Encoding utf8
+    }
     if($SupplyCsv){
         [ChainTests]::SupplyCsv=[IO.Path]::GetFullPath($SupplyCsv)
         'case,id,name,mode,kind,goal,baseline,exact,half,weak,inputs,starved,missing,issue,budget,pages,parts,area,drug,bottles,initial,first,seconds,expected,limited,blocked,side,cut,maxBudget,strict,reserve5,reserveSafe,day,daySafe,oneInput,oneRate'|Set-Content -LiteralPath $SupplyCsv -Encoding utf8

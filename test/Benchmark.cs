@@ -8,6 +8,26 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 
 public static partial class ChainTests {
+#if FC_SPRAY_SAMPLES
+    // Record the features available before routing. Use the measured bill
+    // for machine counts and the same row capacity as ProcessSearch.Choices.
+    public static string SpraySamples;
+    static void RecordSpray(string key,AutoPlan model,AutoPlan.Result result){
+        var s=model.Stock;
+        int[] pitches={4,4,6,8,10,8};
+        int width=s.RowSpan>=12?s.RowSpan:60;
+        using(var file=new StreamWriter(SpraySamples,true)){
+            foreach(var n in model.Chain.Steps){
+                var units=result.Pick.Units[n.Id];
+                var m=model.Recipes.Machines[n.Recipe.Type].First(x=>x.Id==units[0].FixedMachine);
+                int floor=n.Kind==2?ArmTransport.LabHeight(s,n,m):1;
+                int capacity=floor*Math.Max(1,width/pitches[n.Kind]);
+                file.WriteLine("{0},{1},{2},{3},{4},{5}",key,n.Recipe.Id,n.Recipe.In.Length,
+                    units.Count,(units.Count+capacity-1)/capacity,s.Applies(n.Recipe)?1:0);
+            }
+        }
+    }
+#endif
     static string Cell(object x) {
         return "\""+Convert.ToString(x,CultureInfo.InvariantCulture).Replace("\"","\"\"").Replace("\r"," ").Replace("\n"," ")+"\"";
     }
@@ -124,6 +144,9 @@ public static partial class ChainTests {
                     t.Stop();
                     if(r==null||r.Pick==null)throw new Exception(r==null?"no result":r.Problem);
                     q=r.Pick;
+#if FC_SPRAY_SAMPLES
+                    if(q.Coaters>0)RecordSpray(sc.Name,model,r);
+#endif
 #if FC020
                     raw=RawValuation.Total(p,q.NetInlets);
 #endif

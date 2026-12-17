@@ -131,7 +131,7 @@ namespace FactoryCompass {
         // Pre-layout area and parts are estimates. Count integral machines,
         // sorter arms, input and output lanes, row ends, and coater positions.
         // The final ranking reads only measured pages, bill and net inlets.
-        static Plant[] Choices(Need n,SupplyChain chain,Stock s){
+        static Plant[] Choices(Need n,SupplyChain chain,Stock s,bool reference){
             var f=n.Recipe;
             int pinned;
             var pool=Stock.Pools[n.Kind];
@@ -147,10 +147,17 @@ namespace FactoryCompass {
                 int count=Math.Max(1,(int)Math.Ceiling(work/m.Speed-1e-9));
                 int floor=n.Kind==2?ArmTransport.LabHeight(s,n,m):1;
                 int bases=(count+floor-1)/floor,run=Math.Max(1,width/pitch),rows=(bases+run-1)/run;
-                int coats=s.Applies(f)?rows*f.In.Length:0;
+                int sprayed=s.Applies(f)?rows:0;
+                int sockets=sprayed*f.In.Length;
+                // The historical sample is a reproducible cost ceiling. Only
+                // that control uses the physical socket footprint. Rank new
+                // processes by the fitted excess over the Manual bill instead
+                // (test/SprayFit.py, 34 pairs, zero independent machine term).
+                double extraArea=reference?4*sockets:23.602*sockets+52.571*sprayed;
+                double extraParts=reference?3*sockets:9.396*sockets+20.319*sprayed;
                 choices.Add(new Plant{Id=m.Id,MW=m.MW*n.Draw*count,
-                    Area=(pitch*bases+rows*6)*depth+coats*4,
-                    Parts=count+bases*lanes+(pitch*(bases-rows)+rows*7)*lanes+coats*3,
+                    Area=(pitch*bases+rows*6)*depth+extraArea,
+                    Parts=count+bases*lanes+(pitch*(bases-rows)+rows*7)*lanes+extraParts,
                     Missing=s.InGame?Math.Max(0,count-s.Bag(m.Id)):0});
             }
             return choices.ToArray();
@@ -159,13 +166,150 @@ namespace FactoryCompass {
         static readonly OptimizeWeights leastPower=new OptimizeWeights(0,0,1,0);
         static readonly OptimizeWeights leastSpace=new OptimizeWeights(1,1,0,0);
 
+        // Re-open only the coating decision. Preserve the exact recipe path,
+        // outside boundaries and player pins. Automatic equipment may change
+        // as different yields round the required machine counts differently.
+        List<Option> SprayPlans(Option seed){
+            var s=root.Stock.Fresh();
+            s.Weights=OptimizeWeights.Balanced;
+            s.RecipeIds=new Dictionary<int,int>(seed.Model.Stock.RecipeIds);
+            s.Spray=0;s.SprayRecipes=null;
+            var bare=seed.Copy(s);
+            bare.Demand=Demand(bare.Model);
+            bare.Feeds=Inputs(bare.Demand);
+            var plans=new List<Option>();
+            Equipment(bare,plans);
+            foreach(var painted in Coatings(bare))Equipment(painted,plans);
+            return plans;
+        }
+
+        Option MeasureProcess(Option option,Func<bool> stop,ref int tested,ref int forecasts){
+            var m=option.Model;
+            m.Probes=Bank(m);
+            option.Result=null;
+            CandidateCount++;
+            try{
+                m.Run(stop,r=>{if(r.Complete)option.Result=r;});
+            }finally{m.Probes=null;}
+            if(stop())throw new OperationCanceledException();
+            var result=option.Result;
+            if(result==null)return null;
+            tested+=result.Tested;forecasts+=result.Forecasts;
+            if(!string.IsNullOrEmpty(result.Problem)||m.Chain==null||
+                !AutoPlan.Verified(result.Pick)||!Buildable(result.Pick,root.Stock))return null;
+            var q=result.Pick.CompactFinal(m,result.Equipment,stop,ref forecasts);
+            if(!AutoPlan.Verified(q)||!Buildable(q,root.Stock)||
+                option.Auto.Any(id=>!q.NetInlets.ContainsKey(id)||!Covers(id,q.NetInlets[id])))return null;
+            if(result.Pick.Modular && q.Single)result.Equipment=m.Stock;
+            result.Pick=q;
+            return option;
+        }
+
+        internal sealed partial class Front {
+            const int HeavySpray=10;
+            readonly Dictionary<ChainSheets,List<MeasuredLayout>> processes=
+                new Dictionary<ChainSheets,List<MeasuredLayout>>();
+
+            static string RouteKey(Option o){
+                return Signature(o.Model.Stock.RecipeIds)+"/"+string.Join(",",o.Model.Outside.OrderBy(i=>i));
+            }
+            static string Mask(Option o){
+                var s=o.Model.Stock;
+                return s.Spray==0?"off":s.SprayRecipes==null?"all":string.Join(",",s.SprayRecipes.OrderBy(i=>i));
+            }
+            static bool Supplied(MeasuredLayout c,Func<bool> stop,ref int forecasts){
+                var q=c.Page;
+                if(q.PackedSupply)return true;
+                var m=c.Owner.Model;
+                var s=c.Owner.Result.Pick.Modular && q.Single?m.Stock:c.Owner.Result.Equipment;
+                var feed=m.Chain.Active.Where(n=>n.Recipe==null && n.Import>1e-8).ToDictionary(n=>n.Id,n=>n.Import);
+                forecasts++;
+                if(!q.Modular)return q.PassSupply(m.Chain,s,feed,stop,m.Product,m.PerMinute);
+                var check=q.ForecastModuleSupply(m.Chain,s,feed,stop,21600,10800);
+                return AutoPlan.Safe(check) && PlantBalance.At(check.Rate,m.Product)>=m.PerMinute*FlowResult.Target;
+            }
+
+            // These additional probes are cold-only. Reuse real measurements
+            // across directions and never inject a new point into the historic
+            // geometry anchors or into the construction ranking.
+            void IndexProcesses(RecipeSearch search,List<MeasuredLayout> pool,ChainSheets[] published,
+                Func<bool> stop,ref int tested,ref int forecasts){
+                var heavy=pool.Where(c=>published.Contains(c.Page) && c.Page.Coaters>=HeavySpray &&
+                    !c.Page.SpecialLine && !c.Page.BeltCopies && c.Owner.Model.Chain!=null).GroupBy(c=>RouteKey(c.Owner)).ToList();
+                foreach(var group in heavy){
+                    if(stop())throw new OperationCanceledException();
+                    var seed=group.First().Owner;
+                    var peers=pool.Where(c=>c.Owner.Model.Chain!=null && !c.Page.SpecialLine && !c.Page.BeltCopies &&
+                        RouteKey(c.Owner)==group.Key && c.Owner.Auto.SetEquals(seed.Auto)).ToList();
+                    var masks=new HashSet<string>(peers.Select(c=>Mask(c.Owner)));
+                    try{
+                        var plans=search.SprayPlans(seed);
+                        if(plans.Count>0){
+                            var min=Objective.Min(plans.Select(o=>o.Estimate));
+                            var ranked=plans.OrderBy(o=>o.Missing).ThenBy(o=>o.Estimate.Score(OptimizeWeights.Balanced,min)).ToList();
+                            // A measured bare peer is mandatory for the comparison.
+                            // Also sample the best as-yet unseen spray mask.
+                            foreach(bool paint in new[]{false,true}){
+                                var probe=ranked.FirstOrDefault(o=>(o.Model.Stock.Spray!=0)==paint && !masks.Contains(Mask(o)));
+                                if(probe==null)continue;
+                                var option=search.MeasureProcess(probe,stop,ref tested,ref forecasts);
+                                if(option==null || !option.Auto.SetEquals(seed.Auto) ||
+                                    !CanPublish(option.Model,option.Result.Pick,search.root.Stock))continue;
+                                var item=new MeasuredLayout(option,option.Result.Pick);
+                                if(!pool.Any(c=>c.Page==item.Page)){peers.Add(item);pool.Add(item);}
+                            }
+                        }
+                    }catch(InvalidOperationException){
+                        // A change in yield can invalidate a coproduct boundary.
+                        // The original measured process remains available.
+                    }
+                    var safe=new List<MeasuredLayout>();
+                    foreach(var c in peers){
+                        if(stop())throw new OperationCanceledException();
+                        if(!group.Any(a=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Page,c.Page)))continue;
+                        if(Supplied(c,stop,ref forecasts))safe.Add(c);
+                    }
+                    foreach(var a in group){
+                        var choices=safe.Where(c=>Mask(a.Owner)!=Mask(c.Owner) && EligibleProcess(a.Page,c.Page)).ToList();
+                        if(choices.Count>0)processes.Add(a.Page,choices);
+                    }
+                }
+                for(int i=0;i<published.Length;i++){
+                    if(published[i]==null)continue;
+                    var next=ProcessChoice(published[i],OptimizeWeights.Presets[i]);
+                    if(next!=null)published[i]=next.Page;
+                }
+            }
+            static bool EligibleProcess(ChainSheets pick,ChainSheets q){
+                return q.Missing<=pick.Missing && q.Constraints.Count<=pick.Constraints.Count &&
+                    (pick.Layouts.Pages.Count>1 || q.Layouts.Pages.Count==1) &&
+                    (q.Area<pick.Area || q.Parts<pick.Parts || q.Power<pick.Power || q.Raw<pick.Raw);
+            }
+            MeasuredLayout ProcessChoice(ChainSheets pick,OptimizeWeights w){
+                List<MeasuredLayout> choices;
+                if(!processes.TryGetValue(pick,out choices))return null;
+                var b=OptimizeWeights.Balanced;
+                bool balanced=w.Area==b.Area && w.Parts==b.Parts && w.Power==b.Power && w.Raw==b.Raw;
+                double score=1;
+                MeasuredLayout best=null;
+                foreach(var c in choices){
+                    var q=c.Page;
+                    if((balanced || w.Raw>=.5) && q.Raw>pick.Raw)continue;
+                    if(balanced && (q.Coaters==0 || q.Power>pick.Power))continue;
+                    double value=q.Metrics.Score(w,pick.Metrics);
+                    if(value<score-1e-10){score=value;best=c;}
+                }
+                return best;
+            }
+        }
+
         // Fixing the recipes, boundary and spray mask fixes the exact rates.
         // With additive cost estimates the sum of each stage's lower bound
         // is a global lower bound for that objective. A linear scalarization
         // can then be minimized independently over the integer stage choices.
         // Three directions sample the non-dominated equipment combinations
         // without enumerating every combination of tiers in a long chain.
-        void Equipment(Option o,List<Option> dest){
+        void Equipment(Option o,List<Option> dest,bool reference=false){
             var s=o.Model.Stock;
             double raw=0;
             foreach(var feed in o.Feeds)raw+=Unit(feed.Key)*feed.Value;
@@ -180,7 +324,7 @@ namespace FactoryCompass {
             for(int i=0;i<stages.Length;i++){
                 var n=stages[i];var f=n.Recipe;
                 if(s.Applies(f))doses+=n.Rate*f.Qty.Sum()/(n.Gain*f.Amount(n.Id));
-                var machines=choices[i]=Choices(n,o.Demand,s);
+                var machines=choices[i]=Choices(n,o.Demand,s,reference);
                 if(machines.Length==0)return;
                 area+=machines.Min(m=>m.Area);parts+=machines.Min(m=>m.Parts);mw+=machines.Min(m=>m.MW);
             }
@@ -268,7 +412,7 @@ namespace FactoryCompass {
                 if(stop())throw new OperationCanceledException();
                 Equipment(o,all);
                 if(AutomaticCoating&&o.Demand!=null)
-                    foreach(var painted in Coatings(o))Equipment(painted,all);
+                    foreach(var painted in Coatings(o))Equipment(painted,all,true);
             }
             if(all.Count==0)return new List<Option>{options.First()};
             var regular=all.Where(x=>x.Demand!=null).ToList();

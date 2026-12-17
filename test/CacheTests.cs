@@ -121,6 +121,35 @@ public static partial class ChainTests {
         }
     }
 
+    static void SprayDecisionChecks(Func<OptimizeWeights,AutoPlan> setup,
+        Dictionary<int,LocalFeed> local,HashSet<int> inside){
+        var pool=new RecipeSearch.Cache();
+        var seed=setup(OptimizeWeights.Balanced);
+        seed.Product=1610;
+        AutoPlan.Result coated=null;
+        new RecipeSearch(seed,local,inside,pool).Run(()=>false,(m,r)=>coated=r);
+        A(coated.Pick.Coaters>0 && coated.Pick.Raw<=338.4712+1e-6 && coated.Pick.Power<=14.91+1e-6,
+            "balanced spray floor");
+        foreach(var w in new[]{OptimizeWeights.Compact,OptimizeWeights.Resources,OptimizeWeights.Balanced}){
+            var task=setup(w);
+            task.Product=1610;
+            var search=new RecipeSearch(task,local,inside,pool);
+            AutoPlan model=null; AutoPlan.Result result=null;
+            A(search.TryCached((m,r)=>{model=m;result=r;}) && result.Tested==0 && result.Forecasts==0,
+                "paired process warm");
+            var q=result.Pick;
+            Eq(RecipeSearch.Route(model,result).MW,q.Power);
+            if(w==OptimizeWeights.Compact){
+                A(q.Coaters==0 && q.Bottles==0 && result.Equipment.Spray==0 &&
+                    result.CoatedAlternativeRaw>0 && result.CoatedAlternativeRaw<q.Raw && q.Area<5160,
+                    "explicit measured uncoated process");
+            }else{
+                A(q.Coaters>0 && q.Raw<=338.4712+1e-6 && result.CoatedAlternativeRaw==0,"protected spray choice");
+                if(w==OptimizeWeights.Balanced)A(q==coated.Pick,"spray switch changed cached owner");
+            }
+        }
+    }
+
     static void StarterPageChecks(Stock basic){
         // Synthetic tradeoff: the low-power recipe needs parallel copies,
         // the faster recipe fits a single page at the same input rate.
@@ -226,6 +255,7 @@ public static partial class ChainTests {
 
         ConstructionChecks(setup,pool,local,inside);
         SharedLeaderChecks(setup,local,inside);
+        SprayDecisionChecks(setup,local,inside);
         Action<string,Action<AutoPlan>> miss=(name,mutate)=>{
             var model=setup(balanced);mutate(model);
             A(!new RecipeSearch(model,local,inside,pool).TryCached((m,r)=>{}),"stale hit "+name);
