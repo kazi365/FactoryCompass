@@ -756,6 +756,20 @@ namespace FactoryCompass
             return new End(machine, side, new[] { 0, -1, 1 }[port]);
         }
 
+        // A collider releases both outputs in the same cycle. An unrestricted
+        // photon inlet can drive the whole machine even on a low-rate order.
+        // Reserve enough side discharge for that load without increasing the
+        // material budget or the advertised transfer rate.
+        static double ColliderSidePeak(Route route)
+        {
+            var stage=route.Row.N;
+            // Internal main products are drawn by downstream stages. Keep
+            // their original demand and let the full-chain simulation check
+            // backpressure. Only a real export has an unrestricted sink.
+            if(!route.Extra || stage.Kind!=4 || !stage.IsFinal || stage.Machines.Count==0)return 0;
+            return stage.Capacity/stage.Machines.Count*stage.Recipe.Amount(route.Id)/stage.Recipe.Amount(stage.Id);
+        }
+
         readonly HashSet<int> extraSockets = new HashSet<int>();
         void Attach(Route route, Dictionary<int, BlueprintBuilding> cells)
         {
@@ -785,6 +799,7 @@ namespace FactoryCompass
                 // The last base may carry fewer labs. A simple mean would
                 // undersupply the taller columns earlier on the same belt.
                 double demand = route.Rate / owner.Units.Count;
+                if(route.Extra)demand=Math.Max(demand,ColliderSidePeak(route));
                 if (owner.Layers > 1)
                 {
                     int levels = Math.Min(owner.Layers, owner.Jobs.Count - i * owner.Layers);

@@ -8,6 +8,7 @@ param([Parameter(Mandatory)][string]$GameRoot,[Parameter(Mandatory)][string]$Fix
 $ErrorActionPreference='Stop'
 if($FixedTiers){
     if($LayoutChecks -or $CasePattern -ne '.'){throw 'FixedTiers runs the complete 12 x 3 x 4 matrix separately'}
+    if(!$PSBoundParameters.ContainsKey('AutoSpray')){$AutoSpray=$true}
     if(!$SupplyCsv){$SupplyCsv=[IO.Path]::ChangeExtension($Csv,'supply.csv')}
 }
 $mg=Join-Path $GameRoot 'DSPGAME_Data\Managed'

@@ -71,9 +71,33 @@ public static partial class ChainTests {
         Console.WriteLine("PASS 0.125/s = 7.5/min, spec round trip, drug 1 / 4 / 14.375, net 74 charges");
     }
 
+    static void ColliderSideChecks(Planner planner,Stock basic){
+        foreach(int belt in new[]{1,2,3}){
+            var stock=basic.Fresh();
+            stock.BeltTier=belt;stock.ArmTier=1;stock.AutoSpray=true;
+            var task=new AutoPlan{Recipes=planner,Product=1122,PerMinute=10,Stock=stock,Family=i=>i,
+                Outside=new HashSet<int>{1120,1121,1208}};
+            AutoPlan model=null;AutoPlan.Result result=null;
+            new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
+                ()=>false,(m,r)=>{if(r.Complete){model=m;result=r;}});
+            A(result!=null && AutoPlan.Verified(result.Pick),"collider at 10/min with pinned Mk.I sorters");
+            var line=result.Pick;
+            var page=RoundTrip(line.Layouts.Pages.Single());
+            var arms=page.buildings.Where(b=>Stock.IsArm(b.itemId) && b.filterId==1120).ToArray();
+            A(arms.Length==2 && arms.All(b=>b.itemId==Stock.Arms[0] && b.inputObj.recipeId==74 &&
+                b.outputObj.itemId==Stock.Belts[belt-1]) && arms.Select(b=>b.inputFromSlot).Distinct().Count()==2 &&
+                arms.Select(b=>b.outputObj.index).Distinct().Count()==2,"two distinct co-product taps");
+            Eq(10,line.NetInlets[1208]);Eq(10,line.Surplus[1120]);
+            var feed=line.ForecastSupply(model.Chain,result.Equipment,line.NetInlets,null,21600,false,10800);
+            A(AutoPlan.Safe(feed) && feed.Rate[1122]>=10*FactoryCompass.FlowResult.Target &&
+                feed.Vented[1120]>=10*FactoryCompass.FlowResult.Target,"collider finite feed and hydrogen outlet");
+        }
+        Console.WriteLine("PASS collider co-product capacity with pinned Mk.I sorters on all belt tiers");
+    }
+
     public static void OptimizationChecks(string file){
         Stock basic;var p=Vanilla(file,out basic);p.Preference=RoutePreference.Standard;
-        WeightAndGateChecks();UnitAndSprayChecks(p,basic);
+        WeightAndGateChecks();UnitAndSprayChecks(p,basic);ColliderSideChecks(p,basic);
         const int product=1804;
         var picks=new List<ChainSheets>();
         var names=new[]{"Balanced","Compact","Economy","Resources"};

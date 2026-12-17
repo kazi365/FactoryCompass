@@ -399,6 +399,13 @@ namespace FactoryCompass
             int side = tap.Dy > 0 ? 0 : 2;
             int x = (int)Math.Round(Position(b,b.Units.First(),side,tap.Port).X);
             int end = x + b.Width;
+            // Keep the adjacent south socket on the same output run when a
+            // two-cell sorter alone cannot evacuate the collider co-product.
+            if(tap.Extra && b.N.Kind==4 &&
+                ColliderSidePeak(tap)>ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2,true)+1e-6){
+                int spare=(int)Math.Round(Position(b,b.Units.First(),side,2).X);
+                x=Math.Min(x,spare);
+            }
             if (aligned && tap.Spray)
             {
                 x = drugColumn-1;

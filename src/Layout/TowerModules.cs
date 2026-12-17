@@ -426,6 +426,17 @@ namespace FactoryCompass {
                         page.Layouts.Pages[0]=RoundTripModule(bp,belts);
                         if(!belts&&!ModuleOutputs(bp).SetEquals(local.Rates.Keys.Concat(page.Surplus.Keys)))
                             throw new InvalidDataException("塔模块出料与配方不符");
+                        // At fixed sorter speed an open export can drain an
+                        // intermediate ahead of its local consumers. Full belts
+                        // hide this shortage. Check the exact split before
+                        // closing the group, while another shape is available.
+                        if(!belts && s.ArmTier>0 && local.Rates.Count>1){
+                            set.ModuleTrials++;
+                            if(!ModuleFed(page,sub,probe,local.Rates,stop)){
+                                failure="指定分拣器的多路出料无法按量供给";
+                                continue;
+                            }
+                        }
                         best=new ModulePage{Pick=page,Exports=local.Rates,Group=group,Missing=missing};
                         best.Sub=sub;
                         best.Setup=probe.Fresh();
