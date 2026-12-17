@@ -40,6 +40,60 @@ namespace FactoryCompass {
         // consists of identical serialized copies, each with its own inlets.
         readonly List<ModulePage> moduleChecks=new List<ModulePage>();
 
+        // Owned by one cold Front.Pack. Only unchanged, frozen tower pages
+        // can be shared across the packing, retry and refinement trials.
+        // Never attach observations to a blueprint, cached front or stock.
+        internal sealed class ModuleSamples {
+            sealed class Observation {
+                readonly SupplyChain plan;
+                readonly BlueprintData blueprint;
+                readonly KeyValuePair<int,double>[] limits;
+                readonly bool limitExports,bidirectional;
+                readonly int input,output,legacy;
+                internal readonly FlowResult Flow;
+
+                internal Observation(SupplyChain sub,BlueprintData bp,Stock stock,
+                    Dictionary<int,double> cap,bool limited,FlowResult flow){
+                    plan=sub;blueprint=bp;limits=cap.ToArray();limitExports=limited;
+                    input=stock.StackInput;output=stock.StackOutput;
+                    legacy=stock.LegacyStack;bidirectional=stock.Bidirectional;
+                    Flow=flow;
+                }
+
+                internal bool Matches(SupplyChain sub,BlueprintData bp,Stock stock,
+                    Dictionary<int,double> cap,bool limited){
+                    if(plan!=sub||blueprint!=bp||limitExports!=limited||input!=stock.StackInput||
+                        output!=stock.StackOutput||legacy!=stock.LegacyStack||
+                        bidirectional!=stock.Bidirectional||limits.Length!=cap.Count)return false;
+                    foreach(var p in limits){
+                        double rate;
+                        if(!cap.TryGetValue(p.Key,out rate)||
+                            BitConverter.DoubleToInt64Bits(rate)!=BitConverter.DoubleToInt64Bits(p.Value))return false;
+                    }
+                    return true;
+                }
+            }
+            readonly Dictionary<ChainSheets,Observation> rows=new Dictionary<ChainSheets,Observation>();
+            internal int Hits {get;private set;}
+
+            // A tower module has neither courier trips nor storage bins.
+            // Its belt stack is in the immutable blueprint. Only the four
+            // sorter research fields below come from the stock snapshot.
+            internal FlowResult Measure(ChainSheets pick,SupplyChain sub,Stock stock,
+                Dictionary<int,double> cap,Func<bool> stop,bool limited){
+                var bp=pick.Layouts.Pages[0];
+                Observation old;
+                if(rows.TryGetValue(pick,out old)&&old.Matches(sub,bp,stock,cap,limited)){
+                    Hits++;
+                    return old.Flow;
+                }
+                var flow=pick.ForecastModuleSample(sub,stock,cap,stop,limited);
+                if(old!=null||rows.Count<256)
+                    rows[pick]=new Observation(sub,bp,stock,cap,limited,flow);
+                return flow;
+            }
+        }
+
         static void UpdateTransfers(Dictionary<int,double> budget,Dictionary<int,double> target,
             Dictionary<int,double> previous,Dictionary<int,double> measured,int copies){
             foreach(var item in target){
@@ -50,7 +104,8 @@ namespace FactoryCompass {
         }
 
         internal FlowResult ForecastModuleSupply(SupplyChain plan,Stock inventory,
-            IDictionary<int,double> supplyPerMinute,Func<bool> cancel=null,int duration=0,int sampleSeconds=0,ISet<int> rejected=null){
+            IDictionary<int,double> supplyPerMinute,Func<bool> cancel=null,int duration=0,int sampleSeconds=0,
+            ISet<int> rejected=null,ModuleSamples samples=null){
             if(!Modular||moduleChecks.Sum(page=>page.Copies)!=Layouts.Pages.Count)
                 throw new InvalidOperationException("需要完整的拆页产线");
             if(supplyPerMinute==null)throw new ArgumentNullException("supplyPerMinute");
@@ -93,7 +148,11 @@ namespace FactoryCompass {
                     flows.TryGetValue(page,out old);
                     // Only exported demand drains a shared outlet. Unlimited
                     // storage here would starve the page's own consumers.
-                    var sample=page.Pick.ForecastSupply(page.Sub,inventory,cap,cancel,duration,page.Exports.Count>1,sampleSeconds);
+                    var pick=page.Pick;
+                    var sample=samples!=null&&duration==SupplyWindow&&sampleSeconds==SupplyWindow/2&&
+                        pick.TowerIn&&pick.TowerOut&&pick.Couriers==0&&pick.BillCount(GameIds.SmallStorage)==0 ?
+                        samples.Measure(pick,page.Sub,inventory,cap,cancel,page.Exports.Count>1) :
+                        pick.ForecastSupply(page.Sub,inventory,cap,cancel,duration,page.Exports.Count>1,sampleSeconds);
                     UpdateTransfers(budget,page.Exports,old==null?null:old.Rate,sample.Rate,page.Copies);
                     UpdateTransfers(budget,page.Pick.Surplus,old==null?null:old.Vented,sample.Vented,page.Copies);
                     flows[page]=sample;
@@ -156,7 +215,7 @@ namespace FactoryCompass {
         // served by at most two stations. Build from the subgraph, so internal
         // flows stop consuming tower slots and every remaining export is real.
         static ModulePage JointPage(SupplyChain sub, Stock local, Need[] group, ChainSheets set,
-            Func<bool> stop, ModulePage[] old)
+            Func<bool> stop, ModulePage[] old, bool refine)
         {
             var goods = new HashSet<int>(sub.Active.Where(n=>n.Recipe==null && n.Import>0).Select(n=>n.Id));
             goods.UnionWith(local.Rates.Keys);
@@ -185,8 +244,9 @@ namespace FactoryCompass {
                     var bp=pick.Layouts.Pages.Single();
                     if(!FitsPage(bp,setup)||!setup.Narrow&&Layout.CompactTowers(bp) ||
                         !ModuleOutputs(bp).SetEquals(local.Rates.Keys.Concat(pick.Surplus.Keys)))continue;
-                    if(BankCost(pick)>old.Sum(p=>BankCost(p.Pick)))continue;
+                    if(refine ? !CheaperBank(pick,old) : BankCost(pick)>old.Sum(p=>BankCost(p.Pick)))continue;
                     choices.Add(pick);
+                    if(refine && choices.Count==2)break;
                 }
                 catch(InvalidOperationException){}
                 catch(InvalidDataException){}
@@ -201,6 +261,7 @@ namespace FactoryCompass {
                     pick.Trial=pick.Forecast(sub,setup,stop,false,0,true);
                     if(!AutoPlan.Verified(pick) || group.Any(n=>
                         PlantBalance.At(pick.Trial.Delivered,n.Id)<n.Rate*FlowResult.Target)) continue;
+                    if(refine)set.ModuleTrials++;
                     if(!ModuleFed(pick,sub,setup,local.Rates,stop))continue;
                     return new ModulePage {Pick=pick,Exports=local.Rates,Group=group,Missing=pick.Missing,
                         Sub=sub,Setup=setup.Fresh(),Copies=1};
@@ -212,7 +273,7 @@ namespace FactoryCompass {
         }
 
         static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
-            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,ModulePage[] adjacent=null){
+            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,ModulePage[] adjacent=null,bool refine=false){
             fewerAt=-1;
             bool belts=s.Dock==0;
             var local=s.Fresh();
@@ -258,7 +319,7 @@ namespace FactoryCompass {
             if(group.Any(n=>!sub.Nodes.ContainsKey(n.Id)||Math.Abs(sub.Nodes[n.Id].Rate*banks-n.Rate)>1e-5))return null;
             ModulePage best=null;
             local.MixedBelts=s.BeltTier==0;
-            if(adjacent!=null)return JointPage(sub,local,group,set,stop,adjacent);
+            if(adjacent!=null)return JointPage(sub,local,group,set,stop,adjacent,refine);
             var arms=ModuleTiers(local,Stock.Arms,s.ArmTier);
             var shapes=belts&&!local.Cluster&&local.RowPolicy!=1?
                 new[]{0,-1,3,2,1,4,5,6,7,8,9,10,11}:new[]{0,-1,3,2,1,4,5};
@@ -332,16 +393,7 @@ namespace FactoryCompass {
             return best;
         }
 
-        // Pack from each consumer towards its suppliers: shared intermediates
-        // then need fewer dedicated export belts. Reverse the finished pages
-        // for construction so suppliers still precede their consumers.
-        internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,bool compactGrid=false,
-            ChainSheets previous=null,bool tight=false,ChainSheets retry=null,ISet<int> rejected=null){
-            // With no station technology, only independent copies of the
-            // entire chain are valid. Never leave an intermediate to a
-            // nonexistent tower or assume links between the copies.
-            bool belts=MayRepeat(original);
-            if(!belts&&!MaySplit(original))throw new InvalidOperationException("当前方案无法拆页");
+        static Stock ModuleStock(SupplyChain plan,Stock original,bool belts){
             var s=original.Fresh();
             if(belts)s.AirBridge=false;
             else if(s.Dock==0)s.Dock=s.Unlocked(GameIds.PLS)?1:2;
@@ -351,6 +403,25 @@ namespace FactoryCompass {
             s.Trade=new Dictionary<int,int>(original.Trade);
             foreach(var n in plan.Steps.Where(n=>!n.IsFinal))s.Trade[n.Id]=1;
             foreach(var n in plan.Active.Where(n=>n.Reused>0))s.Trade[n.Id]=1;
+            return s;
+        }
+
+        // Pack from each consumer towards its suppliers: shared intermediates
+        // then need fewer dedicated export belts. Reverse the finished pages
+        // for construction so suppliers still precede their consumers.
+        internal static ChainSheets Modules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,bool compactGrid=false,
+            ChainSheets previous=null,bool tight=false,ChainSheets retry=null,ISet<int> rejected=null){
+            return AssembleModules(plan,original,stop,out chosen,compactGrid,previous,tight,retry,rejected,null);
+        }
+
+        static ChainSheets AssembleModules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,
+            bool compactGrid,ChainSheets previous,bool tight,ChainSheets retry,ISet<int> rejected,List<ModulePage> partition){
+            // With no station technology, only independent copies of the
+            // entire chain are valid. Never leave an intermediate to a
+            // nonexistent tower or assume links between the copies.
+            bool belts=MayRepeat(original);
+            if(!belts&&!MaySplit(original))throw new InvalidOperationException("当前方案无法拆页");
+            var s=ModuleStock(plan,original,belts);
             var set=new ChainSheets(s.Facilities){TowerIn=!belts,TowerOut=!belts,Routing=s.Routing,Trial=new FlowResult{Seconds=0}};
             chosen=s;
             var final=plan.Steps.Single(n=>n.IsFinal);
@@ -381,7 +452,14 @@ namespace FactoryCompass {
                     string failure="";
                     int over=int.MaxValue,fewerAt=-1;
                     ModulePage selection=null;
-                    if(retry!=null){
+                    if(partition!=null){
+                        // A refined partition is already in construction order.
+                        // Reuse the same serialization, slot caps and mass audit.
+                        selection=partition[partition.Count-1-packedIndex++];
+                        n=selection.Group[0];
+                        banks=selection.Copies;
+                    }
+                    else if(retry!=null){
                         // A downstream branch can be phase-sensitive to real
                         // measured exports. Keep every passing module frozen;
                         // reopen the failed groups at their original seams.

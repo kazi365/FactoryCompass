@@ -9,7 +9,7 @@ namespace FactoryCompass
         // A net owns its fixed runs under the sorters. Only the gaps between
         // runs are routed. Distinct nets may use disjoint spans of the same
         // row or column; the allocator reserves cells, never entire tracks.
-        sealed class PatchBoard
+        sealed partial class PatchBoard
         {
             internal sealed class Gap
             {
@@ -22,13 +22,15 @@ namespace FactoryCompass
             readonly bool west;
             readonly int[] directions;
             readonly List<Gap> links = new List<Gap>();
-            readonly int[] used, price, distance, parent, stamp;
+            int[] used, fee;
+            struct Visit { internal int Stamp, Distance, Estimate, Parent; }
+            Visit[] visits;
             readonly bool[] fixedCell;
-            int search, penalty;
+            int search, penalty, goalX, goalY;
             bool inlet;
-            const int Wall = 10000000;
-            struct Entry { internal int At, Cost, Score; }
-            Entry[] queue;
+
+            struct Item { internal int At, Score; }
+            Item[] queue;
             int count;
 
             internal PatchBoard(int w, int h, bool bank)
@@ -39,10 +41,11 @@ namespace FactoryCompass
                 directions = new[] { 1, stride, -1, -stride };
                 int n = 2 * layer;
                 fixedCell = new bool[n];
-                used = new int[n]; price = new int[n]; distance = new int[n];
-                stamp = new int[n]; parent = new int[n]; queue = new Entry[n];
-                for (int i = 0; i < n; ++i)
-                    fixedCell[i] = X(i) < 0 || X(i) >= w || Y(i) < 0 || Y(i) >= h;
+                // Mark only the five-cell border and mirror it onto the roof.
+                for(int p=0;p<5*stride;p++)fixedCell[p]=fixedCell[layer-1-p]=true;
+                for(int row=5;row<h+5;row++)
+                    for(int j=0;j<5;j++)fixedCell[row*stride+j]=fixedCell[(row+1)*stride-1-j]=true;
+                Array.Copy(fixedCell,0,fixedCell,layer,layer);
             }
 
             internal int At(int x, int y) { return (y + 5) * stride + x + 5; }
@@ -89,9 +92,26 @@ namespace FactoryCompass
 
             void Offer(int p, int cost, int prev, int target)
             {
-                if (stamp[p] == search && distance[p] <= cost) return;
-                distance[p] = cost; parent[p] = prev; stamp[p] = search;
-                var next = new Entry { At = p, Cost = cost, Score = cost + 11 * Estimate(p, target) };
+                bool seen=visits[p].Stamp==search;
+                if(seen && visits[p].Distance<=cost)return;
+                visits[p].Distance = cost; visits[p].Parent = prev; visits[p].Stamp = search;
+                if (!seen)
+                {
+                    // Only ordinary cells enter the heap (ramps are atomic).
+                    // Decode X and Y with one division, on either deck.
+                    int pos=p>=layer?p-layer:p;
+                    int row=pos/stride,x=pos-row*stride-5,y=row-5;
+                    int estimate;
+                    if(target!=0)estimate=Math.Abs(x-goalX)+Math.Abs(y-goalY);
+                    else if(west)estimate=x;
+                    else{
+                        int right=width-1-x,top=height-1-y;
+                        int edge=Math.Min(Math.Min(x,right),Math.Min(y,top));
+                        estimate=Math.Min(inlet?Math.Min(x,top):Math.Min(right,y),edge+2);
+                    }
+                    visits[p].Estimate=11*estimate;
+                }
+                var next = new Item { At = p, Score = cost + visits[p].Estimate };
                 if (++count == queue.Length) Array.Resize(ref queue, count * 2);
                 int i = count;
                 while (i > 1 && queue[i >> 1].Score > next.Score)
@@ -101,18 +121,22 @@ namespace FactoryCompass
                 queue[i] = next;
             }
 
-            Entry Pop()
+            Item Pop()
             {
-                var first = queue[1]; var last = queue[count--];
+                var heap=queue;
+                var first = heap[1]; var last = heap[count--];
                 int i = 1;
-                while (i * 2 <= count)
+                int n=count;
+                while (i * 2 <= n)
                 {
                     int j = i * 2;
-                    if (j < count && queue[j + 1].Score < queue[j].Score) j++;
-                    if (last.Score <= queue[j].Score) break;
-                    queue[i] = queue[j]; i = j;
+                    // The sign bit selects the right child only on a strict
+                    // improvement. Widen before subtraction to avoid overflow.
+                    if (j < n) j -= (int)(((long)heap[j+1].Score-heap[j].Score)>>63);
+                    if (last.Score <= heap[j].Score) break;
+                    heap[i] = heap[j]; i = j;
                 }
-                queue[i] = last;
+                heap[i] = last;
                 return first;
             }
 
@@ -128,7 +152,8 @@ namespace FactoryCompass
 
             int Fee(int i)
             {
-                return fixedCell[i] ? Wall : used[i] * penalty + price[i];
+                // The caller has already checked all cells of this segment.
+                return fee[i];
             }
 
             // Each ramp is an indivisible straight four-step move. Its
@@ -138,26 +163,33 @@ namespace FactoryCompass
             {
                 int target = gap.Target;
                 inlet = gap.Reverse;
+                goalX=X(target);goalY=Y(target);
                 search++; count = 0;
                 Offer(gap.Source, 0, -1, target);
                 while (count > 0)
                 {
-                    Entry e = Pop();
+                    var e = Pop();
                     int i = e.At;
-                    if (distance[i] != e.Cost) continue;
+                    int costHere = visits[i].Distance;
+                    if (costHere + visits[i].Estimate != e.Score) continue;
                     if (target == i || target == 0 && i < layer && Edge(i) == 0 && i != gap.Source &&
-                        (west || NormalExit(i,parent[i])))
+                        (west || NormalExit(i,visits[i].Parent)))
                     {
                         Trace(gap, i);
                         return true;
                     }
                     int dz = i >= layer ? -layer : layer;
+                    int prior=visits[i].Parent,heading=i-prior;
+                    int step=costHere+(i<layer?10:13);
                     foreach (int d in directions)
                     {
                         int next = i + d;
-                        if (next == parent[i]) continue;
-                        int flat = e.Cost + (i < layer ? 10 : 13);
-                        if (i != gap.Source && (i - parent[i]) % layer != d) flat += 4;
+                        if (next == prior) continue;
+                        int flat = step;
+                        // A ramp advances four cells across decks. Its
+                        // displacement can never equal a one-cell step,
+                        // with or without a reduction modulo layer.
+                        if (i != gap.Source && heading != d) flat += 4;
                         if (next == target) { Offer(next, flat, i, target); continue; }
                         if (fixedCell[next]) continue;
                         flat += Fee(next);
@@ -179,7 +211,7 @@ namespace FactoryCompass
                 if (g.Target == 0) path.Add(p);
                 while (p != g.Source)
                 {
-                    int prev = parent[p];
+                    int prev = visits[p].Parent;
                     if ((p < layer) != (prev < layer))
                     {
                         int d = (p % layer - prev % layer) / 4;
@@ -193,12 +225,17 @@ namespace FactoryCompass
                 if (!g.Reverse) path.Reverse();
             }
 
+            void Charge(int p,int delta)
+            {
+                used[p]+=delta;
+                fee[p]+=delta*penalty;
+            }
             void Mark(Gap gap, int delta)
             {
                 foreach (int p in gap.Cells)
                 {
-                    if (p < 2 * layer) used[p] += delta;
-                    else { used[p - 2 * layer] += delta; used[p - layer] += delta; }
+                    if (p < 2 * layer) Charge(p,delta);
+                    else { Charge(p-2*layer,delta); Charge(p-layer,delta); }
                 }
             }
 
@@ -213,8 +250,11 @@ namespace FactoryCompass
             // Deterministic negotiated congestion. Only contested connectors
             // are ripped up. A conflict after the budget rejects the entire
             // proposal before any belt is materialized.
-            internal void Connect()
+            string RouteAll()
             {
+                int n = fixedCell.Length;
+                used = new int[n]; fee = new int[n]; visits = new Visit[n];
+                queue = new Item[Math.Min(n,256)];
                 var order = links.OrderBy(g => g.Target == 0 ? Edge(g.Source) : Estimate(g.Source,g.Target)).ToArray();
                 for (int pass = 0; pass < 18; ++pass)
                 {
@@ -223,15 +263,20 @@ namespace FactoryCompass
                     {
                         if (pass > 0 && !Contested(gap)) continue;
                         Mark(gap,-1); gap.Cells.Clear();
-                        if (!Find(gap)) throw new InvalidOperationException("工序带口不通");
+                        if (!Find(gap)) return "工序带口不通";
                         Mark(gap,1);
                     }
+                    // At the next pass fee = used * penalty + historic price.
+                    // Only occupied cells change when the penalty rises.
                     bool clear = true;
                     for (int p = 0; p < used.Length; p++)
-                        if (used[p] > 1) { clear = false; price[p] += 36; }
-                    if (clear) return;
+                        if (used[p]>0) {
+                            fee[p]+=12*used[p];
+                            if(used[p]>1) {clear=false;fee[p]+=36;}
+                        }
+                    if (clear) return null;
                 }
-                throw new InvalidOperationException("局部通道冲突");
+                return "局部通道冲突";
             }
         }
     }

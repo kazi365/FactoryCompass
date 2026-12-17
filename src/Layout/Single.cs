@@ -112,7 +112,7 @@ namespace FactoryCompass
             return AssembleOne(plan, plain, false, compact, null, dense, memo);
         }
 
-        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false, bool compact=false, FloorPlan floor=null, bool dense=false, Layout.PowerMemo memo=null)
+        internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false, bool compact=false, FloorPlan floor=null, bool dense=false, Layout.PowerMemo memo=null, int refinement=0)
         {
             var set = new ChainSheets(inventory.Facilities)
             {
@@ -120,7 +120,7 @@ namespace FactoryCompass
                 Joined = true,
                 Variant = inventory.Variant
             };
-            var layout = new Layout(inventory) { Coverage = memo };
+            var layout = new Layout(inventory) { Coverage = memo, Refinement = refinement };
             var whole = floor != null ? layout.FloorLine(floor,set) : compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set, compact, dense);
             set.Append(whole, 0);
             set.ReadUnits(plan);
@@ -148,6 +148,8 @@ namespace FactoryCompass
         {
             public Need N;
             public int Y, Pitch, Top, Bottom, Width, Offset;
+            // Stable row identity while ImproveOrder swaps positions.
+            public int OrderIndex;
             public int Layers = 1;
             public List<Request> Jobs = new List<Request>();
             public List<BlueprintBuilding> Units = new List<BlueprintBuilding>();
@@ -1003,6 +1005,7 @@ namespace FactoryCompass
                 s.BeltTier = Array.IndexOf(Stock.Belts, grade) + 1;
             bandwidth = grade == GameIds.BeltI ? 360 : grade == GameIds.BeltII ? 720 : 1800;
             if(!s.WestBank && s.Shelves==0 && CanPairStages(plan))return MatchedPairs(plan);
+            set.RememberRoute(s,compact,dense);
             // Near a saturated full belt, keep the original lane partition
             // so changing the pitch cannot also change its startup inventory.
             denseSmelting = dense && compact && !plan.Active.Any(n=>n.Recipe==null&&n.Import>=.99*bandwidth);
@@ -1047,11 +1050,11 @@ namespace FactoryCompass
             else Outlets();
             if(s.Shelves==0) Coating();
             Docks();
-            if (compact) CompactGrid();
+            if (compact || Refinement!=0) CompactGrid();
             StretchLines();
             if (parts.Count > LayoutLimits.PageParts)
                 throw new InvalidOperationException(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品");
-            if (compact || Coverage==null || shortShop || s.IntegratedMall) GridPower(compactEnds:compact);
+            if (compact || Coverage==null || shortShop || s.IntegratedMall) GridPower(compactEnds:compact || Refinement!=0);
             else Coverage.Apply(this);
             var finalStage = plan.Steps.First(n => n.IsFinal);
             var jobs = rows.Where(r => r.N.IsFinal).SelectMany(b => b.Jobs).ToList();

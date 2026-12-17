@@ -68,6 +68,65 @@ namespace FactoryCompass {
                 return Area*w.Area/lower.Area+Parts*w.Parts/lower.Parts+MW*w.Power/Math.Max(1e-9,lower.Power);
             }
         }
+
+        // A price-per-dose prefix can coat an expensive intermediate even
+        // when a different mask removes an entire bank of sprayer sockets.
+        // Test one deletion at a time, re-expanding net coproducts and the
+        // integer machine bill. Keep the chosen recipes and equipment pins.
+        // Only the construction view sees this extra direction.
+        static Option ConstructionNeighbor(Option seed,Func<bool> stop,ref int forecasts){
+            var original=seed.Model;
+            var stock=original.Stock;
+            var setup=seed.Result.Equipment;
+            if(seed.Auto.Count!=0 || !stock.AutoSpray || stock.Spray!=1 || setup==null ||
+                setup.Dock!=0 || setup.Outlet!=0 || setup.KeepLanes || setup.KeepOrder ||
+                setup.RowPolicy!=0 || setup.RowSpan!=0 || setup.PreferHistory || stock.Feed!=0)return null;
+            var coated=original.Chain.Steps.Where(n=>stock.Applies(n.Recipe)).ToArray();
+            if(coated.Length<2 || seed.Result.Pick.Parts>1800)return null;
+            var masks=new List<Option>();
+            var basket=new Dictionary<int,int>{{original.Product,1}};
+            foreach(var n in coated.OrderByDescending(x=>x.Recipe.In.Length).ThenBy(x=>x.Level).Take(8)){
+                if(stop())throw new OperationCanceledException();
+                var s=stock.Fresh();
+                s.SprayRecipes=new HashSet<int>(coated.Where(x=>x!=n).Select(x=>x.Recipe.Id));
+                var trial=seed.Copy(s);
+                try{
+                    var plan=new SupplyChain(original.Recipes,s,original.Family,basket,original.PerMinute,
+                        trial.Model.Outside,new PlantBalance(),false);
+                    trial.Demand=trial.Model.Chain=plan;
+                    trial.Feeds=Inputs(plan);
+                    if(trial.Feeds.Keys.Except(seed.Feeds.Keys).Any())continue;
+                    int machines=plan.Steps.Sum(x=>x.Machines.Count);
+                    int sockets=plan.Steps.Where(x=>s.Applies(x.Recipe)).Sum(x=>x.Recipe.In.Length);
+                    trial.Estimate=new Objective(0,machines+sockets,plan.Power,RawValuation.Total(original.Recipes,trial.Feeds));
+                    masks.Add(trial);
+                }catch(InvalidOperationException){}
+            }
+            var next=masks.OrderBy(o=>o.Estimate.Parts).ThenBy(o=>o.Estimate.Raw)
+                .ThenBy(o=>o.Estimate.Power).FirstOrDefault();
+            if(next==null)return null;
+            var model=next.Model;
+            var equipment=setup.Fresh();
+            equipment.Spray=model.Stock.Spray;
+            equipment.SprayRecipes=model.Stock.SprayRecipes;
+            // Leave at most two physical probes after the machine bill
+            // comparison. Never promote a proxy without finite supply.
+            for(int mode=1;mode<=2;mode++){
+                if(stop())throw new OperationCanceledException();
+                try{
+                    var s=equipment.Fresh();
+                    s.Shelves=mode;s.TightShelves=true;s.NarrowCoating=true;
+                    var q=ChainSheets.AssembleOne(model.Chain,s,false,true,null,true,null,mode+1);
+                    if(q.Missing>seed.Result.Pick.Missing || q.Constraints.Count>seed.Result.Pick.Constraints.Count ||
+                       !Buildable(q,stock) || !q.VerifyProcess(model,equipment,stop,ref forecasts))continue;
+                    q.Raw=RawValuation.Total(model.Recipes,q.NetInlets);
+                    next.Result=new AutoPlan.Result{Pick=q,Equipment=equipment,Complete=true,Tested=mode,
+                        NoSprayRaw=seed.Result.NoSprayRaw};
+                    return next;
+                }catch(InvalidOperationException){}catch(System.IO.InvalidDataException){}
+            }
+            return null;
+        }
         static readonly int[] pitches={4,4,6,8,10,8};
         // Pre-layout area and parts are estimates. Count integral machines,
         // sorter arms, input and output lanes, row ends, and coater positions.

@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+
+namespace FactoryCompass {
+    // A value snapshot for the comparison panel. No references to a mutable
+    // page, trial, facility profile, option, or inventory survive here.
+    internal sealed class ConstructionCost {
+        internal readonly int Area, Parts, Pages, Largest, Height, Missing, Constraints;
+        internal readonly int Inputs, Towers, Slots, Ports, Belts, Raised, Bends, Couriers, Warnings;
+        internal readonly long Drones, Ships;
+        internal readonly double Power, TotalMW, Raw, Feed, Warpers, Readability, Rate;
+        internal readonly bool NoDrone, NoWarp;
+        internal readonly int Preset;
+        internal bool Unavailable { get { return NoDrone || NoWarp; } }
+
+        internal ConstructionCost(ChainSheets line,int product,int preset,Func<bool> stop) {
+            Preset=preset;
+            Rate=line.Trial.Rate[product];
+            Missing=line.Missing; Constraints=line.Constraints.Count;
+            Area=line.Area; Parts=line.Parts; Pages=line.Layouts.Pages.Count;
+            Largest=line.LargestPage; Height=line.Layouts.Pages.Max(p=>p.dragBoxSize_y);
+            Power=line.Power; TotalMW=line.TotalMW; Raw=line.Raw;
+            foreach(var flow in line.NetInlets.Values)
+                if(flow>0){Inputs++;Feed+=flow;}
+            Couriers=line.Couriers;
+            Towers=line.Facilities.Towers.Count; Warnings=line.Facilities.Warnings;
+            foreach(var tower in line.Facilities.Towers){
+                Drones+=tower.Drones; Ships+=tower.Ships10; Warpers+=tower.WarperRate;
+                NoDrone|=tower.NoDrone; NoWarp|=tower.NoWarp;
+            }
+            Readability=line.Readability;
+            foreach(var page in line.Layouts.Pages){
+                if(stop())throw new OperationCanceledException();
+                // A labelled tap inside a through belt is not an external port.
+                // Native belts link forward only. Check reverse incidence too.
+                var incoming=new bool[page.buildings.Length];
+                foreach(var b in page.buildings){
+                    if(Layout.Tower(b.itemId)){
+                        int count=b.itemId==GameIds.ILS?5:4;
+                        for(int i=0;i<count;i++)if(b.parameters[i*6]>0)Slots++;
+                    }
+                    if(!Stock.Belts.Contains(b.itemId))continue;
+                    Belts++;
+                    if(b.localOffset_z>.1)Raised++;
+                    var next=b.outputObj;
+                    if(next==null||!Stock.Belts.Contains(next.itemId))continue;
+                    incoming[next.index]=true;
+                    if(next.outputObj!=null && b.yaw!=next.yaw)Bends++;
+                }
+                foreach(var b in page.buildings){
+                    if(b.parameters==null||b.parameters.Length<1||b.parameters[0]<=0||
+                        !Stock.Belts.Contains(b.itemId))continue;
+                    if(b.outputObj==null || b.inputObj==null && !incoming[b.index])Ports++;
+                }
+            }
+        }
+
+        // Keep the dimensions separate for dominance. A reduction in pages
+        // must not erase an alternative with fewer inlets or straighter belts.
+        internal bool NoWorse(ConstructionCost b){
+            return Area<=b.Area && Parts<=b.Parts && Power<=b.Power && Raw<=b.Raw && TotalMW<=b.TotalMW &&
+                Missing<=b.Missing && Constraints<=b.Constraints && Height<=b.Height && Largest<=b.Largest &&
+                Pages<=b.Pages && Ports<=b.Ports && Slots<=b.Slots && Towers<=b.Towers &&
+                Belts<=b.Belts && Raised<=b.Raised && Bends<=b.Bends && Readability<=b.Readability &&
+                Inputs<=b.Inputs && Feed<=b.Feed && Drones<=b.Drones && Ships<=b.Ships &&
+                Couriers<=b.Couriers && Warpers<=b.Warpers && Warnings<=b.Warnings &&
+                (!NoDrone||b.NoDrone) && (!NoWarp||b.NoWarp);
+        }
+        internal static List<ConstructionCost> Pareto(IEnumerable<ConstructionCost> points){
+            var front=new List<ConstructionCost>();
+            foreach(var x in points){
+                if(front.Any(y=>y.NoWorse(x)))continue;
+                front.RemoveAll(x.NoWorse);
+                front.Add(x);
+            }
+            return front;
+        }
+        // Five equal construction budgets: extra pages, wiring, readability,
+        // inlets, logistics. Divide by the observed maximum, so a zero minimum
+        // or a high item/min rate cannot consume another category's budget.
+        internal static Func<ConstructionCost,double> Scorer(List<ConstructionCost> front,OptimizeWeights w){
+            var max=new Objective(front.Max(x=>x.Area),front.Max(x=>x.Parts),front.Max(x=>x.TotalMW),front.Max(x=>x.Raw));
+            var pages=Scale(front,x=>x.Pages-1);
+            var wiring=Scale(front,x=>x.Ports+x.Slots);
+            var clarity=Scale(front,x=>x.Readability);
+            var items=Scale(front,x=>x.Inputs);
+            var feed=Scale(front,x=>x.Feed);
+            var towers=Scale(front,x=>x.Towers);
+            var fleet=Scale(front,x=>x.Drones+x.Ships+x.Couriers);
+            var warpers=Scale(front,x=>x.Warpers);
+            var warnings=Scale(front,x=>x.Warnings);
+            return x=>new Objective(x.Area,x.Parts,x.TotalMW,x.Raw).BuildScore(w,max,
+                (pages(x)+wiring(x)+clarity(x)+(items(x)+feed(x))/2+
+                (towers(x)+fleet(x)+warpers(x)+warnings(x))/4)/5);
+        }
+        static Func<ConstructionCost,double> Scale(List<ConstructionCost> front,Func<ConstructionCost,double> read){
+            double max=front.Max(read);
+            return x=>max>0?read(x)/max:0;
+        }
+    }
+
+    internal sealed partial class RecipeSearch {
+        internal sealed partial class Front {
+            readonly Dictionary<ChainSheets,ConstructionCost> costs=new Dictionary<ChainSheets,ConstructionCost>();
+            ReadOnlyCollection<ConstructionCost> alternatives;
+            Option constructionChoice;
+            ChainSheets constructionLayout;
+
+            // Keep the historical four-axis path independent. The larger front
+            // sees preset winners plus finite-feed layouts that four-axis
+            // pruning could otherwise discard. Only scan on the cold worker.
+            void ComposeConstruction(Option[] measured,Stock stock,Func<bool> stop,ref int forecasts){
+                var winners=new Dictionary<ChainSheets,int>();
+                for(int i=0;i<OptimizeWeights.Presets.Length;i++){
+                    if(stop())throw new OperationCanceledException();
+                    Select(Preview(stock,OptimizeWeights.Presets[i]),0,0,(m,r)=>{
+                        if(!winners.ContainsKey(r.Pick))winners.Add(r.Pick,i);
+                    });
+                }
+                var points=new List<ConstructionCost>();
+                var options=new Dictionary<ConstructionCost,Option>();
+                Action<Option,ChainSheets> capture=(o,page)=>{
+                    if(stop())throw new OperationCanceledException();
+                    var q=Refined(page);
+                    var m=o.Model;
+                    if(costs.ContainsKey(q)||!AutoPlan.Verified(q)||!Buildable(q,stock)||
+                       PlantBalance.At(q.Trial.Rate,m.Product)<m.PerMinute*FlowResult.Target)return;
+                    int preset;
+                    bool winner=winners.TryGetValue(q,out preset);
+                    var cost=new ConstructionCost(q,m.Product,winner?preset:-1,stop);
+                    costs.Add(q,cost);
+                    if(winner||q.PackedSupply){
+                        points.Add(cost);
+                        options.Add(cost,o);
+                    }
+                };
+                foreach(var o in measured){
+                    var q=Page(o);
+                    capture(o,q);
+                    if(q==compactSource)capture(o,compactLayout);
+                }
+                if(points.Count==0)return;
+                if(stock.AutoSpray && stock.SprayRecipes==null && stock.Spray!=2){
+                    var source=points.Where(c=>c.Preset>=0 && c.Pages==1 && c.Towers==0)
+                        .OrderBy(c=>c.Preset).Select(c=>options[c]).FirstOrDefault(o=>o.Auto.Count==0 &&
+                            o.Model.Chain!=null && o.Model.Stock.Spray==1 && o.Result.Pick.Single &&
+                            o.Result.Pick.Coaters>1 && !o.Result.Pick.SpecialLine);
+                    if(source!=null){
+                        var extra=ConstructionNeighbor(source,stop,ref forecasts);
+                        if(extra!=null)capture(extra,extra.Result.Pick);
+                    }
+                }
+                var ranked=AutoPlan.Rank(points,OptimizeWeights.Build,stock.Narrow);
+                alternatives=ranked.AsReadOnly();
+                constructionChoice=options[ranked[0]];
+                constructionLayout=costs.First(p=>p.Value==ranked[0]).Key;
+            }
+        }
+    }
+}

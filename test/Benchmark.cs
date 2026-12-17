@@ -99,7 +99,11 @@ public static partial class ChainTests {
                 if(sc.Special==115)s.Fractionate=true;
                 else s.LoopRecipe=sc.Special;
 #if FC030
+#if FC_CONSTRUCTION
+                s.Weights=OptimizeWeights.Build;
+#else
                 s.Weights=OptimizeWeights.Presets[Array.IndexOf(new[]{"Balanced","Compact","Economy","Resources"},preset)];
+#endif
                 s.AutoSpray=autoSpray;
 #endif
                 var task=new AutoPlan{Recipes=p,Product=id,PerMinute=sc.Rate,Stock=s,Family=i=>i,

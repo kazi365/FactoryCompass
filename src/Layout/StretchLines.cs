@@ -18,7 +18,7 @@ namespace FactoryCompass
             var protectedCells = new HashSet<int>();
             foreach (var p in parts)
             {
-                if (Stock.Arms.Contains(p.itemId))
+                if (Stock.IsArm(p.itemId))
                 {
                     fixedNode[p.inputObj.index] = fixedNode[p.outputObj.index] = true;
                     continue;
@@ -30,7 +30,7 @@ namespace FactoryCompass
                         for (int dy = -radius; dy <= radius; dy++)
                             protectedCells.Add(GridKey((int)p.localOffset_x + dx, (int)p.localOffset_y + dy));
                 }
-                if (!Stock.Belts.Contains(p.itemId) || p.outputObj == null) continue;
+                if (!Stock.IsBelt(p.itemId) || p.outputObj == null) continue;
                 int target = p.outputObj.index;
                 if (previous[target] != null) fixedNode[target] = true;
                 previous[target] = p;
@@ -44,7 +44,7 @@ namespace FactoryCompass
                 var a = previous[p.index];
                 var b = p.outputObj;
                 if (a == null || b == null || p.inputObj != null || fixedNode[p.index] ||
-                    p.parameters.Length != 0 || !Stock.Belts.Contains(p.itemId) ||
+                    p.parameters.Length != 0 || !Stock.IsBelt(p.itemId) ||
                     a.itemId != p.itemId || b.itemId != p.itemId ||
                     p.localOffset_z != a.localOffset_z || p.localOffset_z != b.localOffset_z) continue;
                 int x = (int)p.localOffset_x, y = (int)p.localOffset_y;
@@ -59,10 +59,10 @@ namespace FactoryCompass
             // A three-cell flat interval needs only its two interior
             // nodes to be movable. Existing turns and taps can be fixed
             // endpoints. Do not touch slopes, ports or device stubs.
-            bool anchored = s.Shelves > 0;
+            bool anchored = s.Shelves > 0 || Refinement!=0;
             foreach (var a in parts)
             {
-                if (removed[a.index] || !Stock.Belts.Contains(a.itemId) || a.outputObj == null ||
+                if (removed[a.index] || !Stock.IsBelt(a.itemId) || a.outputObj == null ||
                     (!anchored && !free[a.index])) continue;
                 var b = a.outputObj;
                 if (!free[b.index] || previous[b.index] != a) continue;

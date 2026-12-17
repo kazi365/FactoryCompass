@@ -14,14 +14,16 @@ namespace FactoryCompass {
             if(n<3)return;
             var nets=paths.Select(p=>p.Sources.Concat(p.Sinks).ToArray()).Where(r=>r.Select(q=>q.Row).Distinct().Count()>1).ToList();
             if(nets.Count==0)return;
-            var touching=new Dictionary<Band,List<int>>();
-            foreach(var band in ordered)touching[band]=new List<int>();
+            // Expand bounds the number of bands. Dense indices let the
+            // inner loops walk incident circuits without hashing each pin.
+            var touching=new List<int>[n];
+            for(int i=0;i<n;i++){ordered[i].OrderIndex=i;touching[i]=new List<int>();}
             for(int k=0;k<nets.Count;k++)
-                foreach(var band in nets[k].Select(q=>q.Row).Distinct())
-                    if(touching.ContainsKey(band))touching[band].Add(k);
-            var feeds=new HashSet<long>();
-            var id=new Dictionary<Band,int>();
-            for(int i=0;i<n;i++)id[ordered[i]]=i;
+                foreach(var pin in nets[k]){
+                    var adjacent=touching[pin.Row.OrderIndex];
+                    if(adjacent.Count==0||adjacent[adjacent.Count-1]!=k)adjacent.Add(k);
+                }
+            var feeds=new bool[n*n];
             // Per item, not per circuit: SelectTrunks may later merge two lanes
             // of one item into a stacked trunk that needs every producer of
             // that item above every consumer.
@@ -33,40 +35,53 @@ namespace FactoryCompass {
             foreach(var item in made)
                 if(used.ContainsKey(item.Key))
                     foreach(var a in item.Value)foreach(var b in used[item.Key])
-                        if(id.ContainsKey(a)&&id.ContainsKey(b))feeds.Add((long)id[a]*4096+id[b]);
-            var y=new Dictionary<Band,int>();
+                        feeds[a.OrderIndex*n+b.OrderIndex]=true;
+            var y=new int[n];
             int top=0;
-            foreach(var band in ordered){y[band]=top-band.Top;top-=band.Top+band.Bottom+1;}
+            foreach(var band in ordered){y[band.OrderIndex]=top-band.Top;top-=band.Top+band.Bottom+1;}
             Func<int,int> span=k=>{
                 int high=int.MinValue,low=int.MaxValue;
-                foreach(var q in nets[k]){int v=y[q.Row]+q.Dy;if(v>high)high=v;if(v<low)low=v;}
+                foreach(var q in nets[k]){int v=y[q.Row.OrderIndex]+q.Dy;if(v>high)high=v;if(v<low)low=v;}
                 return high-low;
             };
+            var lengths=new int[nets.Count];var trial=new int[nets.Count];
+            for(int k=0;k<nets.Count;k++)lengths[k]=span(k);
+            var affected=new List<int>();
+            var marked=new int[nets.Count];
+            int stamp=0;
             for(int pass=0;pass<40;pass++){
                 bool moved=false;
                 for(int i=0;i+1<n;i++){
                     var a=ordered[i];var b=ordered[i+1];
-                    if(feeds.Contains((long)id[a]*4096+id[b]))continue;
-                    var affected=touching[a].Union(touching[b]).ToList();
+                    int x=a.OrderIndex,z=b.OrderIndex;
+                    if(feeds[x*n+z])continue;
+                    // Each touching list has one entry per circuit. Only the
+                    // intersection needs deduplication, in stable A-then-B order.
+                    affected.Clear();stamp++;
+                    foreach(int k in touching[x]){marked[k]=stamp;affected.Add(k);}
+                    foreach(int k in touching[z])if(marked[k]!=stamp)affected.Add(k);
                     if(affected.Count==0)continue;
-                    int before=affected.Sum(span);
-                    int ya=y[a],yb=y[b],head=ya+a.Top;
-                    y[b]=head-b.Top;y[a]=head-(b.Top+b.Bottom+1)-a.Top;
-                    if(affected.Sum(span)<before){ordered[i]=b;ordered[i+1]=a;moved=true;}
-                    else{y[a]=ya;y[b]=yb;}
+                    int ya=y[x],yb=y[z],head=ya+a.Top;
+                    y[z]=head-b.Top;y[x]=head-(b.Top+b.Bottom+1)-a.Top;
+                    int delta=0;
+                    foreach(int k in affected){trial[k]=span(k);delta+=trial[k]-lengths[k];}
+                    if(delta<0){
+                        foreach(int k in affected)lengths[k]=trial[k];
+                        ordered[i]=b;ordered[i+1]=a;moved=true;
+                    }else{y[x]=ya;y[z]=yb;}
                 }
                 if(!moved)break;
             }
             // Keep alternate shapes on the original search surface. A bounded
             // insertion can cross a plateau where no single swap improves span.
             if(s.Variant%2==0 && n<=64)
-                MoveStageBlocks(ordered,nets,feeds,id);
+                MoveStageBlocks(ordered,nets,feeds);
         }
 
         // Use row cuts to estimate simultaneous side corridors. One active
         // interval costs a four-cell pitch, split across the two banks. Include
         // the actual machine envelope at each cut, not just the sum of spans.
-        void MoveStageBlocks(List<Band> order,List<Route[]> nets,HashSet<long> feeds,Dictionary<Band,int> id){
+        void MoveStageBlocks(List<Band> order,List<Route[]> nets,bool[] feeds){
             int n=order.Count;
             int width=order.Max(b=>b.Width),height=order.Sum(b=>b.Top+b.Bottom+1);
             int marginWidth=coatCount>0?20:10;
@@ -77,7 +92,7 @@ namespace FactoryCompass {
                 int head=height;
                 Array.Clear(cuts,0,cuts.Length);
                 for(int i=0;i<n;i++){
-                    var b=trial[i];int index=id[b];
+                    var b=trial[i];int index=b.OrderIndex;
                     positions[index]=i;centers[index]=head-b.Top;
                     head-=b.Top+b.Bottom+1;
                 }
@@ -85,14 +100,14 @@ namespace FactoryCompass {
                 foreach(var pins in nets){
                     int top=int.MinValue,bottom=int.MaxValue,left=n,right=0;
                     foreach(var r in pins){
-                        int index=id[r.Row],p=positions[index],cy=centers[index]+r.Dy;
+                        int index=r.Row.OrderIndex,p=positions[index],cy=centers[index]+r.Dy;
                         left=Math.Min(left,p);right=Math.Max(right,p);
                         top=Math.Max(top,cy);bottom=Math.Min(bottom,cy);
                     }
                     cuts[left]++;cuts[right+1]--;
                     length+=top-bottom;
                     foreach(var r in pins)
-                        moment+=Math.Abs(2*(centers[id[r.Row]]+r.Dy)-top-bottom);
+                        moment+=Math.Abs(2*(centers[r.Row.OrderIndex]+r.Dy)-top-bottom);
                 }
                 int active=0,west=0,east=width;
                 for(int i=0;i<n;i++){
@@ -112,8 +127,8 @@ namespace FactoryCompass {
                 for(int j=0;j<others.Count;j++){
                     var next=others[j];
                     foreach(var member in block){
-                        if(feeds.Contains((long)id[next]*4096+id[member]))lo=Math.Max(lo,j+1);
-                        if(feeds.Contains((long)id[member]*4096+id[next]))hi=Math.Min(hi,j);
+                        if(feeds[next.OrderIndex*n+member.OrderIndex])lo=Math.Max(lo,j+1);
+                        if(feeds[member.OrderIndex*n+next.OrderIndex])hi=Math.Min(hi,j);
                     }
                 }
                 if(hi<lo)continue;

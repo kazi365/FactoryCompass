@@ -28,7 +28,7 @@ namespace FactoryCompass {
         // Shops share a single material boundary and one physical bus.
         public bool IntegratedMall;
         internal int StonePorts {get{return Layouts.Pages[0].buildings.Count(b=>
-            Stock.Belts.Contains(b.itemId)&&b.parameters!=null&&b.parameters.Length>0&&b.parameters[0]==GameIds.Stone);}}
+            Stock.IsBelt(b.itemId)&&b.parameters!=null&&b.parameters.Length>0&&b.parameters[0]==GameIds.Stone);}}
         public bool OnePlacement {get{return Single||IntegratedMall;}}
         internal ChainSheets Evaluated(SupplyChain plan,Stock stock,Func<bool> stop){
             // Never write a partial forecast into the preview or a saved job.
@@ -61,7 +61,7 @@ namespace FactoryCompass {
             if(draft.Pages.Count!=1||draft.Strips.Count!=1||!shop.Joined)
                 throw new InvalidOperationException("无法生成完整的一体超市");
             var bp=draft.Pages[0];
-            var storage=new HashSet<int>(bp.buildings.Where(a=>Stock.Arms.Contains(a.itemId)&&
+            var storage=new HashSet<int>(bp.buildings.Where(a=>Stock.IsArm(a.itemId)&&
                 a.outputObj!=null&&a.outputObj.itemId==GameIds.SmallStorage).Select(a=>(int)a.filterId));
             if(finals.Any(n=>!storage.Contains(n.Id)))
                 throw new InvalidOperationException("成品箱没有全部接通，请检查目标");
@@ -159,18 +159,18 @@ namespace FactoryCompass {
         // Unstacked capacity of this ingredient's own input lane. A lower
         // grade on a different branch must not slow the entire shop.
         internal static double ShopLaneRate(BlueprintBuilding[] parts,int item){
-            var head=parts.FirstOrDefault(b=>Stock.Belts.Contains(b.itemId)&&b.parameters!=null&&
+            var head=parts.FirstOrDefault(b=>Stock.IsBelt(b.itemId)&&b.parameters!=null&&
                 b.parameters.Length>0&&b.parameters[0]==item);
             if(head==null){
-                var pickup=parts.FirstOrDefault(a=>Stock.Arms.Contains(a.itemId)&&a.filterId==item&&
+                var pickup=parts.FirstOrDefault(a=>Stock.IsArm(a.itemId)&&a.filterId==item&&
                     a.inputObj!=null&&a.inputObj.itemId==GameIds.SmallStorage&&
-                    a.outputObj!=null&&Stock.Belts.Contains(a.outputObj.itemId));
+                    a.outputObj!=null&&Stock.IsBelt(a.outputObj.itemId));
                 if(pickup==null)return 0;
                 head=pickup.outputObj;
             }
             double rate=ArmTransport.Belt(head.itemId);
             int remaining=parts.Length;
-            for(var b=head.outputObj;b!=null&&Stock.Belts.Contains(b.itemId)&&--remaining>0;b=b.outputObj)
+            for(var b=head.outputObj;b!=null&&Stock.IsBelt(b.itemId)&&--remaining>0;b=b.outputObj)
                 rate=Math.Min(rate,ArmTransport.Belt(b.itemId));
             return rate;
         }
@@ -192,11 +192,11 @@ namespace FactoryCompass {
             for(int k=0;k<Layouts.Pages.Count;k++){
                 var bp=Layouts.Pages[k];var row=Layouts.Strips[k];
                 var pieces=bp.buildings;
-                var arms=pieces.Where(a=>Stock.Arms.Contains(a.itemId)).ToList();
+                var arms=pieces.Where(a=>Stock.IsArm(a.itemId)).ToList();
                 foreach(var arm in arms)if(arm.inputObj==null||arm.outputObj==null)throw new InvalidOperationException("分拣器缺少端点。");
                 var imports=AuditTransfers(k,pieces,arms,plan,recipes,s);
                 if(Single)return;
-                int belt=pieces.Where(b=>Stock.Belts.Contains(b.itemId)).Select(b=>(int)b.itemId).DefaultIfEmpty(GameIds.BeltIII).Min();
+                int belt=pieces.Where(b=>Stock.IsBelt(b.itemId)).Select(b=>(int)b.itemId).DefaultIfEmpty(GameIds.BeltIII).Min();
                 double max=belt==GameIds.BeltI?360:belt==GameIds.BeltII?720:1800;
                 var advice=new List<string>();var senders=new List<string>();
                 foreach(int material in row.Feeds){

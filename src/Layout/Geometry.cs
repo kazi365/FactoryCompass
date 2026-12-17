@@ -57,7 +57,7 @@ namespace FactoryCompass
         // and its socket, including the grab point on the belt.
         static void CheckPickupPath(BlueprintBuilding arm, Dictionary<long,bool> occupied)
         {
-            if (!Stock.Belts.Contains(arm.inputObj.itemId) || arm.outputObj.recipeId <= 0) return;
+            if (!Stock.IsBelt(arm.inputObj.itemId) || arm.outputObj.recipeId <= 0) return;
             bool vertical = arm.localOffset_x == arm.localOffset_x2;
             if (!vertical && arm.localOffset_y != arm.localOffset_y2) return;
             float from = vertical ? arm.localOffset_y : arm.localOffset_x;
@@ -75,7 +75,7 @@ namespace FactoryCompass
 
         static bool SorterSlot(BlueprintBuilding item, int slot)
         {
-            if (Stock.Belts.Contains(item.itemId)) return slot == -1;
+            if (Stock.IsBelt(item.itemId)) return slot == -1;
             // SlotConfig.insertPoses lengths. A valid slot on a 12-port
             // assembler need not exist on an oil refinery or chemical plant.
             switch (item.itemId)
@@ -99,21 +99,21 @@ namespace FactoryCompass
         internal static int GroundOpenEnds(BlueprintData page)
         {
             var parts = page.buildings;
-            if (!parts.Any(b => Stock.Belts.Contains(b.itemId) && b.localOffset_z > 0)) return 0;
+            if (!parts.Any(b => Stock.IsBelt(b.itemId) && b.localOffset_z > 0)) return 0;
             var previous = new BlueprintBuilding[parts.Length];
             var taps = new HashSet<int>();
             var space = new BeltSpace(parts.Length);
             foreach (var b in parts)
             {
-                if (Stock.Arms.Contains(b.itemId))
+                if (Stock.IsArm(b.itemId))
                 {
                     taps.Add(b.inputObj.index);
                     taps.Add(b.outputObj.index);
                 }
-                if (!Stock.Belts.Contains(b.itemId)) continue;
+                if (!Stock.IsBelt(b.itemId)) continue;
                 space.Check(b);
                 var next = b.outputObj;
-                if (next == null || !Stock.Belts.Contains(next.itemId)) continue;
+                if (next == null || !Stock.IsBelt(next.itemId)) continue;
                 if (previous[next.index] != null) return 0;
                 previous[next.index] = b;
             }
@@ -122,7 +122,7 @@ namespace FactoryCompass
             var ramp = new List<BlueprintBuilding>();
             foreach (var end in parts)
             {
-                if (!Stock.Belts.Contains(end.itemId) || end.parameters == null || end.parameters.Length < 2 ||
+                if (!Stock.IsBelt(end.itemId) || end.parameters == null || end.parameters.Length < 2 ||
                     end.parameters[0] <= 0 || end.localOffset_z != 0 || end.inputObj != null) continue;
                 bool reverse = end.outputObj == null;
                 if (!reverse && previous[end.index] != null) continue;
@@ -132,7 +132,7 @@ namespace FactoryCompass
                 while (a != null && !taps.Contains(a.index))
                 {
                     var b = reverse ? previous[a.index] : a.outputObj;
-                    if (b == null || !Stock.Belts.Contains(b.itemId) || b.inputObj != null || b.localOffset_z > 1) break;
+                    if (b == null || !Stock.IsBelt(b.itemId) || b.inputObj != null || b.localOffset_z > 1) break;
                     int x = Math.Sign(b.localOffset_x - a.localOffset_x), y = Math.Sign(b.localOffset_y - a.localOffset_y);
                     if (a == end) { dx = x; dy = y; }
                     if (x != dx || y != dy || space.Crossed(a, b)) break;
@@ -224,7 +224,7 @@ namespace FactoryCompass
                 var used = new Dictionary<int,int>();
                 foreach (var b in parts)
                 {
-                    if (!Stock.Belts.Contains(b.itemId)) continue;
+                    if (!Stock.IsBelt(b.itemId)) continue;
                     bool inlet = b.outputObj != null && b.outputObj.itemId == Splitter;
                     var splitter = inlet ? b.outputObj : b.inputObj;
                     if (splitter == null || splitter.itemId != Splitter) continue;
@@ -267,7 +267,7 @@ namespace FactoryCompass
                     throw new InvalidDataException("非法带层");
                 Mark(x, y, z);
                 var next = b.outputObj;
-                if (next == null || !Stock.Belts.Contains(next.itemId)) return;
+                if (next == null || !Stock.IsBelt(next.itemId)) return;
                 float dx = next.localOffset_x - x, dy = next.localOffset_y - y, dz = next.localOffset_z - z;
                 float length = Math.Max(Math.Abs(dx), Math.Abs(dy));
                 if (Math.Abs(dz) > .501f || Math.Abs(dz) > .501f * length ||

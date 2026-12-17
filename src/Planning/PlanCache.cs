@@ -95,7 +95,7 @@ namespace FactoryCompass {
             }
         }
 
-        internal sealed class Front {
+        internal sealed partial class Front {
             Option[] rows;
             readonly Option[] reference;
             readonly Dictionary<OptimizeWeights,Option> floors;
@@ -105,7 +105,8 @@ namespace FactoryCompass {
             readonly Dictionary<Draft,ChainSheets> fitted = new Dictionary<Draft,ChainSheets>();
             ChainSheets compactSource,compactLayout;
             internal bool Contains(ChainSheets pick){
-                return pick==compactLayout||fitted.ContainsValue(pick)||rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);
+                return pick==compactLayout||pick==constructionLayout||fitted.ContainsValue(pick)||refinements.ContainsValue(pick)||
+                    rows.Concat(floors.Values).Any(x=>x.Result.Pick==pick);
             }
             Option Anchor(Stock stock, OptimizeWeights w){
                 var baseline=reference.AsEnumerable();
@@ -127,6 +128,7 @@ namespace FactoryCompass {
             }
 
             internal int Pack(Func<bool> stop,Front prior,Stock stock){
+                var samples=new ChainSheets.ModuleSamples();
                 int count=0;
                 // A cold front can contain a dozen variants of the same
                 // process. Spend full packing / supply trials only on real
@@ -146,9 +148,10 @@ namespace FactoryCompass {
                     ChainSheets after;
                     if(prior==null||!prior.fitted.TryGetValue(before.Layouts,out after))
                         after=leaders.Contains(before.Layouts) || before.Parts<180 ?
-                            before.CompactFinal(option.Model,option.Result.Equipment,stop,ref count) : before;
+                            before.CompactFinal(option.Model,option.Result.Equipment,stop,ref count,samples) : before;
                     fitted.Add(before.Layouts,after);
                 }
+                var measured=rows;
                 var unique=rows.OrderBy(x=>Page(x).Layouts.Pages.Count)
                     .ThenBy(x=>Page(x).Readability).ThenBy(x=>Page(x).FeedSplitters)
                     .GroupBy(x=>new { Page(x).Metrics, Page(x).Staggered }).Select(g=>g.First()).ToList();
@@ -162,13 +165,15 @@ namespace FactoryCompass {
                 AutoPlan.Result selected=null;
                 if (Select(preview,0,0,(m,r)=>{winner=m;selected=r;}) && selected.Pick.Area>=220 && !selected.Pick.Modular){
                     var before=selected.Pick;
-                    var after=before.PackFinal(winner,selected.Equipment,stop,ref count,true);
+                    var after=before.PackFinal(winner,selected.Equipment,stop,ref count,true,samples);
                     if (after!=before && after.PackedSupply && after.Area<before.Area &&
                         after.Parts<=before.Parts*1.08 && Buildable(after,preview)){
                         compactSource=before;
                         compactLayout=after;
                     }
                 }
+                RefineLeaders(stock,stop,ref count,samples);
+                ComposeConstruction(measured,stock,stop,ref count);
                 return count;
             }
             ChainSheets Page(Option o){return fitted[o.Result.Pick.Layouts];}
@@ -204,6 +209,8 @@ namespace FactoryCompass {
             }
             internal bool Select(Stock stock,int tested,int forecasts,Action<AutoPlan,AutoPlan.Result> publish){
                 var w=stock.Weights;
+                if(w.Construction>0 && constructionChoice!=null)
+                    return PublishChoice(constructionChoice,constructionLayout,stock,tested,forecasts,0,publish);
                 // The original winner gives an upper bound on the costs of
                 // changing process. Rank *real* packed pages inside that bound.
                 var anchor=Anchor(stock,w);
@@ -301,6 +308,11 @@ namespace FactoryCompass {
                 }
                 var choice=options.First(o=>Page(o)==pick);
                 if (compact && pick==compactSource) pick=compactLayout;
+                return PublishChoice(choice,Refined(pick),stock,tested,forecasts,coatedAlternative,publish);
+            }
+            bool PublishChoice(Option choice,ChainSheets pick,Stock stock,int tested,int forecasts,
+                double coatedAlternative,Action<AutoPlan,AutoPlan.Result> publish){
+                var w=stock.Weights;
                 var r=choice.Result;
                 var m=choice.Model;
                 // The graph is read-only until Detach. Never write current
@@ -312,7 +324,10 @@ namespace FactoryCompass {
                 var equipment=Preview(r.Pick.Modular && pick.Single ? m.Stock : r.Equipment,w);
                 var model=new AutoPlan{Stock=input,Product=m.Product,PerMinute=m.PerMinute,Chain=m.Chain,
                     Family=m.Family,Recipes=m.Recipes,Outside=new HashSet<int>(m.Outside)};
+                ConstructionCost current;
+                costs.TryGetValue(pick,out current);
                 publish(model,new AutoPlan.Result{Pick=pick,Equipment=equipment,Complete=true,
+                    Current=current,Alternatives=alternatives,
                     Tested=tested,Forecasts=forecasts,NoSprayRaw=r.NoSprayRaw,CoatedAlternativeRaw=coatedAlternative,SplitReason=pick.Single?"":r.SplitReason,
                     FractionatorCounts=r.FractionatorCounts==null?null:(int[])r.FractionatorCounts.Clone(),
                     AutomaticFeeds=new HashSet<int>(choice.Auto)});
@@ -346,6 +361,16 @@ namespace FactoryCompass {
             if(!root.Stock.Single){RunDirection(stop,publish,null);return;}
             try{
                 if(TryCached(publish))return;
+                using(Layout.BeginRouting()){
+                    RunCold(stop,publish);
+                }
+            }catch(OperationCanceledException){}
+            catch(Exception ex){
+                if(!stop())publish(root,new AutoPlan.Result{Complete=true,Problem=root.DescribeFailure(ex)});
+            }
+        }
+
+        void RunCold(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
                 int axis=Axis(root.Stock.Weights),tested=0,forecasts=0;
                 var failures=new List<string>();
                 var verified=new List<Option>();
@@ -405,10 +430,6 @@ namespace FactoryCompass {
                 FrontierCount=front.Count;
                 if(!front.Select(root.Stock,tested,forecasts,publish))
                     publish(root,new AutoPlan.Result{Complete=true,Problem="方案未通过产量或场地复核，请重新规划。"});
-            }catch(OperationCanceledException){}
-            catch(Exception ex){
-                if(!stop())publish(root,new AutoPlan.Result{Complete=true,Problem=root.DescribeFailure(ex)});
-            }
         }
 
         Front MeasuredFront(List<Option> verified,Dictionary<OptimizeWeights,Option> floors,int previous){

@@ -97,7 +97,8 @@ namespace FactoryCompass {
             }
         }
 
-        CourierTrip PrepareCourier(BlueprintBuilding[] parts,Dictionary<int,Buffer> lines,Stock s,SupplyChain plan){
+        CourierTrip PrepareCourier(BlueprintBuilding[] parts,Dictionary<int,Buffer> lines,Stock s,SupplyChain plan,
+            int available=int.MaxValue){
             var depots=parts.Where(d=>d.itemId==GameIds.Dispenser).ToArray();
             if(depots.Length!=2||depots.Any(d=>d.parameters==null||d.parameters.Length<4||
                 d.parameters[0]!=0||d.parameters[3]!=0||d.inputObj==null||d.inputObj.itemId!=GameIds.SmallStorage||
@@ -121,7 +122,8 @@ namespace FactoryCompass {
                     return x*x+y*y<=r*r;
                 }))throw new InvalidDataException("配送器缺少电网覆盖");
             }
-            return new CourierTrip(lines[from.inputObj.index],lines[to.inputObj.index],Couriers,trip.Leg,s.Carry);
+            // Validate the planned installation before applying a temporary shortage.
+            return new CourierTrip(lines[from.inputObj.index],lines[to.inputObj.index],Math.Min(Couriers,available),trip.Leg,s.Carry);
         }
     }
 }

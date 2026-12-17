@@ -54,7 +54,8 @@ namespace FactoryCompass
         // Preserve the exact, already measured process and page partition.
         // Comparing against its final compact result (rather than the initial
         // unsqueezed plan) also protects small/capped starter blueprints.
-        internal ChainSheets CompactFinal(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts)
+        internal ChainSheets CompactFinal(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts,
+            ModuleSamples samples=null)
         {
             var original = this;
             if (model.Chain!=null && Single && !Planar && !SpecialLine && !IntegratedMall &&
@@ -69,12 +70,12 @@ namespace FactoryCompass
                 equipment.Limit>0 && equipment.Limit<=150))
                 original=ReferenceFit(model,equipment,stop,ref forecasts);
             else if(!Modular) {
-                var packed=PackFinal(model,equipment,stop,ref forecasts,false);
+                var packed=PackFinal(model,equipment,stop,ref forecasts,false,samples);
                 if (packed!=this && packed.PackedSupply) return packed;
                 original=ReferenceFit(model,equipment,stop,ref forecasts);
                 if (original==this) return packed;
             }
-            return original.PackFinal(model,equipment,stop,ref forecasts,false);
+            return original.PackFinal(model,equipment,stop,ref forecasts,false,samples);
         }
 
         ChainSheets TryFacing(AutoPlan model, Stock stock, Func<bool> stop, ref int forecasts)
@@ -114,7 +115,8 @@ namespace FactoryCompass
             return null;
         }
 
-        internal ChainSheets PackFinal(AutoPlan model,Stock equipment,Func<bool> stop,ref int forecasts,bool tight)
+        internal ChainSheets PackFinal(AutoPlan model,Stock equipment,Func<bool> stop,ref int forecasts,bool tight,
+            ModuleSamples samples=null)
         {
             var original=this;
             var plan = model.Chain;
@@ -139,7 +141,7 @@ namespace FactoryCompass
                         line.StableIntakes(model,equipment,inputs,stop,original);
                 else
                 {
-                    var limited=line.ForecastModuleSupply(plan,equipment,inputs,stop,SupplyWindow,SupplyWindow/2,rejected);
+                    var limited=line.ForecastModuleSupply(plan,equipment,inputs,stop,SupplyWindow,SupplyWindow/2,rejected,samples);
                     line.PackedSupply=AutoPlan.Safe(limited) &&
                         PlantBalance.At(limited.Rate,model.Product)>=model.PerMinute*FlowResult.Target;
                 }
@@ -355,8 +357,8 @@ namespace FactoryCompass
                 if (stop()) throw new OperationCanceledException();
                 try
                 {
+                    // RoundTripModule already checks geometry and power on this copy.
                     var page = RoundTripModule(pick.Layouts.Pages.Single(), !module || !docks);
-                    Layout.ValidatePowerClearance(page);
                     pick.Layouts.Pages[0] = page;
                     forecasts++;
                     pick.Trial = module ? pick.Forecast(plan,stock,stop,false,0,true) :

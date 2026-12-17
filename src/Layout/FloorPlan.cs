@@ -496,6 +496,7 @@ namespace FactoryCompass
         internal Draft FloorLine(FloorPlan map, ChainSheets set)
         {
             one=set;
+            one.FloorMap=map;
             one.Planar=true;
             one.Routing=s.Routing;
             var machines=new List<BlueprintBuilding>();

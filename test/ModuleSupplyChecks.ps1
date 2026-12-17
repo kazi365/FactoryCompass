@@ -13,7 +13,7 @@ $null=[Reflection.Assembly]::LoadFrom("$mg\Assembly-CSharp.dll")
 . (Join-Path $PSScriptRoot 'ResolveSources.ps1')
 $sources=Get-FactorySources
 $units=$sources.Units
-$tests='MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark','SupplyChecks','ModuleSupplyTests' |
+$tests='MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark','SupplyChecks','ModuleSupplyTests','DeliveryAuditTests' |
     ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
 $root=[IO.Path]::GetFullPath($PSScriptRoot)
 $scratch=Join-Path $root ('module-supply-'+[guid]::NewGuid().ToString('N'))
@@ -24,6 +24,7 @@ try {
     if($LASTEXITCODE){throw 'compile modular supply tests'}
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
     [ChainTests]::ModuleSupplyChecks((Resolve-Path -LiteralPath $Fixture).Path)
+    [ChainTests]::DeliveryChecks((Resolve-Path -LiteralPath $Fixture).Path)
 } finally {
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
     [IO.Directory]::Delete($scratch,$false)

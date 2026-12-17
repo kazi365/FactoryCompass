@@ -68,15 +68,60 @@ namespace FactoryCompass {
         }
 
         static int GridKey(int x,int y){return x*2048+y;}
+        // The placement pass only queries its search rectangle and a
+        // one-cell halo. Decode *relative keys*, not coordinates, so two
+        // positions with the same GridKey still occupy the very same cell.
+        struct PowerMask {
+            readonly HashSet<int> sparse;
+            readonly bool[] cells;
+            readonly int origin,width,height;
+            internal PowerMask(HashSet<int> set):this(){sparse=set;}
+            internal PowerMask(int left,int right,int low,int upper):this(){
+                long w=(long)right-left+1,h=(long)upper-low+1;
+                if(w<=0 || h<=0 || h>2048 || w*h>65536){
+                    sparse=new HashSet<int>();
+                    return;
+                }
+                origin=GridKey(left,low);
+                width=(int)w;height=(int)h;
+                cells=new bool[width*height];
+            }
+            internal void Add(int key){
+                if(sparse!=null){sparse.Add(key);return;}
+                uint offset=unchecked((uint)(key-origin));
+                int column=(int)(offset>>11),row=(int)(offset&2047);
+                if(column<width && row<height)cells[column*height+row]=true;
+            }
+            internal bool Contains(int key){
+                if(sparse!=null)return sparse.Contains(key);
+                uint offset=unchecked((uint)(key-origin));
+                return cells[(int)(offset>>11)*height+(int)(offset&2047)];
+            }
+        }
         // The game permits 1.5-cell belt spans. An integer grid point
         // can sit on the middle of the mesh without being a belt node.
         static void ReserveBelt(HashSet<int> floor,BlueprintBuilding b){
+            ReserveBelt(new PowerMask(floor),b);
+        }
+        static void ReserveBelt(PowerMask floor,BlueprintBuilding b){
             var next=b.outputObj;
-            if(next==null||!Stock.Belts.Contains(next.itemId))next=b;
+            if(next==null||!Stock.IsBelt(next.itemId))next=b;
             // A pole can pierce an elevated span even with its base clear.
             // Keep the complete projected segment out of the power grid.
             double x=b.localOffset_x,y=b.localOffset_y;
             double dx=next.localOffset_x-x,dy=next.localOffset_y-y;
+            // On an integer grid line with half-cell endpoints every
+            // point in the rounded-out interval is at most .5 cells away.
+            if(dy==0 && y==(int)y && x*2==(int)(x*2) && (x+dx)*2==(int)((x+dx)*2)){
+                int end=(int)Math.Ceiling(Math.Max(x,x+dx));
+                for(int i=(int)Math.Floor(Math.Min(x,x+dx));i<=end;i++)floor.Add(GridKey(i,(int)y));
+                return;
+            }
+            if(dx==0 && x==(int)x && y*2==(int)(y*2) && (y+dy)*2==(int)((y+dy)*2)){
+                int end=(int)Math.Ceiling(Math.Max(y,y+dy));
+                for(int j=(int)Math.Floor(Math.Min(y,y+dy));j<=end;j++)floor.Add(GridKey((int)x,j));
+                return;
+            }
             double length=dx*dx+dy*dy;
             int left=(int)Math.Floor(Math.Min(x,x+dx)),right=(int)Math.Ceiling(Math.Max(x,x+dx));
             int bottom=(int)Math.Floor(Math.Min(y,y+dy)),top=(int)Math.Ceiling(Math.Max(y,y+dy));
@@ -88,7 +133,7 @@ namespace FactoryCompass {
         }
         internal static void ValidatePowerClearance(BlueprintData data){
             var floor=new HashSet<int>();
-            foreach(var b in data.buildings)if(Stock.Belts.Contains(b.itemId))ReserveBelt(floor,b);
+            foreach(var b in data.buildings)if(Stock.IsBelt(b.itemId))ReserveBelt(floor,b);
             foreach(var b in data.buildings)if(b.itemId==GameIds.TeslaTower||b.itemId==GameIds.SatelliteSubstation){
                 if(floor.Contains(GridKey((int)Math.Round(b.localOffset_x),(int)Math.Round(b.localOffset_y))))
                     throw new System.IO.InvalidDataException("供电设施覆盖了传送带");
@@ -106,7 +151,6 @@ namespace FactoryCompass {
             return b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
         }
         void GridPower(int generator=0,int reserveX=0,int reserveY=0,bool compactEnds=false){
-            var floor=new HashSet<int>();var high=new HashSet<int>();
             var targets=new List<float[]>();
             int l=999,r=-999,bottom=999,top=-999;
             int grid=Stock.AvailableGrid(s.Grid,s.Unlocked(GameIds.TeslaTower),s.Unlocked(GameIds.SatelliteSubstation));
@@ -116,14 +160,24 @@ namespace FactoryCompass {
             foreach(var b in parts){
                 int x=(int)Math.Round(b.localOffset_x),y=(int)Math.Round(b.localOffset_y);
                 l=Math.Min(x,l);r=Math.Max(x,r);bottom=Math.Min(y,bottom);top=Math.Max(y,top);
-                if(Stock.Arms.Contains((int)b.itemId)){
+            }
+            // A lone receiver without a belt has only a one-cell bounding box.
+            // Search outside the reserved footprint even for this smallest case.
+            int margin=generator==0?2:Math.Max(reserveX,reserveY)+(tower?1:4);
+            int left=l-margin,right=r+margin,low=bottom-margin,upper=top+margin;
+            int halo=wide?1:0;
+            var floor=new PowerMask(left-halo,right+halo,low-halo,upper+halo);
+            var high=wide?new PowerMask(left,right,low,upper):default(PowerMask);
+            foreach(var b in parts){
+                if(Stock.IsArm((int)b.itemId)){
                     float u=b.localOffset_x,v=b.localOffset_y,dx=b.localOffset_x2-u,dy=b.localOffset_y2-v;
                     targets.Add(new[]{u+dx*.5f,v+dy*.5f});
                     for(int k=0;k<=10;k++)floor.Add(GridKey((int)Math.Round(u+dx*k/10),(int)Math.Round(v+dy*k/10)));
                     continue;
                 }
                 int id=b.itemId;
-                if(Stock.Belts.Contains(id))ReserveBelt(floor,b);
+                if(Stock.IsBelt(id))ReserveBelt(floor,b);
+                int x=(int)Math.Round(b.localOffset_x),y=(int)Math.Round(b.localOffset_y);
                 if(id==generator||Tower(id)||b.recipeId>0||id==GameIds.SprayCoater||id==GameIds.Fractionator||id==Piler||id==GameIds.Dispenser)targets.Add(new[]{b.localOffset_x,b.localOffset_y});
                 int px=BodyPadding(b,true),py=BodyPadding(b,false);
                 if(id==generator){px=reserveX;py=reserveY;}
@@ -138,9 +192,9 @@ namespace FactoryCompass {
             if(compactEnds){
                 // Leave the approach clear right up to the edge of the page,
                 // even when a shorter row now ends inside the bounding box.
-                var incoming=new HashSet<int>(parts.Where(p=>p.outputObj!=null&&Stock.Belts.Contains(p.itemId))
+                var incoming=new HashSet<int>(parts.Where(p=>p.outputObj!=null&&Stock.IsBelt(p.itemId))
                     .Select(p=>p.outputObj.index));
-                foreach(var port in parts.Where(p=>Stock.Belts.Contains(p.itemId)&&p.parameters.Length>=2&&p.parameters[0]>0)){
+                foreach(var port in parts.Where(p=>Stock.IsBelt(p.itemId)&&p.parameters.Length>=2&&p.parameters[0]>0)){
                     int x=(int)port.localOffset_x,y=(int)port.localOffset_y;
                     bool exit=port.outputObj==null;
                     if(!exit&&(port.inputObj!=null||incoming.Contains(port.index)))continue;
@@ -152,17 +206,13 @@ namespace FactoryCompass {
                         floor.Add(GridKey(i,j));
                 }
             }
-            if(s.IntegratedMall)foreach(var tail in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&
+            if(s.IntegratedMall)foreach(var tail in parts.Where(v=>Stock.IsBelt(v.itemId)&&
                 v.outputObj==null&&v.yaw==90&&v.localOffset_z<.1f))
                 floor.Add(GridKey((int)Math.Ceiling(tail.localOffset_x)+1,(int)tail.localOffset_y));
-            if(shortShop&&!compactEnds)foreach(var head in parts.Where(v=>Stock.Belts.Contains(v.itemId)&&v.parameters.Length>1)){
+            if(shortShop&&!compactEnds)foreach(var head in parts.Where(v=>Stock.IsBelt(v.itemId)&&v.parameters.Length>1)){
                 int y=(int)head.localOffset_y;
                 for(int x=l-2;x<(int)head.localOffset_x;x++)floor.Add(GridKey(x,y));
             }
-            // A lone receiver without a belt has only a one-cell bounding box.
-            // Search outside the reserved footprint even for this smallest case.
-            int margin=generator==0?2:Math.Max(reserveX,reserveY)+(tower?1:4);
-            int left=l-margin,right=r+margin,low=bottom-margin,upper=top+margin;
             int height=upper-low+1,area=(right-left+1)*height;
             var poles=tower?new PowerCoverage(left,right,low,upper,s.IntegratedMall?6.25f:7.35f):null;
             var satellites=wide?new PowerCoverage(left,right,low,upper,19.4f):null;
@@ -175,7 +225,6 @@ namespace FactoryCompass {
             // inserting the same 3x3 neighbourhood into a hash set per belt.
             const byte pole=1,sat=2;
             var blocked=new byte[area];
-            int halo=wide?1:0;
             for(int x=left-halo;x<=right+halo;x++)for(int y=low-halo;y<=upper+halo;y++){
                 bool inside=x>=left&&x<=right&&y>=low&&y<=upper;
                 int index=(x-left)*height+y-low,key=GridKey(x,y);
@@ -204,6 +253,9 @@ namespace FactoryCompass {
                 for(int x=left;x<=right;x++)for(int y=low;y<=upper;y++,cell++){
                     if(tower)small+=poles.Delta[cell];
                     if(allowSat)large+=satellites.Delta[cell];
+                    // Edge and connection penalties can only reduce a score.
+                    if((small==0 || small*100+poleBias<=score) &&
+                       (large==0 || large*100+satBias<=score))continue;
                     if(blocked[cell]==(pole|sat))continue;
                     int edge=x<l||x>r||y<bottom||y>top?(compactEnds?100050:50):0;
                     for(int kind=0;kind<=1;kind++){

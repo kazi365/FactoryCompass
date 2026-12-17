@@ -5,18 +5,20 @@ using System.Linq;
 namespace FactoryCompass {
     // Immutable. A background search keeps the weights captured when it started.
     internal sealed class OptimizeWeights {
-        internal readonly double Area, Parts, Power, Raw;
+        internal readonly double Area, Parts, Power, Raw, Construction;
         internal static readonly OptimizeWeights Balanced=new OptimizeWeights(30,25,20,25);
         internal static readonly OptimizeWeights Compact=new OptimizeWeights(45,35,10,10);
         internal static readonly OptimizeWeights Economy=new OptimizeWeights(15,15,55,15);
         internal static readonly OptimizeWeights Resources=new OptimizeWeights(10,10,15,65);
+        // A ranking of the frozen pool. Never request a fifth process search.
+        internal static readonly OptimizeWeights Build=new OptimizeWeights(10,10,10,10,60);
         internal static readonly OptimizeWeights[] Presets={Balanced,Compact,Economy,Resources};
-        internal OptimizeWeights(double area,double parts,double power,double raw) {
-            double sum=area+parts+power+raw;
-            if(!(sum>0)||double.IsInfinity(sum)||area<0||parts<0||power<0||raw<0){
-                area=30;parts=25;power=20;raw=25;sum=100;
+        internal OptimizeWeights(double area,double parts,double power,double raw,double construction=0) {
+            double sum=area+parts+power+raw+construction;
+            if(!(sum>0)||double.IsInfinity(sum)||area<0||parts<0||power<0||raw<0||construction<0){
+                area=30;parts=25;power=20;raw=25;construction=0;sum=100;
             }
-            Area=area/sum;Parts=parts/sum;Power=power/sum;Raw=raw/sum;
+            Area=area/sum;Parts=parts/sum;Power=power/sum;Raw=raw/sum;Construction=construction/sum;
         }
     }
 
@@ -34,6 +36,11 @@ namespace FactoryCompass {
         internal double Score(OptimizeWeights w,Objective min) {
             return w.Area*Ratio(Area,min.Area)+w.Parts*Ratio(Parts,min.Parts)+
                 w.Power*Ratio(Power,min.Power)+w.Raw*Ratio(Raw,min.Raw);
+        }
+        // Construction uses total MW and the observed maximum on each axis.
+        // Its setup costs are already normalized on the same [0,1] scale.
+        internal double BuildScore(OptimizeWeights w,Objective max,double setup) {
+            return Score(w,max)+w.Construction*setup;
         }
     }
 

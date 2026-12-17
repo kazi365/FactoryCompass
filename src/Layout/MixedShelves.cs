@@ -53,6 +53,13 @@ namespace FactoryCompass
             int cells = plan.Steps.Sum(n => (Pitch(n.Kind) * n.Machines.Count + 3) *
                 (PadY(n.Kind) * 2 + Math.Max(1,n.Recipe.In.Length)));
             double aspect = s.Shelves % 3 == 1 ? 1.1 : s.Shelves % 3 == 2 ? 1.65 : .78;
+            if(Refinement>=2){
+                // Search around a square using the requested aspect when
+                // bounded. OrientLine still enforces the actual final limits.
+                if(s.SiteWidth>0 && s.SiteHeight>0)
+                    aspect=Math.Max(.5,Math.Min(2,(double)s.SiteWidth/s.SiteHeight));
+                aspect*=Refinement==2?.85:Refinement==3?1.25:1;
+            }
             return Math.Max(9, (int)Math.Round(Math.Max(Math.Sqrt(cells * aspect), cells / 43.0)));
         }
 
@@ -199,12 +206,14 @@ namespace FactoryCompass
             int gap = s.Shelves>=7 ? 3 + (s.Shelves % 3) : s.Shelves>=5 ? 5 : 2 + (s.Shelves % 2);
             if (s.TightShelves && !ink) gap = s.Shelves%2==0 ? 1 : 2;
             if (s.NarrowCoating) gap = Math.Min(gap,3);
+            if(Refinement>=2)gap=Refinement==3?2:1;
             int across = Math.Max(blocks.Max(b => b.Width), ink ? targetSpan / 2 : targetSpan);
             var halves = ink ? Colour(blocks) : new[] { blocks.AsEnumerable() };
             var panels = new[] { new List<Shelf>(), new List<Shelf>() };
             int[] heights = new int[2], widths = new int[2];
             int aisle = s.Shelves>=5 ? 3 : s.Shelves % 3 == 0 ? 2 : 1;
             if (s.TightShelves && !ink) aisle = s.Shelves <= 2 ? 0 : 1;
+            if(Refinement>=2)aisle=Refinement==2?1:0;
             for (int side=0;side<halves.Length;++side)
             foreach (var line in Shelves(halves[side].ToList(),across,gap))
             {
@@ -214,6 +223,7 @@ namespace FactoryCompass
             }
             int space = s.Shelves>=5 ? 13 : s.Shelves <= 2 ? 7 : 10;
             if (s.NarrowCoating || s.WestBank && s.Shelves==8) space = Math.Max(4,space-5);
+            if(Refinement>=2)space=Refinement==4?6:4;
             drugColumn = marginX + widths[0] + space;
             boardWidth = 2 * marginX + widths.Sum() + (ink ? space*2+1 : 0);
             boardTop = Math.Max(heights.Max() - aisle + 2 * marginY, 2 * coatCount + 3);
@@ -560,6 +570,7 @@ namespace FactoryCompass
             int border = s.WestBank && s.Shelves <= 2 ? 1 : s.Shelves <= 2 ? 2 : 4;
             if (s.TightShelves && !ink) border = s.Shelves%3==0 ? 2 : 1;
             if (s.WestBank && s.Shelves==8) border=2;
+            if(Refinement>=2)border=Refinement==2?1:2;
             if (aligned) PlaceSpine(blocks);
             else PlaceShelves(blocks,paths.Any(c=>c.Trunk)?5:border,border);
             if (s.TightShelves || s.Shelves >= 5 && (!ink || s.Shelves%2==0)) ImproveBlocks(blocks);

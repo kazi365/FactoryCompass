@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$GameRoot,[Parameter(Mandatory)][string]$Fixture,
       [Parameter(Mandatory)][string]$Csv,[string]$Blueprints='', [string]$CasePattern='.',
       [ValidateSet('Standard','Rare','Economy')][string]$Preference='Standard',
-      [ValidateSet('Balanced','Compact','Economy','Resources')][string]$Preset='Balanced',
+      [ValidateSet('Balanced','Compact','Economy','Resources','Construction')][string]$Preset='Balanced',
       [switch]$AutoSpray,[string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),[switch]$LayoutChecks,[string]$SupplyCsv='')
 $ErrorActionPreference='Stop'
 $mg=Join-Path $GameRoot 'DSPGAME_Data\Managed'
@@ -23,6 +23,10 @@ $file=Join-Path $PSScriptRoot "Benchmark-$PID.dll"
 try {
     $defines=if($sources.ByName.ContainsKey('TowerModules')){'/define:FC020'}else{'/define:LEGACY'}
     if($sources.ByName.ContainsKey('Objectives')){$defines='/define:FC020,FC030'}
+    if($Preset -eq 'Construction'){
+        if(!$sources.ByName.ContainsKey('ConstructionFront')){throw 'Construction requires a source with ConstructionFront.cs'}
+        $defines+=',FC_CONSTRUCTION'
+    }
     if($defines -eq '/define:FC020'){
         # Measure the reference inlets with the current prices. Keep its own
         # planner, simulation, and test helpers unchanged.

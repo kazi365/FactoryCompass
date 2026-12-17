@@ -4,6 +4,50 @@ using System.Collections.Generic;
 using System.Linq;
 using FactoryCompass;
 
+namespace FactoryCompass
+{
+    internal sealed partial class Layout
+    {
+        // A hit may reuse only the ordered cell sequence, never the caller's list.
+        internal static void CheckBoardReuse()
+        {
+            using (var run = new PatchBoard.Session())
+            {
+                Func<int, List<int>> route = mode => {
+                    var board = new PatchBoard(9, 7, mode == 3);
+                    int a = board.At(1, 3), b = board.At(7, 3);
+                    board.Reserve(a); board.Reserve(b);
+                    if (mode == 1) board.Roof(board.At(4, 3));
+                    if (mode == 2) board.Reserve(board.At(4, 3));
+                    if (mode == 4)
+                        for (int y = 0; y < 7; y++) board.Reserve(board.At(4, y), true);
+                    var gap = board.Join(a, b);
+                    board.Connect();
+                    return gap.Cells;
+                };
+                var first = route(0);
+                var original = first.ToArray();
+                first.Clear();
+                if (original.Length != 5 || !original.SequenceEqual(route(0)) || run.Hits != 1)
+                    throw new Exception("board replay changed the route");
+                using (BeginRouting()) route(0);
+                route(0);
+                route(1);
+                if (original.SequenceEqual(route(2)) || run.Hits != 2)
+                    throw new Exception("session or occupancy mismatch");
+                route(3);
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    try { route(4); throw new Exception("blocked board accepted"); }
+                    catch (InvalidOperationException e) { if (e.Message != "工序带口不通") throw; }
+                }
+                if (run.Hits != 3) throw new Exception("board rejection replay");
+            }
+            Console.WriteLine("PASS board replay, nested session, both masks, disconnected terminals");
+        }
+    }
+}
+
 public static partial class ChainTests
 {
     static void RejectGeometry(BlueprintData original, Action<BlueprintData> damage, string reason)
@@ -44,6 +88,33 @@ public static partial class ChainTests
         }
         A(count != 0, "empty blueprint directory");
         Console.WriteLine("{0} geometry and round trips OK in {1}", count, Path.GetFileName(folder));
+    }
+
+    static void ProjectedPortChecks()
+    {
+        foreach(bool outlet in new[]{false,true})
+        for(int dir=0;dir<4;dir++){
+            int dx=new[]{0,1,0,-1}[dir],dy=new[]{1,0,-1,0}[dir];
+            var tip=new BlueprintBuilding{index=0,itemId=GameIds.BeltI,localOffset_x=4,localOffset_y=4,
+                parameters=new[]{GameIds.IronOre,60},yaw=90*((dir+(outlet?0:2))%4)};
+            var inside=new BlueprintBuilding{index=1,itemId=GameIds.BeltI,localOffset_x=4-dx,localOffset_y=4-dy};
+            if(outlet)inside.outputObj=tip;else tip.outputObj=inside;
+            var page=new BlueprintData{dragBoxSize_x=9,dragBoxSize_y=9,buildings=new[]{tip,inside}};
+            A(Layout.AccessibleEnds(page),"clear interior approach");
+            var gap=Layout.Approaches(page);
+            A(gap.Ports==1 && gap.Interior==1 && gap.Cells==4,"interior lead distance");
+            tip.localOffset_x+=4*dx;tip.localOffset_y+=4*dy;
+            var edge=Layout.Approaches(page);
+            A(edge.Fits(gap) && !gap.Fits(edge) && edge.Cells==0,"preserve edge access");
+            tip.localOffset_x=tip.localOffset_y=4;
+            SpareBelt(page,4+dx*2-dy,4+dy*2+dx,1);
+            SpareBelt(page,4+dx*2+dy*.5f,4+dy*2-dx*.5f,1);
+            page.buildings[2].outputObj=page.buildings[3];
+            A(!Layout.AccessibleEnds(page),"stretched overpass on approach");
+            page.buildings=new[]{tip,inside,new BlueprintBuilding{index=2,itemId=GameIds.TeslaTower,
+                localOffset_x=4+3*dx,localOffset_y=4+3*dy}};
+            A(!Layout.AccessibleEnds(page),"pole on approach");
+        }
     }
 
     static void OpenEndChecks()
@@ -101,7 +172,7 @@ public static partial class ChainTests
         remote.Dock = 2;
         remote.Reverse = true;
 
-        int improved = 0;
+        int improved = 0, refined = 0;
         Action<Stock,int,int,bool> compare = (stock,product,rate,integrated) => {
             var name = "compact " + product + " dock " + stock.Dock;
             var plan = Build(planner, stock, Basket(product), rate, null,
@@ -126,6 +197,26 @@ public static partial class ChainTests
             A(Stock.Belts.All(id => after.BillCount(id) <= before.BillCount(id)), name + " extra belt");
             before.Trial = before.ForecastLine(plan, stock);
             int forecasts = 0;
+            var model=new AutoPlan{Product=product,PerMinute=rate,Stock=stock,Chain=plan,Recipes=planner};
+            string frozen=original.ToBase64String();
+            bool cancelled=false;
+            try{before.PolishPage(plan,stock,()=>true,false,ref forecasts,model);}
+            catch(OperationCanceledException){cancelled=true;}
+            A(cancelled && forecasts==0,name+" cancelled before new probes");
+            var best=before.PolishPage(plan,stock,()=>false,false,ref forecasts,model);
+            A(frozen==original.ToBase64String(),name+" immutable incumbent");
+            if(best!=before){
+                A(before.DominantLayout(best)&&AutoPlan.Verified(best)&&best.PackedSupply,name+" refined cost and flow");
+                var rebuilt=RoundTrip(best.Layouts.Pages.Single());
+                GridCheck(rebuilt);
+                TransportGraph(rebuilt,best);
+                A(best.Docks>0||Layout.AccessibleEnds(rebuilt),name+" port projection");
+                A(best.Docks>0||Layout.Approaches(rebuilt).Fits(Layout.Approaches(original)),name+" no extra lead work");
+                var repeat=before.PolishPage(plan,stock,()=>false,false,ref forecasts,model);
+                A(repeat.Layouts.Pages[0].ToBase64String().Split('"')[1]==rebuilt.ToBase64String().Split('"')[1],
+                    name+" reproducible refinement");
+                refined++;
+            }
             var chosen = before.CompactVerified(plan, stock, () => false, false, ref forecasts);
             A(AutoPlan.Verified(chosen) && chosen.Area <= before.Area && chosen.Parts <= before.Parts &&
                 chosen.Missing <= before.Missing && chosen.TotalMW <= before.TotalMW + 1e-6, name + " safe selection");
@@ -149,6 +240,8 @@ public static partial class ChainTests
         compare(local, GameIds.CopperIngot, 240, false);
         compare(remote, GameIds.CircuitBoard, 180, false);
         A(improved >= 6, "space and part savings across production families");
+        A(refined>0,"exercise guarded route refinement");
+        Console.WriteLine("PASS guarded refinement, improved {0} fixtures",refined);
 
         // A two-sided row with three input belts uses six ports per
         // opposing pair. Distinct pickup nodes alone do not imply clearance.
@@ -235,9 +328,11 @@ public static partial class ChainTests
 
     public static void GeometryChecks(string fixture, string folder)
     {
+        Layout.CheckBoardReuse();
         Stock basic;
         var planner = Vanilla(fixture, out basic);
         if (folder != "") Directory.CreateDirectory(folder);
+        ProjectedPortChecks();
         OpenEndChecks();
         CompactGridChecks(planner, basic);
         Layout.CheckBankLimits(basic);

@@ -70,6 +70,7 @@ namespace FactoryCompass {
                 w.Write(s.SiteWidth);w.Write(s.SiteHeight);w.Write(s.Cluster);w.Write(s.Reverse);
                 w.Write(s.PreferHistory);w.Write(s.SelfSpray);w.Write(s.Narrow);w.Write(s.MixedBelts);
                 w.Write(s.ShortDock);w.Write(s.KeepOrder);w.Write(s.KeepLanes);
+                w.Write(s.WestBank);w.Write(s.Shelves);w.Write(s.TightShelves);w.Write(s.NarrowCoating);
                 w.Write(s.RefRun);w.Write(s.RefPitch);w.Write(s.RefCount);w.Write(s.RefBelts);
                 w.Write(s.RefForks);w.Write(s.RefPiles);w.Write(s.RefDirect);w.Write(s.RefArea);
                 w.Write(s.Variant);w.Write(s.LabDepth);w.Write(s.BoxDepth);w.Write(s.Spray);w.Write(s.AutoSpray);

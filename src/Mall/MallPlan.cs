@@ -87,6 +87,8 @@ namespace FactoryCompass {
             new[]{GameIds.Refinery}
         };
         public static readonly int[] Belts={GameIds.BeltI,GameIds.BeltII,GameIds.BeltIII},Arms={GameIds.SorterI,GameIds.SorterII,GameIds.SorterIII,GameIds.PileSorter};
+        internal static bool IsBelt(int id) { return id==Belts[0] || id==Belts[1] || id==Belts[2]; }
+        internal static bool IsArm(int id) { return id==Arms[0] || id==Arms[1] || id==Arms[2] || id==Arms[3]; }
         public Dictionary<int,int> Used=new Dictionary<int,int>();
         public Stock Fresh() { var t=(Stock)MemberwiseClone(); t.Used=new Dictionary<int,int>(); return t; }
         public int Left(int id) { int n; Used.TryGetValue(id,out n); return Bag(id)-n; }
@@ -98,6 +100,18 @@ namespace FactoryCompass {
                 if(!Unlocked(picked))throw new InvalidOperationException(Name(picked)+" 还未解锁，请选自动");
                 int count;Used.TryGetValue(picked,out count);Used[picked]=count+n;return picked;
             }
+            // A fixed piece or the default preview takes the first unlocked
+            // grade. Keep inventory and explicit-tier selection separate.
+            if(ids.Length==1 || !InGame && Tier<=0){
+                foreach(int id in ids){
+                    if(!Unlocked(id))continue;
+                    int count;Used.TryGetValue(id,out count);Used[id]=count+n;return id;
+                }
+                throw new InvalidOperationException("尚未解锁 "+Name(ids[0]));
+            }
+            return TakeAvailable(ids,n,strict);
+        }
+        int TakeAvailable(int[] ids,int n,bool strict){
             var all=ids.Where(i=>Unlocked(i)).ToList();
             if(all.Count==0) throw new InvalidOperationException("尚未解锁 "+Name(ids[0]));
             int chosen=all[0];

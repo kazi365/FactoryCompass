@@ -101,7 +101,7 @@ namespace FactoryCompass {
         }
         // 90 degrees over a 200 m planet. Allow 2 s at each end for docking.
         // For ships reserve 0.1 AU at each end of each leg for sublight flight.
-        static double RoundTrip(FacilityProfile p,int ly){
+        internal static double RoundTrip(FacilityProfile p,double ly){
             double sail=.2*GalaxyData.AU;
             return 2*(sail/p.ShipSpeed+(ly*GalaxyData.LY-sail)/p.WarpSpeed+2);
         }

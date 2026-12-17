@@ -6,6 +6,90 @@ using System.Linq;
 using FactoryCompass;
 
 public static partial class ChainTests {
+    // A candidate can first fit after route refinement. Replaying the same
+    // input with its published bill as a cap must not lose that solution.
+    static void RefinedBillChecks(){
+        var p=Warper();
+        var stock=Inventory(p);
+        stock.Factory=stock.Single=true;stock.Mode=1;stock.BeltTier=stock.ArmTier=3;
+        var local=new Dictionary<int,LocalFeed>{
+            {1301,new LocalFeed{Measured=true,Made=300,Used=180,Stock=500,Nominal=500}},
+            {1104,new LocalFeed{Measured=true,Made=60,Stock=1}},
+            {1101,new LocalFeed{Measured=true,Made=120,Stock=10}}
+        };
+        var pool=new RecipeSearch.Cache();
+        int bill=0;
+        foreach(int offset in new[]{0,-1,0,1,0}){
+            var s=stock.Fresh();s.Limit=bill+offset;
+            var run=new AutoPlan{Recipes=p,Stock=s,Family=k=>k,Product=2011,PerMinute=90,Outside=new HashSet<int>{1120}};
+            AutoPlan.Result result=null;
+            new RecipeSearch(run,local,new HashSet<int>(),pool).Run(()=>false,(m,r)=>result=r);
+            if(offset<0 && (result==null||result.Pick==null))continue;
+            A(result!=null && result.Pick!=null && result.Pick.Single && AutoPlan.Verified(result.Pick) &&
+                result.Pick.Trial.Rate[run.Product]>=run.PerMinute*FactoryCompass.FlowResult.Target &&
+                (s.Limit==0 || result.Pick.Parts<=s.Limit) &&
+                Layout.AccessibleEnds(result.Pick.Layouts.Pages[0]),"published cap and projected leads");
+            if(bill==0)bill=result.Pick.Parts;
+        }
+        Console.WriteLine("PASS refined bill and neighbouring limits, parts "+bill);
+    }
+
+    static void ConstructionChecks(Func<OptimizeWeights,AutoPlan> setup,RecipeSearch.Cache pool,
+        Dictionary<int,LocalFeed> local,HashSet<int> inside){
+        var build=OptimizeWeights.Build;
+        Eq(1,build.Area+build.Parts+build.Power+build.Raw+build.Construction);
+        // Trade a little area for a straight ground run. An interior label
+        // must not count as another physical hookup.
+        Func<int,bool,ConstructionCost> sample=(width,raised)=>{
+            var graph=Candidate(width,4,1);
+            var a=graph.Layouts.Pages[0].buildings;
+            graph.Trial.Rate[1]=1;
+            graph.Layouts.Strips.Add(new StripInfo());
+            for(int i=0;i<a.Length;i++){
+                a[i]=new BlueprintBuilding{index=i,itemId=GameIds.BeltI,localOffset_x=i,
+                    localOffset_z=raised && i==2?1:0,yaw=90,parameters=new[]{1,2}};
+                if(i>0)a[i-1].outputObj=a[i];
+            }
+            return new ConstructionCost(graph,1,-1,()=>false);
+        };
+        var small=sample(10,true);var clear=sample(11,false);
+        A(small.Ports==2&&small.Belts==4&&small.Raised==1&&small.Readability>clear.Readability,"marked through line");
+        var ranked=AutoPlan.Rank(new List<ConstructionCost>{small,clear,sample(12,true),sample(11,false)},build,false);
+        A(ranked.Count==2&&ranked[0]==clear&&ranked[1]==small,"construction Pareto, duplicate and dominated");
+
+        AutoPlan.Result warm=null,independent=null; AutoPlan model=null;
+        var times=new List<double>();
+        for(int i=0;i<21;i++){
+            var task=setup(build);
+            var clock=Stopwatch.StartNew();
+            var probe=new RecipeSearch(task,local,inside,pool);
+            bool hit=probe.TryCached((m,r)=>{model=m;warm=r;});
+            clock.Stop();
+            times.Add(clock.Elapsed.TotalMilliseconds);
+            A(hit&&probe.CacheHit&&probe.SampledDirections==0&&warm.Tested==0&&warm.Forecasts==0,"construction warm search");
+        }
+        times.Sort();
+        A(times[19]<5,"construction switch latency");
+        var cold=new RecipeSearch(setup(build),local,inside);
+        cold.Run(()=>false,(m,r)=>independent=r);
+        A(cold.SampledDirections==4&&independent!=null&&AutoPlan.Verified(independent.Pick)&&
+            PagePayload(warm.Pick)==PagePayload(independent.Pick),"construction cold reproducibility");
+        var points=warm.Alternatives;
+        A(points.Count>1&&points[0]==warm.Current&&points.All(a=>points.All(b=>a==b||!a.NoWorse(b))),
+            "all construction points non-dominated");
+        var q=warm.Pick;
+        Eq(warm.Current.Feed,q.NetInlets.Values.Sum());
+        Eq(warm.Current.TotalMW,q.TotalMW);
+        Eq(warm.Current.Raw,RawValuation.Total(model.Recipes,q.NetInlets));
+        Eq(warm.Current.Rate,q.Trial.Rate[model.Product]);
+        var inputs=model.Chain.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+        var trial=q.Modular?q.ForecastModuleSupply(model.Chain,warm.Equipment,inputs,null,21600,10800):
+            q.ForecastSupply(model.Chain,warm.Equipment,inputs,null,21600,false,10800);
+        A(AutoPlan.Safe(trial)&&trial.Rate[model.Product]>=model.PerMinute*FactoryCompass.FlowResult.Target,"construction finite feed");
+        Console.WriteLine("CACHE Construction hits=21/21 median={0:F4} p95={1:F4} max={2:F4} ms points={3} pages={4} ports={5}",
+            times[10],times[19],times[20],points.Count,warm.Current.Pages,warm.Current.Ports);
+    }
+
     static string PagePayload(ChainSheets pick){
         return string.Join("\n",pick.Layouts.Pages.Select(b=>b.ToBase64String().Split('"')[1]).ToArray());
     }
@@ -52,6 +136,7 @@ public static partial class ChainTests {
     }
 
     public static void CacheChecks(string file){
+        RefinedBillChecks();
         Stock basic;
         var p=Vanilla(file,out basic);p.Preference=RoutePreference.Standard;
         StarterPageChecks(basic);
@@ -100,6 +185,7 @@ public static partial class ChainTests {
             A(times[i][19]<5,"slow cached weight switch "+names[i]);
         }
 
+        ConstructionChecks(setup,pool,local,inside);
         Action<string,Action<AutoPlan>> miss=(name,mutate)=>{
             var model=setup(balanced);mutate(model);
             A(!new RecipeSearch(model,local,inside,pool).TryCached((m,r)=>{}),"stale hit "+name);
@@ -122,6 +208,12 @@ public static partial class ChainTests {
         miss("delivery",m=>m.Stock.CourierSpeed++);
         miss("coat",m=>m.Stock.AutoSpray=false);
         miss("grade",m=>m.Stock.Grade--);
+        miss("equipment",m=>m.Stock.MachineIds=new Dictionary<int,int>{{m.Product,GameIds.AssemblerI}});
+        miss("coating mask",m=>m.Stock.SprayRecipes=new HashSet<int>());
+        miss("shelf layout",m=>m.Stock.Shelves++);
+        miss("tower bank",m=>m.Stock.WestBank=true);
+        miss("coating space",m=>m.Stock.NarrowCoating=true);
+        miss("shelf spacing",m=>m.Stock.TightShelves=true);
         miss("recipe",m=>m.Stock.RecipeIds=new Dictionary<int,int>{{1804,1}});
         p.Preference=RoutePreference.Rare;miss("route",m=>{});p.Preference=RoutePreference.Standard;
         local[1001]=new LocalFeed{Inventory=1};miss("planet",m=>{});local.Clear();

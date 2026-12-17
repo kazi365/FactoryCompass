@@ -6,6 +6,7 @@ using System.IO;
 namespace FactoryCompass {
     internal sealed partial class Layout {
         readonly Stock s;
+        static readonly int[] NoParameters=new int[0];
         readonly List<BlueprintBuilding> parts=new List<BlueprintBuilding>();
         readonly List<string> tips=new List<string>();
         public Layout(Stock stock){s=stock;}
@@ -15,7 +16,7 @@ namespace FactoryCompass {
             var b=new BlueprintBuilding {index=parts.Count,areaIndex=0,localOffset_x=x,localOffset_x2=x,
                 localOffset_y=y,localOffset_y2=y,localOffset_z=z,localOffset_z2=z,yaw=yaw,yaw2=yaw,
                 itemId=(short)id,modelIndex=(short)model,tempInputObjIdx=-1,tempOutputObjIdx=-1,
-                parameters=new int[0],content=""};
+                parameters=NoParameters,content=""};
             parts.Add(b);return b;
         }
         BlueprintBuilding Store(float x,float y,int product,bool receive,bool auto) {
@@ -142,9 +143,17 @@ namespace FactoryCompass {
             return FinishIds(requests.Select(q=>q.Product).Distinct().ToArray(),depot,requests.Count);
         }
         BlueprintData FinishIds(int[] ids,bool depot,int count){
-            int minX=(int)Math.Floor(parts.Min(z=>z.localOffset_x)),minY=(int)Math.Floor(parts.Min(z=>z.localOffset_y));
-            foreach(var z in parts) { z.localOffset_x-=minX;z.localOffset_x2-=minX;z.localOffset_y-=minY;z.localOffset_y2-=minY; }
-            int w=(int)Math.Ceiling(parts.Max(z=>z.localOffset_x))+1,h=(int)Math.Ceiling(parts.Max(z=>z.localOffset_y))+1;
+            if(parts.Count==0)throw new InvalidOperationException("空白图纸");
+            float lowX=float.PositiveInfinity,lowY=float.PositiveInfinity,highX=0,highY=0;
+            foreach(var z in parts){
+                lowX=Math.Min(lowX,z.localOffset_x);lowY=Math.Min(lowY,z.localOffset_y);
+            }
+            int minX=(int)Math.Floor(lowX),minY=(int)Math.Floor(lowY);
+            foreach(var z in parts) {
+                z.localOffset_x-=minX;z.localOffset_x2-=minX;z.localOffset_y-=minY;z.localOffset_y2-=minY;
+                highX=Math.Max(highX,z.localOffset_x);highY=Math.Max(highY,z.localOffset_y);
+            }
+            int w=(int)Math.Ceiling(highX)+1,h=(int)Math.Ceiling(highY)+1;
             string title=(ids.Length>1?"建筑超市":"定制产线")+" "+s.Name(ids[0])+(ids.Length>1?"等"+ids.Length+"种":" ×"+count);
             var description=(depot?"原料箱设为需求，成品箱设为供应。请在外部设置对应供货，补充配送运输机。":"从左侧按带首图标进料。各排从下往上，排内从上往下  "+string.Join(" / ",tips.ToArray()))+
                 "\n"+string.Join("、",ids.Select(s.Name).ToArray())+"。成品箱限两格，接通电网再启动。";
@@ -175,7 +184,7 @@ namespace FactoryCompass {
             if(!data.isValid || data.buildings.Length==0 || data.areas[0].width<=0) throw new InvalidDataException("空白图纸");
             ValidateExits(data);
             ValidateTowers(data);
-            var occupied=new HashSet<string>();var slots=new HashSet<string>();
+            var occupied=new HashSet<string>();var slots=new HashSet<long>();
             var tapsIn=new HashSet<int>();var tapsOut=new HashSet<int>();
             var pickups=new Dictionary<long,bool>();
             var space=new BeltSpace(data.buildings.Length);
@@ -183,22 +192,22 @@ namespace FactoryCompass {
                 if(b.index<0||b.index>=data.buildings.Length||data.buildings[b.index]!=b || b.localOffset_x<0||b.localOffset_y<0 ||
                     !(b.localOffset_x<data.dragBoxSize_x && b.localOffset_y<data.dragBoxSize_y && b.localOffset_z>=0) ||
                     float.IsInfinity(b.localOffset_z)) throw new InvalidDataException("建筑越界");
-                if(Stock.Belts.Contains(b.itemId)) {
+                if(Stock.IsBelt(b.itemId)) {
                     space.Check(b);
-                } else if(Stock.Arms.Contains((int)b.itemId)) {
+                } else if(Stock.IsArm((int)b.itemId)) {
                     if(b.inputObj==null || b.outputObj==null || b.inputObj==b.outputObj) throw new InvalidDataException("分拣器连接不完整");
                     if(IsLab(b.inputObj)&&b.inputObj.localOffset_z>0||IsLab(b.outputObj)&&b.outputObj.localOffset_z>0)
                         throw new InvalidDataException("分拣器只能连接底层研究站");
                     CheckSorter(b);
                     CheckPickupPath(b,pickups);
-                    if(Stock.Belts.Contains(b.inputObj.itemId)) tapsIn.Add(b.inputObj.index);
-                    if(Stock.Belts.Contains(b.outputObj.itemId)) tapsOut.Add(b.outputObj.index);
-                    if((b.inputFromSlot>=0 && !slots.Add(b.inputObj.index+"/"+b.inputFromSlot)) ||
-                        (b.outputToSlot>=0 && !slots.Add(b.outputObj.index+"/"+b.outputToSlot))) throw new InvalidDataException("分拣端口冲突");
+                    if(Stock.IsBelt(b.inputObj.itemId)) tapsIn.Add(b.inputObj.index);
+                    if(Stock.IsBelt(b.outputObj.itemId)) tapsOut.Add(b.outputObj.index);
+                    if((b.inputFromSlot>=0 && !slots.Add(((long)b.inputObj.index<<32)|(uint)b.inputFromSlot)) ||
+                        (b.outputToSlot>=0 && !slots.Add(((long)b.outputObj.index<<32)|(uint)b.outputToSlot))) throw new InvalidDataException("分拣端口冲突");
                 } else if(!occupied.Add(b.localOffset_x+"/"+b.localOffset_y+"/"+b.localOffset_z)) {
                     throw new InvalidDataException("建筑位置冲突 "+b.itemId+" @"+b.localOffset_x+","+b.localOffset_y);
                 } else if(b.itemId==GameIds.SprayCoater) {
-                    if(!data.buildings.Any(z=>Stock.Belts.Contains(z.itemId)&&z.localOffset_x==b.localOffset_x&&z.localOffset_y==b.localOffset_y&&z.localOffset_z==b.localOffset_z))
+                    if(!data.buildings.Any(z=>z.localOffset_x==b.localOffset_x&&z.localOffset_y==b.localOffset_y&&z.localOffset_z==b.localOffset_z&&Stock.IsBelt(z.itemId)))
                         throw new InvalidDataException("喷涂机下方缺少传送带");
                 } else {
                     space.Body(b);

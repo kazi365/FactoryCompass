@@ -9,18 +9,18 @@ namespace FactoryCompass
     // FloorLine for real socket geometry, inventory and final rate checks.
     internal sealed partial class FloorPlan
     {
-        internal static List<FloorPlan> Facing(SupplyChain plan, Stock stock, Func<bool> stop)
+        internal static List<FloorPlan> Facing(SupplyChain plan, Stock stock, Func<bool> stop, bool expand=false)
         {
             var result = new List<FloorPlan>();
             var stages = plan.Steps.OrderByDescending(n=>n.IsFinal).ToArray();
             if (stock.Dock!=0 || stock.Spray!=0 || stock.IntegratedMall || stock.RowSpan>0 ||
                 stock.RowPolicy!=0 || stock.PreferHistory || stock.Routing>1 || stock.Outlet!=0 ||
-                stages.Length<4 || stages.Length>12 || stages.Count(n=>n.IsFinal)!=1 ||
-                stages.Sum(n=>n.Machines.Count)>15 || stages.Any(n=>n.Kind>1 || n.Kind<0 ||
+                stages.Length<(expand?3:4) || stages.Length>(expand?18:12) || stages.Count(n=>n.IsFinal)!=1 ||
+                stages.Sum(n=>n.Machines.Count)>(expand?28:15) || stages.Any(n=>n.Kind>1 || n.Kind<0 ||
                 n.Machines.Count<1 || n.Gain!=1 || n.Import>0 || n.Recipe.Out.Length!=1 ||
                 n.Recipe.In.Length>4 || n.Recipe.Out[0]!=n.Id)) return result;
             var trial=stock.Fresh();
-            var solver=new FacingRows(stages,trial,stop,result);
+            var solver=new FacingRows(stages,trial,stop,result,expand);
             solver.Solve();
             return result;
         }
@@ -61,8 +61,16 @@ namespace FactoryCompass
             readonly List<Tap> occupied=new List<Tap>();
             readonly List<int> levels=new List<int>();
 
-            internal FacingRows(Need[] stages,Stock s,Func<bool> cancel,List<FloorPlan> output)
+            readonly bool expand;
+            int nodes;
+            bool Exhausted(){
+                if(!expand)return false;
+                if((++nodes&255)==0 && stop())throw new OperationCanceledException();
+                return nodes>12000;
+            }
+            internal FacingRows(Need[] stages,Stock s,Func<bool> cancel,List<FloorPlan> output,bool expand)
             {
+                this.expand=expand;
                 result=output; stop=cancel; stock=s;
                 capacity=.95*ArmTransport.Belt(s.Take(Stock.Belts));
                 arm=s.Take(Stock.Arms);
@@ -116,7 +124,7 @@ namespace FactoryCompass
 
             void Join(int at)
             {
-                if (layouts>=16000 || partitions>=40) return;
+                if (layouts>=16000 || partitions>=40 || Exhausted()) return;
                 if(at==edges.Count){
                     var used=new bool[groups.Length];
                     var chains=new List<int[]>();
@@ -130,7 +138,10 @@ namespace FactoryCompass
                         }
                         chains.Add(chain.ToArray());
                     }
-                    if (chains.Count<2 || chains.Count>7 || used.Contains(false))return;
+                    if (chains.Count<2 || chains.Count>(expand?10:7) || used.Contains(false))return;
+                    // Long rigid chains first. Put the final product in
+                    // the first row to prune its reflected arrangements.
+                    if(expand)chains=chains.OrderByDescending(c=>c.Contains(0)).ThenByDescending(c=>c.Sum(i=>groups[i].Count)).ToList();
                     partitions++;
                     Arrange(chains,0,0,0);
                     return;
@@ -148,18 +159,19 @@ namespace FactoryCompass
 
             void Arrange(List<int[]> rows,int k,int column,int row)
             {
-                if (layouts>=16000)return;
+                if (layouts>=16000 || Exhausted())return;
                 if(k==rows.Count){
                     if(row!=1 || groups[0].Y!=0)return;
                     if((++layouts & 255)==0 && stop())throw new OperationCanceledException();
                     Score();return;
                 }
-                int last=rows.Count;
+                int last=expand && k==0 ? 1 : rows.Count;
                 for (int i=k;i<last;i++){
                     var chain=rows[i];rows[i]=rows[k];rows[k]=chain;
                     int cells=0;
                     foreach(int j in chain) cells+=groups[j].Count;
-                    int limit=(total+1)/2;
+                    int slack=expand?Math.Max(1,total/6):0;
+                    int limit=(total+1)/2+slack;
                     if(column+cells<=limit){
                         for(int dir=0;dir<(chain.Length==1?1:2);dir++){
                             int x=column*4+1;
@@ -168,7 +180,7 @@ namespace FactoryCompass
                                 groups[a].X=x; groups[a].Y=row;
                                 x+=groups[a].Count*4;
                             }
-                            if(row==0 && column+cells>=total/2)Arrange(rows,k+1,0,1);
+                            if(row==0 && column+cells>=total/2-slack)Arrange(rows,k+1,0,1);
                             if(column+cells<limit || row==1)Arrange(rows,k+1,column+cells,row);
                         }
                     }

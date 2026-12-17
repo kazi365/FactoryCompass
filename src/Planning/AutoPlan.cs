@@ -194,6 +194,8 @@ namespace FactoryCompass
         internal sealed class Result
         {
             internal ChainSheets Pick;
+            internal ConstructionCost Current;
+            internal System.Collections.ObjectModel.ReadOnlyCollection<ConstructionCost> Alternatives;
             internal HashSet<int> AutomaticFeeds=new HashSet<int>();
             internal Stock Equipment;
             internal bool Complete;
@@ -224,6 +226,16 @@ namespace FactoryCompass
         // only measured, safe layouts can pass the final publication barrier.
         internal static ChainSheets Recommend(IEnumerable<ChainSheets> all,int limit=0,OptimizeWeights weights=null) {
             return Rank(all.ToList(),limit,false,weights??OptimizeWeights.Balanced).First();
+        }
+
+        // These are measured, buildable points. Do not let a smaller fleet
+        // estimate win by requiring unavailable logistics technology.
+        internal static List<ConstructionCost> Rank(List<ConstructionCost> points, OptimizeWeights weights,bool narrow) {
+            var front=ConstructionCost.Pareto(points);
+            var score=ConstructionCost.Scorer(front,weights);
+            return front.OrderBy(x=>x.Missing).ThenBy(x=>x.Constraints)
+                .ThenBy(x=>narrow?x.Height:0).ThenBy(x=>x.Unavailable)
+                .ThenBy(score).ThenBy(x=>x.Pages).ThenBy(x=>x.Parts).ThenBy(x=>x.Area).ToList();
         }
 
         internal static List<ChainSheets> Rank(List<ChainSheets> all,int limit,bool narrow,OptimizeWeights weights,bool readable=false) {
@@ -457,7 +469,14 @@ namespace FactoryCompass
         Result FitSingle(Result result, Func<bool> stop)
         {
             if (Verified(result.Pick) && !ChainSheets.FitsPage(result.Pick.Layouts.Pages[0],Stock))
+            {
                 result.Pick = result.Pick.CompactFinal(this,result.Equipment,stop,ref result.Forecasts);
+                // A cap equal to a previously published, refined bill can
+                // reject the template before it reaches Front.Pack. Allow the
+                // same guarded transformation while the draft is still here.
+                if(Stock.Limit>0 && result.Pick.Parts>Stock.Limit && result.Pick.Parts<=2L*Stock.Limit)
+                    result.Pick=result.Pick.PolishPage(Chain,result.Equipment,stop,false,ref result.Forecasts,this);
+            }
             return result;
         }
 

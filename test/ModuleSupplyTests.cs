@@ -4,6 +4,69 @@ using System.Linq;
 using FactoryCompass;
 
 public static partial class ChainTests {
+    static void CheckWires(ChainSheets q,int final,double rate){
+        var external=new Dictionary<int,double>();
+        double output=0;
+        for(int number=1;number<=q.Level.Count;number++){
+            var wires=q.ModuleWires(number);
+            A(wires!=null&&wires.Count>0,"missing tower handoff");
+            foreach(var wire in wires){
+                A(wire.Rate>0,"empty transfer");
+                foreach(var end in new[]{wire.From,wire.To}.Where(x=>x!=null)){
+                    var page=q.Layouts.Pages[end.Page-1];
+                    var tower=page.buildings.Where(b=>Layout.Tower(b.itemId)).ElementAt(end.Tower-1);
+                    A(end.Demand==(end==wire.To)&&tower.parameters[193+4*(end.Port-1)]==end.Slot&&
+                        tower.parameters[(end.Slot-1)*6]==wire.Item&&
+                        tower.parameters[192+4*(end.Port-1)]==(end.Demand?1:2),"wrong tower, slot or port");
+                }
+                if(wire.From==null)Plan.Add(external,wire.Item,wire.Rate);
+                if(wire.To==null&&wire.Item==final)output+=wire.Rate;
+            }
+            foreach(var entry in q.Layouts.Strips[number-1].InputRates)
+                Eq(entry.Value,wires.Where(w=>w.To!=null&&w.To.Page==number&&w.Item==entry.Key).Sum(w=>w.Rate));
+        }
+        Eq(rate,output);
+        A(external.Count==q.NetInlets.Count,"extra external material");
+        foreach(var entry in q.NetInlets)Eq(entry.Value,external[entry.Key]);
+    }
+
+    static void RefineBanks(Planner p,Stock basic){
+        var stock=basic.Fresh();
+        stock.Tier=stock.BeltTier=stock.ArmTier=3;
+        stock.Dock=1;stock.StationStack=4;
+        var graph=Build(p,stock,Basket(6006),18,null,1120,1121,1208);
+        var model=new AutoPlan{Recipes=p,Product=6006,PerMinute=18,Stock=stock,Chain=graph};
+        Stock chosen;
+        var before=ChainSheets.Modules(graph,stock,()=>false,out chosen);
+        before.Raw=RawValuation.Total(p,before.NetInlets);
+        int count=0;
+        bool cancelled=false;
+        try{before.RefineModules(model,()=>true,ref count);}catch(OperationCanceledException){cancelled=true;}
+        A(cancelled&&count==0,"module cancellation");
+        var saved=before.Layouts.Pages.Select(bp=>bp.ToBase64String().Split('"')[1]).ToArray();
+        var after=before.RefineModules(model,()=>false,ref count);
+        A(saved.SequenceEqual(before.Layouts.Pages.Select(bp=>bp.ToBase64String().Split('"')[1])),"mutated cached modules");
+        A(AutoPlan.Verified(after)&&after.Modular&&after.PackedSupply&&before.DominantLayout(after)&&
+            after.Level.Count<before.Level.Count&&after.Raw<=before.Raw+1e-9,"module refinement");
+        AssertPublished(after,stock);
+        CheckWires(after,6006,18);
+        var samples=new ChainSheets.ModuleSamples();
+        var feed=graph.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+        before.ForecastModuleSupply(graph,chosen,feed,null,21600,10800,null,samples);
+        int prior=samples.Hits;
+        var cached=after.ForecastModuleSupply(graph,chosen,feed,null,21600,10800,null,samples);
+        var exact=after.ForecastModuleSupply(graph,chosen,feed,null,21600,10800);
+        A(samples.Hits>prior&&cached.Fulfilment==exact.Fulfilment&&cached.Worst==exact.Worst&&
+            cached.Waiting==exact.Waiting&&cached.SteadyWaiting==exact.SteadyWaiting&&
+            cached.Backpressure==exact.Backpressure&&cached.FatalBlocked==exact.FatalBlocked&&
+            cached.SteadySideBlocked==exact.SteadySideBlocked&&cached.Rate.SequenceEqual(exact.Rate)&&
+            cached.Delivered.SequenceEqual(exact.Delivered)&&cached.Starved.SequenceEqual(exact.Starved)&&
+            cached.Lost.SequenceEqual(exact.Lost),"tower replay changed the observed sample");
+        Console.WriteLine("PASS unchanged modules reused {0} observations after joins",samples.Hits-prior);
+        Console.WriteLine("PASS module refinement, pages {0}->{1} area {2}->{3} trials {4}",
+            before.Level.Count,after.Level.Count,before.Area,after.Area,count);
+    }
+
     static void SharedModuleInput(Planner p,Stock basic,bool belts){
         var s=basic.Fresh();
         s.Tier=1;s.BeltTier=s.ArmTier=3;
@@ -15,10 +78,31 @@ public static partial class ChainTests {
         var q=ChainSheets.Modules(chain,s,()=>false,out chosen);
         var original=q.Trial;
         A(q.Modular&&q.BeltCopies==belts,"expected modular line");
+        if(belts)A(q.ModuleWires(1)==null,"no tower routes for independent copies");
+        else CheckWires(q,product,120);
         A(q.Layouts.Strips.Count(r=>r.InputRates.ContainsKey(1001))>=2,"shared iron intake");
         double need=chain.Nodes[1001].Import;
         Eq(need,q.NetInlets[1001]);
         var cap=new Dictionary<int,double>{{1001,need}};
+        if(!belts){
+            var memo=new ChainSheets.ModuleSamples();
+            q.ForecastModuleSupply(chain,chosen,cap,null,21600,10800,null,memo);
+            int hits=memo.Hits;
+            bool cancelled=false;
+            try{q.ForecastModuleSupply(chain,chosen,cap,()=>true,21600,10800,null,memo);}
+            catch(OperationCanceledException){cancelled=true;}
+            A(cancelled&&memo.Hits==hits,"module cache ignored cancellation");
+            var shorter=q.ForecastModuleSupply(chain,chosen,cap,null,1800,900,null,memo);
+            A(shorter.Seconds==1800&&memo.Hits==hits,"module sample duration isolation");
+            var other=chosen.Fresh();other.LegacyStack++;
+            q.ForecastModuleSupply(chain,other,cap,null,21600,10800,null,memo);
+            A(memo.Hits==hits,"sorter research invalidation");
+            cap[1001]=need*.5;
+            var limited=q.ForecastModuleSupply(chain,other,cap,null,21600,10800,null,memo);
+            Eq(60,limited.Rate[product]);
+            A(memo.Hits==hits,"fresh rates required on both iron consumers");
+            cap[1001]=need;
+        }
         var full=q.ForecastModuleSupply(chain,chosen,cap,null,1800);
         A(AutoPlan.Safe(full)&&full.Seconds==1800&&full.Starved.Count==0,"nominal modular supply");
         Eq(120,full.Rate[product]);
@@ -55,6 +139,8 @@ public static partial class ChainTests {
         Stock chosen;
         var q=ChainSheets.Modules(chain,s,()=>false,out chosen);
         A(q.Modular&&!q.BeltCopies&&q.Layouts.Pages.Count==2,"separate graphene supply");
+        CheckWires(q,1126,120);
+        Eq(120,q.ModuleWires(2).Where(w=>w.Item==1120&&w.From!=null&&w.To!=null).Sum(w=>w.Rate));
         Eq(1320,q.NetInlets[1120]);
         Eq(120,chain.Nodes[1120].Reused);
         // Casimir crystal uses 12 H each. Of 1440 H/min at target, 120
@@ -114,6 +200,7 @@ public static partial class ChainTests {
     public static void ModuleSupplyChecks(string file){
         Stock basic;
         var p=Vanilla(file,out basic);
+        RefineBanks(p,basic);
         foreach(int id in new[]{1304,2902})RecycleSupplyChecks(p,basic,id);
         SharedModuleInput(p,basic,true);
         SharedModuleInput(p,basic,false);

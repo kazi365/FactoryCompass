@@ -54,6 +54,10 @@ public static partial class ChainTests {
         set.Layouts.Pages[0]=page;
         var flight=set.Forecast(plan,s);
         A(AutoPlan.Safe(flight)&&flight.Rate[end]>=6-1e-6,"courier steady flow");
+        var shortage=new DeliveryScenario{Seconds=3600,Couriers=0};
+        Eq(0,set.AuditDeliveries(plan,s,shortage).Output.Sum());
+        shortage.Couriers=set.Couriers;
+        A(set.AuditDeliveries(plan,s,shortage).Rate(1801,3600)>=6-1e-6,"courier timed deliveries");
         s.CourierMaxAngle=2;
         A(ChainSheets.One(plan,s).Couriers==0,"courier range fallback");
         bool rejected=false;

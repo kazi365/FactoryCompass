@@ -61,7 +61,7 @@ namespace FactoryCompass
         static int RaisedBelts(ChainSheets q)
         {
             return q.Layouts.Pages.Sum(p=>p.buildings.Count(b=>
-                b.localOffset_z>0 && Stock.Belts.Contains(b.itemId)));
+                b.localOffset_z>0 && Stock.IsBelt(b.itemId)));
         }
 
         ChainSheets CheckFit(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts, bool dense)
@@ -160,14 +160,14 @@ namespace FactoryCompass
             var pinned = new bool[parts.Count];
             foreach (var b in parts)
             {
-                if (Stock.Arms.Contains(b.itemId))
+                if (Stock.IsArm(b.itemId))
                 {
                     pinned[b.inputObj.index] = pinned[b.outputObj.index] = true;
                     continue;
                 }
-                if (!Stock.Belts.Contains(b.itemId)) continue;
+                if (!Stock.IsBelt(b.itemId)) continue;
                 var next = b.outputObj;
-                if (next == null || !Stock.Belts.Contains(next.itemId)) continue;
+                if (next == null || !Stock.IsBelt(next.itemId)) continue;
                 if (incoming[next.index] != null) pinned[next.index] = true;
                 incoming[next.index] = b;
             }
@@ -183,14 +183,16 @@ namespace FactoryCompass
                 }
             if (coaters.Count > 0)
                 foreach (var b in parts)
-                    if (Stock.Belts.Contains(b.itemId) && coaters.Contains(GridKey((int)b.localOffset_x, (int)b.localOffset_y)))
+                    if (Stock.IsBelt(b.itemId) && coaters.Contains(GridKey((int)b.localOffset_x, (int)b.localOffset_y)))
                         pinned[b.index] = true;
 
             LowerClearRuns(pinned);
+            if (Refinement!=0) ShortenBridges(incoming,pinned);
             var removed = new bool[parts.Count];
             // A routed edge is the external interface. A projection that is
             // clear on the ground can still cross a raised lane or a pole.
-            if (!one.Perimeter && s.Shelves == 0) TrimApproaches(incoming, pinned, removed);
+            if (Refinement==1 && s.Dock==0) TrimFreeEnds(incoming,pinned,removed);
+            else if (!one.Perimeter && s.Shelves == 0) TrimApproaches(incoming, pinned, removed);
             ContractAxis(incoming, pinned, removed, true);
             ContractAxis(incoming, pinned, removed, false);
             if (removed.Contains(true)) RemoveBeltCells(removed);
@@ -200,20 +202,20 @@ namespace FactoryCompass
         // ground belts. Inspect every projected half-cell, even at turns.
         void LowerClearRuns(bool[] pinned)
         {
-            if (!parts.Any(b => Stock.Belts.Contains(b.itemId) && b.localOffset_z > 0)) return;
+            if (!parts.Any(b => Stock.IsBelt(b.itemId) && b.localOffset_z > 0)) return;
             var space = new BeltSpace(parts.Count);
-            foreach (var b in parts) if (Stock.Belts.Contains(b.itemId)) space.Check(b);
+            foreach (var b in parts) if (Stock.IsBelt(b.itemId)) space.Check(b);
             space.ProtectOpenPorts(parts);
             var run = new List<BlueprintBuilding>();
             foreach (var first in parts)
             {
-                if (!Stock.Belts.Contains(first.itemId) || first.localOffset_z != 0 ||
+                if (!Stock.IsBelt(first.itemId) || first.localOffset_z != 0 ||
                     first.outputObj == null || first.outputObj.localOffset_z == 0) continue;
                 run.Clear();
                 var prior = first;
                 for (var b = first.outputObj; b != null && run.Count < parts.Count; b = b.outputObj)
                 {
-                    if (!Stock.Belts.Contains(b.itemId) || b.inputObj != null || space.Crossed(prior, b)) break;
+                    if (!Stock.IsBelt(b.itemId) || b.inputObj != null || space.Crossed(prior, b)) break;
                     if (b.localOffset_z == 0)
                     {
                         foreach (var p in run) p.localOffset_z = p.localOffset_z2 = 0;
@@ -237,11 +239,11 @@ namespace FactoryCompass
         {
             var overpasses = new HashSet<int>();
             foreach (var b in parts)
-                if (Stock.Belts.Contains(b.itemId) && b.localOffset_z > 0)
+                if (Stock.IsBelt(b.itemId) && b.localOffset_z > 0)
                     overpasses.Add(GridKey((int)b.localOffset_x,(int)b.localOffset_y));
             foreach (var end in parts)
             {
-                if (removed[end.index] || !Stock.Belts.Contains(end.itemId) || end.inputObj != null ||
+                if (removed[end.index] || !Stock.IsBelt(end.itemId) || end.inputObj != null ||
                     end.localOffset_z != 0 || end.parameters.Length < 2 || end.parameters[0] <= 0) continue;
                 bool output = end.outputObj == null;
                 if (!output && incoming[end.index] != null) continue;
@@ -293,14 +295,14 @@ namespace FactoryCompass
             {
                 if (removed[b.index]) continue;
                 int x = (int)Math.Round(coord(b));
-                if (Stock.Arms.Contains(b.itemId))
+                if (Stock.IsArm(b.itemId))
                 {
                     int from = (int)Math.Round(coord(b.inputObj)), to = (int)Math.Round(coord(b.outputObj));
                     int tip = (int)Math.Round(horizontal ? b.localOffset_x2 : b.localOffset_y2);
                     reserve(Math.Min(Math.Min(from,to), Math.Min(x,tip)), Math.Max(Math.Max(from,to), Math.Max(x,tip)));
                     continue;
                 }
-                if (Stock.Belts.Contains(b.itemId))
+                if (Stock.IsBelt(b.itemId))
                 {
                     var a = incoming[b.index];
                     var c = b.outputObj;
@@ -349,7 +351,7 @@ namespace FactoryCompass
                 if (!keep[slot])
                 {
                     // A whole axis shift preserves both ends of every sorter.
-                    if (!Stock.Belts.Contains(b.itemId)) throw new System.IO.InvalidDataException("压缩触及固定建筑");
+                    if (!Stock.IsBelt(b.itemId)) throw new System.IO.InvalidDataException("压缩触及固定建筑");
                     removed[b.index] = true;
                     continue;
                 }
@@ -358,7 +360,7 @@ namespace FactoryCompass
             }
             foreach (var b in parts)
             {
-                if (removed[b.index] || !Stock.Belts.Contains(b.itemId)) continue;
+                if (removed[b.index] || !Stock.IsBelt(b.itemId)) continue;
                 var next = b.outputObj;
                 while (next != null && removed[next.index]) next = next.outputObj;
                 if (next == b.outputObj) continue;

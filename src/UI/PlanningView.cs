@@ -236,6 +236,23 @@ namespace FactoryCompass {
             if(sheets.IntegratedMall&&(current.Form==8||current.Form==9)){ShopInlets(current);return;}
             Section("本页接线表","第 "+(stagePage+1)+" / "+sheets.Level.Count+" 张");
             var rows=sheets.Layouts.Strips;var row=rows[stagePage];
+            var wires=sheets.ModuleWires(stagePage+1);
+            if(wires!=null){
+                Label(body,"供方 → 需方，每分钟建议量。塔号与配船页一致，槽位和带口从 1 起计。",34,71,830,33,13,Blue);
+                Rows(body,"ports",32,116,840,330,wires.Count,33,(host,n)=>{
+                    var wire=wires[n];
+                    var line=Round(host,0,0,host.sizeDelta.x,30,RowTone(n),5);
+                    Icon(line,wire.Item,7,4,22);Label(line,World.Name(wire.Item),38,0,183,30,13,Ice);
+                    string from=wire.From==null?"外部输入":wire.From.ToString();
+                    string to=wire.To==null?(sheets.Surplus.ContainsKey(wire.Item)?"取走副产物":"成品出货"):wire.To.ToString();
+                    Label(line,from+"  →  "+to,224,0,438,30,13,Mute);
+                    Right(line,Num(wire.Rate)+" / 分",664,0,146,30,13,Teal);
+                });
+                Label(body,"同料多口按带头标注比例分摊，实际调度由物流塔决定。请接电、补运输机并取走副产物。",34,451,832,36,14,Mute);
+                Rule();Pager(body,stagePage,rows.Count,345,522,212,i=>SetPage(i));
+                ButtonAt(body,"返回建造",662,516,210,52,Back,2,17);
+                return;
+            }
             Label(body,sheets.BeltCopies?"每张都是完整产线。下表为本页每分钟的外接需求。":sheets.Modular?"按本页需求核对物流塔，来自其他页的物料由同星物流运输。":sheets.Bots?"依次核对需求箱、供货箱和配送范围":"按带头图标接料，同种材料的分支按每分钟流量分配",34,71,830,33,13,Blue);
             Rows(body,"ports",32,116,840,330,row.Feeds.Length,33,(host,n)=>{
                 int id=row.Feeds[n];
