@@ -131,7 +131,7 @@ namespace FactoryCompass {
                     ModulePage merged;
                     try{
                         merged=TryModule(model.Chain,setup,group,1,trials,stop,true,ref over,ref failure,
-                            out fewer,pair,true);
+                            out fewer,pair,true,pack);
                     }catch(InvalidOperationException){continue;}
                      catch(InvalidDataException){continue;}
                     if(merged==null)continue;

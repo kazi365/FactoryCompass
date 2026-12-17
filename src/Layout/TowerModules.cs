@@ -215,7 +215,7 @@ namespace FactoryCompass {
         // served by at most two stations. Build from the subgraph, so internal
         // flows stop consuming tower slots and every remaining export is real.
         static ModulePage JointPage(SupplyChain sub, Stock local, Need[] group, ChainSheets set,
-            Func<bool> stop, ModulePage[] old, bool refine)
+            Func<bool> stop, ModulePage[] old, bool refine,bool pack)
         {
             var goods = new HashSet<int>(sub.Active.Where(n=>n.Recipe==null && n.Import>0).Select(n=>n.Id));
             goods.UnionWith(local.Rates.Keys);
@@ -229,13 +229,18 @@ namespace FactoryCompass {
             int area=old.Sum(p=>p.Pick.Area), parts=old.Sum(p=>p.Pick.Parts);
             int towers=old.Sum(p=>p.Pick.Docks);
             var choices=new List<ChainSheets>();
-            for(int mode=0;mode<=8;mode++)
+            // Only try a denser shelf family if the normal tower approaches
+            // could not fit the pair. Stop once a verified shape is available.
+            for(int mode=0;mode<=(pack?16:8);mode++)
             {
                 if(stop()) throw new OperationCanceledException();
-                setup.Shelves=mode;
+                bool dense=mode>8;
+                if(dense && choices.Count>0)break;
+                setup.Shelves=dense?mode-8:mode;
+                if(dense){setup.NarrowCoating=true;setup.Variant=0;}
                 try
                 {
-                    var pick=AssembleOne(sub,setup.Fresh(),false,true,null,true);
+                    var pick=AssembleOne(sub,setup.Fresh(),false,true,null,true,null,dense?3:0);
                     set.ModuleCandidates++;
                     if(pick.Docks>2 || pick.Docks>towers || pick.Area>area*1.12 || pick.Parts>parts*1.1 ||
                         pick.Missing>old.Sum(p=>p.Missing) || pick.TransportBound<.999999 ||
@@ -290,7 +295,8 @@ namespace FactoryCompass {
         }
 
         static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
-            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,ModulePage[] adjacent=null,bool refine=false){
+            ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,
+            ModulePage[] adjacent=null,bool refine=false,bool pack=false){
             fewerAt=-1;
             bool belts=s.Dock==0;
             var local=s.Fresh();
@@ -326,7 +332,7 @@ namespace FactoryCompass {
             if(group.Any(n=>!sub.Nodes.ContainsKey(n.Id)||Math.Abs(sub.Nodes[n.Id].Rate*banks-n.Rate)>1e-5))return null;
             ModulePage best=null;
             local.MixedBelts=s.BeltTier==0;
-            if(adjacent!=null)return JointPage(sub,local,group,set,stop,adjacent,refine);
+            if(adjacent!=null)return JointPage(sub,local,group,set,stop,adjacent,refine,pack);
             var arms=ModuleTiers(local,Stock.Arms,s.ArmTier);
             var shapes=belts&&!local.Cluster&&local.RowPolicy!=1?
                 new[]{0,-1,3,2,1,4,5,6,7,8,9,10,11}:new[]{0,-1,3,2,1,4,5};
