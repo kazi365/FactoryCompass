@@ -110,6 +110,11 @@ namespace FactoryCompass {
                     if(headRates!=null&&headRates.TryGetValue(b.index,out head))
                         ring.MakeUp=Math.Min(ring.MakeUp,head/60);
                 }
+                BoxSupply flight;
+                if(HasMixedPorts && BoxSupplies.TryGetValue(GameIds.Hydrogen,out flight)){
+                    ring.MakeUp=Math.Min(ring.MakeUp,flight.PerSecond);
+                    delay+=flight.Delay;
+                }
                 ring.Delay=Math.Max(1,(int)Math.Ceiling(delay));
                 var next=starts[split].Single(b=>b.inputFromSlot==1);
                 int layers=1;

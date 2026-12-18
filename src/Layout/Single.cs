@@ -26,7 +26,7 @@ namespace FactoryCompass
         {
             get
             {
-                return Layouts.Strips.Count == 1 && Layouts.Strips[0].Form == 7;
+                return !Grouped && Layouts.Strips.Count == 1 && Layouts.Strips[0].Form == 7;
             }
         }
 
@@ -47,9 +47,9 @@ namespace FactoryCompass
         public int Drug, Coaters;
         public double Bottles, PlainBottles;
         public bool Turned, Reversed, TowerIn, TowerOut;
-        internal string Inlet { get { return TowerIn ? "物流塔" : Planar || Perimeter ? "原料带头" : Turned ? (Reversed ? "下方" : "上方") : Reversed ? "右侧" : "左侧"; } }
+        internal string Inlet { get { return HasMixedPorts ? "逐项" : TowerIn ? "物流塔" : Planar || Perimeter ? "原料带头" : Turned ? (Reversed ? "下方" : "上方") : Reversed ? "右侧" : "左侧"; } }
         internal string Outlet { get { return TowerOut ? "物流塔" : Planar || Perimeter ? "成品带尾" : Turned ? (Reversed ? "上方" : "下方") : Reversed ? "左侧" : "右侧"; } }
-        internal string DrugInlet { get { return TowerIn ? "物流塔" : Turned ? (Reversed ? "右侧" : "左侧") : Reversed ? "上方" : "下方"; } }
+        internal string DrugInlet { get { return HasMixedPorts ? "按标记" : TowerIn ? "物流塔" : Turned ? (Reversed ? "右侧" : "左侧") : Reversed ? "上方" : "下方"; } }
         internal string ConnectionHint {
             get {
                 return Inlet+"进料，"+Outlet+"出货。"+(Drug>0?DrugInlet+"供药。":"")+
@@ -114,7 +114,8 @@ namespace FactoryCompass
 
         internal static ChainSheets AssembleOne(SupplyChain plan, Stock inventory, bool compactBlue=false, bool compact=false,
             FloorPlan floor=null, bool dense=false, Layout.PowerMemo memo=null, int refinement=0,
-            int maxArea=int.MaxValue,int maxParts=int.MaxValue)
+            int maxArea=int.MaxValue,int maxParts=int.MaxValue,RowFit fit=RowFit.Original,Layout.JointInput joint=null,
+            Layout.FoldSketch sketch=null)
         {
             var set = new ChainSheets(inventory.Facilities)
             {
@@ -122,8 +123,8 @@ namespace FactoryCompass
                 Joined = true,
                 Variant = inventory.Variant
             };
-            var layout = new Layout(inventory) { Coverage = memo, Refinement = refinement,
-                MaxArea=maxArea,MaxParts=maxParts };
+            var layout = new Layout(inventory) { Coverage = memo, Refinement = refinement, Fit=fit,
+                MaxArea=maxArea,MaxParts=maxParts,Joint=joint,Sketch=sketch };
             var whole = floor != null ? layout.FloorLine(floor,set) : compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set, compact, dense);
             set.Append(whole, 0);
             set.ReadUnits(plan);
@@ -135,6 +136,7 @@ namespace FactoryCompass
                 set.Missing=set.Layouts.Short=!inventory.InGame?0:set.Layouts.Bill.Sum(p=>Math.Max(0,p.Value-inventory.Bag(p.Key)));
             }
             set.Estimate(plan);
+            if(inventory.Inlets!=null)set.CheckInlets(inventory);
             foreach (var stage in plan.Steps)
             {
                 if (PlantBalance.At(set.Capacity, stage.Id) + 1e-6 < stage.Rate)
@@ -499,7 +501,7 @@ namespace FactoryCompass
 
             foreach (var stage in plan.Active.Where(m => m.Recipe == null))
             {
-                double cap = stage.Reused <= 1e-7 && s.Dock > 0 && s.DockSide != 2 ? bandwidth * Math.Max(1, s.StationStack) : bandwidth;
+                double cap = stage.Reused <= 1e-7 && InletPolicy.TowerFeed(s,stage.Id) ? bandwidth * Math.Max(1, s.StationStack) : bandwidth;
                 // Small shop layouts may use multiple signed inputs for
                 // the same material, avoiding a full-width return belt.
                 var inputs = LinesFor(stage.Id, cap, stage.Reused<=1e-7);
@@ -607,7 +609,7 @@ namespace FactoryCompass
             foreach (var link in localTransfers)
                 LinkShared(link);
             ink = coatCount > 0;
-            if (s.AirBridge) TryCourier();
+            if (s.AirBridge && s.Inlets==null) TryCourier();
             margin = SprayReach+3;
             drugLeft = -5;
             drugRight = rightEdge + 5;
@@ -964,8 +966,10 @@ namespace FactoryCompass
         void OrientLine(BlueprintData blueprint)
         {
             one.Reversed = s.Reverse;
-            one.TowerIn = one.Docks > 0 && s.DockSide != 2;
-            one.TowerOut = one.Docks > 0 && s.DockSide != 1;
+            if(!one.HasMixedPorts){
+                one.TowerIn = one.Docks > 0 && s.DockSide != 2;
+                one.TowerOut = one.Docks > 0 && s.DockSide != 1;
+            }
             if (s.Reverse)
                 ReverseLine(blueprint);
             bool fitsAcross = (s.SiteWidth == 0 || blueprint.dragBoxSize_y <= s.SiteWidth) &&
@@ -1007,7 +1011,9 @@ namespace FactoryCompass
                     + (one.TowerOut&&one.Pilers>0?"成品集装 "+one.RawOutlets+" 路合为 "+one.Discharge.Count+" 个入塔口。":"")
                     + network + (ink ? (s.DockSide == 2 ? paint : "含增产剂进料。") : "");
             string detail = ChainSheets.Latitude(blueprint.dragBoxSize_y) + "。" + TowerHint(blueprint);
-            if (one.Couriers > 0) detail += one.Flights[0];
+            if (one.HasMixedPorts)
+                blueprint.desc = one.PortNote(s)+(one.TowerOut?"塔供成品。":"成品带直出。")+network+paint;
+            else if (one.Couriers > 0) detail += one.Flights[0];
             if (ink && s.SelfSpray)
                 detail += "内置药带自喷环 " + one.PlainBottles.ToString("0.##") + "→" + one.Bottles.ToString("0.##") + " 瓶/分。";
             foreach (var reuse in one.Reuse)
@@ -1038,16 +1044,21 @@ namespace FactoryCompass
                 throw new InvalidOperationException("超过候选占地上限");
         }
 
-        internal Draft FactoryLine(SupplyChain plan, ChainSheets set, bool compact=false, bool dense=false)
+        void SelectLineBelt()
         {
-            one = set;
             var trial = s.Fresh();
             int grade = trial.Take(Stock.Belts);
             if (s.BeltTier == 0)
                 s.BeltTier = Array.IndexOf(Stock.Belts, grade) + 1;
             bandwidth = grade == GameIds.BeltI ? 360 : grade == GameIds.BeltII ? 720 : 1800;
-            if(!s.WestBank && s.Shelves==0 && CanPairStages(plan))return MatchedPairs(plan);
-            set.RememberRoute(s,compact,dense);
+        }
+
+        internal Draft FactoryLine(SupplyChain plan, ChainSheets set, bool compact=false, bool dense=false)
+        {
+            one = set;
+            SelectLineBelt();
+            if(s.Inlets==null && !s.WestBank && s.Shelves==0 && CanPairStages(plan))return MatchedPairs(plan);
+            set.RememberRoute(s,compact,dense,Refinement);
             // Near a saturated full belt, keep the original lane partition
             // so changing the pitch cannot also change its startup inventory.
             denseSmelting = dense && compact && !plan.Active.Any(n=>n.Recipe==null&&n.Import>=.99*bandwidth);
@@ -1057,7 +1068,7 @@ namespace FactoryCompass
             if (s.Shelves > 0)
             {
                 denseSmelting = true;
-                targetSpan = ShelfSpan(plan);
+                targetSpan = Joint==null ? ShelfSpan(plan) : Joint.Span;
             }
             Expand(plan, compact);
             // A recipe can span several rows. Keep fractional per-port
@@ -1093,6 +1104,7 @@ namespace FactoryCompass
             if(s.Shelves==0) Coating();
             Docks();
             if (compact || Refinement!=0) CompactGrid();
+            if (Fit!=RowFit.Original) CompactRows();
             StretchLines();
             if(MaxParts!=int.MaxValue || MaxArea!=int.MaxValue)CheckRoom();
             if (parts.Count > LayoutLimits.PageParts)

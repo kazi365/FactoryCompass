@@ -148,6 +148,80 @@ namespace FactoryCompass {
         }
         Func<bool> canceled;
         public ShopPlan Choose(Func<bool> stop=null){
+            var selected=ChooseBus(stop);
+            return Refit(selected,canceled);
+        }
+        // Automatic mode compares several supply boundaries. Keep that
+        // comparison independent of the final geometry-only pass.
+        internal static ShopPlan Refit(ShopPlan selected,Func<bool> stop){
+            if(selected.Stock.Limit>0&&selected.Layout.Parts>selected.Stock.Limit)return selected;
+            return FitEnvelope(selected,stop);
+        }
+        static ShopPlan FitEnvelope(ShopPlan selected,Func<bool> stop){
+            var stock=selected.Stock;
+            var options=selected.Layout.ShelfAlternatives;
+            selected.Layout.ShelfAlternatives=null;
+            if(stock.KeepLanes||stock.PreferHistory)return selected;
+            if(!selected.Layout.Balanced)TryRefit(selected,null,stop);
+            else if(options!=null)foreach(var draft in options)
+                if(TryRefit(selected,draft,stop))break;
+            return selected;
+        }
+        static bool TryRefit(ShopPlan selected,Draft draft,Func<bool> canceled){
+            try{
+                if(canceled())throw new OperationCanceledException();
+                var setup=selected.Stock.Fresh();
+                setup.FitShop=true;
+                var candidate=ChainSheets.Mall(selected.Chain,setup,canceled,draft);
+                var old=selected.Layout;
+                if(!old.BetterShopEnvelope(candidate,setup))return false;
+                var previous=selected.Service??old.Forecast(selected.Chain,selected.Stock,canceled);
+                var service=candidate.Forecast(selected.Chain,setup,canceled);
+                if(!ServesAtLeast(previous,service,old.Shelf))return false;
+                if(old.Balanced){
+                    int ore=old.Layouts.Strips[0].Feeds.OrderByDescending(id=>old.ShopDraw(selected.Chain,id)).First();
+                    double speed=ChainSheets.ShopLaneRate(old.Layouts.Pages[0].buildings,ore);
+                    foreach(double rate in new[]{speed/2,speed*5/6})
+                        if(!ServesAtLeast(old.LimitedRefill(selected.Chain,setup,ore,rate,canceled),
+                            candidate.LimitedRefill(selected.Chain,setup,ore,rate,canceled),old.Shelf))return false;
+                }
+                if(selected.OrePreviewParts>0){
+                    candidate.Constraints.Insert(0,old.Constraints[0]);
+                    candidate.Layouts.Pages[0].desc=old.Layouts.Pages[0].desc;
+                }
+                selected.Layout=candidate;
+                selected.Service=service;
+                return true;
+            }catch(InvalidOperationException){}catch(System.IO.InvalidDataException){}
+            return false;
+        }
+        // A quicker last bin must not hide a slower start on a different
+        // shelf. Continuous orders instead retain each actual output rate.
+        internal static bool ServesAtLeast(FlowResult old,FlowResult next,Dictionary<int,int> goals){
+            if(next.Fulfilment<.999999||next.Fulfilment+1e-8<old.Fulfilment||next.HasFatalStop)return false;
+            if(goals.Count==0)return old.Rate.All(p=>PlantBalance.At(next.Rate,p.Key)+1e-6>=p.Value);
+            return next.Seconds<=old.Seconds&&goals.All(p=>next.First.ContainsKey(p.Key)&&
+                (!old.First.ContainsKey(p.Key)||next.First[p.Key]<=old.First[p.Key])&&
+                PlantBalance.At(next.Made,p.Key)+1e-6>=p.Value&&
+                PlantBalance.At(next.FirstTwoMinutes,p.Key)+1e-6>=PlantBalance.At(old.FirstTwoMinutes,p.Key));
+        }
+        internal ShopPlan ChooseBus(Func<bool> stop){
+            var selected=SelectBus(stop);
+            if(Fits(selected)||stock.KeepLanes||stock.PreferHistory)return selected;
+            // A full bus may exceed the paste limit before its final geometry
+            // pass. Try the same order and feed boundary before reducing stock
+            // targets or asking the player to split the shop. Only accept a
+            // verified, in-cap replay with the existing refill guarantees.
+            if(stock.Limits.Count>0&&CanDivideSilicon(selected)){
+                best=selected;
+                best.Service=best.Layout.Forecast(best.Chain,best.Stock,canceled);
+                TryLayout(selected.External,2,Stock.SplitSilicon);
+                if(Fits(best) && Layout.WithinPageBudget(selected.Layout.Area,best.Layout.Area) &&
+                    best.Layout.Layouts.Pages.All(Layout.NoLargeYard))return best;
+            }
+            return FitEnvelope(selected,canceled);
+        }
+        ShopPlan SelectBus(Func<bool> stop){
             canceled=stop??(()=>false);
             if(canceled())throw new OperationCanceledException();
             full=Graph(external,true);
@@ -266,11 +340,14 @@ namespace FactoryCompass {
                 TryLayout(selected.External,maxCopies,Stock.StraightShop);
             // On a finite order the first consumer can take the entire slow
             // stone-smelting stream until its bin fills. Try separate feeds.
-            Need ore;
-            if(!Prompt(best)&&stock.RecipeIds.ContainsKey(GameIds.SiliconOre)&&
-                selected.Chain.Nodes.TryGetValue(GameIds.SiliconOre,out ore)&&ore.Machines.Count>=2&&
-                selected.Chain.Steps.Count(n=>n.Recipe.In.Contains(GameIds.HighPuritySilicon))==2)
+            if(!Prompt(best)&&CanDivideSilicon(selected))
                 TryLayout(selected.External,2,Stock.SplitSilicon);
+        }
+        bool CanDivideSilicon(ShopPlan selected){
+            Need ore;
+            return stock.RecipeIds.ContainsKey(GameIds.SiliconOre)&&
+                selected.Chain.Nodes.TryGetValue(GameIds.SiliconOre,out ore)&&ore.Machines.Count>=2&&
+                selected.Chain.Steps.Count(n=>n.Recipe.In.Contains(GameIds.HighPuritySilicon))==2;
         }
         ShopPlan TryLayout(HashSet<int> buy,int parallel=0,int pattern=0){
             try{
@@ -286,7 +363,11 @@ namespace FactoryCompass {
                 };
                 // Check finite shelves and sustained orders separately. A
                 // cheap shared upstream stage can starve its last customer.
-                if(Fits(option)&&sheet.Units.Values.Sum(u=>u.Count)<=32)
+                if(pattern==Stock.SplitSilicon&&!Fits(best)&&!Fits(option)){
+                    FitEnvelope(option,canceled);
+                    sheet=option.Layout;
+                }
+                if(Fits(option)&&option.Service==null&&sheet.Units.Values.Sum(u=>u.Count)<=32)
                     option.Service=sheet.Forecast(plan,s,canceled);
                 if(pattern==Stock.SplitSilicon&&(best.Service==null||option.Service==null||option.Service.Fulfilment<.999999||
                     option.Service.First.Count!=sheet.Shelf.Count||option.Service.Seconds>best.Service.Seconds||

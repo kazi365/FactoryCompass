@@ -52,9 +52,9 @@ class Check {
         foreach(int id in new[]{1101,1104,1105})tree.Add(new Formula{Id=id,Type=1,Ticks=60,In=new[]{id==1101?1001:id==1104?1002:1003},Qty=new[]{1},Out=new[]{id},Yield=new[]{1}});
         var chip=tree.Calculate(1303,90);
         var route=tree.Route(chip,1303);
-        Test(route.Select(q=>q.Item).SequenceEqual(new[]{1301,1101,1001,1104,1002,1302,1105,1003,1104}),"processor route follows both branches");
+        Test(route.Select(q=>q.Item).SequenceEqual(new[]{1301,1101,1001,1104,1002,1302,1105,1003,1104,1002}),"processor route follows both branches");
         Test(route[0].Depth==0&&route[1].Depth==1&&route[2].Depth==2&&route[0].Quantity==2&&route[2].Toggle==false,"recipe depth, quantity and raw leaf");
-        Test(route.Last().Shared&&route.Last().Parent==1302&&route.Count(q=>q.Item==1002)==1,"shared copper inputs expanded once");
+        Test(route.Last().Parent==1104&&route.Where(q=>q.Item==1002).Select(q=>q.PerMinute).SequenceEqual(new[]{90d,180d}),"each consumer gets its share of copper ore");
         Test(route[0].Amount(0)==2&&route[0].Amount(1)==180&&route[0].Amount(2)==3,"route batch, minute and second");
         Test(route.Where(q=>q.Item==1104).Select(q=>q.PerMinute).SequenceEqual(new[]{90d,180d})&&chip.Required(1104)==270&&chip.Required(1002)==270,"shared branch intake vs aggregate");
         Test(chip.Required(9999)==0,"no demand for unrelated item");
@@ -68,7 +68,40 @@ class Check {
         route=tree.Route(tree.Calculate(1303,90),1303);
         Test(route[0].External&&!route.Any(q=>q.Item==1001)&&route.Any(q=>q.Item==1002),"supply stops only selected branch");
         tree.External.Remove(1301);
-        Test(tree.Route(tree.Calculate(1303,90),1303).Count==9,"restore internal production");
+        Test(tree.Route(tree.Calculate(1303,90),1303).Count==10,"restore internal production");
+        var dag=new CraftPlan(tree,chip,1303);
+        Test(dag.Materials.Count()==6&&dag.Items[1104].TotalRate==270&&dag.Items[1104].MachineCount==chip.Steps[1104].Count,"one consolidated copper stage");
+        Test(dag.Items[1104].Consumers.SetEquals(new[]{1301,1302})&&dag.Highlight(1301,1104)&&dag.Highlight(1302,1104)&&!dag.Highlight(1303,1104),"consumer highlights");
+        var inside=new HashSet<int>();
+        var level=dag.CraftLevel(1303);
+        tree.SetImport(1302,true,inside);
+        var cut=new CraftPlan(tree,tree.Calculate(1303,90),1303);
+        Test(cut.CraftLevel(1303)==level&&cut.CraftLevel(1302)==dag.CraftLevel(1302)&&!cut.Items.ContainsKey(1105)&&cut.Items[1104].TotalRate==90,"supply cut keeps levels, removes unreachable line");
+        tree.SetImport(1302,false,inside);
+        Test(new CraftPlan(tree,tree.Calculate(1303,90),1303).Items.Count==dag.Items.Count,"restore material DAG");
+        foreach(int id in new[]{1003,1116,1117,1121}){
+            int feed=id==1121?1120:1005;
+            int recipe=id==1003?34:3000+id;
+            tree.Add(new Formula{Id=recipe,Type=1,Ticks=60,In=new[]{feed},Qty=new[]{2},Out=new[]{id},Yield=new[]{1}});
+            Test(tree.Sources(id).Count()==(id==1121?3:2)&&tree.Sources(id).Any(x=>x.IsMining&&x.Inputs.Length==0),"dual source "+id);
+            tree.SelectSource(id,recipe);tree.SetImport(id,true,inside);
+            Test(tree.External.Contains(id)&&new CraftPlan(tree,new Plan(),1303).CraftLevel(id)==2,"external retains selected level "+id);
+            tree.SelectSource(id,Planner.Gather);
+            Test(!tree.External.Contains(id)&&new CraftPlan(tree,new Plan(),1303).CraftLevel(id)==1,"gather clears import "+id);
+        }
+        Test(tree.SelectSource(1121,115)&&tree.InputBoundary(1303).Contains(1121)&&
+            tree.SelectedSource(1121).Inputs.Single()==1120&&new CraftPlan(tree,chip,1303).CraftLevel(1121)==2,"deuterium fractionation feeder");
+        Test(tree.SelectSource(1121,4121)&&!tree.InputBoundary(1303).Contains(1121),"switch from fraction feeder to inline");
+        Test(tree.InputBoundary(1303).IsSupersetOf(new[]{1116,1117,1120,1208}),"direct source boundary");
+        Test(!tree.UsesStationItems(1303)&&tree.UsesStationItems(2103),"restrict stations only for belt infrastructure");
+        tree.Add(new Formula{Id=1304,Type=1,Ticks=60,In=new[]{2104},Qty=new[]{1},Out=new[]{1304},Yield=new[]{1}});
+        Test(tree.UsesStationItems(1304),"station ingredient remains producible");
+        Test(!tree.SetImport(1003,true,inside)&&!tree.External.Contains(1003),"cannot import a direct source");
+        var previousSource=new CraftPlan(tree,chip,1303,new Dictionary<int,Formula>{{1003,tree.Get(1003)}});
+        Test(previousSource.CraftLevel(1003)==1&&previousSource.ReachableRecipes().Distinct().Count()==5,"no stale hidden choice or duplicate import");
+        Test(new CraftPlan(c,p,6003).CraftLevel(6003)>1,"cycle guard");
+        Test(new[]{1,150,151,300,301,900,901,3600,3601,12500}.Select(BlueprintTech.Level)
+            .SequenceEqual(new[]{1,1,2,2,3,3,4,4,5,5}),"actual page batch construction levels");
         Console.WriteLine(cases+" passed.");
     }
 }

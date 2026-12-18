@@ -4,6 +4,26 @@ using System.Linq;
 
 namespace FactoryCompass {
     public sealed partial class ChainSheets {
+        internal bool BetterShopEnvelope(ChainSheets next,Stock setup){
+            var old=Layouts.Pages[0];
+            var page=next.Layouts.Pages[0];
+            // Guard newly combined stations and over-limit rescues. The
+            // existing one-sheet pass only tightens the same footprint,
+            // including the short service aisles beside a single tower.
+            if(next.TowerIn && (next.Docks<Docks || !FitsPage(old,setup)) &&
+               !Layout.NoLargeYard(page))return false;
+            if(next.Area>=Area||page.dragBoxSize_x>old.dragBoxSize_x||page.dragBoxSize_y>old.dragBoxSize_y||
+               !FitsPage(page,setup)||!DominantLayout(next)||next.Couriers>Couriers||
+               next.Layouts.Bill.Any(p=>!Layouts.Bill.ContainsKey(p.Key)||Layouts.Bill[p.Key]<p.Value)||
+               next.Shelf.Count!=Shelf.Count||Shelf.Any(p=>!next.Shelf.ContainsKey(p.Key)||next.Shelf[p.Key]!=p.Value))return false;
+            var a=Layouts.Strips.Single();var b=next.Layouts.Strips.Single();
+            if(!a.Feeds.SequenceEqual(b.Feeds)||!a.InletQuantities.SequenceEqual(b.InletQuantities)||
+                Units.Any(p=>!next.Units.ContainsKey(p.Key)||next.Units[p.Key].Count!=p.Value.Count))return false;
+            var copy=RoundTripModule(page,true);
+            if(!TowerIn&&!Bots&&(!Layout.AccessibleEnds(copy)||!Layout.Approaches(copy).Fits(Layout.Approaches(old))))return false;
+            next.Layouts.Pages[0]=copy;
+            return true;
+        }
         // Re-use exactly the belt and sorter grades available for this paste.
         // Construction order would otherwise spend scarce fast sorters on
         // low-volume product boxes before reaching the busiest input relays.
@@ -268,6 +288,35 @@ namespace FactoryCompass {
                 int pitch=taps.Any(t=>t.Offset==2)?5:4;
                 if(chemicalShop)pitch=pair.Any(c=>c.Chemical)?7:6;
                 x+=shift+pitch;
+            }
+            if(s.FitShop)PackShopColumns(cells);
+        }
+        // A chemical plant widens its own row only. The opposite machine
+        // may be much narrower. Slide each facing pair as a unit, keeping
+        // the exact tap order and a free column wherever a side stub runs.
+        static void PackShopColumns(List<ShopCell> cells){
+            int edge=-3;
+            for(int i=0;i<cells.Count;i+=2){
+                var pair=cells.Skip(i).Take(2).ToArray();
+                int start=pair[0].X;
+                int next=i==0?0:edge+1;
+                foreach(var c in pair){
+                    int inset=c.X-start;
+                    if(c.Chemical&&i==0)next=Math.Max(next,2-inset);
+                    if(i>0){
+                        var prior=cells[c.Side+i-2];
+                        int pitch=c.Chemical&&prior.Chemical?7:c.Chemical||prior.Chemical?6:
+                            c.Item.Kind==1&&prior.Item.Kind==1&&!prior.East&&!c.West?3:4;
+                        next=Math.Max(next,prior.X+pitch-inset);
+                        foreach(var t in c.Ports)next=Math.Max(next,edge+1-inset-t.Offset);
+                    }
+                }
+                int shift=Math.Max(0,start-next);
+                foreach(var c in pair){
+                    c.X-=shift;
+                    edge=Math.Max(edge,c.X);
+                    foreach(var t in c.Ports)edge=Math.Max(edge,t.X);
+                }
             }
         }
         // Keep integral corner positions. On longer straight sections use
@@ -594,7 +643,7 @@ namespace FactoryCompass {
         internal Draft ShopBus(SupplyChain plan,ChainSheets sheets,int limit,Func<bool> stop){
             if(s.Spray!=0||plan.Steps.Any(n=>!ShopPlanner.OnBus(n)))
                 throw new InvalidOperationException("超市仅支持单产物制造、熔炼和化工中间品");
-            var starter=ShelfRows(plan,sheets,limit,stop)??FastStarter(plan,sheets);
+            var starter=s.FitShop?null:ShelfRows(plan,sheets,limit,stop)??FastStarter(plan,sheets);
             if(starter!=null)return starter;
             var cells=ShopCells(plan);
             chemicalShop=cells.Any(c=>c.Chemical);
@@ -668,7 +717,7 @@ namespace FactoryCompass {
                     throw new InvalidOperationException("总线的供料端必须先于取料端");
             }
             foreach(var l in routed.OrderByDescending(l=>l.Y).ThenBy(l=>l.First)){
-                int start=l.Import?-3:l.Ports.Min(t=>t.X),end=l.Ports.Max(t=>t.X);
+                int start=l.Import?(s.FitShop&&s.Mode!=2&&s.Dock==0&&l.Ports.Max(t=>t.X)>-2?-2:-3):l.Ports.Min(t=>t.X),end=l.Ports.Max(t=>t.X);
                 var byX=l.Ports.ToLookup(t=>t.X);
                 BlueprintBuilding last=null;
                 for(int x=start;x<=end;x++){
@@ -696,7 +745,7 @@ namespace FactoryCompass {
             else shortShop=true;
             if(parts.Count>LayoutLimits.PageParts||cells.Max(c=>c.X)>950)
                 throw new InvalidOperationException("一体超市过大，请减少建筑种类或调低目标。");
-            GridPower();
+            GridPower(compactEnds:s.FitShop);
             var bp=Finish(orders,s.Mode==2);
             var draft=new Draft{Bill=s.Used,Short=s.Miss};
             draft.Pages.Add(bp);draft.Strips.Add(record);draft.Delivery.Add(s.Mode==2);
@@ -707,11 +756,22 @@ namespace FactoryCompass {
             if(!s.Unlocked(id))throw new InvalidOperationException(s.Name(id)+" 未解锁");
             var lanes=heads.Select(b=>new TowerLane{End=b,Material=b.parameters[0],Target=(int)b.localOffset_y})
                 .OrderBy(p=>p.Target).ToArray();
+            // A shelf is the sink. Only bus heads consume tower slots.
+            // Refit candidates may use all twelve sockets for parallel
+            // lanes of one good. Keep ordinary banks if no tower is saved.
             var packs=PackTowers(lanes);
+            bool prior=s.WestBank;
+            if(s.FitShop && !prior && packs.Count>1){
+                s.WestBank=true;
+                var joint=PackTowers(lanes);
+                if(joint.Count<packs.Count)packs=joint;
+                else s.WestBank=prior;
+            }
             if(packs.Count>ShopPlanner.TowerLimit)
                 throw new InvalidOperationException("进料超过三塔货槽上限。"+ShopPlanner.GroupAdvice);
             one=sheets;
-            Mount(lanes,packs,-3,-1);
+            try{Mount(lanes,packs,-3,-1);}
+            finally{s.WestBank=prior;}
             sheets.TowerIn=true;
         }
         // Inputs and targets are both sorted by y. Two bends may use the

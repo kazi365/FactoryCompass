@@ -82,6 +82,7 @@ namespace FactoryCompass {
                 model.Stock.Weights=new OptimizeWeights(draftWeights[0],draftWeights[1],draftWeights[2],draftWeights[3]);
                 var search=new RecipeSearch(model,desk.Local,desk.Inside,planCache);
                 search.TryCached((m,r)=>{
+                    ApplyPagePreference(m,r);
                     var q=r.Pick;
                     label.text=q.Area+" 格 · "+q.Parts+" 件 · 设备 "+Num(q.Power)+" MW";
                     if(weightDrawing==null||lineUi.Tab!=PlanTab.Preview)return;
@@ -148,7 +149,8 @@ namespace FactoryCompass {
             var w=result.Equipment.Weights;
             bool axis=w.Area==1||w.Parts==1||w.Power==1||w.Raw==1;
             int preset=peer==null||axis?-1:peer==result.Alternatives[0]?5:peer.Preset;
-            string title=preset==5?"施工优先":preset<0?"备选":PresetTitles[preset];
+            bool merged=peer!=null&&peer==result.AlternativeCost&&result.AlternativePages!=null&&result.AlternativePages.ReducedPages;
+            string title=merged?"合并铺设":preset==5?"施工优先":preset<0?"备选":PresetTitles[preset];
             flyout=Box(window,"Candidates",0,0,window.rect.width,window.rect.height);
             Fill(flyout,C(0,.4f),true);ActionOn(flyout,delegate{CloseFlyout();});
             const int width=570,height=610;
@@ -158,6 +160,8 @@ namespace FactoryCompass {
             ButtonAt(card,"关闭",488,9,66,28,delegate{CloseFlyout();},0,13);
             string reason=w.Construction>0?"施工占 60%，综合分页、接线、走带、外料和物流。占地、件数、总功率和原矿各占 10%。":
                 string.Format("核对库存和分页后，按占地 {0:P0}、件数 {1:P0}、设备功率 {2:P0}、原矿 {3:P0} 选图。",w.Area,w.Parts,w.Power,w.Raw);
+            if(result.AlternativePages!=null&&result.AlternativePages.ReducedPages)
+                reason="当前为原紧凑方案。备选按默认合页展示，切换权重时优先保留原紧凑方案。";
             Label(card,reason,16,40,538,26,13,Blue);
             Right(card,"当前 · "+WeightTitle,187,68,116,24,13,Teal,true);
             if(peer!=null){
@@ -191,15 +195,22 @@ namespace FactoryCompass {
                 ButtonAt(card,"‹",16,560,40,33,()=>ShowAlternatives((index+peers.Length-1)%peers.Length));
                 Center(card,"备选 "+(index+1)+" / "+peers.Length,58,560,113,33,14,Ice);
                 ButtonAt(card,"›",173,560,40,33,()=>ShowAlternatives((index+1)%peers.Length));
-                if(preset>=0)ButtonAt(card,"切换至"+title,408,560,146,33,()=>{
+                if(merged||preset>=0)ButtonAt(card,"切换至"+title,408,560,146,33,()=>{
                     CloseFlyout();
-                    if(result==lineUi.Displayed&&HasAlternatives)PickWeights(preset);
+                    if(result!=lineUi.Displayed||!HasAlternatives)return;
+                    if(merged)SwitchPreviewPages();
+                    else PickWeights(preset);
                 },1,14);
                 else Right(card,"此项仅供参考",350,560,204,33,13,Mute);
             }else Label(card,"本次搜索没有其他非劣候选。",16,560,430,33,13,Mute);
         }
         static string SplitSummary(AutoPlan.Result r){
             var q=r.Pick;
+            if(q.ReducedPages){
+                if(q.Level.Count==1)return q.BeltCopies?"整图可一次铺设，分路进料":"整图可一次铺设，中间品走线内传送带";
+                int cap=ChainSheets.PasteBudget(r.Equipment);
+                return (q.Parts>cap?"单张限 "+cap+" 件":"场地或接线限制")+"，合为 "+q.Level.Count+" 张";
+            }
             return (r.SplitReason==""?"":r.SplitReason+"，")+"拆为 "+q.Layouts.Pages.Count+(q.BeltCopies?" 页独立产线":" 页塔模块");
         }
         string SelectionReason(ChainSheets q,double goal){
@@ -212,8 +223,8 @@ namespace FactoryCompass {
             if(s.Spray==1&&q.Bottles>0&&lineUi.PreviewModel.Chain!=null){
                 int count=lineUi.PreviewModel.Chain.Steps.Count(n=>n.Recipe!=null&&s.Applies(n.Recipe));
                 if(count>0){
-                    string saved=r.NoSprayRaw>q.Raw?"较无喷涂省原矿 "+(1-q.Raw/r.NoSprayRaw).ToString("P1")+"，":"";
-                    return count+" 道工序"+(s.Grade==3?"三级":s.Grade==2?"二级":"一级")+"增产，"+saved+"耗药 "+Num(q.Bottles)+" 瓶/分";
+                    string saved=r.NoSprayRaw>q.Raw?"省原矿 "+(1-q.Raw/r.NoSprayRaw).ToString("P1")+"，":"";
+                    return count+" 道工序"+(s.Grade==3?"三级":s.Grade==2?"二级":"一级")+"增产，"+saved+"耗药 "+Math.Round(q.Bottles,1).ToString("0.#")+" 瓶/分";
                 }
             }
             if(q.Modular)return SplitSummary(r);

@@ -23,6 +23,7 @@ namespace FactoryCompass {
         sealed class GoalSearch {
             internal AutoPlan Factory;
             internal AutoPlan.Result Replanned;
+            internal string SavedChoice;
             internal ChainSheets Source,Result;
             internal SupplyChain Chain;
             internal Stock Stock;
@@ -70,13 +71,19 @@ namespace FactoryCompass {
             if(goalSearch!=null&&(page!=Page.Goals||goalSearch.Source!=sheets||goalSearch.Chain!=chain))
                 CancelGoalSearch();
             if(ReplanningFactory){
+                if(lastPlace!=Location()||!Here(lastSession)){
+                    ComputePlan(true);return;
+                }
                 if(!goalSearch.Done)return;
                 var work=goalSearch;goalSearch=null;
                 var plan=work.Replanned;
                 if(plan!=null&&plan.Pick!=null){
+                    ApplyPagePreference(work.Factory,plan,work.SavedChoice);
                     chain=work.Factory.Chain;sheets=plan.Pick;
                     lineUi.ActiveStock=plan.Equipment;
                     mallUi.Choices.Add(sheets);
+                    alternativePageStock=plan.AlternativeEquipment;
+                    if(plan.AlternativePages!=null)mallUi.Choices.Add(plan.AlternativePages);
                 }else{
                     planIssue=plan!=null?plan.Problem:work.Error!=null?work.Error.Message:"规划已取消";
                 }

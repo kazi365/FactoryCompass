@@ -34,7 +34,10 @@ function Get-FactorySources {
         'ArmTransport','FlowAudit','Fractionator','SelfLoop','FractionFlow','TowerModules',
         'Objectives','StretchLines','PackedTrunk','ProcessSearch','Geometry','CourierLinks'
     )
-    $v031 = 'FacilityEstimates','PlanKey','PlanCache'
+    foreach ($name in 'CraftPlan','CraftProjection','FoldedLines','FoldRows','FoldSketch','InletPorts','FoldRepair') {
+        if ($root -eq $current -or $byName.ContainsKey($name)) { $units += $name }
+    }
+$v031 = 'FacilityEstimates','PlanKey','PlanCache'
     $previous = $AllowMissing -and $root -ne $current -and $byName.ContainsKey('Assistant') -and
         (Get-Content -LiteralPath $byName.Assistant -Raw) -match 'AssemblyVersion\("0\.3\.0\.0"\)' -and
         !($v031 | Where-Object { $byName.ContainsKey($_) })
@@ -47,7 +50,7 @@ function Get-FactorySources {
     if ($root -eq $current -or $byName.ContainsKey('SteelPairs')) { $units += 'SteelPairs' }
     if ($root -eq $current -or $byName.ContainsKey('PackingSearch')) { $units += 'PackingSearch','MixedShelves','PatchBoard' }
     if ($root -eq $current -or $byName.ContainsKey('MiddleBus')) { $units += 'MiddleBus' }
-    foreach ($name in 'RouteRefinement','ModuleRefinement','LeaderRefinement','ConstructionFront','DeliveryAudit','BoardRoutes') {
+    foreach ($name in 'RouteRefinement','ModuleRefinement','LeaderRefinement','ConstructionFront','DeliveryAudit','BoardRoutes','RowCompaction','PlacementPages','PageBudget','JointShelves','ProcessPages') {
         if ($root -eq $current -or $byName.ContainsKey($name)) { $units += $name }
     }
     if (!$legacy) {
@@ -60,6 +63,7 @@ function Get-FactorySources {
             'PlanningView','Salvage','Skin','SupplyDesk','View','WeightControls',
             'Workbench'
         )
+        if ($root -eq $current) { $required += 'CraftView' }
         $olderModules = $AllowMissing -and $root -ne $current -and
             (Get-Content -LiteralPath $byName.Assistant -Raw) -match 'AssemblyVersion\("0\.3\.[01]\.0"\)'
         if (!$olderModules) {

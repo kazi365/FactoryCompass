@@ -159,7 +159,8 @@ namespace FactoryCompass {
             var target=plan.Steps.Single(n=>n.IsFinal);
             var pending=Modular ? new List<ModulePage>(moduleChecks) : new List<ModulePage>{
                 new ModulePage{Sub=plan,Pick=this,Copies=1,Exports=new Dictionary<int,double>{{target.Id,target.Final}}}};
-            if(pending.Sum(m=>m.Copies)!=Layouts.Pages.Count)
+            var logical=LogicalPages.Layouts;
+            if(pending.Sum(m=>m.Copies)!=logical.Pages.Count)
                 throw new InvalidOperationException("缺少完整的模块供料数据");
             var published=new Dictionary<ModulePage,BlueprintData>();
             var demand=new Dictionary<int,double>();
@@ -168,7 +169,7 @@ namespace FactoryCompass {
             foreach(var page in pending) {
                 // Assembly may lower the storage limit of an internal slot
                 // after selecting a page. Read that limit from the actual copy.
-                published.Add(page,Layouts.Pages[offset]);
+                published.Add(page,logical.Pages[offset]);
                 offset+=page.Copies;
                 foreach(var n in page.Sub.Active.Where(n=>n.Recipe==null && n.Import>0))
                     Plan.Add(demand,n.Id,page.Copies*n.Import);
@@ -197,7 +198,15 @@ namespace FactoryCompass {
                 var bp=published[page];
                 Layout.Validate(bp);
                 if(page.Pick.TowerIn)
-                    report.ConstrainedSlots+=page.Copies*BudgetFleet(bp,inputs,stock.Facilities,scenario);
+                    {
+                        var towerInputs=inputs;
+                        if(page.Pick.HasMixedPorts){
+                            var ports=InletPolicy.Ports(bp);
+                            towerInputs=inputs.Where(p=>ports.ContainsKey(p.Key)&&ports[p.Key]==InletKind.Station)
+                                .ToDictionary(p=>p.Key,p=>p.Value);
+                        }
+                        report.ConstrainedSlots+=page.Copies*BudgetFleet(bp,towerInputs,stock.Facilities,scenario);
+                    }
                 var replay=new DeliveryReplay{Inputs=inputs.Values.ToArray(),Exports=history,
                     Couriers=scenario.Couriers,Copies=page.Copies};
                 int sample=scenario.SampleSeconds==0 ? scenario.Seconds/2 : scenario.SampleSeconds;

@@ -171,6 +171,7 @@ namespace FactoryCompass {
                     var q=pool[i].Sheets;
                     var cost=new ConstructionCost(q,o.Model.Product,Array.IndexOf(published,q),stop);
                     costs.Add(q,cost);
+                    if(q.Modular)pageOwners[q]=o.Model;
                     if(i<constructionCount && (leaders.Contains(q)||q.PackedSupply)){
                         points.Add(cost);
                         options.Add(cost,o);
@@ -178,9 +179,20 @@ namespace FactoryCompass {
                 }
                 if(points.Count==0)return;
                 var ranked=AutoPlan.Rank(points,OptimizeWeights.Build,stock.Narrow);
-                alternatives=ranked.AsReadOnly();
                 constructionChoice=options[ranked[0]];
                 constructionLayout=costs.First(p=>p.Value==ranked[0]).Key;
+                // Preserve the original construction ranking. Reuse the
+                // selected layout's tighter variant only when it also wins
+                // on construction criteria (bends, access, logistics).
+                ChainSheets tighter;
+                if(finished.TryGetValue(constructionLayout,out tighter) && tighter.ClosedRows &&
+                    tighter.Layouts.Pages.Count==constructionLayout.Layouts.Pages.Count &&
+                    costs[tighter].NoWorse(ranked[0])){
+                    constructionLayout=tighter;
+                    ranked[0]=costs[tighter];
+                    ranked=ConstructionCost.Pareto(ranked);
+                }
+                alternatives=ranked.AsReadOnly();
             }
         }
     }

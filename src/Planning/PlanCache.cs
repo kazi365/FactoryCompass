@@ -103,6 +103,8 @@ namespace FactoryCompass {
             // Packed pages belong to this front, never to the mutable
             // per-process probe bank. Cache hits only rank measured graphs.
             readonly Dictionary<Draft,ChainSheets> fitted = new Dictionary<Draft,ChainSheets>();
+            readonly Dictionary<ChainSheets,AutoPlan> pageOwners=new Dictionary<ChainSheets,AutoPlan>();
+            readonly Dictionary<ChainSheets,ChainSheets> placements=new Dictionary<ChainSheets,ChainSheets>();
             ChainSheets compactSource,compactLayout;
             internal bool Contains(ChainSheets pick){
                 return pick==compactLayout||pick==constructionLayout||costs.ContainsKey(pick)||fitted.ContainsValue(pick)||refinements.ContainsValue(pick)||
@@ -175,7 +177,32 @@ namespace FactoryCompass {
                 }
                 RefineLeaders(stock,stop,ref count,samples);
                 ComposeConstruction(measured,search,stop,ref tested,ref count,samples);
+                PreparePages(stock,search.cache!=null,stop,ref tested,ref count);
+                PrepareFolds(stock,search.cache!=null,stop,ref count);
                 return count;
+            }
+            void PreparePages(Stock stock,bool cached,Func<bool> stop,ref int tested,ref int forecasts){
+                if(!fitted.Values.Any(q=>q.Modular))return;
+                var winners=new HashSet<ChainSheets>();
+                // A cached front can later select a different winner on any
+                // slider position. Prepare those graphs on the worker as well.
+                if(cached)winners.UnionWith(costs.Keys.Where(q=>q.Modular));
+                Select(stock,0,0,(m,r)=>{if(r.Pick.Modular)winners.Add(r.Pick);});
+                var mapping=new Dictionary<ConstructionCost,ConstructionCost>();
+                foreach(var q in winners){
+                    AutoPlan owner;
+                    if(!pageOwners.TryGetValue(q,out owner))continue;
+                    var next=q.ReducePages(owner,stop,ref tested,ref forecasts);
+                    if(next==q)continue;
+                    placements.Add(q,next);
+                    ConstructionCost cost;
+                    var actual=new ConstructionCost(next,rows[0].Model.Product,costs.TryGetValue(q,out cost)?cost.Preset:-1,stop);
+                    costs.Add(next,actual);
+                    if(cost!=null)mapping.Add(cost,actual);
+                }
+                pageOwners.Clear();
+                if(mapping.Count>0 && alternatives!=null)
+                    alternatives=alternatives.Select(c=>mapping.ContainsKey(c)?mapping[c]:c).ToList().AsReadOnly();
             }
             ChainSheets Page(Option o){return fitted[o.Result.Pick.Layouts];}
             internal Front(IEnumerable<Option> source,Dictionary<OptimizeWeights,Option> floors){
@@ -346,11 +373,20 @@ namespace FactoryCompass {
                     Family=m.Family,Recipes=m.Recipes,Outside=new HashSet<int>(m.Outside)};
                 ConstructionCost current;
                 costs.TryGetValue(pick,out current);
-                publish(model,new AutoPlan.Result{Pick=pick,Equipment=equipment,Complete=true,
+                var result=new AutoPlan.Result{Pick=pick,Equipment=equipment,Complete=true,
                     Current=current,Alternatives=alternatives,
                     Tested=tested,Forecasts=forecasts,NoSprayRaw=r.NoSprayRaw,CoatedAlternativeRaw=coatedAlternative,SplitReason=pick.Single?"":r.SplitReason,
                     FractionatorCounts=r.FractionatorCounts==null?null:(int[])r.FractionatorCounts.Clone(),
-                    AutomaticFeeds=new HashSet<int>(choice.Auto)});
+                    AutomaticFeeds=new HashSet<int>(choice.Auto)};
+                ChainSheets placed;
+                if(placements.TryGetValue(pick,out placed)){
+                    result.AlternativePages=placed;
+                    result.AlternativeCost=costs[placed];
+                    if(placed.PageEquipment!=null)result.AlternativeEquipment=Preview(placed.PageEquipment,w);
+                    result.SwitchPages();
+                }
+                ApplyFold(result);
+                publish(model,result);
                 return true;
             }
         }

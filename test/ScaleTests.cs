@@ -108,7 +108,10 @@ public static partial class ChainTests {
         A(mixed.BillCount(GameIds.SelfEvolutionLab)==1,"mixed inventory");
         s=basic.Fresh();s.LabDepth=15;s.Tier=1;s.BeltTier=s.ArmTier=3;s.Limit=300;
         var big=ScaleCase(p,s,6006,900,"white-900",folder,true);
-        A(big.Modular&&big.Level.Count>400&&big.LargestPage<=300,"large tower plan");
+        var modules=big.ModulesBeforePlacement??big;
+        A(big.Modular&&modules.Level.Count>400&&big.LargestPage<=300,"large tower plan");
+        A(big.Level.Count<=modules.Level.Count && big.Parts<=modules.Parts &&
+          big.Level.Count==big.Layouts.Pages.Count,"large physical page count");
         var spec=new PlanSpec{Factory=true,Choice=big.Key,Orders=Basket(6006)};
         A(PlanSpec.Parse(spec.Encode()).Choice==big.Key,"large plan round trip");
         spec.Choice="SB"+new string('7',LayoutLimits.Pages);

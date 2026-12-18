@@ -22,8 +22,11 @@ public static partial class ChainTests {
                 if(wire.From==null)Plan.Add(external,wire.Item,wire.Rate);
                 if(wire.To==null&&wire.Item==final)output+=wire.Rate;
             }
-            foreach(var entry in q.Layouts.Strips[number-1].InputRates)
-                Eq(entry.Value,wires.Where(w=>w.To!=null&&w.To.Page==number&&w.Item==entry.Key).Sum(w=>w.Rate));
+            var received=wires.Where(w=>w.To!=null&&w.To.Page==number&&
+                (w.From==null||w.From.Page!=number)).ToLookup(w=>w.Item);
+            var inputs=q.Layouts.Strips[number-1].InputRates;
+            A(received.Count==inputs.Count,"wire intake count");
+            foreach(var entry in inputs)Eq(entry.Value,received[entry.Key].Sum(w=>w.Rate));
         }
         Eq(rate,output);
         A(external.Count==q.NetInlets.Count,"extra external material");
@@ -65,6 +68,58 @@ public static partial class ChainTests {
         Console.WriteLine("PASS unchanged modules reused {0} observations after joins",samples.Hits-prior);
         Console.WriteLine("PASS module refinement, pages {0}->{1} area {2}->{3} trials {4}",
             before.Level.Count,after.Level.Count,before.Area,after.Area,count);
+    }
+
+    // Isolate the last pass from joins and automatic recipe selection.
+    // Both station transfers and parallel no-station copies must survive
+    // the same page budgets, with the exact external material balance.
+    static void ModuleRowFit(Planner p,Stock basic,bool belts){
+        int id=belts?1301:1203;
+        var s=basic.Fresh();
+        s.Tier=s.BeltTier=s.ArmTier=3;
+        if(belts)s.Unlocked=x=>x!=GameIds.PLS&&x!=GameIds.ILS&&basic.Unlocked(x);
+        else{s.Dock=1;s.StationStack=4;}
+        var graph=Build(p,s,Basket(id),120);
+        var model=new AutoPlan{Recipes=p,Product=id,PerMinute=120,Stock=s,Chain=graph};
+        Stock chosen;
+        var before=ChainSheets.Modules(graph,s,()=>false,out chosen,true);
+        before.Raw=RawValuation.Total(p,before.NetInlets);
+        var original=before.Layouts.Pages.Select(bp=>bp.ToBase64String().Split('"')[1]).ToArray();
+        int trials=0;
+        s.KeepLanes=true;
+        A(before.RefineModules(model,()=>false,ref trials,null,ChainSheets.ModulePass.RowFit)==before &&
+            trials==0,"module lane lock");
+        s.KeepLanes=false;
+        var after=before.RefineModules(model,()=>false,ref trials,null,ChainSheets.ModulePass.RowFit);
+        A(after.ClosedRows && after.PackedSupply && after.BeltCopies==belts &&
+            before.DominantLayout(after) && after.Area<before.Area && after.Level.SequenceEqual(before.Level),
+            "module row fit "+id);
+        A(original.SequenceEqual(before.Layouts.Pages.Select(bp=>bp.ToBase64String().Split('"')[1])),
+            "changed the cached partition");
+        for(int i=0;i<after.Level.Count;i++){
+            var a=before.Layouts.Pages[i];var b=after.Layouts.Pages[i];
+            A(b.dragBoxSize_x<=a.dragBoxSize_x && b.dragBoxSize_y<=a.dragBoxSize_y &&
+                b.buildings.Length<=a.buildings.Length,"larger individual page");
+            A(belts?Layout.AccessibleEnds(b)&&Layout.Approaches(b).Fits(Layout.Approaches(a)):
+                Layout.SameStationService(a,b),"changed handoff");
+        }
+        if(belts){
+            A(after.ModuleWires(1)==null && AutoPlan.Verified(after),"unexpected transfers");
+            foreach(var page in after.Layouts.Pages){
+                var copy=RoundTrip(page);
+                Layout.Validate(copy);Layout.ValidatePowerClearance(copy);GridCheck(copy);
+                TransportGraph(copy,after);
+            }
+        }else{
+            CheckWires(after,id,120);
+            AssertPublished(after,s);
+        }
+        var feed=graph.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+        var full=after.ForecastModuleSupply(graph,chosen,feed,null,21600,10800);
+        A(AutoPlan.Safe(full),"tightened module supply "+id);
+        Eq(120,full.Rate[id]);
+        Console.WriteLine("PASS module rows {0} pages={1} area {2}->{3} parts {4}->{5}",
+            id,after.Level.Count,before.Area,after.Area,before.Parts,after.Parts);
     }
 
     static void SharedModuleInput(Planner p,Stock basic,bool belts){
@@ -197,10 +252,176 @@ public static partial class ChainTests {
         Console.WriteLine("PASS startup id={0} first={1}s output={2:F6} side={3}",id,f.First[id],f.Rate[id],f.SideBlocked);
     }
 
+    // One module consumes both iron ore and ingots from another module.
+    // A shorter shared line used to starve outlet 1205 just enough
+    // to lower final output, even though full supply looked identical.
+    static void LimitedMinerOutput(Planner p,Stock basic){
+        var s=basic.Fresh();
+        s.Weights=OptimizeWeights.Presets[0];
+        s.AutoSpray=false;
+        s.RecipeIds=new Dictionary<int,int>{{1117,54},{1123,31},{1124,35},{1126,28}};
+        var task=new AutoPlan{Recipes=p,Product=2316,PerMinute=6,Stock=s,Family=i=>i,
+            Outside=new HashSet<int>{1120,1121,1208}};
+        AutoPlan.Result r=null;AutoPlan model=task;
+        var search=new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>());
+        search.Run(()=>false,(m,x)=>{if(x.Complete){model=m;r=x;}});
+        A(r!=null && AutoPlan.Verified(r.Pick),"missing miner layout");
+        var modules=r.Pick.Modular?r.Pick:r.AlternativePages;
+        A(modules!=null && modules.Modular && AutoPlan.Verified(modules),"missing miner modules");
+        foreach(var pin in s.RecipeIds)
+            A(model.Chain.Steps.Any(n=>n.Id==pin.Key&&n.Recipe.Id==pin.Value),"miner recipe changed");
+        var feed=model.Chain.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+        Eq(2016,feed[1001]);
+        feed[1001]*=.5;
+        var weak=modules.ForecastModuleSupply(model.Chain,r.Pick.Modular?r.Equipment:r.AlternativeEquipment,feed,null,21600,10800);
+        if(r.Pick.Single){
+            var direct=r.Pick.ForecastSupply(model.Chain,r.Equipment,feed,null,21600,false,10800);
+            A(direct.Rate[2316]+1e-6>=weak.Rate[2316],"merged miner lost output at half iron ore "+direct.Rate[2316]);
+        }
+        A(weak.Rate[2316]>=3-1e-6,"miner rate at half iron ore "+weak.Rate[2316]);
+        Console.WriteLine("PASS miner with half iron ore {0:F8}/min",weak.Rate[2316]);
+    }
+
+    // Native paste uses the exported yaw, even when the component was
+    // rotated once before mounting and again with the entire sheet.
+    static void MountedClearance(BlueprintData page){
+        var poles=page.buildings.Where(b=>Layout.GridPiece(b)).ToArray();
+        foreach(var b in page.buildings){
+            bool rotated=((int)Math.Round(b.yaw/90)&1)!=0;
+            int x,y;
+            switch(b.itemId){
+            case GameIds.Refinery:x=1;y=3;break;
+            case GameIds.ChemicalPlant:
+            case GameIds.QuantumChemicalPlant:x=3;y=2;break;
+            case GameIds.ParticleCollider:x=5;y=2;break;
+            default:continue;
+            }
+            foreach(var pole in poles){
+                int halo=pole.itemId==GameIds.SatelliteSubstation?3:0;
+                A(Math.Abs(pole.localOffset_x-b.localOffset_x)>(rotated?y:x)+halo ||
+                    Math.Abs(pole.localOffset_y-b.localOffset_y)>(rotated?x:y)+halo,
+                    "power intersects rotated body "+b.itemId+" yaw="+b.yaw);
+            }
+        }
+    }
+    static void PlacementChecks(Planner p,Stock basic){
+        var s=basic.Fresh();
+        s.Limit=0;
+        A(ChainSheets.PasteBudget(s)==LayoutLimits.PageParts,"offline paste budget");
+        s.Limit=1048576;
+        A(ChainSheets.PasteBudget(s)==LayoutLimits.PageParts,"generator ceiling after final tech");
+        var left=new BlueprintBuilding{itemId=GameIds.ChemicalPlant,localOffset_x=5,localOffset_y=4};
+        var right=new BlueprintBuilding{itemId=GameIds.ChemicalPlant,localOffset_x=12,localOffset_y=4};
+        var edge=new BlueprintData{dragBoxSize_y=122,buildings=new[]{left,right}};
+        A(!Layout.PasteClearance(edge),"tight chemical row at outer latitude");
+        edge.dragBoxSize_y=48;
+        A(Layout.PasteClearance(edge),"tight chemical row near equator");
+        edge.dragBoxSize_y=128;
+        left.itemId=GameIds.ParticleCollider;left.localOffset_y=17;
+        A(!Layout.PasteClearance(edge),"raised collider aisle at outer latitude");
+        s.Limit=3600;s.AutoSpray=true;s.Weights=OptimizeWeights.Balanced;
+        var task=new AutoPlan{Recipes=p,Product=6005,PerMinute=120,Stock=s,Family=i=>i,
+            Outside=new HashSet<int>{1120,1121,1208}};
+        AutoPlan.Result result=null;AutoPlan model=null;
+        new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
+            ()=>false,(m,r)=>{if(r.Complete){model=m;result=r;}});
+        A(result!=null && result.Pick!=null && result.Pick.Level.Count==1,"green 120 single paste");
+        var whole=result.Pick;
+        var original=result.AlternativePages;
+        A(whole.Single && !whole.Grouped && whole.ReducedPages && whole.OnePlacement &&
+            original==whole.ModulesBeforePlacement && !original.OnePlacement && original.Level.Count>1,
+            "retain compact modules and rebuild the graph");
+        A(Layout.WithinPageBudget(4483,5603)&&!Layout.WithinPageBudget(4483,5604)&&
+            !Layout.WithinPageBudget(4483,9280),"page budget rounding");
+        edge.dragBoxSize_x=20;
+        A(!Layout.NoLargeYard(edge),"empty tower yard");
+        A(whole.Layouts.Strips.Single().Feeds.OrderBy(x=>x).SequenceEqual(whole.NetInlets.Keys.OrderBy(x=>x)),
+            "intra-page imports leaked into the supply list");
+        var stations=whole.Layouts.Pages.Single().buildings.Where(b=>Layout.Tower(b.itemId)).ToArray();
+        A(stations.Length==3 && stations.All(t=>t.itemId==GameIds.PLS),"shared four-slot banks");
+        var slots=stations.SelectMany(t=>Enumerable.Range(0,4).Select(i=>t.parameters[6*i])).ToArray();
+        A(slots.OrderBy(i=>i).SequenceEqual(whole.NetInlets.Keys.Concat(new[]{6005}).OrderBy(i=>i)),
+            "intermediate, duplicate or missing station slot");
+        A(slots.Count(i=>i==whole.Drug)==1 && Layout.NoLargeYard(whole.Layouts.Pages.Single()),"coating and clearance");
+        var frozen=original.Layouts.Pages.Select(b=>b.ToBase64String()).ToArray();
+        int tests=0,forecasts=0;
+        var cap=model.Stock.Fresh();cap.Limit=900;
+        var smaller=new AutoPlan{Product=model.Product,PerMinute=model.PerMinute,Stock=cap,Chain=model.Chain};
+        var limited=original.ReducePages(smaller,()=>false,ref tests,ref forecasts);
+        A(limited.Modular && limited.ReducedPages && limited.LargestPage<=cap.Limit &&
+            limited.Level.Count<original.Level.Count,"green 120 tight paste cap");
+        var feed=model.Chain.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+        foreach(var q in new[]{whole,limited}){
+            A(Layout.WithinPageBudget(original.Area,q.Area)&&q.Docks<original.Docks &&
+                q.Power<=original.Power+1e-7 && q.TotalMW<=original.TotalMW+1e-7,"physical bill");
+            Eq(q.Raw,original.Raw);
+            Eq(q.Bottles,original.Bottles);
+            A(q.NetInlets.Count==original.NetInlets.Count && q.Units.Count==original.Units.Count,"process boundary");
+            foreach(var entry in original.NetInlets)Eq(entry.Value,q.NetInlets[entry.Key]);
+            foreach(var entry in original.Units){
+                int machines=q.Units[entry.Key].Count;
+                int recipe=model.Chain.Nodes[entry.Key].Recipe.Id;
+                A(machines>0 && machines<=entry.Value.Count &&
+                    machines==q.Layouts.Pages.Sum(b=>b.buildings.Count(t=>t.recipeId==recipe)),
+                    "machine count for "+entry.Key);
+            }
+            if(q.Modular){
+                CheckWires(q,6005,120);
+                var index=q.EncodeWires();
+                var saved=new ChainSheets(s.Facilities){Grouped=true,TowerIn=true,TowerOut=true};
+                foreach(var entry in q.ExternalRates)saved.ExternalRates.Add(entry.Key,entry.Value);
+                saved.Level.AddRange(q.Level);
+                saved.Layouts.Pages.AddRange(q.Layouts.Pages.Select(b=>RoundTrip(b)));
+                saved.Layouts.Strips.AddRange(q.Layouts.Strips);
+                saved.RestoreWires(index);
+                CheckWires(saved,6005,120);
+                A(saved.EncodeWires()==index,"saved port allocation changed");
+            }
+            var pieces=q.Layouts.Pages.SelectMany(b=>b.buildings).ToArray();
+            A(q.Layouts.Bill.Sum(x=>x.Value)==pieces.Length,"bill size");
+            foreach(var g in pieces.GroupBy(b=>b.itemId))A(g.Count()==q.BillCount(g.Key),"bill item");
+            foreach(var page in q.Layouts.Pages){
+                var copy=RoundTrip(page);
+                Layout.Validate(copy);Layout.ValidatePowerClearance(copy);GridCheck(copy);
+                MountedClearance(copy);
+                A(Layout.PasteClearance(copy),"outer latitude clearance");
+                ChainSheets.ValidateModule(copy);TransportGraph(copy,q);
+            }
+            var stock=q==whole?result.Equipment:q.PageEquipment;
+            var full=q.Single?q.ForecastSupply(model.Chain,stock,feed,null,21600,false,10800):
+                q.ForecastModuleSupply(model.Chain,stock,feed,null,21600,10800);
+            A(AutoPlan.Safe(full)&&full.Rate[6005]>=120*FactoryCompass.FlowResult.Target,"finite tower transfers");
+            var cutoff=feed.ToDictionary(e=>e.Key,e=>0.0);
+            var empty=q.Single?q.ForecastSupply(model.Chain,stock,cutoff,null,1800):
+                q.ForecastModuleSupply(model.Chain,stock,cutoff,null,1800);
+            Eq(PlantBalance.At(empty.Rate,6005),0);
+            if(q.Single){
+                var half=feed.ToDictionary(e=>e.Key,e=>e.Value*.5);
+                var weak=q.ForecastSupply(model.Chain,stock,half,null,21600,false,10800);
+                A(Math.Abs(weak.Rate[6005]-60)<.1,"half input rate");
+            }
+            A(empty.Starved.Count>0 && empty.Starved.Keys.All(i=>i>=0&&i<pieces.Length&&pieces[i].recipeId>0),
+                "starvation index after power replacement");
+        }
+        result.SwitchPages();
+        A(result.Pick==original && result.Current.Area==original.Area,"restore compact construction");
+        result.SwitchPages();
+        A(result.Pick==whole && result.Current.Area==whole.Area && result.Current.Pages==1,"restore combined construction");
+        bool cancelled=false;
+        try{original.ReducePages(model,()=>true,ref tests,ref forecasts);}catch(OperationCanceledException){cancelled=true;}
+        A(cancelled && original.Layouts.Pages.Select(b=>b.ToBase64String()).SequenceEqual(frozen),"immutable source");
+        Console.WriteLine("PASS green 120 compact={0}, cap 3600={1}, cap 900={2}, towers={3}",
+            original.Level.Count,whole.Level.Count,limited.Level.Count,whole.Docks);
+    }
+
     public static void ModuleSupplyChecks(string file){
         Stock basic;
         var p=Vanilla(file,out basic);
+        PlacementChecks(p,basic);
         RefineBanks(p,basic);
+        ModuleRowFit(p,basic,true);
+        ModuleRowFit(p,basic,false);
+        LimitedMinerOutput(p,basic);
         foreach(int id in new[]{1304,2902})RecycleSupplyChecks(p,basic,id);
         SharedModuleInput(p,basic,true);
         SharedModuleInput(p,basic,false);

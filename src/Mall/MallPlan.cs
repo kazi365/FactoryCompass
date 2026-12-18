@@ -24,6 +24,11 @@ namespace FactoryCompass {
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
         internal bool MixedBelts,ShortDock;
+        internal bool FoldPorts;
+        internal int FoldLinks;
+        // Frozen together with the planner snapshot. A null policy is the original solver.
+        internal InletPolicy Inlets;
+        internal HashSet<int> TransferGoods;
         // Private placement probes, never set on the caller's stock.
         internal bool WestBank, TightShelves, NarrowCoating;
         internal int Shelves;
@@ -63,6 +68,7 @@ namespace FactoryCompass {
         public bool Single,IntegratedMall;
         internal const int ParallelDepot=-1,StraightShop=-2,SplitSilicon=-3;
         internal int ShopPattern; // 0 clustered, 1..4 facing pairs
+        internal bool FitShop; // one disposable replay of the selected bus
         internal int ShopParallel; // spare parallel workshops for shared intermediates
         internal int ShopBoundary=0; // 0 automatic, 1 ores, 2 components
         public int Grid; // 0 automatic, 1 towers only, 2 prefer satellites, 3 satellites only
@@ -136,6 +142,7 @@ namespace FactoryCompass {
         public Dictionary<int,int> Bill;
         public int Short;
         public string Reason;
+        int rowKind;
         void CountFleet(Stock s){
             if(s.Suite || !Delivery.Any(x=>x))return;
             int total=0;
@@ -153,6 +160,20 @@ namespace FactoryCompass {
             if(jobs.Count==0) return null;
             if(jobs.Count>160) throw new InvalidOperationException("一次最多安排 160 台，请分批生成");
             if(stock.Compact && jobs.All(q=>q.Kind==0))return CompactPlan(jobs,stock);
+            var original=SelectRows(jobs,stock);
+            if(original.Pages.Count<2||stock.KeepLanes||stock.PreferHistory)return original;
+            // Keep the selected feed mode and every construction item. The
+            // last-stage editor has no switch for trading space for pages.
+            try{
+                var retry=Build(jobs,stock.Fresh(),original.rowKind,true);
+                if(retry.Pages.Count<original.Pages.Count&&retry.Short<=original.Short&&retry.Pages.All(p=>!p.buildings.Any(b=>Layout.Tower(b.itemId))||Layout.NoLargeYard(p))&&
+                    retry.Pages.Sum(p=>p.dragBoxSize_x*p.dragBoxSize_y)<=original.Pages.Sum(p=>p.dragBoxSize_x*p.dragBoxSize_y)&&
+                    retry.Bill.Count==original.Bill.Count&&retry.Bill.All(p=>original.Bill.ContainsKey(p.Key)&&original.Bill[p.Key]==p.Value))
+                    return retry;
+            }catch(InvalidOperationException){}catch(InvalidDataException){}
+            return original;
+        }
+        static Draft SelectRows(List<Request> jobs,Stock stock) {
             bool delivery=stock.CanDeliver && stock.Unlocked(GameIds.Dispenser) && stock.Unlocked(GameIds.LogisticsBot);
             if(stock.Mode==2 && !delivery) throw new InvalidOperationException("尚未解锁配送器，请改用传送带");
             if(stock.Mode==1 || !delivery) {
@@ -166,13 +187,14 @@ namespace FactoryCompass {
                 try { variants.Add(Build(jobs,stock.Fresh(),kind)); } catch(InvalidOperationException) { }
             }
             if(variants.Count==0) return Build(jobs,stock.Fresh(),0);
-            // Prefer zero missing construction items. At equal shortage, prefer delivery and fewer separate pages.
-            return variants.OrderBy(z=>z.Short).ThenByDescending(z=>z.Delivery.Count(v=>v)>0)
+            return variants.OrderBy(z=>z.Short).ThenByDescending(z=>z.Delivery.Any(v=>v))
                 .ThenBy(z=>z.Pages.Count).ThenBy(z=>z.Bill.Values.Sum()).First();
         }
-        static Draft Build(List<Request> jobs,Stock s,int kind) {
-            var d=new Draft();
-            int limit=s.Limit>0?s.Limit:100000;
+        static Draft Build(List<Request> jobs,Stock s,int kind,bool retry=false) {
+            var d=new Draft{rowKind=kind};
+            int limit=s.Limit>0?Math.Min(s.Limit,LayoutLimits.PageParts):LayoutLimits.PageParts;
+            int height=retry?156:52;
+            if(s.SiteHeight>0)height=Math.Min(height,s.SiteHeight);
             var remaining=jobs.ToList();
             int available=s.Bag(GameIds.Dispenser),extra=s.Bag(GameIds.SmallStorage)-jobs.Count;
             var drone=new List<Request>();
@@ -184,21 +206,40 @@ namespace FactoryCompass {
             foreach(bool bots in new[]{true,false}) {
                 var list=bots?drone:remaining;
                 var segments=new List<Run>();
+                int width=s.SiteWidth>0?Math.Min(s.SiteWidth,54):54;
+                if(retry&&bots&&list.Count>0){
+                    // Each depot serves one machine. Widen these rows only
+                    // when necessary to keep the order on one page. Never
+                    // increase the load on a shared belt to save a page.
+                    var types=list.GroupBy(q=>q.Kind==2).Select(g=>new {
+                        Count=g.Count(),Row=new Run(g.OrderByDescending(q=>q.Input.Length).First(),true,true)
+                    }).ToArray();
+                    int maxWidth=s.SiteWidth>0?Math.Min(s.SiteWidth,950):950;
+                    while(width<maxWidth&&types.Sum(t=>t.Row.Depth(t.Count,width))>height){
+                        int next=types.Select(t=>t.Row.Pitch*(width/t.Row.Pitch+1)).Min();
+                        width=Math.Min(next,maxWidth);
+                    }
+                }
+                int carried=0;
                 while(list.Count>0) {
                     var first=list.OrderByDescending(z=>z.Input.Length).First();
-                    var r=new Run(first,bots);
+                    var r=new Run(first,bots,retry);
                     list.Remove(first);
                     if(r.Size>limit) throw new InvalidOperationException("单个模块就超过本档蓝图上限，请减少进料或切换供料方式");
+                    // A depot row can finish at the page boundary without
+                    // splitting a lane or adding parts to the bill.
+                    if(carried+r.Size>limit)carried=0;
                     while(list.Count>0 && kind!=3) {
-                        var fit=list.Where(z=>r.CanAdd(z,limit)).OrderBy(z=>z.Input.Except(r.Lanes).Count()).ThenByDescending(z=>z.Input.Length).FirstOrDefault();
+                        var fit=list.Where(z=>r.CanAdd(z,limit-carried,width)).OrderBy(z=>z.Input.Except(r.Lanes).Count()).ThenByDescending(z=>z.Input.Length).FirstOrDefault();
                         if(fit==null) break;
                         r.Put(fit); list.Remove(fit);
                     }
                     segments.Add(r);
+                    if(retry&&bots)carried+=r.Size;
                 }
                 var page=new List<Run>(); int count=0,depth=0;
                 foreach(var row in segments) {
-                    if(page.Count>0 && (count+row.Size>limit || depth+row.Height>52)) {
+                    if(page.Count>0 && (count+row.Size>limit || depth+row.Height>height)) {
                         d.PutPage(s,page,bots); page=new List<Run>(); count=depth=0;
                     }
                     page.Add(row); count+=row.Size; depth+=row.Height;
@@ -216,6 +257,8 @@ namespace FactoryCompass {
             foreach(var row in rows){a.Place(row,top); top+=row.Height;}
             var bp=a.Finish(rows.SelectMany(x=>x.Items).ToList(),bots);
             if(bp.buildings.Length!=rows.Sum(r=>r.Size)) throw new InvalidDataException("布局计数不一致");
+            if(!ChainSheets.FitsPage(bp,s))throw new InvalidOperationException("单排超出蓝图或场地限制，请调整进料方式。");
+            Layout.ValidatePowerClearance(bp);
             Pages.Add(bp); Delivery.Add(bots);
         }
     }
@@ -223,9 +266,17 @@ namespace FactoryCompass {
         public List<Request> Items=new List<Request>();
         public List<int> Lanes=new List<int>();
         public bool Bots,Lab,Wide;
-        public Run(Request job,bool bots) { Bots=bots; Lab=job.Kind==2; Wide=job.Input.Length>3; Put(job); }
-        public int Pitch { get {return Bots?(Lab?13:11):(Wide? (Lab?9:7) : (Lab?6:4));} }
-        public int Height { get { return Bots?(Lab?13:11):(Wide? (Lab?13:11) : (Lab?12:10)); } }
+        readonly bool narrowDepot,shortRow;
+        public Run(Request job,bool bots,bool retry=false) {
+            Bots=bots; Lab=job.Kind==2; Wide=job.Input.Length>3;
+            // The east storage socket is empty for north/west-only cells.
+            // A one- or two-lane belt row leaves its third feed track empty.
+            narrowDepot=retry&&bots&&job.Input.Length<=2;
+            shortRow=retry&&!bots&&!Wide;
+            Put(job);
+        }
+        public int Pitch { get {return Bots?(Lab?13:11)-(narrowDepot?2:0):(Wide? (Lab?9:7) : (Lab?6:4));} }
+        public int Height { get { return Bots?(Lab?13:11):(Wide? (Lab?13:11) : (Lab?12:10)-(shortRow&&Lanes.Count<=2?1:0)); } }
         public int Size {
             get {
                 if(Bots) return Items.Sum(q=>3*(q.Input.Length+1)+(Lab?3:2));
@@ -236,9 +287,13 @@ namespace FactoryCompass {
             Items.Add(z);
             foreach(int p in z.Input) if(!Lanes.Contains(p)) Lanes.Add(p);
         }
-        public bool CanAdd(Request z,int cap) {
-            if(Lab!=(z.Kind==2) || Items.Count*Pitch+Pitch>54) return false;
-            if(Bots) return Size+3*(z.Input.Length+1)+(Lab?3:2)<=cap;
+        public int Depth(int count,int width) {
+            int columns=Math.Max(1,width/Pitch);
+            return Height*((count+columns-1)/columns);
+        }
+        public bool CanAdd(Request z,int cap,int width) {
+            if(Lab!=(z.Kind==2) || Items.Count*Pitch+Pitch>width) return false;
+            if(Bots) return (!narrowDepot||z.Input.Length<=2)&&Size+3*(z.Input.Length+1)+(Lab?3:2)<=cap;
             int next=Lanes.Union(z.Input).Count();
             if(next>(Wide?6:3) || (z.Input.Length>3)!=Wide) return false;
             if(z.Input.Intersect(Lanes).Count()==0 || next>Math.Max(Lanes.Count,z.Input.Length)+1) return false;

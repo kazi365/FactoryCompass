@@ -99,6 +99,10 @@ public static partial class ChainTests {
         Stock basic;var p=Vanilla(file,out basic);p.Preference=RoutePreference.Standard;
         WeightAndGateChecks();UnitAndSprayChecks(p,basic);ColliderSideChecks(p,basic);
         const int product=1804;
+        // Page preference is applied after the preset winner is chosen.
+        // Check the exported default AND the original optimizer winner,
+        // reaching the latter through the same switch as the workbench.
+        var defaults=new List<ChainSheets>();
         var picks=new List<ChainSheets>();
         var names=new[]{"Balanced","Compact","Economy","Resources"};
         foreach(var weights in OptimizeWeights.Presets){
@@ -109,19 +113,40 @@ public static partial class ChainTests {
             AutoPlan.Result result=null;AutoPlan model=null;
             search.Run(()=>false,(m,r)=>{if(r.Complete){result=r;model=m;}});
             A(result!=null&&result.Pick!=null,"1804 "+names[picks.Count]+" "+(result==null?"no result":result.Problem));
-            var q=result.Pick;var trial=q.Trial;
-            A(AutoPlan.Safe(trial)&&trial.Seconds>0&&trial.Rate[product]>=6-1e-9,"unsafe 1804");
-            Eq(1,trial.Fulfilment);Eq(q.Raw,RawValuation.Total(p,q.NetInlets));
-            Eq(q.Power,RecipeSearch.Route(model,result).MW);
-            foreach(var page in q.Layouts.Pages){
-                A(ChainSheets.FitsPage(page,s),"oversize");
-                var copy=RoundTrip(page);Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
-                GridCheck(copy);TransportGraph(copy,q);
+            var recommended=result.Pick;
+            defaults.Add(recommended);
+            var original=result.AlternativePages;
+            if(original!=null){
+                A(recommended.ModulesBeforePlacement==original && recommended.Level.Count<original.Level.Count &&
+                    recommended.Docks<original.Docks && 4L*recommended.Area<=5L*original.Area &&
+                    recommended.Power<=original.Power+1e-6 && recommended.TotalMW<=original.TotalMW+1e-6 &&
+                    recommended.Missing<=original.Missing && recommended.PackedSupply,"invalid 1804 page trade");
+                Eq(recommended.Raw,original.Raw);
+                Eq(recommended.Bottles,original.Bottles);
             }
-            Console.WriteLine("1804 {0}: area={1} parts={2} MW={3:F4} raw={4:F4} rate={5:F5} fatal/side={6}/{7}",
-                names[picks.Count],q.Area,q.Parts,q.Power,q.Raw,trial.Rate[product],trial.FatalBlocked,trial.SteadySideBlocked);
-            picks.Add(q);
+            for(int pass=0;pass<(original==null?1:2);pass++){
+                if(pass>0)result.SwitchPages();
+                var q=result.Pick;var trial=q.Trial;
+                A(AutoPlan.Safe(trial)&&trial.Seconds>0&&trial.Rate[product]>=6-1e-9,"unsafe 1804");
+                Eq(1,trial.Fulfilment);Eq(q.Raw,RawValuation.Total(p,q.NetInlets));
+                Eq(q.Power,RecipeSearch.Route(model,result).MW);
+                foreach(var page in q.Layouts.Pages){
+                    A(ChainSheets.FitsPage(page,s),"oversize");
+                    var copy=RoundTrip(page);Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
+                    GridCheck(copy);TransportGraph(copy,q);
+                }
+                Console.WriteLine("1804 {0}: area={1} parts={2} MW={3:F4} raw={4:F4} rate={5:F5} fatal/side={6}/{7}",
+                    names[picks.Count]+(pass==0?" default":" compact pages"),q.Area,q.Parts,q.Power,q.Raw,trial.Rate[product],trial.FatalBlocked,trial.SteadySideBlocked);
+            }
+            A(result.Pick==(original??recommended),"1804 compact selection");
+            picks.Add(result.Pick);
+            result.SwitchPages();
+            A(result.Pick==recommended && result.AlternativePages==original,"1804 default round trip");
         }
+        A(defaults.Count==4 && defaults.Select(q=>q.Metrics).Distinct().Count()==4 &&
+            defaults[1].Area<defaults[0].Area && defaults[2].Power<defaults[0].Power &&
+            defaults[3].Raw<defaults[0].Raw,"1804 default preset focus");
+        Eq(defaults.Min(q=>q.Power),defaults[2].Power);Eq(defaults.Min(q=>q.Raw),defaults[3].Raw);
         A(picks.Count==4&&picks.Select(q=>q.Metrics).Distinct().Count()==4,"four distinct plans");
         A(picks[1].Area==picks.Min(q=>q.Area)&&picks[1].Parts==picks.Min(q=>q.Parts),"compact optimum");
         Eq(picks.Min(q=>q.Power),picks[2].Power);Eq(picks.Min(q=>q.Raw),picks[3].Raw);

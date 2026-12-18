@@ -4,8 +4,10 @@ param([Parameter(Mandatory)][string]$GameRoot,[Parameter(Mandatory)][string]$Fix
       [ValidateSet('Standard','Rare','Economy')][string]$Preference='Standard',
       [ValidateSet('Balanced','Compact','Economy','Resources','Construction')][string]$Preset='Balanced',
       [switch]$AutoSpray,[string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),[switch]$LayoutChecks,[string]$SupplyCsv='',
-      [string]$SpraySamples='', [switch]$FixedTiers)
+      [string]$SpraySamples='', [switch]$FixedTiers, [switch]$RecipeRoutes, [switch]$MakeHydrogen)
 $ErrorActionPreference='Stop'
+if($MakeHydrogen -and !$RecipeRoutes){throw 'MakeHydrogen requires RecipeRoutes'}
+if($RecipeRoutes -and ($FixedTiers -or $LayoutChecks)){throw 'RecipeRoutes uses a separate matrix'}
 if($FixedTiers){
     if($LayoutChecks -or $CasePattern -ne '.'){throw 'FixedTiers runs the complete 12 x 3 x 4 matrix separately'}
     if(!$PSBoundParameters.ContainsKey('AutoSpray')){$AutoSpray=$true}
@@ -29,6 +31,7 @@ $file=Join-Path $PSScriptRoot "Benchmark-$PID.dll"
 try {
     $defines=if($sources.ByName.ContainsKey('TowerModules')){'/define:FC020'}else{'/define:LEGACY'}
     if($sources.ByName.ContainsKey('Objectives')){$defines='/define:FC020,FC030'}
+    if($sources.ByName.ContainsKey('CraftPlan')){$defines+=',FC_CRAFT'}
     if($Preset -eq 'Construction'){
         if(!$sources.ByName.ContainsKey('ConstructionFront')){throw 'Construction requires a source with ConstructionFront.cs'}
         $defines+=',FC_CONSTRUCTION'
@@ -58,7 +61,7 @@ try {
         [ChainTests]::SupplyCsv=[IO.Path]::GetFullPath($SupplyCsv)
         'case,id,name,mode,kind,goal,baseline,exact,half,weak,inputs,starved,missing,issue,budget,pages,parts,area,drug,bottles,initial,first,seconds,expected,limited,blocked,side,cut,maxBudget,strict,reserve5,reserveSafe,day,daySafe,oneInput,oneRate'|Set-Content -LiteralPath $SupplyCsv -Encoding utf8
     }
-    [ChainTests]::Benchmark([IO.Path]::GetFullPath($Fixture),[IO.Path]::GetFullPath($Csv),$Blueprints,$CasePattern,$Preference,$LayoutChecks.IsPresent,$Preset,$AutoSpray.IsPresent,$FixedTiers.IsPresent)
+    [ChainTests]::Benchmark([IO.Path]::GetFullPath($Fixture),[IO.Path]::GetFullPath($Csv),$Blueprints,$CasePattern,$Preference,$LayoutChecks.IsPresent,$Preset,$AutoSpray.IsPresent,$FixedTiers.IsPresent,$RecipeRoutes.IsPresent,$MakeHydrogen.IsPresent)
     if($SupplyCsv){
         $audited=@(Import-Csv -LiteralPath $SupplyCsv)
         $count=$audited.Count

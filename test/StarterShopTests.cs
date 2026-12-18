@@ -17,6 +17,41 @@ public static partial class ChainTests{
   return new ShopPlanner(p,s,i=>i,Basket(ids),rate,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).Choose();
  }
 #if STARTER_COLD
+ static void CheckLastStagePages(Planner p,Stock basic){
+  var belt=p.Get(GameIds.BeltI);
+  var jobs=Enumerable.Range(0,160).Select(i=>new Request(GameIds.BeltI,belt.Id,0,belt.In,belt.Qty)).ToList();
+  foreach(int mode in new[]{1,2}){
+   var s=basic.Fresh();s.Mode=mode;s.InGame=false;s.Compact=false;s.CanDeliver=true;
+   s.Limit=3600;
+   var whole=Draft.Solve(jobs,s);
+   var bp=whole.Pages.Single();
+   A(ChainSheets.FitsPage(bp,s)&&bp.dragBoxSize_y>52,"a tall last stage stays on one page");
+   var keep=s.Fresh();keep.KeepLanes=true;
+   var prior=Draft.Solve(jobs,keep);
+   A(prior.Pages.Count>1&&bp.dragBoxSize_x*bp.dragBoxSize_y<=prior.Pages.Sum(page=>page.dragBoxSize_x*page.dragBoxSize_y)&&
+     prior.Bill.OrderBy(e=>e.Key).SequenceEqual(whole.Bill.OrderBy(e=>e.Key)),
+     "fewer pages with no increase in area or construction bill");
+   var site=s.Fresh();site.SiteWidth=54;site.SiteHeight=52;
+   var bounded=Draft.Solve(jobs,site);
+   A(bounded.Pages.Count>1&&bounded.Pages.All(page=>ChainSheets.FitsPage(page,site)),
+     "keep explicit job-site bounds when considering taller strips");
+   s.Limit=900;
+   var smaller=Draft.Solve(jobs,s);
+   A(smaller.Pages.Count==(bp.buildings.Length+s.Limit-1)/s.Limit&&
+     smaller.Bill.OrderBy(e=>e.Key).SequenceEqual(whole.Bill.OrderBy(e=>e.Key)),
+     "use the minimum pages without changing the last-stage kit");
+   foreach(var draft in new[]{whole,smaller}){
+    int found=0;
+    foreach(var page in draft.Pages){
+     var copy=RoundTrip(page);
+     Layout.Validate(copy);Layout.ValidatePowerClearance(copy);GridCheck(copy);
+     A(copy.buildings.Length<=(draft==whole?3600:900)&&copy.dragBoxSize_y<=156,"last-stage page cap");
+     found+=copy.buildings.Count(b=>b.recipeId==belt.Id);
+    }
+    A(found==jobs.Count,"all requested workshops retained");
+   }
+  }
+ }
  static void CheckShopOverrides(Planner p,Stock basic){
   var local=new Dictionary<int,LocalFeed>{{1402,new LocalFeed{Stock=100,Made=1000,Measured=true}}};
   var pins=new Dictionary<int,int>();
@@ -102,6 +137,25 @@ public static partial class ChainTests{
    A(split.Service.First.Values.Max()<=180&&incoming[1005]==26000&&incoming[1015]==2400&&
      !incoming.ContainsKey(1003)&&split.Layout.Shelf[2205]==50&&split.Layout.Shelf[2305]==50,
      "solar panels and Mk.III must both get silicon before either bin fills");
+   // This bus mixes smelters, assemblers and chemical plants. Retain the
+   // two silicon branches and compare actual cold starts for both bins.
+   var original=ChainSheets.Mall(split.Chain,split.Stock);
+   var service=original.Forecast(split.Chain,split.Stock);
+   var oldPage=original.Layouts.Pages.Single();var newPage=split.Layout.Layouts.Pages.Single();
+   A(newPage.dragBoxSize_x<=oldPage.dragBoxSize_x*.8&&newPage.dragBoxSize_y<=oldPage.dragBoxSize_y&&
+     split.Layout.Parts<=original.Parts&&split.Layout.TotalMW<=original.TotalMW+1e-8&&
+     split.Layout.Couriers<=original.Couriers&&split.Layout.Docks==original.Docks&&
+     split.Service.Seconds<=service.Seconds&&pair.All(i=>split.Service.First[i]<=service.First[i]&&
+       split.Service.FirstTwoMinutes[i]+1e-6>=service.FirstTwoMinutes[i]),"compact mixed shop mode "+mode);
+   // The uncompressed bus exceeds this limit. The exact same compact bus
+   // still fits, with its original recipes, input quantities and shelf times.
+   partLimit=split.Layout.Parts;
+   var exact=build(pair,mode,imports,new[]{1105});
+   A(exact.Layout.Layouts.Pages.Count==1&&exact.Layout.Area<=split.Layout.Area&&
+     exact.Layout.Layouts.Strips.Single().InletQuantities.SequenceEqual(split.Layout.Layouts.Strips.Single().InletQuantities)&&
+     ShopPlanner.ServesAtLeast(split.Service,exact.Service,split.Layout.Shelf),
+     "compact before rejecting a tight single-page shop in mode "+mode);
+   partLimit=900;
   }
   partLimit=550;
   var tight=build(pair,0,imports,new[]{1105});
@@ -386,6 +440,7 @@ public static partial class ChainTests{
   A(preview.External.Count==0&&preview.Layout.Layouts.Pages.Count==1&&
     preview.Layout.Constraints.Any(x=>x.Contains("当前蓝图上限")),"retain explicit ore preview");
 #if STARTER_COLD
+  CheckLastStagePages(p,basic);
   CheckShopOverrides(p,basic);
   CheckRouteOverrides(p,basic);
 #endif

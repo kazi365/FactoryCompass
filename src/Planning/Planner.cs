@@ -78,6 +78,7 @@ namespace FactoryCompass {
         public List<int> Order=new List<int>();
         public bool Loop;
         internal bool FromLayout=false;
+        internal int Coating;
         public double Cycles;
         public readonly Dictionary<int,double> Seed=new Dictionary<int,double>();
         public double Machines { get { return Steps.Values.Sum(x=>x.Count); } }
@@ -112,15 +113,15 @@ namespace FactoryCompass {
         }
     }
     // One edge per ingredient, in recipe order. Repeated ingredients remain
-    // visible under each parent. Shared subtrees are expanded only once.
+    // visible under each parent with its proportional branch demand.
     public sealed class RecipeEdge {
         public int Item,Parent,Depth,Quantity;
         public double PerMinute;
         public double Amount(int unit) { return unit==0?Quantity:unit==2?PerMinute/60:PerMinute; }
-        public bool Last,Toggle,External,Expandable,Shared,Return,Byproduct;
+        public bool Last,Toggle,External,Expandable,Return,Byproduct;
     }
     public enum RoutePreference { Standard, Rare, Economy }
-    public sealed class Planner {
+    public sealed partial class Planner {
         public RoutePreference Preference;
         // The route tree and the top selector share one choice per product.
         // The UI passes stable recipe IDs, while Choices stores list indices.
@@ -143,6 +144,7 @@ namespace FactoryCompass {
             if(!Recipes.TryGetValue(item,out options))return false;
             int index=options.FindIndex(f=>f.Id==recipe);
             if(index<0||Known!=null&&!Known(recipe))return false;
+            if(item==GameIds.SiliconOre&&SourceChoice(item)<=0)External.Remove(item);
             Choices[item]=index;
             return true;
         }
@@ -251,35 +253,7 @@ namespace FactoryCompass {
             return machine==null ? 0 : count*machine.Speed*3600.0*f.Amount(product)/f.Ticks;
         }
         public List<RecipeEdge> Route(Plan plan,int product,HashSet<int> folded=null) {
-            var rows=new List<RecipeEdge>();
-            var expanded=new HashSet<int>();
-            var path=new HashSet<int>();
-            WalkRoute(plan,product,0,rows,expanded,path,folded);
-            return rows;
-        }
-        void WalkRoute(Plan plan,int parent,int depth,List<RecipeEdge> rows,
-                       HashSet<int> expanded,HashSet<int> path,HashSet<int> folded) {
-            Line stage;
-            if(depth>=48||!plan.Steps.TryGetValue(parent,out stage)||!path.Add(parent))return;
-            var f=stage.Formula;
-            bool special=plan.Seed.Count!=0||f.Id==115&&parent==GameIds.Deuterium;
-            for(int i=0;i<f.In.Length;i++){
-                int id=f.In[i];
-                bool recycle=special&&plan.Seed.ContainsKey(id);
-                bool silicon=id==GameIds.SiliconOre;
-                bool toggle=!special&&!path.Contains(id)&&(silicon?HasIngredientChoices(id):
-                    id>GameIds.LastRawResource&&Recipes.ContainsKey(id));
-                bool outside=toggle&&(plan.FromLayout||silicon?plan.Supply.ContainsKey(id):External.Contains(id));
-                bool build=!special&&!outside&&!path.Contains(id)&&plan.Steps.ContainsKey(id);
-                bool shared=build&&!expanded.Add(id);
-                rows.Add(new RecipeEdge{Item=id,Parent=parent,Depth=depth,Quantity=f.Qty[i],PerMinute=plan.Runs(stage)*f.Qty[i],
-                    Last=i+1==f.In.Length,Toggle=toggle,External=outside,Return=recycle,Shared=shared,
-                    Byproduct=!special&&!build&&!outside&&!plan.Supply.ContainsKey(id),
-                    Expandable=build&&!shared});
-                if(build&&!shared&&(folded==null||!folded.Contains(id)))
-                    WalkRoute(plan,id,depth+1,rows,expanded,path,folded);
-            }
-            path.Remove(parent);
+            return new CraftPlan(this,plan,product).Tree(folded);
         }
         public Plan Calculate(int product,double perMinute) {
             if(!(perMinute>0) || perMinute>1e9) throw new ArgumentOutOfRangeException("perMinute");
@@ -296,7 +270,7 @@ namespace FactoryCompass {
             Formula f=Get(id);
             Machine m=f==null ? null : GetMachine(f.Type,id);
             bool loop=stack.Contains(id) || stack.Count>=48;
-            bool supplied=id==GameIds.SiliconOre?ChosenRecipe(id)!=RecipeIds.SiliconFromStone:External.Contains(id);
+            bool supplied=External.Contains(id)||SelectedSource(id).IsMining;
             if(m==null || loop || (f.Out.Length==2&&a.Steps.Values.Any(x=>x.Product!=id&&x.Formula.Id==f.Id)) || (stack.Count>0 && (!Chain || supplied))) {
                 Plan.Add(a.Supply,id,rate); a.Loop|=loop; return;
             }

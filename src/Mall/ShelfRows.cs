@@ -5,6 +5,7 @@ using System.Linq;
 
 namespace FactoryCompass {
     public sealed partial class ChainSheets {
+        internal Draft[] ShelfAlternatives;
         // A topologically valid shelf graph may still starve the last
         // customer on a shared lane. Reuse the in-game refill simulation,
         // with real grade assignments and all finite bins enabled.
@@ -841,6 +842,7 @@ namespace FactoryCompass {
             int least=net.Single==null?0:net.Single.Machines.Count;
             var sizes=new[]{net.Workshops,least,Math.Max(least,Math.Min(2,common))}.Distinct().ToArray();
             ShelfChoice best=null;
+            var alternatives=new List<Draft>();
             int target=net.Furnaces;
             int minimum=Math.Max(net.Common.Machines.Count,net.Left==null?2:3);
             for(int count=target;count>=minimum;count--){
@@ -866,6 +868,7 @@ namespace FactoryCompass {
                             }catch(InvalidDataException){}
                             catch(InvalidOperationException){}
                         }
+                        alternatives.AddRange(drafts);
                         foreach(var page in drafts.OrderBy(p=>p.Short).ThenBy(p=>p.Pages[0].buildings.Length)
                             .ThenBy(p=>p.Pages[0].dragBoxSize_x).Take(2))
                             MeasureShelves(page,plan,s,limit,stop,ref best);
@@ -889,6 +892,17 @@ namespace FactoryCompass {
             if(shelves.Count>=5&&best.Last>90&&(limit<=0||best.Parts<=limit))
                 SpreadShelves(plan,net,shelves,target,minimum,limit,stop,ref best);
             sheets.Balanced=true;
+            // The two cheapest anchor placements need not be the narrowest.
+            // Retain only smaller alternatives for the winning order to
+            // check against its exact bill, input rates and refill times.
+            var chosen=best.Sheet.Pages[0];
+            sheets.ShelfAlternatives=alternatives.Where(d=>{
+                var bp=d.Pages[0];
+                return bp.buildings.Length<=best.Parts&&bp.dragBoxSize_x<=chosen.dragBoxSize_x&&
+                    bp.dragBoxSize_y<=chosen.dragBoxSize_y&&bp.dragBoxSize_x*bp.dragBoxSize_y<best.Area&&
+                    d.Bill.All(p=>best.Sheet.Bill.ContainsKey(p.Key)&&p.Value<=best.Sheet.Bill[p.Key]);
+            }).OrderBy(d=>d.Pages[0].dragBoxSize_x*d.Pages[0].dragBoxSize_y)
+              .ThenBy(d=>d.Pages[0].buildings.Length).Take(4).ToArray();
             return best.Sheet;
         }
     }

@@ -46,7 +46,7 @@ namespace FactoryCompass
                     var q=c.Sheets;
                     var o=c.Owner;
                     var m=o.Model;
-                    if(m.Chain==null || q.SpecialLine || q.IntegratedMall || q.BeltCopies)continue;
+                    if(m.Chain==null || q.SpecialLine || q.IntegratedMall)continue;
                     var equipment=o.Result.Pick.Modular && q.Single?m.Stock:o.Result.Equipment;
                     var next=q;
                     if(q.Coaters>0)
@@ -54,6 +54,8 @@ namespace FactoryCompass
                             q.PolishPage(m.Chain,equipment,stop,false,ref forecasts,m,true);
                     if(next.Modular)
                         next=next.RefineModules(m,stop,ref forecasts,samples,ChainSheets.ModulePass.SmallPages);
+                    else
+                        next=next.CloseRowGaps(m,equipment,stop,ref forecasts);
                     if(!q.DominantLayout(next) || !CanPublish(m,next,stock) || next.Raw>q.Raw+1e-9)continue;
                     finished.Add(q,next);
                     pool.Add(new MeasuredLayout(o,next));

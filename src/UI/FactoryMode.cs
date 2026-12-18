@@ -17,6 +17,10 @@ namespace FactoryCompass {
             s.Factory=lineUi.FactoryMode;s.Single=lineUi.FactoryMode&&!mallUi.Refill;s.Grade=lineUi.LineGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.LineGrade)).HpMax;s.Spray=lineUi.LineSpray;s.RecipeIds=lineUi.LockedRecipes;s.MachineIds=lineUi.LockedUnits;
             if(s.Single){
                 s.Weights=CurrentWeights;
+                if(lineUi.LineSpec.Ports.Count!=0){
+                    s.Inlets=new InletPolicy(lineUi.LineSpec.Ports,lineUi.LineSpec.DeliveryMetres);
+                    s.ExternalSender=lineUi.LineSpec.SenderDispatch;
+                }
                 s.AirBridge=lineUi.LineSpec.AirBridge&&allowCouriers.Value&&s.CanDeliver;
                 s.CourierMaxAngle=World.Playing?GameMain.history.dispenserDeliveryMaxAngle:0;
                 s.SprayRecipes=lineUi.LineSpec.SprayRecipes;s.KeepOrder=lineUi.LineSpec.KeepOrder;

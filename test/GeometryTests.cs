@@ -326,6 +326,53 @@ public static partial class ChainTests
         }
     }
 
+    // Exercise two wide shelf arrangements and a high-rate line directly. The outer search
+    // can legitimately choose a different starting template on a new save.
+    static void RowGapChecks(Planner planner, Stock basic)
+    {
+        foreach(int product in new[]{5002,2211,1203})
+        {
+            bool ship=product==5002;
+            bool large=product==1203;
+            int rate=large?3000:ship?15:9;
+            var stock=basic.Fresh();
+            stock.BeltTier=stock.ArmTier=3;
+            stock.Grid=stock.Routing=1;
+            stock.Variant=large||ship?0:2;
+            stock.Shelves=large?0:ship?7:6;
+            var excluded=new HashSet<int>{2303,2304,2318,2315,2319,2309};
+            stock.Unlocked=id=>basic.Unlocked(id)&&!excluded.Contains(id);
+            if(product==2211)stock.RecipeIds=new Dictionary<int,int>{{1124,35}};
+            var model=new AutoPlan{Product=product,PerMinute=rate,Recipes=planner,Stock=stock,Family=i=>i,
+                Outside=new HashSet<int>{1116,1120,1121,1208}};
+            model.Chain=Build(planner,stock,Basket(product),rate,null,model.Outside.ToArray());
+            var before=ChainSheets.AssembleOne(model.Chain,stock.Fresh(),false,true,null,true);
+            before.Raw=RawValuation.Total(planner,before.NetInlets);
+            int trials=0;
+            A(before.VerifyProcess(model,stock,()=>false,ref trials),"row fixture supply "+product);
+            var page=before.Layouts.Pages.Single();
+            var saved=page.ToBase64String();
+            var locked=stock.Fresh();
+            locked.KeepLanes=true;
+            A(before.CloseRowGaps(model,locked,()=>false,ref trials)==before,"locked aisles");
+            var after=before.CloseRowGaps(model,stock,()=>false,ref trials);
+            var tight=after.Layouts.Pages.Single();
+            A(saved==page.ToBase64String() && stock.Used.Count==0,"cached geometry or inventory changed");
+            A(before.DominantLayout(after) && after.PackedSupply && after.Area<=(large ? .96 : .85)*before.Area,
+                "wide row compaction "+product);
+            A(tight.dragBoxSize_x<=page.dragBoxSize_x && tight.dragBoxSize_y<=page.dragBoxSize_y &&
+                Layout.AccessibleEnds(tight) && Layout.Approaches(tight).Fits(Layout.Approaches(page)),
+                "row bounds and port access");
+            A(tight.buildings.Count(b=>b.recipeId>0)==page.buildings.Count(b=>b.recipeId>0),"machine count");
+            if(large)A(before.Parts>4800,"large page boundary");
+            else A(tight.buildings.Count(b=>b.recipeId>0)==(ship?159:113),"photo equipment");
+            AssertPublished(after,stock);
+            TransportGraph(tight,after);
+            Console.WriteLine("PASS rows {0} area {1} -> {2}, parts {3} -> {4}",
+                product,before.Area,after.Area,before.Parts,after.Parts);
+        }
+    }
+
     public static void GeometryChecks(string fixture, string folder)
     {
         Layout.CheckBoardReuse();
@@ -335,6 +382,7 @@ public static partial class ChainTests
         ProjectedPortChecks();
         OpenEndChecks();
         CompactGridChecks(planner, basic);
+        RowGapChecks(planner,basic);
         Layout.CheckBankLimits(basic);
         MixedTrunks(planner, basic, folder);
         foreach (int product in new[] {1101, 1301, 2040, 2302})

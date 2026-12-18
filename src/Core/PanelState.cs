@@ -10,7 +10,13 @@ namespace FactoryCompass {
         // calculation keeps the same lock and generation while the view changes.
         readonly LineState lineUi = new LineState();
         sealed class LineState {
-            internal bool HideRoute;
+            internal Dictionary<int,int> Ports=new Dictionary<int,int>();
+            internal Dictionary<int,double> InletRates=new Dictionary<int,double>();
+            internal int DeliveryMetres=30;
+            internal bool SenderDispatch;
+            internal Action UndoPorts;
+            internal bool HideRoute,RecipeTreeMode,HighFirst,WideRoute,BeltOnly;
+            internal readonly Dictionary<int,Formula> LastSources=new Dictionary<int,Formula>();
             internal int RouteTab,RouteScale=1,FocusItem;
             internal readonly HashSet<int> Folded=new HashSet<int>();
             internal int Product = GameIds.YellowMatrix;

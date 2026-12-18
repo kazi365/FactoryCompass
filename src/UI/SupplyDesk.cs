@@ -10,6 +10,7 @@ namespace FactoryCompass {
         sealed class RouteEdit {
             internal HashSet<int> External,Inside;
             internal Dictionary<int,int> Ingredients;
+            internal Dictionary<int,Formula> Sources;
         }
         sealed class SupplyDesk {
             internal Dictionary<int,LocalFeed> Local=new Dictionary<int,LocalFeed>();
@@ -128,27 +129,33 @@ namespace FactoryCompass {
         void ClearFeedOverrides(){
             desk.Inside.Clear();
             planner.ClearIngredientRecipes(lineUi.Product);
-            planner.External.RemoveWhere(k=>k>GameIds.LastRawResource);
-            planner.External.UnionWith(new[]{GameIds.Hydrogen,GameIds.Deuterium,GameIds.Photon});
+            planner.External.Clear();
+            lineUi.LastSources.Clear();
         }
         void RememberFeeds(){
             desk.Before=new RouteEdit{External=new HashSet<int>(planner.External),Inside=new HashSet<int>(desk.Inside),
+                Sources=new Dictionary<int,Formula>(lineUi.LastSources),
                 Ingredients=planner.Choices.Where(p=>p.Key!=lineUi.Product).ToDictionary(p=>p.Key,p=>p.Value)};
         }
         void ChooseIngredient(int id,int recipe){
-            if(recipe==planner.ChosenRecipe(id)&&(id==GameIds.SiliconOre||recipe==0||!planner.External.Contains(id)))return;
+            if(recipe==planner.SourceChoice(id))return;
             var previous=desk.Before;
             RememberFeeds();
-            if(!planner.ChooseRecipe(id,recipe)){
+            bool collected=planner.SelectedSource(id).IsMining;
+            if(!planner.SelectSource(id,recipe)){
                 desk.Before=previous;Alert("配方已变化或尚未解锁，请重新选择");return;
             }
-            if(id!=GameIds.SiliconOre&&recipe!=0&&planner.External.Remove(id))desk.Inside.Add(id);
-            lineUi.Folded.Remove(id);Schedule();
+            lineUi.LastSources.Remove(id);
+            if(planner.SelectedSource(id).IsMining)desk.Inside.Remove(id);
+            else if(!planner.External.Contains(id)&&(collected||recipe>0))desk.Inside.Add(id);
+            else if(recipe==0)desk.Inside.Remove(id);
+            lineUi.Folded.Remove(id);Top("entries");Top("route");Schedule();
         }
         void ToggleFeed(int id,bool outside){
+            if(id==lineUi.Product||planner.SelectedSource(id).IsMining)return;
+            if(planner.SourceChoice(id)==115){Alert("重氢来自分馏专线。改用氢对撞后可在线内自制。");return;}
             RememberFeeds();
-            if(outside){planner.External.Remove(id);desk.Inside.Add(id);}
-            else{planner.External.Add(id);desk.Inside.Remove(id);}
+            planner.SetImport(id,!outside,desk.Inside);
             lineUi.Folded.Remove(id);Schedule();
         }
         void UndoFeeds(){
@@ -158,6 +165,8 @@ namespace FactoryCompass {
             desk.Inside.Clear();desk.Inside.UnionWith(edit.Inside);
             planner.ClearIngredientRecipes(lineUi.Product);
             foreach(var pair in edit.Ingredients)planner.Choices[pair.Key]=pair.Value;
+            lineUi.LastSources.Clear();
+            foreach(var pair in edit.Sources)lineUi.LastSources[pair.Key]=pair.Value;
             notice="";Footer();
             lineUi.Folded.Clear();Top("route");Schedule();
         }
@@ -188,25 +197,25 @@ namespace FactoryCompass {
             }
             var plan=FeedPlan();
             if(plan==null){Center(tree,"请先检查目标产量",10,193,256,36,14,Mute);return;}
-            var items=planner.Route(plan,lineUi.Product).Where(q=>!q.Return&&q.Item!=lineUi.Product&&plan.Required(q.Item)>0)
-                .GroupBy(q=>q.Item).Select(g=>g.First()).ToList();
+            var craft=new CraftPlan(planner,plan,lineUi.Product,lineUi.LastSources);
+            var items=craft.Items.Values.Where(q=>!q.Final&&(q.Made||q.IsInput)).OrderBy(q=>q.Item).ToList();
             Label(tree,"需求 / 可接 / 缺口    ·    每分钟",12,79,250,25,12,Ice);
             Label(tree,"供应点有货时，按实产减实耗估算",12,103,254,23,12,Mute);
             Rows(tree,"supply",10,132,257,366,items.Count,73,(row,i)=>{
-                var edge=items[i];int id=edge.Item;var f=Local(id);
+                var item=items[i];int id=item.Item;var f=Local(id);
                 double need=plan.Required(id),gap=f.Gap(need);
                 float w=row.sizeDelta.x;var r=Round(row,0,0,w,68,i%2==0?Strip:Side,6);
                 r.GetComponent<Image>().raycastTarget=true;
                 Icon(r,id,5,5,18);
                 Label(r,World.Name(id),27,1,w-112,25,13,Ice);
-                string status=id==GameIds.SiliconOre&&edge.Toggle?(edge.External?"采集":"石矿冶炼"):
-                    plan.Supply.ContainsKey(id)&&f.Covers(need)?"本星":edge.External?"已外接":!edge.Toggle?"外供":f.Covers(need)?"可外接":f.Available>0?"部分可接":"自制";
+                string status=item.Source.IsMining?"直采":item.IsInput?(f.Covers(need)?"本星":"外供"):
+                    f.Covers(need)?"可外供":f.Available>0?"部分可接":"自制";
                 Right(r,status,w-88,1,78,23,12,f.Covers(need)?Teal:Blue);
                 Label(r,CompactRate(need)+"  /  "+CompactRate(f.Available)+"  /  "+CompactRate(gap),9,22,w-12,23,12,gap>.000001?Gold:Teal);
                 string actual=f.Measured?"产 "+CompactRate(f.Made)+"   耗 "+CompactRate(f.Used):"暂无产耗记录";
                 if(f.Net>0&&f.Stock==0)actual+="   无货源";
                 Label(r,actual,9,43,w-86,22,11,Mute);
-                if(edge.Toggle&&id!=GameIds.SiliconOre&&desk.Return==null&&gap>1e-7&&planner.Get(id)!=null)
+                if(Changeable(item,plan)&&desk.Return==null&&gap>1e-7&&planner.Get(id)!=null)
                     ButtonAt(r,f.Available>0?"补差额":"补产",w-70,41,63,23,()=>StartFeeder(id,need,f),1,12);
                 DataHint(r,delegate{
                     var info=new HintInfo{Item=id,Title=World.Name(id),Status=status};
@@ -225,7 +234,7 @@ namespace FactoryCompass {
 
         // Keep two independently saveable blueprints. Returning restores the
         // exact parent settings even if equipment was changed on the feeder.
-        void StartFeeder(int id,double need,LocalFeed localFeed){
+        void StartFeeder(int id,double need,LocalFeed localFeed,bool fraction=false){
             if(desk.Return!=null||id==lineUi.Product||planner.Get(id)==null)return;
             if(!Here(lineUi.CalcSession)||lineUi.CalcLocation!=Location()){Alert("星球已变化，请刷新本星产能");return;}
             double gap=localFeed.Gap(need);if(gap<1e-7)return;
@@ -238,6 +247,9 @@ namespace FactoryCompass {
             var choices=new Dictionary<int,int>(planner.Choices);var byType=new Dictionary<int,int>(planner.ByType);
             var byProduct=new Dictionary<int,int>(planner.ByProduct);var trades=new Dictionary<int,int>(lineUi.Trades);
             var folded=new HashSet<int>(lineUi.Folded);var previous=desk.Before;
+            var sources=new Dictionary<int,Formula>(lineUi.LastSources);
+            var restorePorts=SnapshotInlets();var undoPorts=lineUi.UndoPorts;
+            bool beltOnly=lineUi.BeltOnly,wideRoute=lineUi.WideRoute;
             var inside=new HashSet<int>(desk.Inside);
             var feeds=new HashSet<int>(planner.External);string rate=rateField.text;
             desk.Return=connect=>{
@@ -245,6 +257,9 @@ namespace FactoryCompass {
                 lineUi.Product=product;lineUi.Seconds=seconds;lineUi.LoopRecipe=0;lineUi.Fractionate=false;
                 lineUi.CalcGrid=grid;lineUi.CalcBelt=belt;lineUi.CalcArm=arm;
                 lineUi.CalcRouting=routing;lineUi.CalcOutlet=outlet;lineUi.FormMode=form;lineUi.SiteW=width;lineUi.SiteH=height;
+                restorePorts();lineUi.UndoPorts=undoPorts;
+                lineUi.BeltOnly=beltOnly;lineUi.WideRoute=wideRoute;
+                lineUi.LastSources.Clear();foreach(var pair in sources)lineUi.LastSources[pair.Key]=pair.Value;
                 lineUi.StationMode=station;lineUi.DockSide=side;lineUi.DockStack=stack;lineUi.CoatFeed=coat;
                 lineUi.ReverseLine=reverse;lineUi.LikeHistory=history;lineUi.DockWarper=warper;
                 ApplyGrade(grade);planner.Spray=spray;planner.Tier=tier;
@@ -252,17 +267,26 @@ namespace FactoryCompass {
                 lineUi.Trades.Clear();foreach(var q in trades)lineUi.Trades.Add(q.Key,q.Value);
                 planner.External.Clear();planner.External.UnionWith(feeds);desk.Before=previous;
                 desk.Inside.Clear();desk.Inside.UnionWith(inside);
-                if(connect&&!planner.External.Contains(id)){RememberFeeds();desk.Inside.Remove(id);planner.External.Add(id);}
+                if(connect){
+                    RememberFeeds();desk.Inside.Remove(id);
+                    if(fraction)planner.SelectSource(id,115);
+                    else planner.External.Add(id);
+                }
                 lineUi.Folded.Clear();lineUi.Folded.UnionWith(folded);
-                lineUi.Tab=PlanTab.Preview;lineUi.RouteTab=1;lineUi.HideRoute=false;
+                lineUi.Tab=PlanTab.Preview;lineUi.RouteTab=fraction?0:1;lineUi.HideRoute=false;
                 rateField.text=rate;Top("route");Top("supply");Schedule();
-                if(connect)Alert("主线已外接 "+World.Name(id)+"，请用传送带或物流站接入补产图。");
+                if(connect)Alert("主线已设外供 "+World.Name(id)+"，请用传送带或物流站接入补产图。");
             };
             notice="";Footer();
+            ResetInlets();lineUi.LastSources.Clear();lineUi.WideRoute=false;
             desk.Feeder=id;desk.Minimum=(int)Math.Ceiling(gap-1e-8);desk.Before=null;lineUi.Product=id;
             desk.Split="本星 "+CompactRate(localFeed.Available)+" + 需补 "+CompactRate(desk.Minimum)+" / 分，保存后用带或塔接回主线";
             lineUi.Folded.Clear();lineUi.Tab=PlanTab.Preview;lineUi.Detail=LogisticsDetail.None;
             lineUi.RouteTab=0;lineUi.Seconds=false;planner.External.Remove(id);
+            if(fraction){
+                manualLoop=115;planner.Choices.Remove(id);desk.Inside.Remove(GameIds.Hydrogen);
+                desk.Split="氢分馏专线 · 保存后返回主线，重氢将作为外供入口";
+            }
             rateField.text=RateInput.Show(gap,false);
             Top("route");Top("materials");Top("intakes");Schedule();
         }

@@ -4,6 +4,7 @@ using System.Linq;
 
 namespace FactoryCompass {
     public sealed partial class Draft {
+        internal bool CombinedProcess;
         internal static Draft Layer(List<Request> jobs,Stock s,bool bots) {
             return StripsFor(jobs,s.Fresh(),false,bots);
         }
@@ -29,7 +30,7 @@ namespace FactoryCompass {
         public bool IntegratedMall;
         internal int StonePorts {get{return Layouts.Pages[0].buildings.Count(b=>
             Stock.IsBelt(b.itemId)&&b.parameters!=null&&b.parameters.Length>0&&b.parameters[0]==GameIds.Stone);}}
-        public bool OnePlacement {get{return Single||IntegratedMall;}}
+        public bool OnePlacement {get{return Single||IntegratedMall||Grouped&&Layouts.Pages.Count==1;}}
         internal ChainSheets Evaluated(SupplyChain plan,Stock stock,Func<bool> stop){
             // Never write a partial forecast into the preview or a saved job.
             var copy=(ChainSheets)MemberwiseClone();
@@ -39,7 +40,7 @@ namespace FactoryCompass {
         public static ChainSheets Mall(SupplyChain plan,Stock source){
             return Mall(plan,source,null);
         }
-        internal static ChainSheets Mall(SupplyChain plan,Stock source,Func<bool> stop){
+        internal static ChainSheets Mall(SupplyChain plan,Stock source,Func<bool> stop,Draft shelves=null){
             if(plan.Active.Any(n=>n.Borrow>1e-7))throw new InvalidOperationException("一体超市不能依赖本星的临时余量");
             var s=source.Fresh();
             s.IntegratedMall=true;s.Suite=true;s.Feed=0;s.Shape=0;
@@ -49,7 +50,8 @@ namespace FactoryCompass {
             s.Limit=-1;
             var finals=plan.Steps.Where(n=>n.IsFinal).OrderBy(n=>n.Id).ToList();
             var shop=new ChainSheets(s.Facilities){Joined=true,IntegratedMall=true,Bots=s.Mode==2};
-            var bus=new Layout(s).ShopBus(plan,shop,source.Limit,stop);
+            shop.Balanced=shelves!=null;
+            var bus=shelves??new Layout(s).ShopBus(plan,shop,source.Limit,stop);
             shop.Append(bus,0);
             shop.ReadUnits(plan);
             shop.EquipShop(plan,s);
@@ -98,7 +100,7 @@ namespace FactoryCompass {
                 return candidate;
             }catch(InvalidOperationException){return null;}
         }
-        static ChainSheets Stages(SupplyChain plan,Stock source,bool bots) {
+        static ChainSheets Stages(SupplyChain plan,Stock source,bool bots,bool combineProcesses=true) {
             var result=new ChainSheets(source.Facilities){Bots=bots};
             foreach(var g in plan.Steps.GroupBy(n=>n.Level).OrderByDescending(g=>g.Key)) {
                 var tasks=g.OrderBy(n=>n.Id).SelectMany(n=>n.Machines).ToList();
@@ -115,7 +117,7 @@ namespace FactoryCompass {
                 foreach(var group in tasks.Except(regular).GroupBy(t=>t.Product)){
                     var n=plan.Nodes[group.Key];
                     int secondary=n.Recipe.Out.FirstOrDefault(item=>item!=n.Id);
-                    result.Append(Layout.Process(group.ToList(),s,bots,secondary),g.Key);
+                    result.Append(Layout.Process(group.ToList(),s,bots,secondary,combineProcesses?plan:null),g.Key);
                     if(secondary>0)result.Warn(result.Level.Count-1,"请持续取走副产物 "+s.Name(secondary)+"，防止堵塞");
                 }
             }
@@ -125,6 +127,7 @@ namespace FactoryCompass {
             return result;
         }
         void Append(Draft d,int level){
+            Layouts.CombinedProcess|=d.CombinedProcess;
             foreach(var p in d.Pages)Level.Add(level);
             Layouts.Pages.AddRange(d.Pages);Layouts.Strips.AddRange(d.Strips);Layouts.Delivery.AddRange(d.Delivery);
             foreach(var k in d.Bill)AddBill(Layouts.Bill,k.Key,k.Value);

@@ -116,6 +116,11 @@ namespace FactoryCompass {
                     }
                 }
                 s.Facilities.WriteKey(w);
+                if(s.Inlets!=null){
+                    w.Write(0x46434932);
+                    w.Write(s.Inlets.Distance);
+                    Map(w,s.Inlets.Choices);
+                }
                 return new PlanKey(stream.ToArray());
             }
         }

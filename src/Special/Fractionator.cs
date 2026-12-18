@@ -12,16 +12,17 @@ namespace FactoryCompass
         {
             var set=BuildFractionateOne(source,targetRate);
             set.Trial=set.Forecast(null,source);
-            return set;
+            int forecasts=1;
+            return set.FitReturnRows(null,source,null,null,()=>false,ref forecasts);
         }
 
-        internal static ChainSheets BuildFractionateOne(Stock source, double targetRate, bool compact=false)
+        internal static ChainSheets BuildFractionateOne(Stock source, double targetRate, bool compact=false, int gap=0)
         {
             var s = source.Fresh();
             var set = new ChainSheets(s.Facilities) { Joined = true, Variant = s.Variant, IsFractionator = true };
             double actualRate;
             int count;
-            var whole = new Layout(s).FractionatorLine(set, targetRate, out actualRate, out count, compact);
+            var whole = new Layout(s).FractionatorLine(set, targetRate, out actualRate, out count, compact, gap);
             set.Append(whole, 0);
             set.Flights.Add("");
             set.Missing = set.Layouts.Short = s.Miss;
@@ -31,6 +32,7 @@ namespace FactoryCompass
             double unitMw = 0.72 * (s.Spray > 0 ? s.Power : 1.0);
             set.Power = count * unitMw;
             set.EstimateSpecial(GameIds.Deuterium, targetRate);
+            if(s.Inlets!=null)set.CheckInlets(s);
             return set;
         }
     }
@@ -64,7 +66,7 @@ namespace FactoryCompass
             return stub;
         }
 
-        internal Draft FractionatorLine(ChainSheets set, double targetRate, out double totalOutput, out int totalUnits, bool compact)
+        internal Draft FractionatorLine(ChainSheets set, double targetRate, out double totalOutput, out int totalUnits, bool compact, int gap)
         {
             one = set;
             if (!s.Unlocked(GameIds.Fractionator))
@@ -112,17 +114,26 @@ namespace FactoryCompass
 
             int cols = Math.Max(1, (perLoop + 1) / 2);
             int topCount = perLoop - cols;
-            int xSplit = -4 - pilers * 3;
+            // The last tower already has a whole grid cell two positions
+            // west of centre. A piler can take that cell as its input.
+            int firstPort = gap==1 ? -3 : -4;
+            int xSplit = firstPort - pilers * 3;
             int xEast = 4 * (cols - 1) + 3;
             int drugCol = xSplit - 4;
             bool useSpray = s.Spray > 0;
             if (useSpray && (!s.Unlocked(GameIds.SprayCoater) || !s.Unlocked(GameIds.Proliferator(s.Grade))))
                 throw new InvalidOperationException("喷涂机或增产剂尚未解锁");
 
+            // The collector may run beside the U-turn. Leave one straight
+            // cell beyond the merge and keep all hydrogen stubs unchanged.
+            int collector = xEast + (gap==0?2:1);
+            int outlet = collector + (gap==0?2:gap);
+            int inlet = xSplit - (useSpray || gap==0?5:gap+1);
+            int rowPitch = gap==0 ? 14 : 10+gap;
             var sprayerYs = new List<int>();
             for (int l = 0; l < loops; l++)
             {
-                int y0 = -l * 14;
+                int y0 = -l * rowPitch;
                 int yBotDeut = y0, yBotFrac = y0 + 3, yTopFrac = y0 + 7, yTopDeut = y0 + 10;
 
                 // Priority splitter on west end: North port 0 prioritizes returning loop over fresh west port 3.
@@ -134,10 +145,10 @@ namespace FactoryCompass
 
                 // Fresh Hydrogen intake entering West port 3
                 BlueprintBuilding intake = null;
-                for (int x = xSplit - 5; x <= xSplit - 1; x++)
+                for (int x = inlet; x <= xSplit - 1; x++)
                 {
                     intake = FeedCell(intake, x, yBotFrac);
-                    if (x == xSplit - 5)
+                    if (x == inlet)
                         intake.parameters = new[] { GameIds.Hydrogen, (int)Math.Ceiling(perOvalOut - 1e-7) };
                     if (useSpray && x == xSplit - 3)
                     {
@@ -158,7 +169,7 @@ namespace FactoryCompass
                 // Bottom Deuterium collection belt along yBotDeut
                 var botDeut = new Dictionary<int, BlueprintBuilding>();
                 BlueprintBuilding deutTip = null;
-                for (int x = 0; x <= xEast + 4; x++)
+                for (int x = 0; x <= outlet; x++)
                 {
                     deutTip = FeedCell(deutTip, x, yBotDeut);
                     botDeut[x] = deutTip;
@@ -195,15 +206,15 @@ namespace FactoryCompass
                 {
                     int startTopX = 4 * (cols - topCount);
                     BlueprintBuilding tTip = null;
-                    for (int x = startTopX; x <= xEast + 2; x++)
+                    for (int x = startTopX; x <= collector; x++)
                     {
                         tTip = FeedCell(tTip, x, yTopDeut);
                         topDeut[x] = tTip;
                     }
 
                     for (int y = yTopDeut - 1; y >= yBotDeut + 1; y--)
-                        tTip = FeedCell(tTip, xEast + 2, y);
-                    SideMerge(tTip, botDeut[xEast + 2]);
+                        tTip = FeedCell(tTip, collector, y);
+                    SideMerge(tTip, botDeut[collector]);
                 }
 
                 // Top row fractionators (yaw = 0: H2 flows West, D2 exits North)
@@ -232,7 +243,7 @@ namespace FactoryCompass
                 // position can now receive a fresh stack without starving the loop.
                 for (int p = 0; p < pilers; p++)
                 {
-                    int px = -4 - p * 3;
+                    int px = firstPort - p * 3;
                     var piler = JunctionAt(Piler, px, yTopFrac);
                     piler.yaw = piler.yaw2 = 270;
                     one.Pilers--;
@@ -249,7 +260,7 @@ namespace FactoryCompass
                     loop = FeedCell(loop, xSplit, y);
                 Port(splitter, 0, loop);
 
-                products.Add(new ExitLane { Tail = botDeut[xEast + 4], Item = GameIds.Deuterium, Rate = perOvalOut });
+                products.Add(new ExitLane { Tail = botDeut[outlet], Item = GameIds.Deuterium, Rate = perOvalOut });
             }
 
             one.Routing = s.Routing;
@@ -285,7 +296,7 @@ namespace FactoryCompass
 
             Docks();
             if (compact) CompactGrid();
-            GridPower(compactEnds:compact);
+            GridPower(compactEnds:compact || gap!=0);
             var jobs = new List<Request> { new Request(GameIds.Deuterium, 115, 0, new[] { GameIds.Hydrogen }, new[] { 1 }, GameIds.Fractionator) };
             var bp = Finish(jobs, false);
             OrientLine(bp);

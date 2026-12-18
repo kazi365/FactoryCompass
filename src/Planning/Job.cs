@@ -33,6 +33,7 @@ namespace FactoryCompass {
             int planet=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.id:0;
             if(Here(cacheSession)&&cachePlanet==planet)return;
             cacheSession=SessionRef();cachePlanet=planet;
+            compactPageProduct=0;
             planCache.Clear();
             System.Threading.Interlocked.Increment(ref lineUi.CurrentDesign);
             referenceMetrics=null;
@@ -64,7 +65,7 @@ namespace FactoryCompass {
                     .ToDictionary(n=>n.Id,n=>n.Recipe.Id);
             if(sheets.Modular)
                 foreach(var part in sheets.Units)selected[part.Key]=part.Value.First().Recipe;
-            return new PlanSpec{AirBridge=extra.AirBridge,SprayRecipes=extra.SprayRecipes,KeepOrder=extra.KeepOrder,KeepLanes=extra.KeepLanes,MixedBelts=extra.MixedBelts,SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
+            return new PlanSpec{Ports=extra.Ports,DeliveryMetres=extra.DeliveryMetres,SenderDispatch=extra.SenderDispatch,AirBridge=extra.AirBridge,SprayRecipes=extra.SprayRecipes,KeepOrder=extra.KeepOrder,KeepLanes=extra.KeepLanes,MixedBelts=extra.MixedBelts,SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
                 Tier=mallUi.MallTier,Mode=sheets.IntegratedMall&&shopMode==3?2:mallUi.MallMode,Shape=mallUi.MallShape,Feed=sheets.IntegratedMall?Math.Min(2,shopMode):mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
                 BeltTier=lineUi.LineBelt,ArmTier=lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single||sheets.Modular?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=lineUi.LockedUnits,
                 Recipes=selected,ShopRecipes=sheets.IntegratedMall?new Dictionary<int,int>(shopRecipes):new Dictionary<int,int>(),
@@ -185,6 +186,7 @@ namespace FactoryCompass {
             else Alert("已按当前科技和背包重算整套，原图仍保留。手动供料需重新确认。");
         }
         void RestoreIntent(PlanSpec config,bool same){
+            compactPageProduct=0;
             StartTemporary();CheckPlace();lineUi.LineSpec=config;
             foreach(var p in config.Orders)mallUi.Basket.Add(p.Key,config.Factory?p.Value:1);
             lineUi.LineRouting=config.Routing;lineUi.LineGrid=Stock.AvailableGrid(config.Grid,World.Item(GameIds.TeslaTower),World.Item(GameIds.SatelliteSubstation));lineUi.LineOutlet=config.Outlet;lineUi.LineBelt=config.BeltTier;lineUi.LineArm=config.ArmTier;lineUi.FactoryMode=config.Factory;lineUi.LineSpray=config.Spray;lineUi.LineGrade=config.Grade;lineUi.LabCap=config.Height;
@@ -194,6 +196,9 @@ namespace FactoryCompass {
             mallUi.ExternalSender=config.External;borrowLocal=config.UsePlanet;mallUi.Refill=config.Refill;
             buy.Clear();buy.UnionWith(config.Buy);mallUi.Confirmed.Clear();
             OpenOrder(config);
+            // The saved choice belongs only to this asynchronous search.
+            // A subsequent edit or a different save cancels it with the job.
+            if(same&&ReplanningFactory)goalSearch.SavedChoice=config.Choice;
             if(same&&mallUi.Choices.Count>0&&sheets!=null&&sheets.Trial==null){
                 var option=mallUi.Choices.FirstOrDefault(v=>v.Key==config.Choice);
                 if(option!=null&&option.Missing<=mallUi.Choices[0].Missing&&option.Constraints.Count<=mallUi.Choices[0].Constraints.Count)sheets=option;

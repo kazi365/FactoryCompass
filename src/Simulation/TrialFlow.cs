@@ -583,7 +583,8 @@ namespace FactoryCompass
                         throw new InvalidOperationException("分流方向异常");
                 }
 
-                foreach (var piece in parts.Where(b => b.itemId == GameIds.SmallStorage && b.parameters.Length >= 11))
+                int availableBots=replay==null?int.MaxValue:replay.Couriers;
+            foreach (var piece in parts.Where(b => b.itemId == GameIds.SmallStorage && b.parameters.Length >= 11))
                 {
                     int id = piece.parameters[10];
                     if (piece.localOffset_z > 1)
@@ -601,7 +602,18 @@ namespace FactoryCompass
                     lines[piece.index] = box;
                     // Never short-circuit a physical flight via the virtual
                     // cross-page inventory or an unlimited external source.
-                    if (Single && !IntegratedMall && enabled) continue;
+                    if (Single && !IntegratedMall && enabled){
+                    if(HasMixedPorts){
+                        BoxSupply flight;
+                        if(!demand || !BoxSupplies.TryGetValue(id,out flight))
+                            throw new System.IO.InvalidDataException("需求箱缺少配送计划");
+                        int robots=Math.Min(flight.Count,availableBots);
+                            availableBots-=robots;
+                        links.Add(new FeedLink{From=joins[id],To=box,Speed=flight.PerSecond*robots/flight.Count,
+                            Share=PlantBalance.At(pageDemand,id),Wait=flight.Delay,Rank=0});
+                    }
+                    continue;
+                }
                     if(refill && !sideBin && Shelf.ContainsKey(id)){
                         // Storage stacks link down via inputObj. The lower
                         // box has no corresponding outputObj reference.
@@ -638,7 +650,7 @@ namespace FactoryCompass
                     }
                 }
 
-                if (Single && !IntegratedMall && (depots.Count != 0 || Couriers > 0))
+                if (Single && !IntegratedMall && !HasMixedPorts && (depots.Count != 0 || Couriers > 0))
                     courier = PrepareCourier(parts, lines, inventory, plan, replay == null ? int.MaxValue : replay.Couriers);
 
                 foreach (var piece in parts.Where(b => b.recipeId > 0))

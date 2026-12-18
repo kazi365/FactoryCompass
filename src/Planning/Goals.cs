@@ -30,11 +30,29 @@ namespace FactoryCompass {
                 ComputePlan();Back();
             },2,18);
         }
+        Stock alternativePageStock;
         void GoalsView(){
             Section(lineUi.FactoryMode?"一体工厂":"建筑超市",lineUi.FactoryMode?"按科技和背包试排":"第 2 步    设箱子上限");
             if(lineUi.FactoryMode){
                 mallUi.Refill=false;FactorySettings();
-                Label(body,"点产量修改目标，支持输入算式",34,75,778,34,14,Mute);
+                Label(body,"点产量修改目标，支持输入算式",34,75,414,34,14,Mute);
+                var other=mallUi.Choices.FirstOrDefault(q=>q!=sheets &&
+                    (q.ModulesBeforePlacement==sheets || sheets!=null&&sheets.ModulesBeforePlacement==q));
+                if(sheets!=null && other!=null){
+                    string diff=(other.Area-sheets.Area).ToString("+0;-0;0");
+                    ButtonAt(body,(other.ReducedPages?"合并铺设":"原紧凑方案")+" · "+other.Level.Count+" 张 · "+diff+" 格",564,74,308,35,
+                        ()=>{
+                            if(!CanSelectPages(other,lineUi.ActiveStock))return;
+                            int product=mallUi.Basket.Keys.First();
+                            RememberPages(product,TargetFor(product,false),other);
+                            if(alternativePageStock!=null){
+                                var prior=lineUi.ActiveStock;
+                                lineUi.ActiveStock=alternativePageStock;
+                                alternativePageStock=prior;
+                            }
+                            sheets=other;stagePage=0;Dirty();
+                        },1,14);
+                }
             }else{
                 ShopRoute();ShopSelector();
                 Title(body,"成品箱上限",32,75,162,34,17);

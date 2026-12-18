@@ -118,6 +118,7 @@ namespace FactoryCompass {
                 // same capacity checks as the live planner off the UI thread.
                 if(s.Single&&mallUi.Basket.Count==1&&mallUi.Basket.Values.First()==1&&!(borrowLocal&&canBorrow)){
                     int id=mallUi.Basket.Keys.First();
+                    if(!PreferCompactPages(id,s.Rates[id]))compactPageProduct=0;
                     var order=new Dictionary<int,int>(ranks);
                     s.Pattern=item=>order.ContainsKey(item)?order[item]:10000+item;
                     s.MachineIds=new Dictionary<int,int>(s.MachineIds);
@@ -180,7 +181,7 @@ namespace FactoryCompass {
                 candidateStock.Dock=mode>=4?mode-3:0;
                 for(int i=0;i<speeds.Length;i++){
                     try{
-                        var candidate=new ShopPlanner(planner,candidateStock,ProductionKind,orders,speeds[i],outside,inside,local).Choose(stop);
+                        var candidate=new ShopPlanner(planner,candidateStock,ProductionKind,orders,speeds[i],outside,inside,local).ChooseBus(stop);
                         if(automatic&&mode>=3&&s.Bag(ShopDevice(mode))<(mode==3?candidate.Layout.Layouts.Strips[0].Feeds.Length:candidate.Layout.Docks))break;
                         bool fits=s.Limit<=0||candidate.Layout.Parts<=s.Limit;
                         bool previous=chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit);
@@ -198,6 +199,7 @@ namespace FactoryCompass {
             }
             if(chosen==null)throw new InvalidOperationException(issue==""?"无法生成完整的一体超市":issue);
             if(stop())throw new OperationCanceledException();
+            chosen=ShopPlanner.Refit(chosen,stop);
             chosen.Layout.Trial=chosen.Service??chosen.Layout.Forecast(chosen.Chain,chosen.Stock,stop);
             return chosen;
         }
@@ -280,7 +282,7 @@ namespace FactoryCompass {
                 double all=rows.Sum(r=>PlantBalance.At(r.InputRates,id));
                 Right(line,found&&all>rate+.001?"本页用 "+(100*rate/all).ToString("0.#")+"%":"",659,0,151,30,13,Gold);
             });
-            Label(body,sheets.BeltCopies?"各张图分别供电、进料和出货，按页数平均分配总进料。":sheets.Modular?"还需接通各页电网、配置对端物流塔和运输机，并持续消耗塔中的副产物。":"按目标平均分配。先让各支路都有料，预留缓冲和回堵空间。外借余量也要接到相应入口。",34,451,832,36,15,Mute);
+            Label(body,sheets.BeltCopies?"每条并行线分别进料、出货，按本页合计和各带首标注供料。":sheets.Modular?"还需接通各页电网、配置对端物流塔和运输机，并持续消耗塔中的副产物。":"按目标平均分配。先让各支路都有料，预留缓冲和回堵空间。外借余量也要接到相应入口。",34,451,832,36,15,Mute);
             Rule();Pager(body,stagePage,rows.Count,345,522,212,i=>SetPage(i));
             ButtonAt(body,"返回建造",662,516,210,52,Back,2,17);
         }
@@ -288,7 +290,7 @@ namespace FactoryCompass {
             var d=sheets.Layouts;
             var bp=d.Pages[stagePage];var row=d.Strips[stagePage];
             bool mall=sheets.IntegratedMall;
-            var goods=mall?"一体超市    "+row.Orders.Select(q=>q.Product).Distinct().Count()+" 种建筑":sheets.Single?World.Name(bp.icon0):string.Join("、",row.Orders.Select(q=>q.Product).Distinct().Select(World.Name).ToArray());
+            var goods=mall?"一体超市    "+row.Orders.Select(q=>q.Product).Distinct().Count()+" 种建筑":sheets.Single||sheets.Grouped?World.Name(bp.icon0):string.Join("、",row.Orders.Select(q=>q.Product).Distinct().Select(World.Name).ToArray());
             Section("建造");
             Selector(body,652,13,109,33,"更多",delegate{
                 var choices=new List<MenuEntry>();
@@ -312,14 +314,17 @@ namespace FactoryCompass {
             Title(body,(marked.Contains(stagePage)?"已完成   ":"")+goods,34,92,415,49,18);
             Label(body,bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格    ·    "+bp.buildings.Length+" 件",465,93,208,48,15,Mute);
             if(sheets.OnePlacement)ButtonAt(body,"放大",755,98,114,38,delegate{OpenLarge(bp);},1,15);
+            else if(d.Pages.Count==1)Right(body,"可一次铺设",678,98,194,38,15,Teal);
             else Pager(body,stagePage,d.Pages.Count,678,98,194,delegate(int k){SetPage(k);});
             if(sheets.OnePlacement||sheets.Modular)PaintPlan(body,bp,42,153,820,237,false);else DrawMap(bp,sheets.Bots,true);
-            Label(body,sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标 ×0 的箱子由上游送货，这里不用放运输机。":"接好电网，供货箱需同星、同物品，并在配送范围内。"):(sheets.OnePlacement||sheets.Modular?(sheets.TowerIn?"物流塔需求    ":"按带头图标进料    "):"从上到下    ")+string.Join("、",row.Feeds.Select(World.Name).ToArray()),34,399,836,39,16,Ice);
+            bool whole=sheets.Grouped&&d.Pages.Count==1;
+            Label(body,sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标 ×0 的箱子由上游送货，这里不用放运输机。":"接好电网，供货箱需同星、同物品，并在配送范围内。"):(whole?"外部进料    ":sheets.OnePlacement||sheets.Modular?(sheets.TowerIn?"物流塔需求    ":"按带头图标进料    "):"从上到下    ")+string.Join("、",(whole?sheets.NetInlets.Keys.AsEnumerable():row.Feeds).Select(World.Name).ToArray()),34,399,836,39,16,Ice);
             string status=mall?(sheets.TowerIn?"对端物流塔设为供应并配好运输机。通电后从两侧成品箱取货。":
                 sheets.Bots?"给需求箱配好配送运输机。通电后从两侧成品箱取货。":
                 (row.Form==5?"左上接铁矿，左下接铜矿。":sheets.StonePorts>1?"旧图石矿需接 "+sheets.StonePorts+" 处。":"")+"接通电网后从成品箱取货。"):sheets.Bots?"运输机建议    "+sheets.Flights[stagePage]:
                 row.Form==5?"左侧上方接铁矿，下方接铜矿。从右侧的两个箱子取货。":
-                sheets.BeltCopies?"本页独立生产 "+goods+"。请分别给各页接电、供料和取货，全部建成后达到总目标。":
+                sheets.BeltCopies?"并行生产 "+goods+"。各带首分别进料，全部接电出货后达到总目标。":
+                sheets.Grouped?"按接线表配置同星物流塔并补充运输机，接通电网，持续取走副产物。":
                 sheets.Modular?"本页塔供应 "+goods+"。接通电网并给同星对端配好运输机，副产物需持续取走。":
                 sheets.Single?sheets.ConnectionHint:
                 sheets.Joined?"从左侧接入原矿，通电后从下方取货。":

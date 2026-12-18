@@ -8,8 +8,9 @@ $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $refs='mscorlib','System','System.Core','netstandard','UnityEngine.CoreModule','Assembly-CSharp'|ForEach-Object {"/r:$mg\$_.dll"}
 foreach($name in 'Tests','SpecTests'){
     $dep=if($name -eq 'Tests'){'Planner'}else{'PlanSpec'}
+    $extra=if($name -eq 'Tests'){$sources.ByName.CraftPlan}
     $file=Join-Path $PSScriptRoot "$name.exe"
-    & $csc /nologo /codepage:65001 /target:exe "/out:$file" "$PSScriptRoot\$name.cs" $sources.ByName[$dep] $sources.ByName['GameIds']
+    & $csc /nologo /codepage:65001 /target:exe "/out:$file" "$PSScriptRoot\$name.cs" $sources.ByName[$dep] $sources.ByName['GameIds'] $extra
     if($LASTEXITCODE){throw "compile $name"}
     & $file
     if($LASTEXITCODE){throw "run $name"}

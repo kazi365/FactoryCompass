@@ -6,10 +6,42 @@ using UnityEngine;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
-        const int BenchW=1112,BenchH=640,CalcW=1404,CalcH=684;
-        int WorkWidth {get{return MallGoals?1232:page==Page.Calc&&!lineUi.HideRoute?CalcW:BenchW;}}
+        const int BenchW=1112,BenchH=640,CalcW=1512,CalcH=684;
+        int WorkWidth {get{return MallGoals?1232:page==Page.Calc&&!lineUi.HideRoute?(Screen.width<1460||lineUi.RouteTab==1?1404:CalcW):BenchW;}}
 
+        // Keep only the user's paging choice for this order. Every recompute
+        // gets its own verified pair of layouts, never a previous blueprint.
+        int compactPageProduct;
+        double compactPageRate;
+        bool PreferCompactPages(int product,double rate){
+            return compactPageProduct==product&&Math.Abs(compactPageRate-rate)<1e-8;
+        }
+        void RememberPages(int product,double rate,ChainSheets set){
+            compactPageProduct=set.ReducedPages?0:product;
+            compactPageRate=rate;
+        }
+        static bool CanSelectPages(ChainSheets set,Stock stock){
+            return stock!=null&&AutoPlan.Verified(set)&&set.Layouts.Pages.All(p=>ChainSheets.FitsPage(p,stock));
+        }
+        void ApplyPagePreference(AutoPlan model,AutoPlan.Result result,string savedChoice=null){
+            var other=result.AlternativePages;
+            if(other==null||other.ReducedPages||!result.Complete)return;
+            if(savedChoice!=null?other.Key!=savedChoice:!PreferCompactPages(model.Product,model.PerMinute))return;
+            if(!CanSelectPages(other,result.Equipment))return;
+            result.SwitchPages();
+            if(savedChoice!=null)RememberPages(model.Product,model.PerMinute,other);
+        }
+        void SwitchPreviewPages(){
+            if(!HasLayout||!lineUi.Displayed.Complete)return;
+            var result=lineUi.Displayed;
+            if(!CanSelectPages(result.AlternativePages,result.Equipment))return;
+            InvalidateLoads();modulePage=0;
+            result.SwitchPages();
+            RememberPages(lineUi.Product,lineUi.PreviewModel.PerMinute,result.Pick);
+            Dirty();
+        }
         void Schedule(bool typing=false){
+            if(compactPageProduct!=lineUi.Product)compactPageProduct=0;
             modulePage=0;
             InvalidateLoads();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
@@ -55,7 +87,7 @@ namespace FactoryCompass {
             var copy=new Planner{Recipes=planner.Recipes,Machines=planner.Machines,Known=known.Contains,
                 Tier=planner.Tier,Preference=planner.Preference,CanBuild=s.Unlocked,
                 ByType=new Dictionary<int,int>(planner.ByType),ByProduct=new Dictionary<int,int>(planner.ByProduct),
-                Choices=new Dictionary<int,int>(planner.Choices)};
+                Choices=planner.Choices.Where(p=>p.Value>=0).ToDictionary(p=>p.Key,p=>p.Value)};
             foreach(var loop in planner.Loops)copy.Loops.Add(loop.Key,loop.Value);
             return copy;
         }
@@ -74,7 +106,7 @@ namespace FactoryCompass {
             if(s.Spray>0&&!s.Unlocked(GameIds.Proliferator(lineUi.CalcGrade)))throw new InvalidOperationException("该等级增产剂尚未解锁，请切换等级");
             foreach(int id in planner.Recipes.Keys){
                 var f=planner.Get(id);if(f==null)continue;
-                if(id!=lineUi.Product&&desk.Inside.Contains(id)&&
+                if(id!=lineUi.Product&&!planner.External.Contains(id)&&planner.SourceChoice(id)>0&&
                     (id==GameIds.Hydrogen||id==GameIds.Deuterium||id==GameIds.Photon))s.RecipeIds[id]=f.Id;
                 if(planner.ByType.ContainsKey(f.Type)||planner.ByProduct.ContainsKey(id)){
                     var machine=planner.GetMachine(f.Type,id);
@@ -82,8 +114,16 @@ namespace FactoryCompass {
                 }
             }
             var copy=FreezePlanner(s);
-            var outside=new HashSet<int>(planner.External.Where(i=>i>GameIds.LastRawResource&&i!=lineUi.Product));
+            var outside=planner.InputBoundary(lineUi.Product);
             ConfigureLine(s);
+            if(lineUi.Ports.Count>0){
+                s.Inlets=new InletPolicy(lineUi.Ports,lineUi.DeliveryMetres);
+                s.ExternalSender=lineUi.SenderDispatch;
+            }
+            if(s.Inlets==null&&lineUi.BeltOnly&&!planner.UsesStationItems(lineUi.Product)){
+                var available=s.Unlocked;
+                s.Unlocked=item=>item!=GameIds.PLS&&item!=GameIds.ILS&&available(item);
+            }
             if(manualLoop==115&&lineUi.Product==GameIds.Deuterium)s.Fractionate=true;
             else if(manualLoop>0&&planner.Loops.ContainsKey(manualLoop)&&planner.Loops[manualLoop].Out.Contains(lineUi.Product))
                 s.LoopRecipe=manualLoop;
@@ -121,6 +161,7 @@ namespace FactoryCompass {
                 if(!Goal(out requested)){
                     lineUi.Invalid=requested>10000?"图纸目标最多 10,000 件 / 分，可拆成多条线":"输入大于零的产量或算式";Dirty();return;
                 }
+                if(!PreferCompactPages(lineUi.Product,requested))compactPageProduct=0;
                 try{
                     int id=lineUi.CurrentDesign;
                     ReadSupply();
@@ -147,6 +188,26 @@ namespace FactoryCompass {
             }
         }
         void ShowCandidate(AutoPlan model,AutoPlan.Result result){
+            ApplyPagePreference(model,result);
+            // Auto keeps the original candidate and page switch untouched.
+            // An explicit belt request must never silently export a tower bank.
+            if(result.Pick!=null&&model.Stock.Inlets!=null){
+                try{result.Pick.CheckInlets(model.Stock);}
+                catch(Exception ex){
+                    if(!(ex is InvalidOperationException || ex is System.IO.InvalidDataException))throw;
+                    lineUi.PreviewModel=model;lineUi.Displayed=null;lineUi.Invalid=ex.Message;Dirty();return;
+                }
+            }
+            if(result.Pick!=null&&model.Stock.Inlets==null&&lineUi.BeltOnly&&result.Pick.TowerIn){
+                lineUi.PreviewModel=model;lineUi.Displayed=null;
+                lineUi.Invalid="当前方案需要物流塔。请切回自动接入、外供中间品或降低产量。";
+                Dirty();return;
+            }
+            if(result.Pick!=null&&model.Stock.Inlets==null&&lineUi.StationMode>0&&lineUi.DockSide!=2&&!result.Pick.TowerIn){
+                lineUi.PreviewModel=model;lineUi.Displayed=null;
+                lineUi.Invalid="该方案无法用所选物流塔进料，请改用自动接入或传送带。";
+                Dirty();return;
+            }
             lineUi.PreviewModel=model;lineUi.Displayed=result;lineUi.Invalid=result.Problem;
             var chosen=result.Pick;
             lineUi.LoopRecipe=chosen==null?0:chosen.LoopRecipe;
@@ -156,7 +217,9 @@ namespace FactoryCompass {
         bool HasLayout {get{return lineUi.Displayed!=null&&AutoPlan.Verified(lineUi.Displayed.Pick)&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
         PlanSpec PreviewSpec(){
             var model=lineUi.PreviewModel;var s=lineUi.Displayed.Equipment;var chosen=lineUi.Displayed.Pick;
-            return new PlanSpec{Factory=true,Orders=new Dictionary<int,int>{{lineUi.Product,1}},
+            return new PlanSpec{Factory=true,
+                Ports=s.Inlets==null?new Dictionary<int,int>():s.Inlets.Choices.Where(x=>chosen.NetInlets.ContainsKey(x.Key)).ToDictionary(x=>x.Key,x=>x.Value),
+                DeliveryMetres=s.Inlets==null?30:s.Inlets.Distance,SenderDispatch=s.ExternalSender,Orders=new Dictionary<int,int>{{lineUi.Product,1}},
                 Rates=new Dictionary<int,double>{{lineUi.Product,model.PerMinute}},
                 AirBridge=s.AirBridge,SprayRecipes=s.SprayRecipes,KeepOrder=s.KeepOrder,KeepLanes=s.KeepLanes,MixedBelts=s.MixedBelts,Limits=new Dictionary<int,int>{{lineUi.Product,StackFor(lineUi.Product)}},
                 SelfSpray=s.SelfSpray,Narrow=s.Narrow,Dock=s.Dock,DockSide=s.DockSide,DockStack=s.StationStack,DockWarper=s.DockWarper,Fractionate=s.Fractionate,LoopRecipe=s.LoopRecipe,Trade=s.Trade,Cluster=s.Cluster,Reverse=s.Reverse,RowSpan=s.RowSpan,SiteWidth=s.SiteWidth,SiteHeight=s.SiteHeight,
@@ -188,12 +251,18 @@ namespace FactoryCompass {
             mallUi.MallMode=spec.Mode;mallUi.MallFeed=spec.Feed;lineUi.PlanVariant=spec.Variant;lineUi.LabCap=spec.Height;
             planIssue=savedRevision="";local=ReadPlanet();Top("goals");
             lineUi.ActiveStock=lineUi.Displayed.Equipment;chain=model.Chain;sheets=best;
-            if(plan)Go(Page.Goals);
+            if(plan){
+                mallUi.Choices.Clear();
+                mallUi.Choices.Add(best);
+                alternativePageStock=lineUi.Displayed.AlternativeEquipment;
+                if(lineUi.Displayed.AlternativePages!=null)mallUi.Choices.Add(lineUi.Displayed.AlternativePages);
+                Go(Page.Goals);
+            }
             else{
                 if(!TryBeginJob())return;
                 // Reuse the native paste flow, including all tech, site and
                 // blueprint checks. The player chooses the position in game.
-                if(build&&World.Playing&&sheets.Single&&sheets.Constraints.Count==0)
+                if(build&&World.Playing&&sheets.Layouts.Pages.Count==1&&sheets.Constraints.Count==0)
                     PreviewPage(sheets.Layouts.Pages[stagePage]);
             }
         }

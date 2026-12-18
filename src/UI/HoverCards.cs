@@ -38,8 +38,8 @@ namespace FactoryCompass {
             overlay.anchoredPosition=new Vector2(left,-Mathf.Clamp(top,8,window.rect.height-h-8));
         }
         RectTransform FloatCard(RectTransform layer,float w,float h){
-            Round(layer,-2,3,w+4,h+3,C(0x030914,.55f),11);
-            return Border(layer,0,0,w,h,C(0x102337),C(0x41637c),9);
+            Round(layer,-2,3,w+4,h+3,C(0x020812,.62f),7);
+            return Border(layer,0,0,w,h,C(0x0e2034,.98f),CyanLine,5);
         }
         void OpenFlyout(RectTransform anchor,List<MenuEntry> items,float width){
             if(!anchor||items.Count==0)return;
@@ -66,11 +66,11 @@ namespace FactoryCompass {
         }
         RectTransform Selector(Transform host,float x,float y,float w,float h,string label,
                 Func<List<MenuEntry>> entries,int icon=0,float menuWidth=208){
-            var box=Round(host,x,y,w,h,Strip,6);
-            if(icon>0)Icon(box,icon,9,(h-20)/2,20);
-            int start=icon>0?36:12;
-            Label(box,label,start,0,w-start-28,h,14,Ice);
-            Stroke(box,w-19,h/2,8,1.6f,-42,Blue);Stroke(box,w-14,h/2,8,1.6f,42,Blue);
+            var box=Border(host,x,y,w,h,C(0x13273d),LineC,4);
+            if(icon>0)Icon(box,icon,8,(h-22)/2,20);
+            int start=icon>0?34:10;
+            Label(box,label,start,0,w-start-26,h-2,14,Ice);
+            Stroke(box,w-18,(h-2)/2,7,1.5f,-42,Mute);Stroke(box,w-13,(h-2)/2,7,1.5f,42,Mute);
             ActionOn(box,()=>OpenFlyout(box,entries(),Math.Max(w,menuWidth)));
             return box;
         }
@@ -145,7 +145,8 @@ namespace FactoryCompass {
         string RouteRate(double perMinute){
             return lineUi.RouteScale==2?Num(perMinute/60)+" / 秒":Num(perMinute)+" / 分";
         }
-        void RouteCard(RectTransform cell,Plan plan,int id,RecipeEdge edge,string state,double batch=0){
+        void RouteCard(RectTransform cell,Plan plan,CraftRow row,RecipeEdge edge,string state,bool choices){
+            int id=row.Item;
             DataHint(cell,delegate{
                 var info=new HintInfo{Title=World.Name(id),Item=id,Status=state};
                 if(edge!=null){
@@ -155,17 +156,18 @@ namespace FactoryCompass {
                     if(!edge.Return&&Math.Abs(plan.Required(id)-edge.PerMinute)>.00001)
                         info.Add("全线合计",RouteRate(plan.Required(id)));
                 }else{
-                    if(lineUi.RouteScale==0)info.Add("每轮产量",Num(batch)+" / 轮");
-                    info.Add(state=="满载出货"?"满载出货":"目标产量",RouteRate(plan.Required(id)));
+                    info.Add(row.Final?"目标产量":row.IsInput?"净入口":"全线合计",RouteRate(row.IsInput?row.InletRate:row.TotalRate));
+                    if(row.Consumers.Count>0)
+                        info.Add("用于",string.Join("、",row.Consumers.OrderBy(n=>n).Select(World.Name).ToArray()));
                 }
                 Line stage;
                 if((edge==null||!edge.Return)&&plan.Steps.TryGetValue(id,out stage)){
                     string recipe=World.RecipeName(stage.Formula.Id);
-                    if(edge!=null&&HasIngredientRecipes(edge))
+                    if(choices)
                         info.Add(planner.Choices.ContainsKey(id)?"指定配方":"自动配方",recipe);
                     else if(recipe!=info.Title)info.Add("配方",recipe);
-                    info.Add("理论设备",World.Name(stage.Machine.Id)+" × "+Num(stage.Count));
-                    info.Add("理论功率",Num(Math.Round(stage.MW,2))+" MW");
+                    info.Add(plan.FromLayout?"图内设备":"理论设备",World.Name(stage.Machine.Id)+" × "+Num(stage.Count));
+                    info.Add(plan.FromLayout?"设备功率":"理论功率",Num(Math.Round(stage.MW,2))+" MW");
                     if(HasLayout&&lineUi.Displayed.Pick.Units.ContainsKey(id)){
                         var units=lineUi.Displayed.Pick.Units[id];
                         if(units.Count!=stage.Count||units.Any(a=>a.FixedMachine!=stage.Machine.Id))
@@ -175,10 +177,8 @@ namespace FactoryCompass {
                 if(plan.Supply.ContainsKey(id)&&desk.Online)
                     info.Add("本星可接",RouteRate(Local(id).Available));
                 if(plan.Seed.ContainsKey(id))info.Add("单台启动",Num(plan.Seed[id])+" 件");
-                info.Action=edge!=null&&edge.Toggle?(edge.External?"点名称改自制":"点名称外接")+"    ·    点图标定位":"点击在图中定位";
-                if(edge!=null&&HasIngredientRecipes(edge))
-                    info.Action=id==GameIds.SiliconOre?"点「来源」选择采集或石矿冶炼":
-                        edge.External?"选配方改为自制，点名称切换供料":"点「配方」切换，点名称外接";
+                info.Action=edge!=null&&edge.Toggle?"点图标定位，右侧切换自制或外供":"点击定位材料及消耗方";
+                if(choices)info.Action="点名称旁的 ⇄ 切换配方或直采来源";
                 return info;
             });
         }

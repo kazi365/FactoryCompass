@@ -17,16 +17,17 @@ namespace FactoryCompass
         {
             var set=BuildLoopOne(recipes,source,formula,product,targetRate,family);
             set.Trial=set.Forecast(null,source);
-            return set;
+            int forecasts=1;
+            return set.FitReturnRows(recipes,source,formula,family,()=>false,ref forecasts);
         }
 
-        internal static ChainSheets BuildLoopOne(Planner recipes, Stock source, Formula formula, int product, double targetRate, Func<int, int> family, bool compact=false)
+        internal static ChainSheets BuildLoopOne(Planner recipes, Stock source, Formula formula, int product, double targetRate, Func<int, int> family, bool compact=false, int gap=0)
         {
             var s = source.Fresh();
             var set = new ChainSheets(s.Facilities) { Joined = true, Variant = s.Variant, LoopRecipe = formula.Id };
             double actualRate, unitMw;
             int count, machineId;
-            var whole = new Layout(s).SelfLoopLine(recipes, set, formula, product, targetRate, family, out actualRate, out count, out machineId, out unitMw, compact);
+            var whole = new Layout(s).SelfLoopLine(recipes, set, formula, product, targetRate, family, out actualRate, out count, out machineId, out unitMw, compact, gap);
             set.Append(whole, 0);
             set.Flights.Add("");
             set.Missing = set.Layouts.Short = s.Miss;
@@ -36,8 +37,88 @@ namespace FactoryCompass
             set.Capacity[product] = actualRate;
             set.Power = count * unitMw;
             set.EstimateSpecial(product, targetRate);
+            if(s.Inlets!=null)set.CheckInlets(s);
             set.refining=new SupplyChain(recipes,s,formula,product,targetRate,actualRate,machineId);
             return set;
+        }
+
+        // Special lines size their circulating flow separately from the
+        // external demand. Retain the measured reference and its exact
+        // split into rings, including all priority ports and seed loops.
+        internal ChainSheets FitReturnRows(Planner recipes, Stock equipment, Formula formula,
+            Func<int,int> family, Func<bool> stop, ref int forecasts)
+        {
+            if(!AutoPlan.Verified(this) || equipment.KeepLanes || equipment.PreferHistory || SpecialTarget<=0)return this;
+            var before=Layouts.Pages.Single();
+            var leads=Layout.Approaches(before);
+            // The annotated supply may exceed demand due to rounding to a
+            // whole refinery or ring. Check both settings at the same ports.
+            var inputs=NetInlets.Where(p=>p.Key!=Drug).ToDictionary(p=>p.Key,p=>p.Value);
+            var budgets=new List<Dictionary<int,double>>{inputs};
+            double capacity=Capacity[SpecialProduct];
+            if(capacity>SpecialTarget+1e-6)
+                budgets.Add(inputs.ToDictionary(p=>p.Key,p=>p.Value*SpecialTarget/capacity));
+            var choices=new List<ChainSheets>();
+            for(int option=0;option<3;option++)
+            {
+                if(option==0 && equipment.Dock!=0 && equipment.ShortDock)continue;
+                if(stop())throw new OperationCanceledException();
+                try
+                {
+                    var stock=equipment.Fresh();
+                    // The first probe shortens tower leads or contracts the
+                    // belt grid. On an open page also retain untrimmed ports:
+                    // a shorter belt end may leave extra work at the edge.
+                    if(option==0 && stock.Dock!=0)stock.ShortDock=true;
+                    bool contract=stock.Dock!=0 || option==0;
+                    int gap=option==2 ? 2 : 1;
+                    var next=IsFractionator ? BuildFractionateOne(stock,SpecialTarget,contract,gap) :
+                        BuildLoopOne(recipes,stock,formula,SpecialProduct,SpecialTarget,family,contract,gap);
+                    var bp=next.Layouts.Pages.Single();
+                    if(next.Area>=Area || bp.dragBoxSize_x>before.dragBoxSize_x || bp.dragBoxSize_y>before.dragBoxSize_y ||
+                        !FitsPage(bp,equipment) || !DominantLayout(next) || next.Capacity[SpecialProduct]!=Capacity[SpecialProduct] ||
+                        next.Coaters!=Coaters || next.FeedSplitters!=FeedSplitters || next.FeedPilers!=FeedPilers ||
+                        next.Discharge.Count!=Discharge.Count || next.SideOutlets.Count!=SideOutlets.Count ||
+                        Layout.CompactTowers(bp) && !Layout.CompactTowers(before) ||
+                        !Layout.AccessibleEnds(bp) || !Layout.Approaches(bp).Fits(leads))continue;
+                    choices.Add(next);
+                }
+                catch(InvalidOperationException){}
+                catch(InvalidDataException){}
+            }
+            foreach(var next in choices.OrderBy(q=>q.Area).ThenBy(q=>q.Parts).Take(2))
+            {
+                if(stop())throw new OperationCanceledException();
+                try
+                {
+                    next.Layouts.Pages[0]=RoundTripModule(next.Layouts.Pages[0],true);
+                    forecasts++;
+                    next.Trial=next.Forecast(null,equipment,stop);
+                    if(!AutoPlan.Verified(next) || next.Trial.SideBlocked>Trial.SideBlocked ||
+                        PlantBalance.At(next.Trial.Rate,SpecialProduct)+1e-6<PlantBalance.At(Trial.Rate,SpecialProduct))continue;
+                    int start,arrival;
+                    if(Trial.First.TryGetValue(SpecialProduct,out start) &&
+                        (!next.Trial.First.TryGetValue(SpecialProduct,out arrival) || arrival>start))continue;
+                    bool verified=true;
+                    foreach(var feed in budgets)
+                    {
+                        forecasts++;
+                        var limited=next.ForecastSpecialSupply(equipment,feed,stop,SupplyWindow);
+                        if(!AutoPlan.Safe(limited) || limited.SideBlocked>0 ||
+                            PlantBalance.At(limited.Rate,SpecialProduct)<SpecialTarget*FlowResult.Target)
+                        {
+                            verified=false;
+                            break;
+                        }
+                    }
+                    if(!verified)continue;
+                    next.Raw=Raw;
+                    return next;
+                }
+                catch(InvalidOperationException){}
+                catch(InvalidDataException){}
+            }
+            return this;
         }
     }
 
@@ -74,7 +155,7 @@ namespace FactoryCompass
         }
 
         internal Draft SelfLoopLine(Planner recipes, ChainSheets set, Formula formula, int product, double targetRate, Func<int, int> family,
-            out double totalOutput, out int totalUnits, out int chosenMachine, out double unitMw, bool compact)
+            out double totalOutput, out int totalUnits, out int chosenMachine, out double unitMw, bool compact, int gap)
         {
             one = set;
             if (formula == null || !formula.Out.Contains(product))
@@ -161,14 +242,17 @@ namespace FactoryCompass
             int bottomPad = kind == 3 ? 2 : first;
             int topExtent = first + extIndices.Length;
             int bottomExtent = bottomPad + 2;
-            int rowPitch = topExtent + bottomExtent + 3;
+            // Reserve the full reagent and net-output lanes. Only move
+            // complete rows and shorten the extensions outside the sorters.
+            int margin = gap==0?3:gap;
+            int rowPitch = topExtent + bottomExtent + margin;
 
             int xSplit = useSpray ? -9 : -4;
             int drugCol = -6;
-            int xWestIn = xSplit - 3;
+            int xWestIn = xSplit - margin;
             int widestRow = (int)Math.Ceiling(totalUnits / (double)numRows);
             int xMaxGlobal = (widestRow - 1) * pitch + 2;
-            int xEastOut = xMaxGlobal + 3;
+            int xEastOut = xMaxGlobal + margin;
 
             var sprayerYs = new List<int>();
             var extTotals = new Dictionary<int, double>();
@@ -381,7 +465,7 @@ namespace FactoryCompass
             if (compact) CompactGrid();
             if (parts.Count > LayoutLimits.PageParts)
                 throw new InvalidOperationException("图纸过大，请调低目标产量");
-            GridPower(compactEnds:compact);
+            GridPower(compactEnds:compact || gap!=0);
 
             var bp = Finish(jobs, false);
             OrientLine(bp);

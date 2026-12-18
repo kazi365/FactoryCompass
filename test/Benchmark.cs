@@ -59,6 +59,7 @@ public static partial class ChainTests {
         public string Name;
         public int Id,Rate,Special,Cap,Height,BeltTier,ArmTier;
         public bool Tower,NoStations;
+        public Dictionary<int,int> Pins;
         public int Width;
         public Scenario(string n,int id,int rate,bool tower=false,int special=0,int cap=0,int height=0){
             Name=n;Id=id;Rate=rate;Tower=tower;Special=special;Cap=cap;Height=height;
@@ -84,6 +85,40 @@ public static partial class ChainTests {
         yield return new Scenario("latitude",1303,240,true,0,0,30);
         yield return new Scenario("white",6006,30,true,0,1200);
         yield return new Scenario("rocket",1503,60,true,0,900);
+    }
+    // Follow only ingredients reachable from the chosen outputs. Every
+    // consumer of the same product shares the same pinned recipe. An
+    // unpinned silicon leaf means mining. Hydrogen, deuterium and photons
+    // use the benchmark's standard external feeds (unless the target).
+    static IEnumerable<Dictionary<int,int>> Routes(Planner planner,int target,bool makeHydrogen,List<int> todo,
+        HashSet<int> seen,Dictionary<int,int> pins){
+        while(todo.Count>0){
+            int i=todo[todo.Count-1];todo.RemoveAt(todo.Count-1);
+            List<Formula> options;
+            if(!seen.Add(i)||!planner.Recipes.TryGetValue(i,out options)||
+                i!=target&&(i==1120&&!makeHydrogen||i==1121||i==1208))continue;
+            bool mine=i==1003 && i!=target;
+            if(!mine&&options.Count==1){todo.AddRange(options[0].In);continue;}
+            if(mine)foreach(var next in Routes(planner,target,makeHydrogen,new List<int>(todo),
+                new HashSet<int>(seen),new Dictionary<int,int>(pins)))yield return next;
+            foreach(var f in options.OrderBy(x=>x.Id)){
+                var more=new List<int>(todo);more.AddRange(f.In);
+                var path=new Dictionary<int,int>(pins);path.Add(i,f.Id);
+                foreach(var next in Routes(planner,target,makeHydrogen,more,new HashSet<int>(seen),path))yield return next;
+            }
+            yield break;
+        }
+        yield return pins;
+    }
+    static IEnumerable<Scenario> RecipeCases(Planner p,bool makeHydrogen){
+        int index=0;
+        foreach(var sc in Scenarios(p).Where(x=>x.Name.StartsWith("base-"))){
+            foreach(var pins in Routes(p,sc.Id,makeHydrogen,new List<int>{sc.Id},new HashSet<int>(),new Dictionary<int,int>())){
+                if(makeHydrogen&&(sc.Id==1120||!pins.ContainsKey(1120)))continue;
+                string key=String.Join("-",pins.OrderBy(x=>x.Key).Select(x=>x.Key+"r"+x.Value).ToArray());
+                yield return new Scenario((makeHydrogen?"hydrogen-":"route-")+(index++)+"-"+sc.Id+(key==""?"":"-"+key),sc.Id,sc.Rate){Pins=pins};
+            }
+        }
     }
     // Run separately so the historical 151 + 17 scenarios stay comparable.
     static IEnumerable<Scenario> LayoutCases(){
@@ -116,7 +151,7 @@ public static partial class ChainTests {
             .Select(i=>i.ToString(CultureInfo.InvariantCulture)).ToArray();
         return levels.Length==0?"0":string.Join("+",levels);
     }
-    public static void Benchmark(string file,string dest,string folder,string pattern,string preference,bool layoutChecks,string preset,bool autoSpray,bool fixedTiers=false){
+    public static void Benchmark(string file,string dest,string folder,string pattern,string preference,bool layoutChecks,string preset,bool autoSpray,bool fixedTiers=false,bool recipeRoutes=false,bool makeHydrogen=false){
         Stock basic;var p=Vanilla(file,out basic);
 #if FC020
         p.Preference=(RoutePreference)Enum.Parse(typeof(RoutePreference),preference,true);
@@ -128,9 +163,10 @@ public static partial class ChainTests {
         using(var log=new StreamWriter(dest,false,new System.Text.UTF8Encoding(true))){
             log.AutoFlush=true;
             log.WriteLine("case,id,name,goal,limit,height,ok,reason,pages,largest,area,parts,belts,lowBelts,MW,rate,fulfilment,met,ms,tested,ports,towers,pilers,recipe,notes,forecasts,simSeconds,waits,lateRate,preference,width,noStations,preset,raw,blocked,sideBlocked,waiting,processMs,candidates,coaters,bottles,inputs,steadyWaiting,backpressure,fatalBlocked,steadySideBlocked,beltTier,armTier");
-            var scenarios=fixedTiers?FixedTierCases(p):layoutChecks?LayoutCases():Scenarios(p);
+            var scenarios=recipeRoutes?RecipeCases(p,makeHydrogen):fixedTiers?FixedTierCases(p):layoutChecks?LayoutCases():Scenarios(p);
             foreach(var sc in scenarios.Where(v=>Regex.IsMatch(v.Name,pattern))){
                 var s=basic.Fresh();int id=sc.Id;
+                if(sc.Pins!=null)s.RecipeIds=new Dictionary<int,int>(sc.Pins);
                 if(fixedTiers){s.BeltTier=sc.BeltTier;s.ArmTier=sc.ArmTier;}
                 s.Limit=sc.Cap;s.SiteHeight=sc.Height;s.SiteWidth=sc.Width;
                 if(sc.NoStations)s.Unlocked=x=>x!=GameIds.PLS&&x!=GameIds.ILS&&basic.Unlocked(x);
@@ -147,6 +183,7 @@ public static partial class ChainTests {
 #endif
                 var task=new AutoPlan{Recipes=p,Product=id,PerMinute=sc.Rate,Stock=s,Family=i=>i,
                     Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};
+                if(makeHydrogen)task.Outside.Remove(1120);
 #if FC030
                 if(layoutChecks)task.Trace=line=>Console.WriteLine(sc.Name+" "+line);
 #endif
@@ -179,8 +216,25 @@ public static partial class ChainTests {
 #if FC020
                     forecasts=r.Forecasts;
                     if(q.Trial.LateRate>=0)late=q.Trial.LateRate.ToString("0.#####",CultureInfo.InvariantCulture);
+#if FC_CRAFT
+                    var tree=CraftProjection.Read(model,r);
+                    var manifest=new CraftPlan(model.Recipes,tree,id);
+                    var built=manifest.Materials.Where(x=>x.Made).ToDictionary(x=>x.Item);
+                    var entries=manifest.Inputs.ToDictionary(x=>x.Item);
+                    var actual=q.Layouts.Pages.SelectMany(g=>g.buildings)
+                        .Where(b=>b.recipeId>0||b.itemId==GameIds.Fractionator)
+                        .ToLookup(b=>b.itemId==GameIds.Fractionator?115:(int)b.recipeId);
+                    A(built.Count==q.Units.Count&&built.All(x=>q.Units.ContainsKey(x.Key)&&
+                        x.Value.MachineCount==q.Units[x.Key].Count&&
+                        x.Value.MachineCount==actual[x.Value.Source.Id].Count()),"craft list equipment");
+                    A(entries.Count==q.NetInlets.Count&&entries.All(x=>q.NetInlets.ContainsKey(x.Key)&&
+                        Math.Abs(x.Value.InletRate-q.NetInlets[x.Key])<1e-6),"craft list net inputs");
+                    A(manifest.Materials.All(x=>x.Level>=2)&&manifest.Inputs.All(x=>x.Source.IsMining==(x.Level==1)),"craft groups");
+#endif
                     if(!q.SpecialLine){
+#if !FC_CRAFT
                         var tree=RecipeSearch.Route(model,r);
+#endif
                         A(tree.Steps.Count==model.Chain.Steps.Count(),"wrong number of stages");
                         A(Math.Abs(tree.MW-q.Power)<1e-5,"power mismatch");
                         var machines=q.Layouts.Pages.SelectMany(g=>g.buildings).Where(a=>a.recipeId>0).ToLookup(a=>a.recipeId);
@@ -234,6 +288,11 @@ public static partial class ChainTests {
                         if(b.dragBoxSize_y>(sc.Height>0?sc.Height:156))throw new Exception("超出纬线或场地高度");
                         if(folder!="")File.WriteAllText(Path.Combine(folder,sc.Name+"-"+(++j)+".txt"),b.ToBase64String());
                     }
+                    // Even when two pins compete for the same co-product,
+                    // audit the returned geometry and supply. A dormant pin
+                    // must still fail the explicit recipe-selection check.
+                    if(sc.Pins!=null)foreach(var pin in sc.Pins)
+                        A(model.Chain.Steps.Any(n=>n.Id==pin.Key&&n.Recipe.Id==pin.Value),"route pin ignored "+pin.Key);
                 }catch(Exception e){why=e.Message;}
                 t.Stop();
                 var pieces=q==null?new BlueprintBuilding[0]:q.Layouts.Pages.SelectMany(b=>b.buildings).ToArray();
@@ -279,6 +338,7 @@ public static partial class ChainTests {
         }
         Console.WriteLine("Total {0} valid {1} target {2}",total,ok,pass);
         if(layoutChecks&&(total==0||pass!=total))throw new InvalidOperationException("Layout regression: "+pass+"/"+total);
+        if(recipeRoutes&&(total==0||pass!=total))throw new InvalidOperationException("Recipe selections: "+pass+"/"+total);
         if(fixedTiers && (total!=144 || pass!=total))throw new InvalidOperationException("Fixed transport tiers: "+pass+"/"+total);
     }
 }

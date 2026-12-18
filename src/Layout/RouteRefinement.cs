@@ -161,12 +161,23 @@ namespace FactoryCompass
         // The original graph, its power memo and its stock are never edited.
         internal FloorPlan FloorMap;
         bool replay,compactGrid,denseGrid,west,tight,narrowCoating;
-        int shelfMode,exitMode;
-        internal void RememberRoute(Stock s,bool compact,bool dense)
+        int shelfMode,exitMode,routePass;
+        internal void RememberRoute(Stock s,bool compact,bool dense,int pass)
         {
+            routePass=pass;
             replay=true;compactGrid=compact;denseGrid=dense;
             shelfMode=s.Shelves;west=s.WestBank;tight=s.TightShelves;
             narrowCoating=s.NarrowCoating;exitMode=s.Outlet;
+        }
+
+        Stock ReplayStock(Stock setup)
+        {
+            var stock=setup.Fresh();
+            if(replay){
+                stock.WestBank=west;stock.TightShelves=tight;stock.Shelves=shelfMode;
+                stock.NarrowCoating=narrowCoating;stock.Outlet=exitMode;
+            }
+            return stock;
         }
 
         static int BeltPieces(ChainSheets q)
@@ -246,11 +257,7 @@ namespace FactoryCompass
                     candidates.Add(line);
                 }catch(InvalidOperationException){}catch(InvalidDataException){}
             };
-            var stock=setup.Fresh();
-            if(replay){
-                stock.WestBank=west;stock.TightShelves=tight;stock.Shelves=shelfMode;
-                stock.NarrowCoating=narrowCoating;stock.Outlet=exitMode;
-            }
+            var stock=ReplayStock(setup);
             if(shared){
                 if(shelfMode==0){
                     var serial=stock.Fresh();

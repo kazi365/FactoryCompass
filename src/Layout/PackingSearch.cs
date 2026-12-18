@@ -174,8 +174,9 @@ namespace FactoryCompass
                     return candidate;
                 }
                 // The first pass may have stopped at a long serial layout.
-                // Before committing to a tower boundary, give a small DAG
-                // one chance to fit the very same process on the open grid.
+                // Preserve the cheap pure-belt retry on the compact option.
+                // ReducePages independently tries the full graph with shared
+                // stations regardless of these machine and stage thresholds.
                 if (!BeltCopies && model.Stock.Dock==0 && model.Stock.Feed==0 &&
                     model.Stock.RowSpan==0 && model.Stock.RowPolicy==0 &&
                     plan.Steps.Sum(n=>n.Machines.Count)<=40 && plan.Steps.Count()<=20)

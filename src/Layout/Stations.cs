@@ -96,9 +96,45 @@ namespace FactoryCompass {
                 }
             }
         }
+        // Minimize the bank first, then duplicate goods slots and the
+        // approach to the median socket. Keeping lane order makes each
+        // run routable by the existing monotone west-bank port allocator.
+        static List<List<TowerLane>> SharedBank(TowerLane[] lanes,int slots,bool reserveWarper){
+            int n=lanes.Length;
+            var count=new int[n+1];var used=new int[n+1];
+            var span=new long[n+1];var end=new int[n];
+            for(int start=n-1;start>=0;--start){
+                var goods=new Dictionary<int,bool>();
+                count[start]=int.MaxValue;
+                for(int j=start;j<n && j<start+12;j++){
+                    var lane=lanes[j];
+                    bool output;
+                    if(goods.TryGetValue(lane.Material,out output) && output!=lane.Return)break;
+                    goods[lane.Material]=lane.Return;
+                    int room=slots+(reserveWarper && goods.ContainsKey(GameIds.SpaceWarper)?1:0);
+                    if(goods.Count>room)break;
+                    int towers=1+count[j+1],total=goods.Count+used[j+1];
+                    int pivot=lanes[(start+j+1)/2].Target;
+                    long length=span[j+1];
+                    for(int k=start;k<=j;k++)length+=Math.Abs(lanes[k].Target-pivot);
+                    if(towers>count[start] || towers==count[start] &&
+                        (total>used[start] || total==used[start] && length>span[start]))continue;
+                    count[start]=towers;used[start]=total;span[start]=length;end[start]=j+1;
+                }
+            }
+            var result=new List<List<TowerLane>>();
+            for(int i=0;i<n;i=end[i]){
+                var pack=new List<TowerLane>();
+                for(int j=i;j<end[i];j++)pack.Add(lanes[j]);
+                result.Add(pack);
+            }
+            return result;
+        }
         List<List<TowerLane>> PackTowers(TowerLane[] lanes){
             int maxPorts=s.WestBank?12:6;
             int baseSlots=s.Dock==1?4:(s.DockWarper?4:5);
+            if(s.WestBank && (Joint!=null || s.IntegratedMall))
+                return SharedBank(lanes,baseSlots,s.Dock==2 && s.DockWarper);
             var packs=new List<List<TowerLane>>();
             var current=new List<TowerLane>();
             var distinct=new HashSet<int>();
@@ -118,6 +154,11 @@ namespace FactoryCompass {
             return packs;
         }
         void Docks(){
+            if(s.Inlets!=null){FitInlets();return;}
+            TowerPorts();
+        }
+
+        void TowerPorts(){
             if(s.Dock==0)return;
             var demand=parts.Where(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>1&&b.parameters[0]>0&&
                 b.outputObj!=null&&b.inputObj==null&&!one.Discharge.ContainsKey(b.index)&&!one.SideOutlets.ContainsKey(b.index)).ToArray();

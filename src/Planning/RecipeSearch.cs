@@ -92,6 +92,12 @@ namespace FactoryCompass {
         }
         void AddRegular(AutoPlan model,SupplyChain plan,int cost,HashSet<int> automatic){
             var feeds=Inputs(plan);
+            // An upstream cut can remove a pinned material entirely. Keep
+            // the UI preference, but do not change transport on unrelated pages.
+            var pins=model.Stock.Inlets;
+            if(pins!=null && !pins.Choices.Keys.Any(id=>feeds.ContainsKey(id) ||
+                (model.Stock.Spray!=0||AutomaticCoating) && id==GameIds.Proliferator(model.Stock.Grade)))
+                model.Stock.Inlets=null;
             automatic.IntersectWith(feeds.Keys);
             if(automatic.Any(id=>!Covers(id,feeds[id])))return;
             var path=plan.Steps.ToDictionary(n=>n.Id,n=>n.Recipe.Id);

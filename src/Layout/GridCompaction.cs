@@ -9,6 +9,13 @@ namespace FactoryCompass
         internal ChainSheets CompactLoop(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts)
         {
             if (!SpecialLine || !AutoPlan.Verified(this)) return this;
+            var original=ContractLoopGrid(model,equipment,stop,ref forecasts);
+            return original.FitReturnRows(model.Recipes,equipment,IsFractionator?null:model.Recipes.Loops[LoopRecipe],
+                model.Family,stop,ref forecasts);
+        }
+
+        ChainSheets ContractLoopGrid(AutoPlan model, Stock equipment, Func<bool> stop, ref int forecasts)
+        {
             if (stop()) throw new OperationCanceledException();
             try
             {

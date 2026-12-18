@@ -18,6 +18,7 @@ namespace FactoryCompass {
             var rows=new List<string>{(quantities?"3|":extra?"2|":"1|")+set.Couriers+"|"+Numbers(set.Dispatch.OrderBy(n=>n))};
             if(set.Modular)rows[0]=(set.BeltCopies?"5|0||":"4|0||")+string.Join(",",set.ExternalRates.OrderBy(p=>p.Key).Select(p=>
                 p.Key+"="+p.Value.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+            if(set.Grouped || set.Modular && set.ReducedPages)rows[0]=(set.BeltCopies?"7":"6")+rows[0].Substring(1)+(set.BeltCopies?"":"|"+set.EncodeWires());
             for(int i=0;i<set.Layouts.Pages.Count;i++){
                 var row=set.Layouts.Strips[i];
                 rows.Add(set.Level[i]+"|"+row.Form+"|"+Numbers(row.Feeds)+"|"+
@@ -35,14 +36,16 @@ namespace FactoryCompass {
             var rows=File.ReadAllLines(index);
             if(rows.Length<2||rows.Length>LayoutLimits.Pages+1||p.Choice.Length!=rows.Length+1)throw new InvalidDataException("分页记录不完整");
             var header=rows[0].Split('|');int bots;
-            bool belts=header[0]=="5";
-            bool modules=belts||header[0]=="4";
-            if(header.Length!=(modules?4:3)||!modules&&header[0]!="1"&&header[0]!="2"&&header[0]!="3"||!int.TryParse(header[1],out bots)||bots<0||bots>100000)
+            bool grouped=header[0]=="6"||header[0]=="7";
+            bool belts=header[0]=="5"||header[0]=="7";
+            bool modules=grouped||belts||header[0]=="4";
+            if(header.Length!=(header[0]=="6"?5:modules?4:3)||!modules&&header[0]!="1"&&header[0]!="2"&&header[0]!="3"||!int.TryParse(header[1],out bots)||bots<0||bots>100000)
                 throw new InvalidDataException("配送记录无效");
             var set=new ChainSheets(World.ReadFacilities()){Variant=p.Variant,Bots=p.Choice[1]=='D',Balanced=p.Choice[0]=='P',Joined=p.Choice[0]!='S',Couriers=bots};
             set.Dispatch.UnionWith(ReadIds(header[2]));
             if(modules){
-                if(!p.Factory||rows.Length<3||p.Choice.Skip(2).Any(c=>c!='7'))throw new InvalidDataException("产线分页记录无效");
+                if(!p.Factory||p.Choice.Skip(2).Any(c=>c!='7'))throw new InvalidDataException("产线分页记录无效");
+                set.Grouped=grouped;
                 foreach(var field in header[3].Split(new[]{','},StringSplitOptions.RemoveEmptyEntries)){
                     var pair=field.Split('=');
                     if(pair.Length!=2)throw new InvalidDataException("外接需求无效");
@@ -137,6 +140,7 @@ namespace FactoryCompass {
                 set.Level.Add(int.Parse(row[0]));set.Layouts.Pages.Add(CheckCopy(bp));set.Layouts.Strips.Add(info);set.Layouts.Delivery.Add(set.Bots);
             }
             foreach(var g in set.Layouts.Pages.SelectMany(b=>b.buildings).GroupBy(b=>(int)b.itemId))set.Layouts.Bill[g.Key]=g.Count();
+            if(header[0]=="6")set.RestoreWires(header[4]);
             if(bots!=0)set.Layouts.Bill[GameIds.LogisticsBot]=bots;
             string key=Revision(set,spec);
             if(!Path.GetFileName(folder).EndsWith(" "+key,StringComparison.Ordinal)||set.Key!=p.Choice)throw new InvalidDataException("原图或说明有修改，请改用整套选型");

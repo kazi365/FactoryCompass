@@ -89,6 +89,7 @@ namespace FactoryCompass
             foreach (var c in paths.Where(c => c.Sources.Count == 1 && c.Sinks.Count == 1 &&
                 !c.Finish && !c.External && !c.Byproduct && !c.Sinks[0].Spray).ToList())
             {
+                if(s.FoldPorts && joinsDirect.Count>=s.FoldLinks)break;
                 var a = c.Sources[0].Row; var b = c.Sinks[0].Row;
                 var left = map[a]; var right = map[b];
                 if (a.N.Kind > 1 || b.N.Kind > 1 || a.Jobs.Count != 1 || b.Jobs.Count != 1 ||
@@ -222,6 +223,14 @@ namespace FactoryCompass
             if(SharedCoating)gap=3+Refinement%3;
             else if(Refinement>=2)gap=Refinement==3?2:1;
             int across = Math.Max(blocks.Max(b => b.Width), ink ? targetSpan / 2 : targetSpan);
+            // A shorter packing window can leave enough space for a short
+            // process next to a later row rather than on a shelf by itself.
+            // Keep the original belt partition and the widest block intact.
+            if (Fit==RowFit.ShorterRows)
+            {
+                gap=Math.Min(gap,3);
+                across=Math.Max(blocks.Max(b=>b.Width),targetSpan-3*Pitch(1));
+            }
             var halves = ink ? Colour(blocks) : new[] { blocks.AsEnumerable() };
             var panels = new[] { new List<Shelf>(), new List<Shelf>() };
             int[] heights = new int[2], widths = new int[2];
@@ -395,7 +404,16 @@ namespace FactoryCompass
         TapRun TapSpan(Route tap, PatchBoard board)
         {
             var b = tap.Row;
-            if (tap.Dy == 0) throw new InvalidOperationException("侧向研究站出带");
+            if (tap.Dy == 0) {
+                // A six-input lab has no free north/south socket. Its dedicated
+                // east sorter needs a real, reserved belt cell on the board.
+                if(!s.FoldPorts || !tap.Out || b.N.Kind!=2 || b.Units.Count!=1)
+                    throw new InvalidOperationException("侧向研究站出带");
+                tap.Begin = tap.End = b.Offset + 3;
+                int stub=board.At(tap.Begin,b.Y);
+                board.Reserve(stub);
+                return new TapRun{ Tap=tap,Lo=stub,Hi=stub };
+            }
             int side = tap.Dy > 0 ? 0 : 2;
             int x = (int)Math.Round(Position(b,b.Units.First(),side,tap.Port).X);
             int end = x + b.Width;
@@ -419,6 +437,7 @@ namespace FactoryCompass
 
         double GateTarget(Circuit c)
         {
+            if(Joint!=null && Joint.FollowConsumer)return c.Sinks.First(r=>r.Spray).Y;
             if(!SharedCoating || Refinement%3!=0)return c.Sources.Concat(c.Sinks).Average(r=>r.Y);
             // Bias the gate towards the last production row. If there are
             // plain consumers they must see the output before it is coated.
@@ -449,11 +468,14 @@ namespace FactoryCompass
                     Math.Max(last + 2,(int)Math.Round(GateTarget(c))));
                 last = y;
                 int sign = c.Sinks.Where(r=>r.Spray).Average(r=>r.Row.Offset) < drugColumn ? -1 : 1;
-                for (int k = -2; k <= 3; k++) board.Reserve(board.At(drugColumn+k*sign,y),k>=0);
+                // The output needs two straight cells. A turn on the first
+                // one overlaps the native coater, even on level ground.
+                int lead=Joint==null?2:1;
+                for (int k = -lead; k <= 3; k++) board.Reserve(board.At(drugColumn+k*sign,y),k>=0);
                 var spray = Piece(s.Take(new[] { GameIds.SprayCoater }),drugColumn + sign,y,sign == 1 ? 90 : 270);
                 spray.inputFromSlot = spray.outputFromSlot = 15;
                 spray.inputToSlot = spray.outputToSlot = 14;
-                gates[c] = new TapRun { Lo = board.At(drugColumn-2*sign,y), Hi = board.At(drugColumn+3*sign,y) };
+                gates[c] = new TapRun { Lo = board.At(drugColumn-lead*sign,y), Hi = board.At(drugColumn+3*sign,y) };
             }
             one.Drug = GameIds.Proliferator(s.Grade);
             if (!s.Unlocked(one.Drug) || !s.Unlocked(GameIds.SprayCoater))
@@ -555,6 +577,7 @@ namespace FactoryCompass
                 }
             }
             c.Segments = run.Tracks.Where(t=>t.Tap!=null).Select(t=>t.Tap).ToList();
+            if(Sketch!=null && Sketch.Coupled && !ReplayTracks(run,Sketch.Priority) && Sketch.Mode<0) OrderTracks(run,board);
             OrientSpans(run,board);
             return run;
         }
@@ -650,7 +673,7 @@ namespace FactoryCompass
                 throw new InvalidOperationException("固定设备和分拣接点已超过候选上限");
         }
 
-        void PackLine()
+        List<Block> PrepareShelves(bool blocksOnly=false)
         {
             ink = coatCount > 0;
             var blocks = Blocks();
@@ -664,11 +687,25 @@ namespace FactoryCompass
             if (s.WestBank && s.Shelves==8) border=2;
             if(SharedCoating)border=s.WestBank?2:3+Refinement%2;
             else if(Refinement>=2)border=Refinement==2?1:2;
-            if (aligned) PlaceSpine(blocks);
+            if(blocksOnly)return blocks;
+            if(Sketch!=null && Joint!=null){
+                RestoreFold(blocks);
+                return blocks;
+            }
+            if (s.FoldPorts && Joint!=null && !ink) new FoldRows(this,blocks,Joint.Seed).Place(this,blocks,Joint.Seed);
+            else if (Joint!=null) new BatchOrder(this,blocks,Joint.Seed).Arrange(this,Joint.Seed);
+            else if (aligned) PlaceSpine(blocks);
             else PlaceShelves(blocks,paths.Any(c=>c.Trunk)?5:border,border);
             if (s.TightShelves || s.Shelves >= 5 && (!ink || s.Shelves%2==0)) ImproveBlocks(blocks);
+            if (Fit>=RowFit.Flush && !aligned) ReflowShelves(border);
+            return blocks;
+        }
+
+        List<NetRun> PinShelves(out PatchBoard board)
+        {
+            var blocks=PrepareShelves();
             if (boardWidth * boardTop > 30000) throw new InvalidOperationException("混排超出搜索范围");
-            var board = new PatchBoard(boardWidth,boardTop,s.WestBank);
+            board = new PatchBoard(boardWidth,boardTop,s.WestBank);
             foreach (var block in blocks) PlaceMachines(block,board);
             foreach (var c in joinsDirect)
             {
@@ -692,8 +729,16 @@ namespace FactoryCompass
                 }
             }
             var gates = aligned ? null : PaintGates(board);
-            var nets = paths.Select(c => ConnectNet(c,board,gates)).ToList();
+            var nets = new List<NetRun>();
+            foreach (var path in paths) nets.Add(ConnectNet(path,board,gates));
             if(MaxArea!=int.MaxValue || MaxParts!=int.MaxValue)CheckShelfRoom(nets);
+            return nets;
+        }
+
+        void PackLine()
+        {
+            PatchBoard board;
+            var nets=PinShelves(out board);
             board.Connect();
             foreach (var run in nets) EmitRun(run,board);
             if (aligned) Coating();

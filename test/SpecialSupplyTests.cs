@@ -108,10 +108,83 @@ public static partial class ChainTests {
         }
     }
 
+    static int CheckReturnLayout(ChainSheets before,ChainSheets after,Stock s){
+        int id=before.SpecialProduct;
+        var old=before.Layouts.Pages.Single();
+        var bp=after.Layouts.Pages.Single();
+        var copy=RoundTrip(bp);
+        Layout.Validate(copy);Layout.ValidatePowerClearance(copy);GridCheck(copy);
+        if(s.Spray>0)AssertStraightSprayExit(copy);
+        A(before.Capacity[id]==after.Capacity[id] && before.Units[id].Count==after.Units[id].Count &&
+            before.FeedSplitters==after.FeedSplitters && before.FeedPilers==after.FeedPilers &&
+            before.Discharge.Count==after.Discharge.Count && before.SideOutlets.Count==after.SideOutlets.Count,
+            "special loop sizing and outlets");
+        A(bp.dragBoxSize_x<=old.dragBoxSize_x && bp.dragBoxSize_y<=old.dragBoxSize_y &&
+            Layout.Approaches(copy).Fits(Layout.Approaches(old)),"special return envelope");
+        if(before.Area==after.Area)return 0;
+        A(before.DominantLayout(after) && Layout.AccessibleEnds(copy),"special return cost and leads");
+        AssertPublished(after,s);
+        return 1;
+    }
+
+    static void DedicatedProcessChecks(Planner planner,Stock basic){
+        var s=basic.Fresh();
+        s.Single=false;s.Factory=true;s.LabDepth=1;s.Feed=2;s.Shape=1;
+        s.Tier=1;s.BeltTier=3;s.ArmTier=4;s.CanDeliver=true;
+        int count=0;
+        foreach(int mode in new[]{1,2})foreach(int id in new[]{6005,6006,1114,1123,1121,1122}){
+            s.Mode=mode;
+            var plan=Build(planner,s,new Dictionary<int,int>{{id,12}},5);
+            var raw=s.Fresh();raw.KeepLanes=true;
+            var split=ChainSheets.Make(plan,raw);
+            var joined=ChainSheets.Make(plan,s);
+            var page=RoundTrip(joined.Layouts.Pages.Single());
+            Layout.Validate(page);Layout.ValidatePowerClearance(page);GridCheck(page);
+            foreach(var arm in page.buildings.Where(b=>Stock.IsArm(b.itemId)&&b.filterId==id&&
+                b.inputObj.itemId==GameIds.ParticleCollider&&b.outputObj.itemId==GameIds.SmallStorage))
+                A(Math.Abs(arm.localOffset_y2-arm.localOffset_y)>2.3&&Math.Abs(arm.localOffset_x2-arm.localOffset_x)<1,
+                    "collider output socket too close");
+            A(split.Layouts.Pages.Count>1&&joined.Area<=split.Area&&joined.Parts<=split.Parts&&
+                joined.Units[id].Count==split.Units[id].Count&&joined.Couriers<=split.Couriers&&
+                joined.TransportBound>=.999999&&Layout.AccessibleEnds(page),"join dedicated stage "+id);
+            var trial=joined.Forecast(plan,s);
+            A(AutoPlan.Safe(trial)&&trial.Fulfilment>=.999999,"joined process supply "+id);
+            var limits=s.Fresh();
+            limits.Limit=joined.Parts;
+            A(ChainSheets.Make(plan,limits).Layouts.Pages.Count==1,"allow exactly full process page");
+            limits.Limit--;
+            var capped=ChainSheets.Make(plan,limits);
+            A(capped.Layouts.Pages.Count>1&&capped.LargestPage<=limits.Limit,"dedicated process page cap");
+            limits.Limit=0;limits.SiteWidth=page.dragBoxSize_x-1;
+            A(ChainSheets.Make(plan,limits).Layouts.Pages.Count>1,"dedicated process site width");
+            count++;
+        }
+        // 400/min fits a fast belt. Neither a 360/min belt nor a depot
+        // with 4 items per trip and 6 m/s can feed the whole row.
+        s.Mode=1;
+        var labs=Build(planner,s,new Dictionary<int,int>{{6001,20}},20);
+        A(ChainSheets.Make(labs,s).Layouts.Pages.Count==1,"full lab bank on fast belt");
+        s.BeltTier=1;
+        A(ChainSheets.Make(labs,s).Layouts.Pages.Count>1,"preserve parallel slow belts");
+        s.Mode=2;s.BeltTier=3;s.Carry=4;s.CourierSpeed=6;
+        A(ChainSheets.Make(labs,s).Layouts.Pages.Count>1,"preserve parallel supply boxes");
+        // Even with sufficient nominal capacity the shared depot's arrival
+        // schedule can leave the far end short during the measured window.
+        s.LabDepth=3;s.Carry=8;
+        foreach(int id in new[]{1117,1130})foreach(int tier in new[]{3,4}){
+            s.ArmTier=tier;
+            var plan=Build(planner,s,new Dictionary<int,int>{{id,30}},8);
+            var stage=ChainSheets.Make(plan,s);
+            A(AutoPlan.Safe(stage.Forecast(plan,s)),"delivery rate at the last machine "+id+"/"+tier);
+        }
+        Console.WriteLine("Dedicated stages OK: {0} single pages, rate, area, limits, belt and courier capacity",count);
+    }
+
     public static void SpecialSupplyChecks(string file){
         Stock basic;
         var planner=Vanilla(file,out basic);
-        int lines=0,runs=0;
+        DedicatedProcessChecks(planner,basic);
+        int lines=0,runs=0,shortRings=0,shortLoops=0;
         foreach(int tier in new[]{1,2,3,4}){
             var s=basic.Fresh();
             s.BeltTier=tier==4?1:tier;s.ArmTier=tier;
@@ -122,17 +195,22 @@ public static partial class ChainTests {
             s.Fractionate=true;
             foreach(int target in new[]{3,180,1800}){
                 if(target==1800&&tier==1)continue; // more than ten unstacked rings
-                runs+=CheckSpecialInputs(ChainSheets.FractionateOne(s,target),s);lines++;
+                var q=ChainSheets.FractionateOne(s,target);
+                shortRings+=CheckReturnLayout(ChainSheets.BuildFractionateOne(s,target),q,s);
+                runs+=CheckSpecialInputs(q,s);lines++;
             }
             s.Fractionate=false;
             foreach(int id in new[]{GameIds.Hydrogen,GameIds.Graphite,GameIds.RefinedOil}){
                 s.LoopRecipe=id==GameIds.RefinedOil?121:58;
                 var q=ChainSheets.LoopOne(planner,s,planner.Loops[s.LoopRecipe],id,180,k=>k);
+                shortLoops+=CheckReturnLayout(ChainSheets.BuildLoopOne(planner,s,planner.Loops[s.LoopRecipe],id,180,k=>k),q,s);
                 runs+=CheckSpecialInputs(q,s);lines++;
                 if(tier==3&&id==GameIds.RefinedOil)RefinerySorterMargin(q,s);
             }
         }
         FractionBottleneck(basic);
+        A(shortRings>0 && shortLoops>0,"compact both ring and refinery returns");
+        Console.WriteLine("Tighter return layouts: {0} fractionation and {1} refinery",shortRings,shortLoops);
         Console.WriteLine("Special supply OK: {0} layouts, {1} feed cases, slow return, cold start and sorter checks",lines,runs);
     }
 }

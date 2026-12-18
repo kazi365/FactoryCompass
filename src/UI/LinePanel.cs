@@ -54,12 +54,10 @@ namespace FactoryCompass {
                 return;
             }
             Label(host,"物流接入",16,13,76,30,13,Ice);
-            ChoiceList(host,94,13,203,32,new[]{"纯带","行星物流站","星际物流站"},lineUi.StationMode,k=>{
-                if(k!=0&&!World.Item(k==1?GameIds.PLS:GameIds.ILS)){Alert("该物流站尚未解锁");return;}
-                lineUi.Detail=LogisticsDetail.None;lineUi.StationMode=k;Schedule();
-            });
-            if(ready&&lineUi.Displayed.Pick.Modular)Label(host,SplitSummary(lineUi.Displayed),314,13,280,32,13,Blue);
-            else if(lineUi.StationMode==0)Label(host,"使用传送带接入原料",314,13,163,32,13,Mute);
+            TransportSelector(host,94,13,203,32,true);
+            if(lineUi.Ports.Count>0)Label(host,PortSummary(),314,13,385,32,13,Blue);
+            else if(ready&&lineUi.Displayed.Pick.Modular)Label(host,SplitSummary(lineUi.Displayed),314,13,280,32,13,Blue);
+            else if(lineUi.StationMode==0)Label(host,lineUi.BeltOnly?"仅使用传送带进料":"自动选择接入方式，必要时使用物流塔",314,13,368,32,13,Mute);
             else if(lineUi.DockSide!=1)Label(host,"同料满带可自动集装进塔",314,13,276,32,13,Mute);
             if(lineUi.StationMode==0){
                 Label(host,"成品出口",16,51,76,30,13,Mute);

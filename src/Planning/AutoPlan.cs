@@ -194,6 +194,17 @@ namespace FactoryCompass
         internal sealed class Result
         {
             internal ChainSheets Pick;
+            internal ChainSheets AlternativePages;
+            internal Stock AlternativeEquipment;
+            internal ConstructionCost AlternativeCost;
+            internal void SwitchPages(){
+                if(AlternativePages==null)return;
+                var old=Pick;Pick=AlternativePages;AlternativePages=old;
+                var cost=Current;Current=AlternativeCost;AlternativeCost=cost;
+                if(AlternativeEquipment!=null){
+                    var previous=Equipment;Equipment=AlternativeEquipment;AlternativeEquipment=previous;
+                }
+            }
             internal ConstructionCost Current;
             internal System.Collections.ObjectModel.ReadOnlyCollection<ConstructionCost> Alternatives;
             internal HashSet<int> AutomaticFeeds=new HashSet<int>();
@@ -285,7 +296,9 @@ namespace FactoryCompass
                     }
                     if(Probes!=null)Probes.Checked.Add(q.Layouts);
                 }
+                if(Stock.Inlets!=null)q.CheckInlets(Stock);
                 q.Raw=RawValuation.Total(Recipes,q.NetInlets);
+                if(result.AlternativePages!=null)result.AlternativePages.Raw=q.Raw;
             }
             TraceChoice("Publish",result);
             output(result);
@@ -409,9 +422,9 @@ namespace FactoryCompass
 
         internal Result SolveOne(int size, Func<bool> stop)
         {
-            var planar=FloorChoices(stop);
+            var planar=Stock.Inlets==null?FloorChoices(stop):new List<ChainSheets>();
             Result fallback=null;
-            if(Product==GameIds.BlueMatrix && (Stock.Limit>0&&Stock.Limit<=300 || ChainSheets.MayRepeat(Stock))
+            if(Stock.Inlets==null && Product==GameIds.BlueMatrix && (Stock.Limit>0&&Stock.Limit<=300 || ChainSheets.MayRepeat(Stock))
                 && Layout.CanPackBlue(Chain,Stock)){
                 try{
                     var stock=Stock.Fresh();
@@ -927,6 +940,8 @@ namespace FactoryCompass
                     }catch(InvalidOperationException ex){
                         if(!canPage||Chain==null&&!(ex is MachineBudgetExceeded))throw;
                         if(ex is MachineBudgetExceeded)splitReason="设备件数超限";
+                        else if(ex.Message.StartsWith("产线过宽"))splitReason="原排布跨纬线";
+                        else if(ex is SiteTooSmall)splitReason="场地宽高受限";
                     }
                     if(canceled())return;
                     if(regular!=null&&Verified(regular.Pick)&&ChainSheets.FitsPage(regular.Pick.Layouts.Pages[0],Stock)){
@@ -958,8 +973,21 @@ namespace FactoryCompass
                         if (regular == null) throw;
                         throw new InvalidOperationException("单页方案：" + (regular.Pick==null?regular.Problem:Rejection(regular.Pick)) + " 拆页方案：" + ex.Message, ex);
                     }
-                    if(!canceled())output(new Result{Pick=group,Equipment=chosen,Complete=true,SplitReason=splitReason,
-                        Tested=group.ModuleCandidates+(regular==null?0:regular.Tested),Forecasts=group.ModuleTrials+(regular==null?0:regular.Forecasts)});
+                    if(!canceled()){
+                        var result=new Result{Pick=group,Equipment=chosen,Complete=true,SplitReason=splitReason,
+                            Tested=group.ModuleCandidates+(regular==null?0:regular.Tested),Forecasts=group.ModuleTrials+(regular==null?0:regular.Forecasts)};
+                        // RecipeSearch prepares placement options only after the
+                        // final compacted winners have been selected.
+                        if(Probes==null){
+                            var placed=group.ReducePages(this,canceled,ref result.Tested,ref result.Forecasts);
+                            if(placed!=group){
+                                result.AlternativePages=placed;
+                                result.AlternativeEquipment=placed.PageEquipment;
+                                result.SwitchPages();
+                            }
+                        }
+                        output(result);
+                    }
                     return;
                 }
                 Chain = new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false);

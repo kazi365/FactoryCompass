@@ -68,18 +68,18 @@ namespace FactoryCompass {
                 return;
             }
             var area=Box(parent,"List",x,y,w,h);
-            var viewport=Box(area,"Viewport",0,0,w-15,h);
-            Fill(viewport,Ink,true);
+            var viewport=Box(area,"Viewport",0,0,w-9,h);
+            Fill(viewport,C(0x000000,0f),true);
             viewport.gameObject.AddComponent<RectMask2D>();
             float start;offsets.TryGetValue(key,out start);
             start=Mathf.Clamp(start,0,length-h);
-            var content=Box(viewport,"Rows",0,-start,w-15,length);
+            var content=Box(viewport,"Rows",0,-start,w-9,length);
             var scroll=area.gameObject.AddComponent<ScrollRect>();
             scroll.content=content;scroll.viewport=viewport;scroll.inertia=false;
             scroll.horizontal=false;scroll.vertical=true;scroll.movementType=ScrollRect.MovementType.Clamped;
             scroll.scrollSensitivity=pitch*2.8f;
-            var rail=Round(area,w-11,0,11,h,Strip,4,true);
-            var knob=Round(rail,0,0,11,h,Blue,4,true);
+            var rail=Round(area,w-6,2,5,h-4,C(0x13263b,.65f),2,true);
+            var knob=Round(rail,0,0,5,h-4,C(0x4b86b4,.78f),2,true);
             knob.pivot=new Vector2(.5f,.5f);knob.sizeDelta=Vector2.zero;knob.anchoredPosition=Vector2.zero;
             var bar=rail.gameObject.AddComponent<Scrollbar>();
             bar.targetGraphic=knob.GetComponent<Image>();bar.handleRect=knob;
@@ -101,7 +101,7 @@ namespace FactoryCompass {
                 }
                 for(int row=first;row<end;row++){
                     if(live.ContainsKey(row))continue;
-                    var item=Box(content,"Row",0,row*pitch,w-15,pitch);
+                    var item=Box(content,"Row",0,row*pitch,w-9,pitch);
                     live.Add(row,item);draw(item,row);
                 }
             };

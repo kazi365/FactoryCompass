@@ -110,9 +110,6 @@ namespace FactoryCompass {
                 }
                 c.Add(new Formula{Id=r.ID,Type=(int)r.Type,Ticks=r.TimeSpend,In=r.Items,Qty=r.ItemCounts,Out=r.Results,Yield=r.ResultCounts,Productive=r.productive});
             }
-            // Raw harvests, gas giant outputs, fractionation and ray reception are supply boundaries by default.
-            for(int i=GameIds.Water;i<=GameIds.LastRawResource;i++) c.External.Add(i);
-            c.External.UnionWith(new[]{GameIds.Hydrogen,GameIds.Deuterium,GameIds.Photon});
             return c;
         }
     }

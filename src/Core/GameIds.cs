@@ -26,6 +26,7 @@ namespace FactoryCompass {
         internal const int Glass = 1110;
         internal const int Prism = 1111;
         internal const int PlasmaExciter = 1401;
+        internal const int SulfuricAcid = 1116;
         internal const int OrganicCrystal = 1117;
         internal const int Hydrogen = 1120;
         internal const int Deuterium = 1121;

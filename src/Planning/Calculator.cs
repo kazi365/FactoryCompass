@@ -19,7 +19,8 @@ namespace FactoryCompass {
             if(!planner.Recipes.ContainsKey(id)) { Alert("该物品按外接原料处理。"); return; }
             if(desk.Return!=null)desk.Return(false);
             ClearSupplyContext();
-            if(id!=lineUi.Product){manualLoop=0;planner.Choices.Clear();lineUi.Folded.Clear();Top("route");lineUi.Fractionate=false;lineUi.LoopRecipe=0;}
+            if(id!=lineUi.Product){ResetInlets();manualLoop=0;planner.Choices.Clear();lineUi.LastSources.Clear();
+                planner.External.Clear();desk.Inside.Clear();Top("entries");lineUi.Folded.Clear();Top("route");lineUi.Fractionate=false;lineUi.LoopRecipe=0;}
             ResetPlanTabs();RememberProduct(id);planner.Chain=true;lineUi.Product=id; Top("materials");Top("intakes");ResetLists(); Go(Page.Calc);
         }
 
@@ -78,8 +79,7 @@ namespace FactoryCompass {
         void ResetLists(){Top("steps");Top("related");Top("supply");}
         void Defaults() {
             manualLoop=0;planner.Preference=RoutePreference.Standard;ApplyGrade(3);planner.Tier=4; planner.ByType.Clear();planner.ByProduct.Clear(); planner.Spray=0; planner.Chain=true; planner.Choices.Clear(); planner.External.Clear();
-            for(int i=GameIds.Water;i<=GameIds.LastRawResource;i++) planner.External.Add(i);
-            planner.External.UnionWith(new[]{GameIds.Hydrogen,GameIds.Deuterium,GameIds.Photon}); lineUi.Seconds=false; rateField.text="90"; ResetLists();Dirty();
+            ResetInlets();lineUi.LastSources.Clear();desk.Inside.Clear();lineUi.BeltOnly=false;lineUi.Seconds=false; rateField.text="90"; ResetLists();Dirty();
         }
         void ToggleUnit() {
             double n;

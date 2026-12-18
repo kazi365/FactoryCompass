@@ -159,7 +159,7 @@ namespace FactoryCompass {
                     q=p.Pick.PolishPage(p.Sub,p.Setup,stop,true,ref forecasts,null,shared);
                     if(samples!=null && samples.Polished.Count<256)samples.Polished.Add(key,q);
                 }
-                if(q==p.Pick||!AutoPlan.Verified(q)||!q.TowerIn||!q.TowerOut||
+                if(q==p.Pick||!AutoPlan.Verified(q)||!q.IntakeNetwork||!q.TowerOut||
                     !ModuleOutputs(q.Layouts.Pages.Single()).SetEquals(p.Exports.Keys.Concat(q.Surplus.Keys))||
                     p.Group.Any(n=>PlantBalance.At(q.Trial.Delivered,n.Id)*p.Copies<n.Rate*FlowResult.Target))continue;
                 pages[pages.IndexOf(p)]=new ModulePage{Pick=q,Setup=p.Setup,Sub=p.Sub,Exports=p.Exports,
@@ -167,17 +167,141 @@ namespace FactoryCompass {
             }
         }
 
-        internal enum ModulePass { Initial, SharedCoating, SmallPages }
+        static int BeltBends(BlueprintData page){
+            return page.buildings.Count(b=>Stock.IsBelt(b.itemId) && b.outputObj!=null &&
+                Stock.IsBelt(b.outputObj.itemId) && b.outputObj.outputObj!=null && b.yaw!=b.outputObj.yaw);
+        }
+
+        // Keep each tower's local/remote cargo and reserved warper slot.
+        // A slot can be served by more than one belt. Check the throughput
+        // of the individual port stubs as well as the station parameters.
+        static bool SamePortLoads(BlueprintData a,BlueprintData b){
+            if(!Layout.SameStationService(a,b))return false;
+            return PortLoads(a).SequenceEqual(PortLoads(b));
+        }
+
+        static IEnumerable<Tuple<int,int,int>> PortLoads(BlueprintData page){
+            foreach(var t in page.buildings.Where(x=>Layout.Tower(x.itemId))){
+                foreach(var stub in page.buildings.Where(x=>x.inputObj==t || x.outputObj==t)
+                    .OrderBy(x=>x.inputObj==t?x.inputFromSlot:x.outputToSlot))
+                    yield return Tuple.Create((int)stub.itemId,stub.parameters[0],
+                        stub.parameters.Length>1?stub.parameters[1]:0);
+            }
+        }
+
+        // A repeated group is one physical design. Keep the partition,
+        // exact material budget, tier and number of copies fixed. In
+        // particular, independent copies cannot exchange intermediates.
+        static ModulePage FitBank(ModulePage page,BlueprintData original,SupplyChain plan,Func<bool> stop,ref int forecasts){
+            var old=page.Pick;
+            if(!old.replay || old.Planar || page.Setup.PreferHistory || !AutoPlan.Verified(old))return page;
+            var stock=old.ReplayStock(page.Setup);
+            bool belts=old.Docks==0;
+            ChainSheets best=null;
+            int runs=old.shelfMode>0 || belts?3:1;
+            for(int k=0;k<runs;k++){
+                if(stop())throw new OperationCanceledException();
+                try{
+                    var trial=stock.Fresh();
+                    if(k>0 && trial.Shelves==0)trial.Shelves=k;
+                    if(!belts && !trial.WestBank)trial.ShortDock=true;
+                    var fit=k==0?RowFit.Slide:k==1?RowFit.Flush:RowFit.OneLane;
+                    var next=AssembleOne(page.Sub,trial,false,true,null,true,null,
+                        k==0?old.routePass:k+1,best==null?old.Area-1:best.Area,old.Parts,fit);
+                    var bp=next.Layouts.Pages[0];
+                    if(next.Area>=old.Area || bp.dragBoxSize_x>original.dragBoxSize_x ||
+                        bp.dragBoxSize_y>original.dragBoxSize_y || !FitsPage(bp,stock) ||
+                        next.Coaters!=old.Coaters || !old.DominantLayout(next) ||
+                        BeltBends(bp)>BeltBends(original) || next.Docks!=old.Docks || next.Units.Count!=old.Units.Count ||
+                        next.Units.Any(p=>!old.Units.ContainsKey(p.Key)||p.Value.Count!=old.Units[p.Key].Count))continue;
+                    if(belts){
+                        if(!Layout.AccessibleEnds(bp) || !Layout.Approaches(bp).Fits(Layout.Approaches(original)))continue;
+                    }else{
+                        CapModuleSlots(plan,bp,page.Exports,next.NetInlets);
+                        if(!next.IntakeNetwork || !next.TowerOut || !SamePortLoads(original,bp) ||
+                            next.Facilities.Warnings>old.Facilities.Warnings ||
+                            Layout.CompactTowers(bp) && !Layout.CompactTowers(original) ||
+                            !ModuleOutputs(bp).SetEquals(page.Exports.Keys.Concat(next.Surplus.Keys)))continue;
+                    }
+                    if(best==null || next.Area<best.Area || next.Area==best.Area && next.Parts<best.Parts)best=next;
+                }catch(InvalidOperationException){}catch(InvalidDataException){}
+            }
+            if(best==null)return page;
+            if(stop())throw new OperationCanceledException();
+            try{
+                best.Layouts.Pages[0]=RoundTripModule(best.Layouts.Pages[0],belts,stock.Inlets);
+                forecasts++;
+                best.Trial=best.Forecast(page.Sub,stock,stop,false,0,true);
+                if(!AutoPlan.Verified(best) || page.Group.Any(n=>
+                    PlantBalance.At(best.Trial.Delivered,n.Id)*page.Copies<n.Rate*FlowResult.Target))return page;
+                return new ModulePage{Pick=best,Setup=stock,Sub=page.Sub,Exports=page.Exports,
+                    Copies=page.Copies,Group=page.Group,Missing=best.Missing};
+            }catch(InvalidOperationException){}catch(InvalidDataException){}
+            return page;
+        }
+
+        internal enum ModulePass { Initial, SharedCoating, SmallPages, RowFit }
+        // A shorter trunk can change how a shared outlet divides scarce
+        // material. Compare whole factories, not the nominal page rates.
+        // Only unchanged pages with exactly equal budgets may be reused.
+        bool KeepsLimitedOutput(ChainSheets next,AutoPlan model,Stock equipment,
+            Dictionary<int,double> feed,Func<bool> stop,ref int forecasts){
+            if(feed.Count==0)return true;
+            int primary=feed.OrderByDescending(p=>p.Value).ThenBy(p=>p.Key).First().Key;
+            var limits=new Dictionary<int,double>(feed);
+            limits[primary]*=.5;
+            var observations=new ModuleSamples();
+            for(int i=0;i<(feed.Count==1?1:2);i++){
+                if(stop())throw new OperationCanceledException();
+                if(i==1)foreach(var p in feed)limits[p.Key]=p.Value*.5;
+                forecasts+=2;
+                var before=ForecastModuleSupply(model.Chain,equipment,limits,stop,SupplyWindow,SupplyWindow/2,null,observations);
+                var after=next.ForecastModuleSupply(model.Chain,equipment,limits,stop,SupplyWindow,SupplyWindow/2,null,observations);
+                if(after.FatalBlocked>before.FatalBlocked || after.SteadySideBlocked>before.SteadySideBlocked ||
+                    PlantBalance.At(after.Rate,model.Product)+1e-6<PlantBalance.At(before.Rate,model.Product))return false;
+            }
+            return true;
+        }
+
         internal ChainSheets RefineModules(AutoPlan model,Func<bool> stop,ref int forecasts,ModuleSamples samples=null,
             ModulePass pass=ModulePass.Initial){
             if(stop())throw new OperationCanceledException();
             var stock=model.Stock;
-            if(!Modular||BeltCopies||moduleChecks.Count==0||model.Chain==null||
+            if(!Modular || moduleChecks.Count==0 || model.Chain==null ||
                 stock.Feed!=0||stock.DockSide!=0||stock.Outlet!=0||stock.KeepOrder||stock.KeepLanes)return this;
+            // Do not let the optional row pass alter the earlier partition
+            // or discard an accepted join if a tighter replay fails.
+            if(pass==ModulePass.SmallPages){
+                var baseline=RefineModulePass(model,stop,ref forecasts,samples,pass);
+                return baseline.RefineModulePass(model,stop,ref forecasts,samples,ModulePass.RowFit);
+            }
+            return RefineModulePass(model,stop,ref forecasts,samples,pass);
+        }
+
+        ChainSheets RefineModulePass(AutoPlan model,Func<bool> stop,ref int forecasts,ModuleSamples samples,ModulePass pass){
+            var stock=model.Stock;
+            bool rows=pass==ModulePass.RowFit;
+            if(!rows && BeltCopies)return this;
+            if(rows && (stock.PreferHistory || stock.RowSpan!=0 || stock.RowPolicy!=0))return this;
             var pages=new List<ModulePage>(moduleChecks);
             try{
-                if(pass!=ModulePass.SharedCoating)JoinBanks(model,pages,stop,ref forecasts,pass==ModulePass.SmallPages,samples);
-                if(pass!=ModulePass.SmallPages)PolishBanks(pages,stop,ref forecasts,pass==ModulePass.SharedCoating,samples);
+                if(rows){
+                    // Use the actual published page. The original draft
+                    // can predate the final per-slot reservation limits.
+                    int first=0;
+                    // Route at most 16 designs, favouring the largest
+                    // bill after multiplication by actual copy count.
+                    var selected=new HashSet<ModulePage>(pages.OrderByDescending(p=>p.Pick.Parts*p.Copies).Take(16));
+                    for(int i=0;i<pages.Count;i++){
+                        var page=pages[i];
+                        if(stop())throw new OperationCanceledException();
+                        if(selected.Contains(page))pages[i]=FitBank(page,Layouts.Pages[first],model.Chain,stop,ref forecasts);
+                        first+=page.Copies;
+                    }
+                }else{
+                    if(pass!=ModulePass.SharedCoating)JoinBanks(model,pages,stop,ref forecasts,pass==ModulePass.SmallPages,samples);
+                    if(pass!=ModulePass.SmallPages)PolishBanks(pages,stop,ref forecasts,pass==ModulePass.SharedCoating,samples);
+                }
                 if(pages.SequenceEqual(moduleChecks))return this;
                 Stock chosen;
                 var next=AssembleModules(model.Chain,stock,stop,out chosen,true,this,false,null,null,pages);
@@ -191,7 +315,9 @@ namespace FactoryCompass {
                 var sample=next.ForecastModuleSupply(model.Chain,chosen,feed,stop,SupplyWindow,SupplyWindow/2,null,samples);
                 if(!AutoPlan.Safe(sample)||PlantBalance.At(sample.Rate,model.Product)<model.PerMinute*FlowResult.Target)
                     return this;
+                if(rows && !KeepsLimitedOutput(next,model,chosen,feed,stop,ref forecasts))return this;
                 next.PackedSupply=true;
+                next.ClosedRows=rows;
                 return next;
             }catch(InvalidDataException){return this;}
              catch(InvalidOperationException){return this;}
@@ -210,6 +336,61 @@ namespace FactoryCompass {
             internal ModulePort From,To;
             internal int Item;
             internal double Rate;
+        }
+
+        // A pasted sheet can contain both ends of the same transfer. Its
+        // external intake list alone cannot reconstruct the port allocation.
+        List<ModuleWire> storedWires;
+        internal string EncodeWires(){
+            using(var data=new MemoryStream())
+            using(var output=new BinaryWriter(data)){
+                foreach(var wire in ModuleWires(0)){
+                    output.Write(wire.To==null && Surplus.ContainsKey(wire.Item)?-wire.Item:wire.Item);
+                    output.Write(wire.Rate);
+                    foreach(var end in new[]{wire.From,wire.To}){
+                        if(end==null){output.Write((ushort)0);continue;}
+                        output.Write(checked((ushort)end.Page));output.Write(checked((ushort)end.Tower));
+                        output.Write(checked((byte)end.Slot));output.Write(checked((byte)end.Port));
+                    }
+                }
+                return Convert.ToBase64String(data.ToArray());
+            }
+        }
+        static ModulePort ReadPort(BinaryReader input,BlueprintBuilding[][] docks,int item,bool demand){
+            int page=input.ReadUInt16();
+            if(page==0)return null;
+            int tower=input.ReadUInt16(),slot=input.ReadByte(),port=input.ReadByte();
+            if(page>docks.Length||tower<1||tower>docks[page-1].Length||slot<1||slot>5||port<1||port>12)
+                throw new InvalidDataException("物流塔接线编号无效");
+            var settings=docks[page-1][tower-1].parameters;
+            int index=192+4*(port-1);
+            if(settings==null || settings.Length<=index+1 || settings[index]!=(demand?1:2) ||
+                settings[index+1]!=slot || settings[6*(slot-1)]!=item)
+                throw new InvalidDataException("物流塔接线与原图不符");
+            return new ModulePort{Page=page,Tower=tower,Slot=slot,Port=port,Item=item,Demand=demand};
+        }
+        internal void RestoreWires(string encoded){
+            var docks=Layouts.Pages.Select(p=>p.buildings.Where(b=>Layout.Tower(b.itemId)).ToArray()).ToArray();
+            var wires=new List<ModuleWire>();
+            var surplus=new Dictionary<int,double>();
+            using(var data=new MemoryStream(Convert.FromBase64String(encoded)))
+            using(var input=new BinaryReader(data)){
+                while(data.Position<data.Length){
+                    int code=input.ReadInt32();
+                    if(code < -65535 || code > 65535)throw new InvalidDataException("物流塔接线物品无效");
+                    int item=Math.Abs(code);
+                    double rate=input.ReadDouble();
+                    var from=ReadPort(input,docks,item,false);
+                    var to=ReadPort(input,docks,item,true);
+                    if(!(rate>0&&rate<1e12)||item==0||from==null&&to==null||code<0&&to!=null)
+                        throw new InvalidDataException("物流塔接线用量无效");
+                    wires.Add(new ModuleWire{From=from,To=to,Item=item,Rate=rate});
+                    if(code<0)Plan.Add(surplus,item,rate);
+                }
+            }
+            if(wires.Count==0)throw new InvalidDataException("缺少塔间接线");
+            storedWires=wires;
+            foreach(var pair in surplus)Surplus[pair.Key]=pair.Value;
         }
 
         // Inspect one serialized copy of each repeated group. Port labels
@@ -245,12 +426,21 @@ namespace FactoryCompass {
         // which drone will dispatch. Match internal supplies first, leaving
         // only the true external balance and surplus at the open ends.
         internal List<ModuleWire> ModuleWires(int pageNumber){
+            if(storedWires!=null)return storedWires.Where(w=>pageNumber==0 ||
+                w.From!=null&&w.From.Page==pageNumber || w.To!=null&&w.To.Page==pageNumber).ToList();
             // Saved index v4 records imports but not the unrounded exports.
-            if(!Modular||BeltCopies||moduleChecks.Sum(p=>p.Copies)!=Layouts.Pages.Count)return null;
+            var logical=LogicalPages;
+            if(!Modular||BeltCopies||moduleChecks.Sum(p=>p.Copies)!=logical.Layouts.Pages.Count)return null;
             var ports=new List<ModulePort>();
             int first=1;
             foreach(var p in moduleChecks){
-                ports.AddRange(ModulePorts(Layouts.Pages[first-1],p,first));
+                foreach(var port in ModulePorts(logical.Layouts.Pages[first-1],p,first)){
+                    if(pasteOf!=null){
+                        int index=port.Page-1;
+                        port.Page=pasteOf[index];port.Tower+=priorTowers[index];
+                    }
+                    ports.Add(port);
+                }
                 first+=p.Copies;
             }
             var result=new List<ModuleWire>();
@@ -262,7 +452,7 @@ namespace FactoryCompass {
                     var b=sinks.Count>0?sinks.Peek():null;
                     double rate=a==null?b.Rate:b==null?a.Rate:Math.Min(a.Rate,b.Rate);
                     if(!(rate>=0)||double.IsInfinity(rate))return null;
-                    if(rate>1e-8&&(a!=null&&a.Page==pageNumber||b!=null&&b.Page==pageNumber))
+                    if(rate>1e-8&&(pageNumber==0||a!=null&&a.Page==pageNumber||b!=null&&b.Page==pageNumber))
                         result.Add(new ModuleWire{Item=item.Key,From=a,To=b,Rate=rate});
                     if(a!=null&&(a.Rate-=rate)<=1e-8)sources.Dequeue();
                     if(b!=null&&(b.Rate-=rate)<=1e-8)sinks.Dequeue();

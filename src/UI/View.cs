@@ -8,8 +8,9 @@ namespace FactoryCompass {
     public sealed partial class Assistant {
         const int W=904,H=588;
         static Color C(int hex,float a=1f) { return new Color(((hex>>16)&255)/255f,((hex>>8)&255)/255f,(hex&255)/255f,a); }
-        static readonly Color Ink=C(0x081426),Side=C(0x0b192c),Panel=C(0x12263c),Strip=C(0x1c354d),LineC=C(0x27405a),
-            Teal=C(0x65ecd1),Ice=C(0xf0f7ff),Mute=C(0xb2c7da),Ghost=C(0x8ba7bf),Gold=C(0xffce82),Selected=C(0x14454c),Blue=C(0x94d5ff);
+        static readonly Color Ink=C(0x07111e),Side=C(0x0a1728,.96f),Panel=C(0x0f2136,.97f),Strip=C(0x162c45),LineC=C(0x254566,.9f),
+            Teal=C(0x4cd4e8),Ice=C(0xedf6ff),Mute=C(0x9ab4ce),Ghost=C(0x6d89a3),Gold=C(0xf5b95e),Selected=C(0x153e54),Blue=C(0x84c9f8),
+            AmberBg=C(0x3b2c17),AmberLine=C(0xb88438,.78f),CyanLine=C(0x3a7da3,.85f);
         RectTransform root,window,body,toast;
         Canvas canvas;
         Font font;
@@ -53,6 +54,7 @@ namespace FactoryCompass {
             if(page==Page.Calc&&desk.Return!=null){desk.Return(false);return;}
             var prior=page;if(page==Page.Calc)DropPreview();
             page=trail.Count>0?trail.Pop():Page.Home;
+            if(page==Page.Home)compactPageProduct=0;
             if(page==Page.Calc&&(prior!=Page.Enlarge||!HasLayout))Schedule();
             if(prior==Page.Equipment && page==Page.Goals)ComputePlan(true);
             RestoreIfLeavingWorkshop();
@@ -63,6 +65,7 @@ namespace FactoryCompass {
         }
         static bool IsWorkshop(Page p) {return p>=Page.Choose && p<=Page.Stages||p==Page.Facilities;}
         void StartHome() {
+            compactPageProduct=0;
             if(desk.Return!=null)desk.Return(false);
             if(mallUi.Transient) RestoreBasket();
             ResetPlanTabs();page=Page.Home; trail.Clear();if(quickFind!=null)quickFind.text="";
@@ -78,9 +81,9 @@ namespace FactoryCompass {
             for(int i=0;i<captions.Length;i++){
                 int index=i;
                 bool current=index==selected;
-                var tab=Round(host,x+i*cell+1,y,cell-2,height-2,current?Panel:Side,5);
+                var tab=Round(host,x+i*cell+1,y,cell-2,height-2,current?C(0x132b44):C(0x0b192b,.75f),4);
                 Center(tab,captions[i],0,0,cell-2,height-3,14,current?Teal:Mute,current);
-                if(current)Round(tab,10,height-3,cell-22,3,Teal,1);
+                if(current)Tile(tab,8,height-4,cell-18,2,Teal);
                 else ActionOn(tab,()=>change(index));
             }
         }
@@ -152,10 +155,11 @@ namespace FactoryCompass {
             return b;
         }
         RectTransform ButtonAt(Transform host,string s,float x,float y,float w,float h,Action fn,int kind=0,int size=15) {
-            Color bg=kind==1 ? Selected : kind==2 ? Teal : kind==3 ? Ink : kind==4 ? Side : kind==5 ? Panel : Strip;
-            var t=Round(host,x,y,w,h,bg,6);
+            Color bg=kind==1 ? Selected : kind==2 ? Teal : kind==3 ? Ink : kind==4 ? Side : kind==5 ? Panel : kind==6 ? AmberBg : Strip;
+            Color edge=kind==1 ? CyanLine : kind==2 ? Teal : kind==6 ? AmberLine : kind==3||kind==4 ? C(0x1a314a,.7f) : LineC;
+            var t=Border(host,x,y,w,h,bg,edge,4);
             if(fn!=null) ActionOn(t,fn);
-            Center(t,s,4,0,w-8,h,size,kind==2 ? Ink : kind==1 ? Teal : kind==4 ? Ghost : kind==5 ? Blue : Ice,kind==1||kind==2);
+            Center(t,s,3,0,w-8,h-2,size,kind==2 ? Ink : kind==1 ? Teal : kind==6 ? Gold : kind==4 ? Ghost : kind==5 ? Blue : kind==3 ? Mute : Ice,kind==1||kind==2||kind==6);
             return t;
         }
         void Icon(Transform host,int id,float x,float y,float size) {
@@ -248,9 +252,10 @@ namespace FactoryCompass {
             Resize();
             window.sizeDelta=new Vector2(w,h);
             body=Box(window,"Panel",0,0,w,h);
-            Round(body,-7,3,w+14,h+10,C(0x020918,.35f),24);
-            Round(body,-1,-1,w+2,h+2,C(0x395672),19);
-            Round(body,0,0,w,h,Side,18,true);
+            Round(body,-8,4,w+16,h+12,C(0x010712,.52f),12);
+            Round(body,-1,-1,w+2,h+2,C(0x36648c,.95f),9);
+            Round(body,0,0,w,h,Side,8,true);
+            Tile(body,24,0,w-48,2,C(0x4cd4e8,.55f));
             if(page==Page.Home) Home();
             else if(page==Page.Enlarge)LargeView();
             else if(page==Page.Salvage)SalvageView();

@@ -8,6 +8,8 @@ namespace FactoryCompass {
         // distances in equatorial grid cells. Leave room for arm pivots and latitude.
         sealed class Site {
             internal int X,Y,Id;
+            internal int CenterX2,CenterY2;
+            internal bool CheckLatitude;
             internal bool ConnectedTo(List<Site> grid){
                 foreach(var other in grid)if(Connected(other))return true;
                 return false;
@@ -23,6 +25,12 @@ namespace FactoryCompass {
             internal bool Connected(Site b){return Distance(b)<=(Id==GameIds.SatelliteSubstation&&b.Id==GameIds.SatelliteSubstation?39*39:16*16);}
             internal bool Clears(Site b){
                 int d=Id==GameIds.SatelliteSubstation&&b.Id==GameIds.SatelliteSubstation?7:Id==GameIds.SatelliteSubstation||b.Id==GameIds.SatelliteSubstation?4:3;
+                // At the far edges of a tall paste the ground distance of
+                // three longitude cells can fall below the native pole
+                // clearance. Test both possible orientations before rotation.
+                if(CheckLatitude && d==3 && Distance(b)==9 &&
+                    (Y==b.Y && Math.Abs(2*Y-CenterY2)>=116 ||
+                     X==b.X && Math.Abs(2*X-CenterX2)>=116))return false;
                 return Math.Abs(X-b.X)>=d||Math.Abs(Y-b.Y)>=d;
             }
         }
@@ -150,7 +158,8 @@ namespace FactoryCompass {
             if(IsLab(b)||id==GameIds.Fractionator)return 2;
             return b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
         }
-        void GridPower(int generator=0,int reserveX=0,int reserveY=0,bool compactEnds=false){
+        void GridPower(int generator=0,int reserveX=0,int reserveY=0,bool compactEnds=false,
+            Func<BlueprintBuilding,bool> turnedBody=null){
             var targets=new List<float[]>();
             int l=999,r=-999,bottom=999,top=-999;
             int grid=Stock.AvailableGrid(s.Grid,s.Unlocked(GameIds.TeslaTower),s.Unlocked(GameIds.SatelliteSubstation));
@@ -179,13 +188,15 @@ namespace FactoryCompass {
                 if(Stock.IsBelt(id))ReserveBelt(floor,b);
                 int x=(int)Math.Round(b.localOffset_x),y=(int)Math.Round(b.localOffset_y);
                 if(id==generator||Tower(id)||b.recipeId>0||id==GameIds.SprayCoater||id==GameIds.Fractionator||id==Piler||id==GameIds.Dispenser)targets.Add(new[]{b.localOffset_x,b.localOffset_y});
-                int px=BodyPadding(b,true),py=BodyPadding(b,false);
+                // Mounted modules may already have been rotated at export.
+                bool turn=turnedBody!=null && turnedBody(b);
+                int px=BodyPadding(b,!turn),py=BodyPadding(b,turn);
                 if(id==generator){px=reserveX;py=reserveY;}
                 for(int i=x-px;i<=x+px;i++)for(int j=y-py;j<=y+py;j++)floor.Add(GridKey(i,j));
                 if(wide&&(id==generator||b.recipeId>0||Tower(id)||id==GameIds.Fractionator||id==GameIds.Dispenser)){
                     // The satellite canopy is wider than the base, especially
                     // next to labs, chemical plants and particle colliders.
-                    int h=px>1||id==GameIds.RecomposingAssembler||id==GameIds.NegentropySmelter?3:2;
+                    int h=px>1||turn&&py>1||id==GameIds.RecomposingAssembler||id==GameIds.NegentropySmelter?3:2;
                     for(int i=x-px-h;i<=x+px+h;i++)for(int j=y-py-h;j<=y+py+h;j++)high.Add(GridKey(i,j));
                 }
             }
@@ -239,7 +250,7 @@ namespace FactoryCompass {
 
             var chosen=new List<Site>();
             var seen=new bool[targets.Count];int remain=targets.Count;
-            var candidate=new Site();
+            var candidate=new Site{CheckLatitude=Fit!=RowFit.Original,CenterX2=l+r,CenterY2=bottom+top};
             while(remain>0){
                 Site best=null;int score=Int32.MinValue;
                 // Taking a piece changes stock only between passes.

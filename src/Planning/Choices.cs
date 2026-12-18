@@ -69,14 +69,23 @@ namespace FactoryCompass {
             bool priority=end.Select(n=>n.Id).SequenceEqual(new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI}) && end.All(n=>n.Machines.Count==1)
                 && end.Select(n=>n.Recipe.Id).SequenceEqual(new[]{84,85,45}) && end[2].Final>=4;
             string last="";
-            Action<Func<ChainSheets>> tryRow=make=>{
+            // Return false only when a merged stage needs its original split.
+            // Static throughput cannot predict arrivals at a shared depot.
+            Func<Func<ChainSheets>,bool> tryRow=make=>{
+                ChainSheets row=null;
                 try{
-                    var row=make();
-                    if(row==null || versions.Any(v=>v.Key==row.Key))return;
+                    row=make();
+                    if(row==null || versions.Any(v=>v.Key==row.Key))return true;
                     row.Variant=s.Variant;row.Audit(plan,s);row.Estimate(plan);
+                    if(row.Layouts.CombinedProcess){
+                        row.Trial=row.Forecast(plan,s);
+                        if(!AutoPlan.Verified(row))return false;
+                    }
                     versions.Add(row);
+                    return true;
                 }catch(InvalidOperationException e){last=e.Message;}
                  catch(System.IO.InvalidDataException e){last=e.Message;}
+                return row==null || !row.Layouts.CombinedProcess;
             };
             foreach(bool bots in new[]{false,true}) {
                 if(bots&&(!can || s.Mode==1 || s.Shape==3 || !s.InGame&&s.Mode==0) || !bots&&s.Mode==2)continue;
@@ -90,7 +99,8 @@ namespace FactoryCompass {
                 var shapes=s.Shape==0?(s.Variant>=16?new[]{1}:s.Variant>=10?new[]{s.Variant%2==0?1:2}:new[]{0,1,2}):new[]{s.Shape};
                 foreach(int shape in shapes){
                     var variant=s.Fresh();variant.Shape=shape;
-                    tryRow(()=>Stages(plan,variant,bots));
+                    if(!tryRow(()=>Stages(plan,variant,bots)))
+                        tryRow(()=>Stages(plan,variant,bots,false));
                 }
             }
             if(versions.Count==0)throw new InvalidOperationException(last!=""?last:"当前无可用布局，请改选供料或降低目标。");

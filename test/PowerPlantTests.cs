@@ -25,12 +25,18 @@ public static partial class ChainTests {
         foreach(var sheet in p.Sheets){
             var data=RoundTrip(sheet.Data);
             Layout.ValidatePowerClearance(data);
+            A(ChainSheets.FitsPage(data,s)&&data.buildings.Length<=LayoutLimits.PageParts,"power page limits");
+            GridCheck(data);
             var parts=data.buildings;
             var plants=parts.Where(b=>b.itemId==p.Plant.Building).ToArray();
             A(plants.Length==sheet.Units&&plants.All(b=>b.modelIndex==s.Model(b.itemId)),"units");
             var towers=parts.Where(b=>Layout.Tower(b.itemId)).ToArray();
             A(s.Dock==0?towers.Length==0:towers.Length>0&&towers.All(b=>b.parameters[0]==p.Fuel&&b.parameters[1]==2),"station feed");
             var poles=parts.Where(b=>b.itemId==GameIds.TeslaTower||b.itemId==GameIds.SatelliteSubstation).ToArray();
+            foreach(var pole in poles.Where(b=>b.itemId==GameIds.TeslaTower&&
+                Math.Abs(2*b.localOffset_y-data.dragBoxSize_y+1)>=116))
+                A(!poles.Any(b=>b.itemId==GameIds.TeslaTower&&b.localOffset_y==pole.localOffset_y&&
+                    Math.Abs(b.localOffset_x-pole.localOffset_x)==3),"high-latitude Tesla clearance");
             foreach(var b in plants.Concat(towers)){
                 A(poles.Any(t=>Math.Pow(b.localOffset_x-t.localOffset_x,2)+Math.Pow(b.localOffset_y-t.localOffset_y,2)
                     <=(t.itemId==GameIds.TeslaTower?70:444)),"grid range");
@@ -85,16 +91,19 @@ public static partial class ChainTests {
         // User-facing presets, large blocks, partial pages and receivers with
         // no belts. Exercise real world defaults (highest belt / pile sorter).
         s.BeltTier=0;s.ArmTier=4;s.InGame=true;s.Limit=-1;
-        foreach(int dock in new[]{0,2}){
+        foreach(int dock in new[]{0,1,2}){
             s.Dock=dock;
             var stress=new[]{
                 new PowerPlant(0,1006,200,null),
                 new PowerPlant(1,1802,1200,null),
                 new PowerPlant(2,1804,8640,null),
+                new PowerPlant(2,1804,17280,null),
                 new PowerPlant(3,1209,8640,new PowerPlant.Sun{Photon=true}),
+                new PowerPlant(3,1209,1800,new PowerPlant.Sun()),
                 new PowerPlant(3,1209,5,new PowerPlant.Sun())};
             foreach(var p in stress){
                 p.Build(s);CheckEnergyPage(p,s);
+                A(p.Copies==1,"fit a full array before paginating "+p.Plant.Building+" dock "+dock);
                 foreach(var part in p.Sheets){
                     string name="large-"+p.Plant.Building+"-"+dock+"-"+part.Units+(p.Photon?"-photon":"");
                     if(folder!="")File.WriteAllText(Path.Combine(folder,name+".txt"),part.Data.ToBase64String());
@@ -114,6 +123,14 @@ public static partial class ChainTests {
         mean.Latitude=80;mean.Declination=-20;
         A(mean.Strength(false)==0,"polar night");
         var limited=new PowerPlant(0,1006,80,null);
+        var fusion=new PowerPlant(1,1802,1200,null);
+        s.Limit=900;
+        fusion.Build(s);CheckEnergyPage(fusion,s);
+        A(fusion.Copies==1&&fusion.Count==80&&fusion.Parts<=900,"join full array under the save cap");
+        s.SiteWidth=30;s.SiteHeight=70;
+        fusion.Build(s);CheckEnergyPage(fusion,s);
+        A(fusion.Copies>1,"respect array site restrictions");
+        s.SiteWidth=s.SiteHeight=0;
         s.Dock=0;s.Limit=50;s.BeltTier=1;s.ArmTier=1;
         limited.Build(s);CheckEnergyPage(limited,s);
         A(limited.Copies>1&&limited.Sheets.All(x=>x.Data.buildings.Length<=50),"blueprint cap");
