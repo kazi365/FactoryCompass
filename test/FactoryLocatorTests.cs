@@ -125,11 +125,73 @@ namespace FactoryCompass {
             check(siteWarnings==warnings+1&&main.SequenceEqual(File.ReadAllBytes(a))&&shops.Count==2,
                 "save and logger failure cannot escape the postfix or change a game result");
             AfterGameSave("B",true);check(ShopArchive.Load(b).Count==2,"next successful save can write again");
+            RecoveryChecks(site,check);
             var prior=GameMain.data;
             GameMain.data=(GameData)FormatterServices.GetUninitializedObject(typeof(GameData));
             GameMain.data.gameDesc=prior.gameDesc;
             EnsureSiteSession();check(shops.Count==0,"a new game cannot reuse the last loaded slot");
             GameMain.data=prior;StopWatchingBuild();
+        }
+        void RecoveryChecks(Func<int,ShopSite> site,Action<bool,string> check){
+            string parent=SiteRoot;
+            string folder=Path.Combine(parent,"rotation");
+            SiteRoot=SiteSaveFolder=folder;
+            Func<string,string> slot=name=>ShopArchive.Slot(folder,10,11,name,PlanSpec.Hash);
+            Func<int,string,string> old=(seed,name)=>Path.Combine(folder,
+                PlanSpec.Hash(ShopArchive.Identity(10,seed,""))+"."+PlanSpec.Hash(ShopArchive.Identity(10,seed,name))+".shops");
+            try{
+                ShopArchive.Save(old(11,"MiXeD"),new[]{site(3)});
+                ShopArchive.Save(slot("B"),new[]{site(4)});
+                ReadSlot("MiXeD");
+                check(shops.ContainsKey(3),"d96a2af mixed-case manual slot is still readable");
+                ReadSlot("B");AfterGameSave("mixed",true);
+                if(Path.DirectorySeparatorChar=='\\'){
+                    ReadSlot("MiXeD");
+                    check(shops.ContainsKey(4)&&slot("mixed")==slot("MiXeD"),"Windows case-only overwrite supersedes legacy file");
+                }
+                ShopArchive.Save(old(22,GameSave.AutoSave0),new[]{site(3)});
+                ShopArchive.Save(old(22,GameSave.AutoSave1),new[]{site(5)});
+                // A partial rotation left two copies and an abandoned temp file.
+                string zero=slot(GameSave.AutoSave0),one=slot(GameSave.AutoSave1),two=slot(GameSave.AutoSave2);
+                ShopArchive.Save(zero,new[]{site(3)});ShopArchive.Save(one,new[]{site(5)});
+                ShopArchive.ReplaceSlot(zero,one);
+                check(!File.Exists(zero)&&ShopArchive.Load(one).Single().Id==3,"move replaces a pre-existing destination");
+                File.Copy(one,zero);
+                ShopArchive.Save(slot(GameSave.AutoSaveTmp),new[]{site(5)});
+                ReadSlot("B");AfterGameSave(GameSave.AutoSaveTmp,true);AfterAutoSave(true);
+                check(ShopArchive.Load(zero).Single().Id==4&&ShopArchive.Load(one).Single().Id==3&&
+                    ShopArchive.Load(two).Single().Id==3,"interrupted rotation with duplicate snapshots can advance");
+                GameMain.data.gameDesc.galaxySeed=22;
+                ReadSlot(GameSave.AutoSave1);
+                check(shops.ContainsKey(3),"another world's legacy slot zero follows global rotation");
+                ReadSlot(GameSave.AutoSave2);
+                check(shops.ContainsKey(5),"another world's legacy slot one follows global rotation");
+                GameMain.data.gameDesc.galaxySeed=11;
+                ReadSlot("B");int warnings=siteWarnings;
+                // Keep the game successful while the plugin's temporary archive fails.
+                SiteRoot=zero;
+                try{AfterGameSave(GameSave.AutoSaveTmp,true);}finally{SiteRoot=folder;}
+                AfterAutoSave(true);
+                check(siteWarnings>warnings&&!File.Exists(zero)&&ShopArchive.Load(one).Single().Id==4&&
+                    ShopArchive.Load(two).Single().Id==3,"failed stage still moves existing slots");
+                ReadSlot(GameSave.AutoSave0);
+                check(shops.Count==0&&!siteReadFailed&&messages.Last().Contains("source=empty"),
+                    "failed slot cannot impersonate the previous autosave or block later saves");
+                ReadSlot("B");AfterGameSave(GameSave.AutoSaveTmp,true);AfterAutoSave(true);
+                ReadSlot(GameSave.AutoSave2);
+                check(shops.ContainsKey(4)&&messages.Last().Contains("source=exact"),"successful save after a write failure preserves slot alignment");
+                ReadSlot(GameSave.AutoSave1);
+                check(!shops.ContainsKey(4),"the failed slot moves with the game");
+                ReadSlot(GameSave.AutoSave0);
+                check(shops.ContainsKey(4)&&!siteReadFailed,"healthy current slot readable after a failed write");
+            }finally{
+                StopWatchingBuild();GameMain.data.gameDesc.galaxySeed=11;
+                SiteRoot=SiteSaveFolder=parent;
+                if(Directory.Exists(folder)){
+                    foreach(string path in Directory.GetFiles(folder))File.Delete(path);
+                    Directory.Delete(folder);
+                }
+            }
         }
         static ShopCard Contents(ShopSite site,PlanetFactory f){
             var result=new ShopCard();

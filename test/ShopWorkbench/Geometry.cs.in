@@ -84,6 +84,7 @@ namespace FactoryCompass {
     Dictionary<int,List<MenuEntry>> menus=new Dictionary<int,List<MenuEntry>>();
     void Selector(Transform host,float x,float y,float w,float h,string caption,Func<List<MenuEntry>> items,int icon=0,float menuWidth=208){
       var r=Box(host,"Selector",x,y,w,h);
+      if(caption=="按库存"||caption=="按产量")Test(w-10-26>=caption.Length*14,"Target type would wrap");
       if(items!=null&&host==body)menus.Add(r.y,items());
     }
     void Rows(Transform parent,string key,int x,int y,int w,int h,int count,int pitch,Action<RectTransform,int> draw,bool keyboard=true){

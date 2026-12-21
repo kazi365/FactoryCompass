@@ -54,9 +54,9 @@ namespace FactoryCompass {
                 var cell=Round(host,0,0,w,32,active?Selected:RowTone(i),4);
                 if(active)Tile(cell,0,3,3,26,Teal);
                 Icon(cell,row.Item,5,5,21);
-                Label(cell,World.Name(row.Item),29,0,w-193,32,12,active?Teal:Ice);
+                Label(cell,World.Name(row.Item),29,0,w-207,32,12,active?Teal:Ice);
                 ActionOn(cell,()=>ChooseTarget(row));
-                Selector(cell,w-162,2,72,28,row.Inventory?"按库存":"按产量",delegate{
+                Selector(cell,w-176,2,86,28,row.Inventory?"按库存":"按产量",delegate{
                     string reason=ShelfRestriction(row.Item);
                     return new List<MenuEntry>{
                         new MenuEntry("按产量",()=>ChangeKind(row,false),!row.Inventory),

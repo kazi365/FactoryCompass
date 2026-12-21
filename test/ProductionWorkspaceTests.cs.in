@@ -13,6 +13,7 @@ namespace FactoryCompass {
     public sealed partial class Assistant {
         enum Page { Home,Choose,Equipment,Goals,Stages,Calc,Products,Enlarge,Monitor,Locate,Facilities,Terrain,Ports,SuiteBill,Library }
         enum PlanTab {Preview,Logistics}
+        enum RoutePreference { Standard, Rare, Economy }
         enum LogisticsDetail {None,Ports}
         class Formula {internal int Id;}
         class UI {
@@ -35,7 +36,7 @@ namespace FactoryCompass {
         }
         class Orders:Basket {internal Dictionary<int,int> Basket {get{return BasketItems;}}}
         class RecipeBook {
-            internal int Tier,Spray,Preference;internal bool Chain;
+            internal int Tier,Spray;internal RoutePreference Preference;internal bool Chain;
             internal Dictionary<int,int> ByType=new Dictionary<int,int>(),ByProduct=new Dictionary<int,int>(),Choices=new Dictionary<int,int>();
             internal HashSet<int> External=new HashSet<int>();
             internal Dictionary<int,List<Formula>> Recipes=new Dictionary<int,List<Formula>>();
@@ -105,7 +106,7 @@ namespace FactoryCompass {
         void Schedule(){SyncLineSettings();lineTicket=AtWorkspace?workspace.Begin():null;}
         void ComputePlan(bool refresh=false){CancelGoalSearch();if(PrepareShop())shopResult=new Response{Layout=sheets=new object()};}
         void DropPreview(){lineTicket=null;}
-        void Dirty(){}void ClearSupplyContext(){desk.Before=null;}void CheckPlace(){}void Top(string key){offsets.Remove(key);}
+        void Dirty(){}void ClearSupplyContext(){desk.Before=null;lineUi.RouteTab=0;}void CheckPlace(){}void Top(string key){offsets.Remove(key);}
         void ResetLists(){}void RememberProduct(int item){}void ResetFactory(){}void Hide(){}void Footer(){}
         void OpenPlanning(){throw new Exception("unexpected legacy path");}
         void InvalidateWorkspaceSupply(){}bool SupplyReady(){return true;}
@@ -123,6 +124,49 @@ namespace FactoryCompass {
             if(!ok)throw new Exception("#"+tests+" "+test+" page="+page+" depth="+trail.Count+
                 " item="+(Target==null?0:Target.Item)+" rows="+workspace.Targets.Count+
                 " rate="+rateField.text+" issue="+planIssue+" notice="+notice);
+        }
+        void CheckTravel(int a,int b,int part){
+            OpenProductTarget(a);var one=Target;
+            SaveWorkspace();
+            planner.Choices[a]=1;planner.Choices[part]=7;planner.Preference=RoutePreference.Rare;
+            planner.External.Add(part);desk.Before=new object();lineUi.LastSources[b]=new Formula{Id=3};
+            manualLoop=115;lineUi.Ports[part]=2;lineUi.Folded.Add(part);
+            lineUi.Tab=PlanTab.Logistics;lineUi.RouteTab=1;planner.ByProduct[part]=Stock.Pools[0].First();
+            lineUi.Trades[part]=2;lineUi.FormMode=5;lineUi.SiteW=80;lineUi.SiteH=44;
+            lineUi.DockStack=3;lineUi.DockWarper=true;lineUi.ReverseLine=true;lineUi.CalcGrid=2;
+            OpenProductTarget(b);var two=Target;
+            Check(planner.Choices.Count==0&&lineUi.Trades.Count==0&&lineUi.FormMode==0&&lineUi.SiteW==0&&
+                !lineUi.DockWarper&&lineUi.DockStack==0&&planner.Preference==RoutePreference.Standard,"fresh layout per row");
+            planner.Choices[b]=2;planner.Choices[part]=4;planner.Preference=RoutePreference.Economy;
+            desk.Inside.Add(part);planner.External.Add(a);lineUi.LastSources[a]=new Formula{Id=8};
+            lineUi.SiteW=40;lineUi.FormMode=2;lineUi.Trades[part]=1;lineUi.DockStack=2;
+            lineUi.Ports[part]=1;lineUi.RouteTab=1;lineUi.Folded.Add(a);
+            planet++;WorkspaceTick();
+            Check(planner.Choices[b]==2&&planner.Choices[part]==4&&lineUi.RouteTab==1&&lineUi.Ports[part]==1,
+                "planet change preserves current design");
+            Check(desk.Inside.Count==0&&planner.External.Count==0&&lineUi.LastSources.Count==0,"forget current planetary supply");
+            ChooseTarget(one);
+            Check(planner.Choices[a]==1&&planner.Choices[part]==7&&planner.Preference==RoutePreference.Rare&&
+                manualLoop==115&&planner.ByProduct[part]==Stock.Pools[0].First(),"inactive recipe preferences after travel");
+            Check(lineUi.Tab==PlanTab.Logistics&&lineUi.RouteTab==1&&lineUi.Folded.Contains(part)&&lineUi.Ports[part]==2,
+                "inactive tabs folds and ports after travel");
+            Check(lineUi.Trades[part]==2&&lineUi.FormMode==5&&lineUi.SiteW==80&&lineUi.SiteH==44&&
+                lineUi.DockWarper&&lineUi.DockStack==3&&lineUi.ReverseLine&&lineUi.CalcGrid==2,"row restores its own layout");
+            Check(planner.External.Count==0&&desk.Before==null&&lineUi.LastSources.Count==0,"inactive supply expired");
+            ChooseTarget(two);
+            Check(planner.Choices[b]==2&&planner.Choices[part]==4&&planner.Preference==RoutePreference.Economy&&
+                lineUi.Trades[part]==1&&lineUi.FormMode==2&&lineUi.SiteW==40&&lineUi.DockStack==2&&lineUi.Folded.Contains(a),
+                "second row restores its own choices");
+            ReadWorkspace();
+            Check(Target.Item==a&&lineUi.Trades.Count==0&&lineUi.SiteW==0&&lineUi.FormMode==0&&lineUi.DockStack==0,
+                "clean workspace does not inherit layout");
+            one=Target;planner.Choices[a]=1;OpenProductTarget(b);planner.Choices[b]=2;lineUi.Ports[part]=3;
+            buy.Add(part);shopRecipes[a]=3;shopSelf.Add(b);save=new object();WorkspaceTick();
+            Check(planner.Choices.Count==0&&lineUi.Ports.Count==0&&buy.Count==0&&shopRecipes.Count==0&&shopSelf.Count==0,
+                "new save resets active line and shop route");
+            ChooseTarget(one);Check(planner.Choices.Count==0,"new save resets inactive line");
+            while(Target!=null)RemoveTarget(Target);
+            Back();
         }
         void Run(){
             int a=GameIds.AssemblerI,b=GameIds.BeltI,c=GameIds.SorterI,part=GameIds.Gear;
@@ -242,6 +286,7 @@ namespace FactoryCompass {
             RemoveTarget(Target);RemoveTarget(Target);
             Check(Target==null&&page==Page.Calc&&mallUi.Basket.Count==0,"empty workspace");
             Back();OpenProduction();Check(Target==null,"empty workspace stays empty");Back();
+            CheckTravel(a,b,part);
             Console.WriteLine("Production workspace OK, "+tests+" assertions. Real session, Back and feeder callbacks. Offline UI and solver stubs.");
         }
         public static int Main(){

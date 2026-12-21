@@ -59,42 +59,84 @@ namespace FactoryCompass {
             return Path.Combine(root,hash(Identity(created,seed,""))+"."+hash(Identity(created,seed,name))+".shops");
         }
         static string AutoSuffix(int index){return ".auto"+index+".shops";}
+        static string FileKey(string name){
+            // Windows keeps the directory entry's original spelling when
+            // FileMode.Create overwrites a save using a different case.
+            return Path.DirectorySeparatorChar=='\\'?(name??"").ToUpperInvariant():name;
+        }
         internal static string Slot(string root,long created,int seed,string name,Func<string,string> hash){
             string world=hash(Identity(created,seed,""));
             if(name==GameSave.AutoSaveTmp)return Path.Combine(root,world+".auto.pending");
             int index=Array.IndexOf(AutoSlots,name);
-            return index<0?OldSlot(root,created,seed,name,hash):Path.Combine(root,world+AutoSuffix(index));
+            if(index>=0)return Path.Combine(root,world+AutoSuffix(index));
+            return Path.Combine(root,world+".slot."+hash(Identity(created,seed,FileKey(name)))+".shops");
+        }
+        internal static void ReplaceSlot(string source,string target){
+            if(File.Exists(target))File.Replace(source,target,null);
+            else File.Move(source,target);
+        }
+        // Old archive names hash the complete (world,slot) tuple. While
+        // playing another world we cannot identify those files. Keep the
+        // last four committed rotations so their slot can be resolved later
+        // without opening any game saves. '-' means a failed sidecar write.
+        static string History(string root){
+            string path=Path.Combine(root,"autosave.history");
+            if(!File.Exists(path))return "";
+            if(new FileInfo(path).Length>AutoSlots.Length)return "----";
+            string value=File.ReadAllText(path);
+            return value.All(c=>c=='+'||c=='-')?value:"----";
+        }
+        static void WriteHistory(string root,string history){
+            string path=Path.Combine(root,"autosave.history");
+            string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                File.WriteAllText(temp,history,System.Text.Encoding.ASCII);
+                ReplaceSlot(temp,path);
+            }finally{if(File.Exists(temp))File.Delete(temp);}
         }
         // GameSave.AutoSave moves its temporary save to slot zero and shifts
         // slots 0..2, even if a previous slot belongs to a different world.
         // Only rotate our own numbered sidecars after the game commits.
         internal static void Rotate(string root,long created,int seed,string staged){
-            if(!File.Exists(staged))throw new IOException("Missing staged shop snapshot");
+            if(!Directory.Exists(root)&&staged==null)return;
+            string history=History(root);
+            bool available=File.Exists(staged);
             for(int i=AutoSlots.Length-1;i>=0;i--){
-                string slot=Slot(root,created,seed,AutoSlots[i],PlanSpec.Hash);
-                string old=OldSlot(root,created,seed,AutoSlots[i],PlanSpec.Hash);
-                if(!File.Exists(slot)&&File.Exists(old))File.Move(old,slot);
                 string suffix=AutoSuffix(i);
                 foreach(string path in Directory.GetFiles(root,"*"+suffix)){
                     string file=Path.GetFileName(path);
                     if(file.Length!=16+suffix.Length||!file.Take(16).All(Uri.IsHexDigit)||
                         !file.EndsWith(suffix,StringComparison.Ordinal))continue;
                     if(i==AutoSlots.Length-1)File.Delete(path);
-                    else File.Move(path,Path.Combine(root,file.Substring(0,16)+AutoSuffix(i+1)));
+                    else ReplaceSlot(path,Path.Combine(root,file.Substring(0,16)+AutoSuffix(i+1)));
                 }
             }
-            File.Move(staged,Slot(root,created,seed,AutoSlots[0],PlanSpec.Hash));
+            if(available)ReplaceSlot(staged,Slot(root,created,seed,AutoSlots[0],PlanSpec.Hash));
+            string next=(available?"+":"-")+history.Substring(0,Math.Min(history.Length,AutoSlots.Length-1));
+            if(next!=history)WriteHistory(root,next);
+            if(staged!=null&&!available)throw new IOException("Missing staged shop snapshot");
         }
         internal static string Source(string root,long created,int seed,string name,Func<string,string> hash,
             string saves){
             string exact=Slot(root,created,seed,name,hash);
             if(File.Exists(exact)||!Directory.Exists(root))return exact;
-            string oldSlot=OldSlot(root,created,seed,name,hash);
-            if(File.Exists(oldSlot))return oldSlot;
-            string legacy=Path.Combine(root,hash(Identity(created,seed,name))+".shops");
-            if(File.Exists(legacy))return legacy;
+            int index=Array.IndexOf(AutoSlots,name);
+            string history=History(root);
+            // Known gap, not an untracked legacy save. Starting with no
+            // records still lets the next successful save record new shops.
+            if(index>=0&&index<history.Length&&history[index]=='-')return exact;
+            string oldName=index<0?name:index<history.Length?null:AutoSlots[index-history.Length];
+            if(oldName!=null){
+                string oldSlot=OldSlot(root,created,seed,oldName,hash);
+                if(File.Exists(oldSlot))return oldSlot;
+                string legacy=Path.Combine(root,hash(Identity(created,seed,oldName))+".shops");
+                if(File.Exists(legacy))return legacy;
+            }
             string prefix=hash(Identity(created,seed,""));
             var candidates=new List<string>(Directory.GetFiles(root,prefix+".*.shops"));
+            // Retired legacy slots cannot supply a fallback after slot 3.
+            for(int i=AutoSlots.Length-history.Length;i<AutoSlots.Length;i++)
+                candidates.Remove(OldSlot(root,created,seed,AutoSlots[i],hash));
             // 57e534f stored only a hash of the full identity. Reconstruct
             // candidates from local slot names, always using this world's key.
             if(Directory.GetFiles(root,"*.shops").Any(p=>Path.GetFileNameWithoutExtension(p).IndexOf('.')<0)){
@@ -102,7 +144,10 @@ namespace FactoryCompass {
                 if(Directory.Exists(saves))slots.AddRange(Directory.GetFiles(saves,"*.dsv").Select(Path.GetFileNameWithoutExtension));
                 foreach(string slot in slots){
                     if(File.Exists(Slot(root,created,seed,slot,hash)))continue;
-                    string old=Path.Combine(root,hash(Identity(created,seed,slot))+".shops");
+                    int position=Array.IndexOf(AutoSlots,slot);
+                    if(position>=0&&position<history.Length)continue;
+                    string prior=position<0?slot:AutoSlots[position-history.Length];
+                    string old=Path.Combine(root,hash(Identity(created,seed,prior))+".shops");
                     if(File.Exists(old))candidates.Add(old);
                 }
             }
@@ -166,7 +211,7 @@ namespace FactoryCompass {
                         }
                     }
                 }
-                if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
+                ReplaceSlot(temp,path);
             }finally{if(File.Exists(temp))File.Delete(temp);}
         }
     }

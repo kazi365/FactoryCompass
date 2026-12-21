@@ -31,10 +31,11 @@ namespace FactoryCompass {
     static class PlanSpec {internal static string Hash(string s){return s;}}
     static class ShopArchive {
         internal static string Saved,Rotated;
+        internal static bool RejectStage;
         internal static string Slot(string root,long created,int seed,string name,Func<string,string> hash){return name;}
         internal static string Source(string root,long created,int seed,string name,Func<string,string> hash,string folder){return null;}
         internal static void Save(string path,IEnumerable<int> entries){
-            if(path=="readonly")throw new IOException("read-only test");
+            if(path=="readonly"||RejectStage&&path==GameSave.AutoSaveTmp)throw new IOException("read-only test");
             Saved=path;
         }
         internal static void Rotate(string root,long created,int seed,string stage){Rotated=stage;}
@@ -68,8 +69,12 @@ namespace FactoryCompass {
             Check(GameSave.SaveCurrentGame("readonly")&&warnings==1,"plugin IO failure preserves true");
             rejectLoad=true;
             Check(GameSave.LoadCurrentGame("C")&&warnings==2,"postfix load failure preserves true");
+            ShopArchive.RejectStage=true;
+            Check(GameSave.AutoSave()&&ShopArchive.Rotated==null&&warnings==4,"failed plugin stage still rotates with game");
+            ShopArchive.RejectStage=false;
+            Check(GameSave.AutoSave()&&ShopArchive.Rotated=="tmp"&&warnings==4,"next autosave commits new snapshot");
             RemoveSiteHooks();
-            Check(GameSave.SaveCurrentGame("D")&&ShopArchive.Saved=="tmp"&&warnings==2,"unpatch");
+            Check(GameSave.SaveCurrentGame("D")&&ShopArchive.Saved=="tmp"&&warnings==4,"unpatch");
             Console.WriteLine("HarmonyX save hooks OK, "+checks+" checks on surrogate methods.");
         }
         public static int Main(){

@@ -12,7 +12,7 @@ namespace FactoryCompass {
         readonly Dictionary<int,ProductionTarget> parentTargets=new Dictionary<int,ProductionTarget>();
         WeakReference workspaceSession;
         string workspacePlace;
-        int workspaceTech;
+        int workspaceTech,supplyRevision;
         bool bindingTarget,choosingShelves,showWeights,openedWorkspace;
         WorkspaceTicket lineTicket,pendingTicket,shopTicket;
         ProductionTarget Target {get{return workspace.Selected;}}
@@ -60,13 +60,26 @@ namespace FactoryCompass {
                 GameIds.TeslaTower,GameIds.SatelliteSubstation,GameIds.ProliferatorI,GameIds.ProliferatorII,GameIds.ProliferatorIII}).ToArray();
         bool RefreshWorkspaceContext(){
             int stamp=WorkspaceTechnology();string place=Location();
-            bool moved=!Here(workspaceSession)||workspacePlace!=place;
+            bool changedSave=!Here(workspaceSession);
+            bool moved=changedSave||workspacePlace!=place;
             if(!moved&&stamp==workspaceTech)return false;
             workspaceSession=SessionRef();workspacePlace=place;workspaceTech=stamp;
             workspace.ChangeContext();InvalidateWorkspaceSupply();
             if(moved){
-                lineRoutes.Clear();desk.Before=null;shopUndo=null;
+                // Supply confirmations and undo history refer to this planet.
+                // Recipe pins (including ingredients) and port design do not.
+                supplyRevision++;
+                int routeTab=lineUi.RouteTab;
+                ClearSupplyContext();lineUi.RouteTab=routeTab;
+                desk.Inside.Clear();planner.External.Clear();lineUi.LastSources.Clear();
+                shopUndo=null;
                 mallUi.Confirmed.Clear();borrowLocal=false;
+                if(changedSave){
+                    lineRoutes.Clear();
+                    foreach(var row in workspace.Targets)row.MachinePins.Clear();
+                    buy.Clear();ResetShopRoute();ResetLineChoices();ResetPlanTabs();
+                    lineUi.RouteTab=0;ApplySharedSettings();
+                }
             }
             return true;
         }
@@ -129,6 +142,27 @@ namespace FactoryCompass {
             workspace.ChangeSettings();shopUndo=null;ApplySharedSettings();RecomputeTarget();
         }
 
+        void ResetLineChoices(){
+            ResetInlets();manualLoop=0;planner.Preference=RoutePreference.Standard;
+            planner.Choices.Clear();planner.External.Clear();planner.ByProduct.Clear();
+            desk.Inside.Clear();lineUi.LastSources.Clear();lineUi.Folded.Clear();
+            lineUi.CalcGrid=lineUi.CalcRouting=lineUi.CalcOutlet=0;
+            lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=lineUi.DockSide=lineUi.DockStack=0;
+            lineUi.LikeHistory=lineUi.ReverseLine=lineUi.DockWarper=lineUi.WideRoute=false;
+            lineUi.Trades.Clear();
+        }
+        Action SnapshotLayout(){
+            int grid=lineUi.CalcGrid,routing=lineUi.CalcRouting,outlet=lineUi.CalcOutlet;
+            int width=lineUi.SiteW,height=lineUi.SiteH,form=lineUi.FormMode,stack=lineUi.DockStack;
+            bool history=lineUi.LikeHistory,reverse=lineUi.ReverseLine,warper=lineUi.DockWarper,wide=lineUi.WideRoute;
+            var trades=new Dictionary<int,int>(lineUi.Trades);
+            return delegate{
+                lineUi.CalcGrid=grid;lineUi.CalcRouting=routing;lineUi.CalcOutlet=outlet;
+                lineUi.SiteW=width;lineUi.SiteH=height;lineUi.FormMode=form;lineUi.DockStack=stack;
+                lineUi.LikeHistory=history;lineUi.ReverseLine=reverse;lineUi.DockWarper=warper;lineUi.WideRoute=wide;
+                foreach(var p in trades)lineUi.Trades[p.Key]=p.Value;
+            };
+        }
         // Recipe, inlet and fold choices belong to a single line. Never carry
         // explicit imports over to another product or to the shop.
         void RememberTarget(){
@@ -139,14 +173,18 @@ namespace FactoryCompass {
             var row=Target;
             row.MachinePins=new Dictionary<int,int>(planner.ByProduct);
             var sources=lineUi.LastSources.ToArray();var folds=lineUi.Folded.ToArray();
-            var ports=SnapshotInlets();var previous=desk.Before;int loop=manualLoop;
+            var ports=SnapshotInlets();var layout=SnapshotLayout();
+            var previous=desk.Before;int loop=manualLoop,localRevision=supplyRevision;
             var preference=planner.Preference;var feed=workspace.Feed;
             var tab=lineUi.Tab;int route=lineUi.RouteTab;
             lineRoutes[Target.Key]=delegate{
                 planner.Choices=new Dictionary<int,int>(recipes);planner.ByProduct=new Dictionary<int,int>(row.MachinePins);
                 planner.Preference=preference;manualLoop=loop;
-                planner.External.UnionWith(imports);desk.Inside.UnionWith(inside);desk.Before=previous;
-                foreach(var p in sources)lineUi.LastSources[p.Key]=p.Value;
+                layout();
+                if(localRevision==supplyRevision){
+                    planner.External.UnionWith(imports);desk.Inside.UnionWith(inside);desk.Before=previous;
+                    foreach(var p in sources)lineUi.LastSources[p.Key]=p.Value;
+                }
                 lineUi.Folded.UnionWith(folds);
                 if(workspace.Feed==feed)ports();
                 lineUi.Tab=tab;lineUi.RouteTab=route;
@@ -190,9 +228,7 @@ namespace FactoryCompass {
                     foreach(int product in mallUi.Basket.Keys)shopRecipes.Remove(product);
                     shopFocus=0;
                 }else{
-                    ClearSupplyContext();ResetInlets();lineUi.DockSide=0;manualLoop=0;
-                    planner.Choices.Clear();planner.External.Clear();planner.ByProduct.Clear();
-                    desk.Inside.Clear();lineUi.LastSources.Clear();lineUi.Folded.Clear();
+                    ClearSupplyContext();ResetLineChoices();
                     lineUi.Product=row.Item;planner.Chain=true;
                     Action restore;
                     if(lineRoutes.TryGetValue(row.Key,out restore))restore();
@@ -257,18 +293,20 @@ namespace FactoryCompass {
                 foreach(var p in spec.ShopRecipes)if(ShopPlanner.CanSelectRecipe(p.Key)&&planner.HasIngredientChoices(p.Key)&&
                     planner.Recipes[p.Key].Any(f=>f.Id==p.Value&&IngredientRestriction(p.Key,f,true)==""))shopRecipes.Add(p.Key,p.Value);
             }else{
-                lineUi.CalcRouting=spec.Routing;lineUi.CalcGrid=spec.Grid;lineUi.CalcOutlet=spec.Outlet;
-                lineUi.FormMode=spec.Matrix?5:spec.Narrow?4:spec.RowSpan>0?3:spec.Cluster?2:0;
-                lineUi.ReverseLine=spec.Reverse;lineUi.SiteW=spec.SiteWidth;lineUi.SiteH=spec.SiteHeight;
-                lineUi.Trades.Clear();foreach(var p in spec.Trade)lineUi.Trades[p.Key]=p.Value;
                 var imported=Target;
+                int localRevision=supplyRevision;
                 imported.MachinePins=new Dictionary<int,int>(spec.Machines);
                 lineRoutes[imported.Key]=delegate{
+                    lineUi.CalcRouting=spec.Routing;lineUi.CalcGrid=spec.Grid;lineUi.CalcOutlet=spec.Outlet;
+                    lineUi.FormMode=spec.Matrix?5:spec.Narrow?4:spec.RowSpan>0?3:spec.Cluster?2:0;
+                    lineUi.ReverseLine=spec.Reverse;lineUi.SiteW=spec.SiteWidth;lineUi.SiteH=spec.SiteHeight;
+                    foreach(var p in spec.Trade)lineUi.Trades[p.Key]=p.Value;
                     lineUi.DockSide=spec.DockSide;lineUi.DockStack=spec.DockStack;lineUi.DockWarper=spec.DockWarper;
                     lineUi.Ports=new Dictionary<int,int>(spec.Ports);lineUi.DeliveryMetres=spec.DeliveryMetres;
                     lineUi.SenderDispatch=spec.SenderDispatch;manualLoop=spec.Fractionate?115:spec.LoopRecipe;
                     foreach(var p in spec.Recipes)planner.ChooseRecipe(p.Key,p.Value);
-                    planner.External.UnionWith(spec.Buy);planner.ByProduct=new Dictionary<int,int>(imported.MachinePins);
+                    if(localRevision==supplyRevision)planner.External.UnionWith(spec.Buy);
+                    planner.ByProduct=new Dictionary<int,int>(imported.MachinePins);
                 };
             }
             ShowTarget();return true;

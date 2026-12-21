@@ -45,9 +45,12 @@ namespace FactoryCompass {
             try{
                 if(ReferenceEquals(owner,null))return;
                 string stage=owner.stagedAuto;owner.stagedAuto=null;
-                if(!__result||stage==null)return;
+                // The game has already shifted all four slots, even if our
+                // sidecar write failed. Do not leave yesterday's 0 in place.
+                if(!__result)return;
                 ShopArchive.Rotate(SiteRoot,owner.registryCreated,owner.registrySeed,stage);
-                owner.TraceSlot("autosave committed saveName="+GameSave.AutoSave0);
+                if(stage!=null)owner.TraceSlot("autosave committed saveName="+GameSave.AutoSave0);
+                else owner.SiteWarning("Shop sites: autosave rotated without snapshot saveName="+GameSave.AutoSave0);
             }catch(Exception ex){if(!ReferenceEquals(owner,null))owner.SiteError(ex);}
         }
 
