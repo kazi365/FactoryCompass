@@ -14,16 +14,17 @@ namespace FactoryCompass {
 
         internal sealed class Estimate {
             internal double Rate,Target,Shortfall;
+            internal double FeedLimit=double.PositiveInfinity;
             internal int Waiting,Stage,Missing,Seconds;
             internal bool SideBlocked,OverCapacity;
-            internal bool Met {get{return Rate>=Target*FlowResult.Target&&!SideBlocked;}}
+            internal bool Met {get{return Math.Min(Rate,FeedLimit)>=Target*FlowResult.Target&&!SideBlocked;}}
             // The measured outlet includes all jointly limited ingredients,
             // sorter reach, transit time and any asymmetry between lanes.
             internal double Suggested {
                 get {
                     if(Met)return Target;
                     double clean=Math.Round(Rate,6);
-                    return Math.Max(0,Math.Min(Target,Math.Abs(clean-Rate)<1e-9?clean:Rate));
+                    return Math.Max(0,Math.Min(Math.Min(Target,FeedLimit),Math.Abs(clean-Rate)<1e-9?clean:Rate));
                 }
             }
         }
@@ -127,12 +128,23 @@ namespace FactoryCompass {
             // Confirm near misses against the same six-hour finite-inlet
             // window used by the audit before suggesting a lower target.
             double expected=goal;
-            foreach(var r in rates.Where(r=>!r.Key.IsLane))
-                expected=Math.Min(expected,goal*r.Value/r.Key.Demand);
+            foreach(var total in Ports.Where(p=>!p.IsLane&&p.Demand>0)){
+                double available;
+                if(!rates.TryGetValue(total,out available)){
+                    // Missing lane edits retain the full-feed assumption.
+                    var group=rates.Where(r=>r.Key.IsLane&&r.Key.Item==total.Item).ToList();
+                    if(group.Count==0||group.Count!=total.Count)continue;
+                    available=group.Sum(r=>r.Value);
+                }
+                expected=Math.Min(expected,goal*available/total.Demand);
+            }
             double rate=PlantBalance.At(flow.Rate,product);
             if(!longWindow&&!Pick.SpecialLine&&rate<expected*FlowResult.Target&&rate>=expected*.99)
                 flow=Pick.ForecastSupply(plan,stock,totals,stop,21600,false,10800,lanes);
             var answer=new Estimate{Rate=PlantBalance.At(flow.Rate,product),Target=goal,
+                // Keep the measured outlet, including releases from existing
+                // buffers. Replanning cannot spend those buffers indefinitely.
+                FeedLimit=Pick.SpecialLine?double.PositiveInfinity:expected,
                 Seconds=flow.Seconds,SideBlocked=flow.SteadySideBlocked>0,
                 OverCapacity=rates.Any(r=>r.Key.Limit>0&&r.Value>r.Key.Limit+1e-7)};
             if(answer.Met||flow.Starved==null||flow.Starved.Count==0)return answer;

@@ -190,6 +190,10 @@ public static partial class ChainTests {
     }
 
     public static void EarlySupplyChecks(string file,string csv,string folder) {
+        var buffered=new SupplyTrial.Estimate{Target=50,Rate=50.001,FeedLimit=49.999};
+        A(!buffered.Met&&buffered.Suggested==49.999&&buffered.Rate==50.001,"do not replan above the sustainable supply");
+        buffered.Rate=47.3;
+        A(buffered.Suggested==47.3,"a feed ceiling must never hide measured underproduction");
         Stock basic;
         var p=Vanilla(file,out basic);
         DualUseFeed(p,basic);

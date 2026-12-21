@@ -91,10 +91,15 @@ public static partial class ChainTests {
                 if(limited){
                     edited=trial.Measure(totals.ToDictionary(p=>p,p=>caps[p.Item]),longWindow:true);
                     A(!edited.Met&&!edited.SideBlocked&&edited.Seconds==21600&&
-                        Math.Abs(edited.Rate-rate)<1e-6&&Math.Abs(edited.Suggested-rate)<1e-6,
+                        Math.Abs(edited.Rate-rate)<1e-6&&Math.Abs(edited.Suggested-Math.Min(rate,expected))<1e-6,
                         key+" "+scenario+" finite delivery estimate");
-                    // One unit over the 180-minute observation window at most.
-                    checksPassed&=(expected-rate)*180<=1&&rate<=expected+1e-6&&f.SideBlocked==0&&f.Seconds==21600;
+                    // A buffer can fill or drain across the 180-minute boundary.
+                    // Enforce the mass balance from the actual empty start,
+                    // plus an independent bound on the suggested steady target.
+                    A(Math.Abs(expected-rate)*180<=1&&f.SideBlocked==0&&f.Seconds==21600,
+                        key+" "+scenario+" steady output "+rate);
+                    A(f.Made[GameIds.Turbine]<=expected*f.Seconds/60+1e-6&&edited.Suggested<=expected+1e-6,
+                        key+" "+scenario+" material balance or sustainable rate");
                 }else checksPassed&=pass;
                 flow.WriteLine(TabTurbine(key,scenario,f.Seconds,10800,scenario=="full"?"":caps[GameIds.IronIngot].ToString(cultureTurbine),
                     scenario=="full"?"":caps[GameIds.MagneticCoil].ToString(cultureTurbine),expected,rate,rate-expected,pass,first,f.FatalBlocked,f.SideBlocked,f.Backpressure,
