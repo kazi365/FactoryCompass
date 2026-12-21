@@ -22,32 +22,6 @@ namespace FactoryCompass {
         static int ShopDevice(int mode){
             return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;
         }
-        void ShopSelector(){
-            int actual=shopResult==null?0:sheets.TowerIn?3+shopResult.Stock.Dock:sheets.Bots?3:
-                shopResult.External.Count==0?1:2;
-            string caption=ShopLabels[shopMode];
-            if(shopMode==0&&actual>0)caption+=" · "+(actual<=2?ShopPlanner.FeedName(sheets.Layouts.Strips[0].Feeds):ShopLabels[actual]);
-            else if(shopMode>0&&ShopEdited)caption+=" · 已调整";
-            Label(body,"供料路线",481,11,66,37,13,Mute);
-            Selector(body,548,13,217,33,caption,delegate{
-                var entries=new List<MenuEntry>();
-                for(int i=0;i<ShopLabels.Length;i++){
-                    int k=i;
-                    bool enabled=i<3||!World.Playing||World.Item(ShopDevice(i))&&(i!=3||GameMain.history.dispenserUnlocked);
-                    entries.Add(new MenuEntry(ShopLabels[k],!enabled?null:(Action)delegate{
-                        if(shopMode!=k)ChangeShopRoute(()=>shopMode=k);
-                    },shopMode==k,i>=3?ShopDevice(k):0,enabled?"":"未解锁"));
-                }
-                if(shopMode>=4||actual>=4||wideShopTowers)
-                    entries.Add(new MenuEntry("保守塔距（18 / 28 格）",delegate{
-                        ChangeShopRoute(()=>wideShopTowers=!wideShopTowers);
-                    },wideShopTowers));
-                return entries;
-            },0,250);
-            if(shopMode>=4||actual>=4||wideShopTowers)
-                ButtonAt(body,wideShopTowers?"保守塔距 ✓":"保守塔距",775,13,105,33,
-                    ()=>ChangeShopRoute(()=>wideShopTowers=!wideShopTowers),wideShopTowers?1:0,13);
-        }
         IEnumerable<int> ShopModes(Stock s){
             if(shopMode!=0){yield return shopMode;yield break;}
             if(s.InGame){
@@ -112,6 +86,7 @@ namespace FactoryCompass {
                 Alert(reason+" 已保留原路线。");
             };
             if(shopSearch!=null)shopSearch.Rejected=restore;
+            else if(pendingShop)deferredShopFailure=restore;
             else if(shopResult==null)restore(planIssue);
         }
         sealed class ShopLine {
@@ -144,6 +119,7 @@ namespace FactoryCompass {
             int w=ShopRightWidth;
             var tree=Border(body,WorkWidth-w-20,66,w,597,Panel,LineC,6);
             TabStrip(tree,6,4,w-14,33,new[]{"合成路线","本星产能"},shopView,k=>{shopView=k;Dirty();});
+            if(shopView==1&&surveySnapshot!=null&&DrawResourceSurvey(tree))return;
             if(shopResult==null||sheets==null||chain==null){
                 Center(tree,shopSearch!=null?"正在核对供料和产量…":"调整目标后重新计算用量",13,184,w-26,38,15,Mute);
                 if(shopSearch==null&&ShopEdited)
@@ -220,7 +196,7 @@ namespace FactoryCompass {
         }
         void ShopLocal(RectTransform tree,int w,ShopDemand counts){
             Label(tree,"本星近 1 分钟产耗",12,43,w-110,30,13,Blue);
-            ButtonAt(tree,"刷新",w-83,43,69,29,()=>ComputePlan(true),1,12);
+            ButtonAt(tree,"刷新",w-83,43,69,29,RefreshProduction,1,12);
             if(!World.Playing||!canBorrow){
                 Center(tree,"进入存档后读取本星产能",12,220,w-26,40,15,Ice,true);
                 Center(tree,"可查看实际产耗、可接余量与缺口",12,258,w-26,30,12,Mute);
@@ -267,6 +243,7 @@ namespace FactoryCompass {
             Color tone=line.Root||localSource?Teal:external&&id>GameIds.LastRawResource?Gold:n.Recipe!=null?Blue:Mute;
             if(gap>0){Tile(host,gap-6,0,1,16,LineC);Tile(host,gap-6,16,6,1,LineC);}
             var cell=Round(host,gap,1,width,30,line.Root||shopFocus==id?Selected:localSource?C(0x154548):Strip,5);
+            if(Target!=null&&line.Root&&Target.Item==id)Tile(cell,width-4,3,3,24,Teal);
             Action fold=delegate{if(!shopFolded.Remove(id))shopFolded.Add(id);Dirty();};
             if(line.Branch){
                 var box=Round(cell,0,0,23,30,Ink,5);

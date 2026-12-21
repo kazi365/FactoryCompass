@@ -3,8 +3,10 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace FactoryCompass {
+  /*Source13*/
   class Stock {
             /*Source9*/
         public int Limit=3600;
@@ -44,13 +46,13 @@ namespace FactoryCompass {
       Test(r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x2<=host.w&&r.y2<=host.h,"Bounds: "+r+" at "+host);
       host.children.Add(r);return r;
     }
-    const int Strip=1,Ink=2,LineC=3,Teal=4,Panel=5,Blue=6,Ice=7,CyanLine=8,Gold=9,Mute=10,Selected=11,AmberBg=12,AmberLine=13;
+    const int Ghost=0,Strip=1,Ink=2,LineC=3,Teal=4,Panel=5,Blue=6,Ice=7,CyanLine=8,Gold=9,Mute=10,Selected=11,AmberBg=12,AmberLine=13;
     enum ERecipeType{Assemble,Smelt,Research,Chemical}
     enum TextAnchor{MiddleLeft}
     enum Page{Calc,Enlarge,Ports,Facilities,SuiteBill,Goals}
     Page page=Page.Goals;
     bool MallGoals=true,Broad=true;
-    class LineUi{public bool HideRoute=false;public int RouteTab=0;}
+    class LineUi{public bool Seconds=false,HideRoute=false;public int RouteTab=0;}
     class Canvas{public float scaleFactor;}
     Canvas canvas=new Canvas();LineUi lineUi=new LineUi();int resX,resY;
     int C(int color){return color;}
@@ -77,18 +79,18 @@ namespace FactoryCompass {
     }
     class MenuEntry {
       public Action apply;
-      public MenuEntry(string s,Action action,bool selected,int id=0,string desc=""){apply=action;}
+      public MenuEntry(string s,Action action,bool selected=false,int id=0,string desc=""){apply=action;}
     }
     Dictionary<int,List<MenuEntry>> menus=new Dictionary<int,List<MenuEntry>>();
     void Selector(Transform host,float x,float y,float w,float h,string caption,Func<List<MenuEntry>> items,int icon=0,float menuWidth=208){
       var r=Box(host,"Selector",x,y,w,h);
-      if(items!=null)menus.Add(r.y,items());
+      if(items!=null&&host==body)menus.Add(r.y,items());
     }
     void Rows(Transform parent,string key,int x,int y,int w,int h,int count,int pitch,Action<RectTransform,int> draw,bool keyboard=true){
       var area=Box(parent,key,x,y,w,h);
                   int length=count*pitch;
             var viewport=Box(area,"Viewport",0,0,w-9,h);
-      Test(length>h||key!="goals","Expected 16-row scroll surface");
+      Test(length>h||key!="production-targets","Expected 16-row scroll surface");
       // Verify every row width and its controls, including off-screen rows.
       viewport.h=length;
       if(length<=h)viewport.w=w;
@@ -158,10 +160,32 @@ namespace FactoryCompass {
             /*Source7*/
             /*Source5*/
             /*Source1*/
-            void ShopShelves(){
-            var panel=Border(body,20,66,316,597,Panel,LineC,6);
-            var picker=Border(panel,14,12,286,47,C(0x142a42),CyanLine,5);
+            /*Source12*/
             /*Source3*/
+    class Plan {public Dictionary<int,Node> Steps=new Dictionary<int,Node>();}
+    class Node {public Node Formula {get{return this;}}public int Type=0;}
+    class Field { public void Select(){} public void ActivateInputField(){} }
+    Field rateField=new Field();
+    class Planner { public Dictionary<int,int> ByProduct=new Dictionary<int,int>(); }
+    Planner planner=new Planner();
+    ProductionWorkspace workspace=new ProductionWorkspace();
+    ProductionTarget Target {get{return workspace.Selected;}}
+    void OpenProducts(){}void OpenShelfPicker(){}void SaveWorkspace(){}void ReadWorkspace(){}
+    string WorkspacePath="unavailable",WeightTitle="均衡";
+    string ShelfRestriction(int item){return "";}
+    void ChooseTarget(ProductionTarget t){workspace.Select(t);}
+    void RemoveTarget(ProductionTarget t){workspace.Remove(t);}
+    void ChangeKind(ProductionTarget t,bool inventory){workspace.SetKind(t,inventory,true);}
+    bool showWeights=false,editingWeights=false;
+    void WeightControls(){Test(showWeights||!editingWeights,"weights");}
+    void ToggleUnit(){}void Schedule(){}void SprayControls(){}
+    void SharedFeed(){Label(body,"供料预设",36,301,72,28,13,Ice);Selector(body,110,301,210,28,"自动",null);}
+    void SettingsChanged(){
+      shopGear=new ShopGear{Belt=workspace.Belt,Arm=workspace.Arm};
+      foreach(var pair in workspace.Machines)shopGear.Machines[pair.Key]=pair.Value;
+      ComputePlan();
+    }
+    void RefreshProduction(){ComputePlan(true);}
             /*Source4*/
             /*Source10*/
     void LocateShelves(int[] items){}
@@ -170,15 +194,8 @@ namespace FactoryCompass {
     void Header(string title){
       int width=WorkWidth;
                   Round(body,20,13,78,33,Strip,6);
-            TabStrip(body,112,8,224,43,new[]{"单品产线","建筑超市"},1,null);
+            Title(body,"生产规划",115,8,220,42,23);
             Tile(body,20,57,width-40,1,LineC);
-    }
-    void ShopSelector(){
-      string caption="自动";
-      bool wideShopTowers=true;
-            Label(body,"供料路线",481,11,66,37,13,Mute);
-            Selector(body,548,13,217,33,caption,null);
-                ButtonAt(body,wideShopTowers?"保守塔距 ✓":"保守塔距",775,13,105,33,null);
     }
     void ShopRoute(){
       bool focused=false,ore=false,totals=false;
@@ -216,7 +233,7 @@ Label(tree,shopResult.Required>0?"需确认 "+shopResult.Required+" 种外供 ·
       int w=ShopRightWidth;
       var tree=Border(body,WorkWidth-w-20,66,w,597,Panel,LineC,6);
                   Label(tree,"本星近 1 分钟产耗",12,43,w-110,30,13,Blue);
-            ButtonAt(tree,"刷新",w-83,43,69,29,()=>ComputePlan(true),1,12);
+            ButtonAt(tree,"刷新",w-83,43,69,29,RefreshProduction,1,12);
             Rows(tree,"shop-local",10,84,w-22,451,24,62,(host,i)=>{
 int id=ids[i%ids.Length]; double demand=10,gap=1;bool canEdit=true,external=false;
                 int width=(int)host.sizeDelta.x;
@@ -236,6 +253,7 @@ string rates="0";
       int results=0;
       for(int mask=0;mask<1<<WorkTypes.Length;mask++){
         shopKinds=new HashSet<int>(Enumerable.Range(0,WorkTypes.Length).Where(i=>(mask&(1<<i))!=0));
+        workspace=new ProductionWorkspace();foreach(int id in ids)workspace.Add(id,100,true);workspace.Select(workspace.Targets[0]);
         menus.Clear();shopGear=new ShopGear();plus=reset=null;
         window=body=new RectTransform{label="workbench",w=WorkWidth,h=CalcH};
         Resize();
@@ -246,16 +264,16 @@ string rates="0";
         Test(panels.Length==3,"3 columns");
         var a=panels[0];var b=panels[1];var c3=panels[2];
         Test(a.x>=20&&b.x-a.x2>=16&&c3.x-b.x2>=16&&WorkWidth-c3.x2>=20,"column gap");
-        var selectors=body.children.Where(c=>c.label=="Selector"&&c.y>66).OrderBy(c=>c.y).ToArray();
+        var selectors=body.children.Where(c=>c.label=="Selector"&&c.y>=362).OrderBy(c=>c.y).ToArray();
         var inset=a.Find("inside");
-        var rows=inset.Find("goals");
+        var rows=inset.Find("production-targets");
         int[] kinds=shopKinds.Count==0?new[]{0}:shopKinds.OrderBy(x=>x).ToArray();
         Test(selectors.Length==kinds.Length+2,"dynamic family count");
-        Test(rows.h>=5*33&&rows.y2+4<=inset.Find("tile").y,"shelf details vs choices");
-        int prev=a.y+inset.y+inset.Find("全部自动").y2;
+        Test(rows.h>=4*34&&rows.y2+a.y+inset.y+4<=body.Find("箱上限").y,"shelf details vs choices");
+        int prev=body.Find("全部自动").y2;
         for(int j=0;j<selectors.Length;j++){
           var sel=selectors[j];
-          Test(sel.x>=a.x&&sel.x2<=a.x2&&sel.y>=prev+6&&sel.y2<=a.y2-31,"choice row bounds or gap");
+          Test(sel.x>=a.x&&sel.x2<=a.x2&&sel.y>=prev+3&&sel.y2<=a.y2-31,"choice row bounds or gap");
           prev=sel.y2;
           var options=menus[sel.y];
           int[] pool=j<kinds.Length?Stock.Pools[kinds[j]]:j==kinds.Length?Stock.Belts:Stock.Arms;
@@ -274,7 +292,7 @@ string rates="0";
         mallUi.ShelfTargets.Clear();reset();Test(!shopGear.Manual,"reset");
         body=new RectTransform{label="local",w=WorkWidth,h=CalcH};Local();
         results++;
-        if(mask==0||mask==15)Console.WriteLine("{0}x{1} -> {2}x{3}, scale {4:F4}, columns {5}/{6}/{7}, gaps {8}/{9}, dropdowns {10}, shelf viewport {11} ({12} full rows)",sw,sh,WorkWidth,CalcH,factor,a.w,b.w,c3.w,b.x-a.x2,c3.x-b.x2,selectors.Length,rows.h,rows.h/33);
+        if(mask==0||mask==15)Console.WriteLine("{0}x{1} -> {2}x{3}, scale {4:F4}, columns {5}/{6}/{7}, gaps {8}/{9}, dropdowns {10}, shelf viewport {11} ({12} full rows)",sw,sh,WorkWidth,CalcH,factor,a.w,b.w,c3.w,b.x-a.x2,c3.x-b.x2,selectors.Length,rows.h,rows.h/34);
       }
       Console.WriteLine("PASS geometry and callbacks: "+results+" family masks including pending fallback");
     }

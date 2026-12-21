@@ -31,7 +31,7 @@ namespace FactoryCompass {
       public string title;public Action click;
       public MenuEntry(string t,Action fn,bool selected,int id=0,string status=""){title=t;click=fn;}
     }
-    class Line {public bool FactoryMode=false;}
+    class Line {public bool FactoryMode=false;public int DockSide;}
     class Request {public Action<string> Rejected;}
     class Response {public Stock Stock=new Stock();public HashSet<int> External=new HashSet<int>();}
     class Layouts {public bool TowerIn=true,Bots=false;public Layouts LayoutsData{get{return this;}}public Layouts[] Strips{get{return new[]{this};}} public int[] Feeds={GameIds.IronOre};}
@@ -68,11 +68,13 @@ namespace FactoryCompass {
     int StorageDepth(){return 2;}
     Page page=Page.Choose;
     Stack<Page> trail=new Stack<Page>();
-    Action<int> tabSwitch;
-    void TabStrip(RectTransform host,int x,int y,int w,int h,string[] labels,int active,Action<int> action){tabSwitch=action;}
-    void OpenTask(Page next){Go(next);}
-    void DropPreview(){}void CancelGoalSearch(){}
-    /*Tabs*/
+    bool pendingShop=false;
+    Action<string> deferredShopFailure;
+    ProductionWorkspace workspace=new ProductionWorkspace();
+    ProductionTarget Target {get{return workspace.Selected;}}
+    void ResetInlets(){}bool CanUseBoxes(){return true;}
+    void SettingsChanged(){shopMode=(int)workspace.Feed;wideShopTowers=workspace.Wide;ComputePlan();}
+    /*Shared*/
     string notice="",savedRevision="",planIssue="拒绝";
     int goalIndex,refreshes,redraws;bool borrowLocal;
     bool deferred;
@@ -119,12 +121,12 @@ namespace FactoryCompass {
       EditShelf(body,product);input.text="6000";actions["应用"]();
       Need(refreshes==3&&TargetFor(product,true)==6000,"max stack");
       Console.WriteLine("PASS shelf form: field belongs to flyout, rejected 8 bad inputs, rounded expression, no-change, cap, Enter/Apply");
-      ShopSelector();
-      Need(menu.Count==7&&menu.All(x=>x.click!=null),"route selector");
+      workspace.Add(product,100,true);SharedFeed();
+      Need(menu.Count==8&&menu.Take(6).All(x=>x.click!=null)&&menu[6].click==null,"route selector");
       foreach(int mode in new[]{1,2,3,4,5,0}){
         int before=refreshes;menu[mode].click();Need(refreshes==before+1&&shopMode==mode,"route "+mode);
       }
-      menu[6].click();Need(wideShopTowers,"tower spacing");
+      menu[7].click();Need(wideShopTowers,"tower spacing");
       shopTab=1;shopView=1;int t=refreshes;FocusShopInlet(source);
       Need(shopTab==2&&shopView==0&&shopFocus==source&&redraws==1&&refreshes==t,"focus");
       SetShopFeed(source,true);
@@ -154,15 +156,6 @@ namespace FactoryCompass {
       OpenOrder(PlanSpec.Parse(spec.Encode()));
       Need(shopMode==5&&wideShopTowers&&shopGear.Belt==1&&shopGear.Arm==2&&shopGear.Machines[0]==GameIds.AssemblerII&&shopRecipes[source]==recipe,"restore saved shop");
       Console.WriteLine("PASS persistence: 3 picker returns, isolated temporary order and restore, saved FC10 intent");
-      trail.Clear();trail.Push(Page.Home);trail.Push(Page.Choose);
-      for(int n=0;n<4;n++){
-        PlanningTabs(1);tabSwitch(0);
-        Need(page==Page.Calc&&trail.Count==1&&trail.Peek()==Page.Home,"back stack after switching to line");
-        PlanningTabs(0);tabSwitch(1);
-        Need(page==Page.Goals&&trail.Count==1&&trail.Peek()==Page.Home&&shopGear.Belt==1&&shopGear.Arm==2&&
-          TargetFor(product,true)==6000&&shopMode==5&&shopRecipes[source]==recipe,"switching tabs changed the shop draft");
-      }
-      Console.WriteLine("PASS 4 mode round trips with shelf, recipe, equipment, feed and Back state preserved");
       Console.WriteLine("Offline state transitions. Pointer dispatch, text rendering and planner jobs simulated.");
     }
     public static int Main(){try{new Interactions().Test();return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}

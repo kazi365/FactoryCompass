@@ -280,12 +280,15 @@ namespace FactoryCompass {
         }
 
         void ViewResource(int item){
+            if(Target==null)ToProduct(lineUi.Product);
+            else OpenProduction();
             surveySnapshot=null;
             OpenResourceSurvey();
             if(surveySnapshot==null)return;
             surveyFocus=item;
+            if(MallGoals){shopView=1;Dirty();return;}
             ResetPlanTabs();lineUi.RouteTab=1;lineUi.HideRoute=false;
-            Go(Page.Calc);
+            Dirty();
         }
 
         void OpenResourceSurvey(){
@@ -355,8 +358,9 @@ namespace FactoryCompass {
             ButtonAt(tree,"返回",210,47,54,29,()=>{surveySnapshot=null;Dirty();},0,12);
             Label(tree,"已读 "+snapshot.Planets.Count+" / "+snapshot.PlanetCount+" 颗星球    ·    "+snapshot.TimeLabel,12,79,254,24,12,Blue);
             bool actual=HasLayout;
-            var plan=actual?null:FeedPlan();
-            var demand=actual?lineUi.Displayed.Pick.NetInlets:plan==null?new Dictionary<int,double>():plan.Supply;
+            var plan=actual||MallGoals?null:FeedPlan();
+            var demand=actual?lineUi.Displayed.Pick.NetInlets:MallGoals&&shopResult!=null?
+                shopResult.Layout.NetInlets:plan==null?new Dictionary<int,double>():plan.Supply;
             var rows=scope.Items.Values.ToList();
             // Keep required resources in the list even if this planet lacks them.
             if(snapshot.Planets.Count>0){
@@ -365,7 +369,7 @@ namespace FactoryCompass {
             }
             rows=rows.OrderByDescending(a=>a.Item==surveyFocus).ThenByDescending(a=>demand.ContainsKey(a.Item))
                 .ThenBy(a=>a.Balance(PlantBalance.At(demand,a.Item))).ThenBy(a=>a.Item).ToList();
-            Label(tree,(actual?"蓝图净需求":plan==null?"目标无效":"配方需求")+" · "+(local?"本星":"所选范围")+"在采估算 / 分",12,102,254,24,12,Ice);
+            Label(tree,(actual?"蓝图净需求":MallGoals?"超市进料":plan==null?"目标无效":"配方需求")+" · "+(local?"本星":"所选范围")+"在采估算 / 分",12,102,254,24,12,Ice);
             Rows(tree,"resources",10,131,257,365,rows.Count,90,(row,i)=>{
                 var a=rows[i];double need=PlantBalance.At(demand,a.Item),balance=a.Balance(need);
                 float w=row.sizeDelta.x;

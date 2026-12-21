@@ -46,8 +46,7 @@ namespace FactoryCompass {
                 TabStrip(body,331,8,445,47,new[]{"工厂诊断","星球供需","施工验收","科技建议"},(int)diagnosticsUi.Tab,SwitchMonitor);
                 return;
             }
-            if((MallGoals||page==Page.Choose)&&!mallUi.Transient)PlanningTabs(1);
-            else Title(body,title,115,8,MallGoals?220:412,42,23);
+            Title(body,MallGoals?"生产规划":title,115,8,MallGoals?220:412,42,23);
             if(detail!="")Right(body,detail,width-442,9,315,40,13,Mute);
             Tile(body,20,57,width-40,1,LineC);
         }

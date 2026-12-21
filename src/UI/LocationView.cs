@@ -45,6 +45,7 @@ namespace FactoryCompass {
         void LocationTick(){
             long deadline=ScanBudget.Deadline();
             SiteTick(deadline);
+            SupplyTick(deadline);
             if(travelTarget!=null){
                 var destination=travelTarget;
                 if(!Here(travelSession))StopTravel();

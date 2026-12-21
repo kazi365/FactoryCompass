@@ -174,7 +174,7 @@ namespace FactoryCompass {
             if(custom || target>0)ButtonAt(body,custom?(HasSpec(e)?"仅选此页":"重新选型"):"计算产量",can?260:666,526,can?(custom&&HasSpec(e)?118:164):206,38,delegate{
                 if(custom){Reopen(e);return;}
                 ToProduct(target);
-                if(limit>0) {
+                if(page==Page.Calc&&limit>0) {
                     lineUi.Seconds=false;rateField.text=RateInput.Show(limit,false);
                     Alert("已带入蓝图末道理论产量，设备和配方沿用当前选择。");
                 }

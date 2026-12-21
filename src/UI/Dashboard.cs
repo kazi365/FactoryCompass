@@ -65,7 +65,7 @@ namespace FactoryCompass {
                 ButtonAt(body,"打开蓝图库",694,531,190,35,delegate{SelectGroup(0);bookSearch.text=query;Go(Page.Library);},0,13);
                 return;
             }
-            DashboardCard(0,"生产规划","单品产线  /  建筑超市",lineUi.Product,Teal,OpenProduction);
+            DashboardCard(0,"生产规划","按产量  /  按库存",Target==null?lineUi.Product:Target.Item,Teal,OpenProduction);
             DashboardCard(1,"工厂诊断","优先处理的三件事",GameIds.Dispenser,Gold,OpenFactoryMonitor);
             DashboardCard(2,"查找物品","查产线、找库存   [ / ]",GameIds.SmallStorage,Blue,()=>OpenLocator(""));
             DashboardCard(3,"本地蓝图库","共 "+catalog.All.Count+" 张蓝图",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});

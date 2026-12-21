@@ -3,31 +3,29 @@ using System.Linq;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
-        bool lastShop;
-
         void OpenProduction(){
-            if(lastShop)OpenShopDraft();
-            else Go(Page.Calc);
+            StartWorkspace();
+            if(!openedWorkspace)workspace.Add(lineUi.Product,StackFor(lineUi.Product));
+            ShowTarget();
         }
-        void OpenShopDraft(){
-            if(mallUi.Transient)RestoreBasket();
-            if(mallUi.Basket.Count==0)OpenTask(Page.Choose);
-            else OpenPlanning();
+        void OpenProductTarget(int item){
+            StartWorkspace();
+            workspace.Add(item,StackFor(item));ShowTarget();
         }
-        void PlanningTabs(int active){
-            lastShop=active==1;
-            TabStrip(body,112,8,224,43,new[]{"单品产线","建筑超市"},active,index=>{
-                CloseFlyout();
-                if(page==Page.Calc)DropPreview();
-                else CancelGoalSearch();
-                // Replace the whole workspace, including its picker. Back goes
-                // to the original caller, even after repeated mode changes.
-                while(trail.Count>0&&(trail.Peek()==Page.Choose||trail.Peek()==Page.Calc||trail.Peek()==Page.Products))
-                    trail.Pop();
-                page=trail.Count>0?trail.Pop():Page.Home;
-                if(index==1)OpenShopDraft();
-                else Go(Page.Calc);
-            });
+        void ReturnToTarget(Page prior){
+            if(prior==Page.Choose&&choosingShelves){choosingShelves=false;SyncShelves();}
+            if(!AtWorkspace)return;
+            ProductionTarget parent;
+            parentTargets.TryGetValue(trail.Count,out parent);
+            parentTargets.Remove(trail.Count);
+            if(parent!=null&&parent!=Target&&workspace.Targets.Contains(parent)){
+                workspace.Select(parent);ShowTarget();return;
+            }
+            // A nested lookup can change the type of the very same row.
+            if(MallGoals!=(Target!=null&&Target.Inventory)){ShowTarget();return;}
+            if(Target==null)return;
+            if(page==Page.Calc&&(prior!=Page.Enlarge||!HasLayout))Schedule();
+            if(MallGoals&&shopSearch==null&&(shopResult==null||shopResult.Layout!=sheets))ComputePlan();
         }
         void ShopNavigation(int x,int w){
             ButtonAt(body,"定位超市",x,13,98,33,()=>LocateShelves(mallUi.Basket.Keys.OrderBy(i=>i).ToArray()),1,13);

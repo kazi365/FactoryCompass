@@ -226,7 +226,10 @@ namespace FactoryCompass {
                 mallUi.Basket[pair.Key]=pair.Count();
                 if(!IsBuilding(pair.Key)) {mallUi.LineProduct=pair.Key;mallUi.LineRecipe=pair.First().ID;}
             }
-            if(mallUi.LineProduct==0){OpenPlanning();return;}
+            if(mallUi.LineProduct==0){
+                ImportWorkspace(new PlanSpec{Refill=true,Orders=new Dictionary<int,int>(mallUi.Basket),Feed=mallUi.MallFeed});
+                return;
+            }
             Go(Page.LayoutMap);
             Alert("已恢复本页产品和机器数量，按当前科技与背包重新选型。");
         }

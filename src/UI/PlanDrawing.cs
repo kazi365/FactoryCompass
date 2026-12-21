@@ -10,9 +10,10 @@ namespace FactoryCompass {
         internal float Scale;
         internal float InsetX,InsetY;
         internal bool Small,ShowGrid,Heat;
-        internal int Trace,SelectedIndex=-1,FocusRecipe;
+        internal int Trace,SelectedIndex=-1,FocusRecipe,ShelfItem;
         internal bool FocusFraction;
         bool Focused(BlueprintBuilding b){
+            if(ShelfItem>0&&b.itemId==GameIds.SmallStorage&&b.parameters!=null&&b.parameters.Length>10&&b.parameters[10]==ShelfItem)return true;
             return FocusRecipe!=0&&b.recipeId==FocusRecipe||FocusFraction&&b.itemId==GameIds.Fractionator;
         }
         Color Frame(BlueprintBuilding b){
@@ -153,6 +154,11 @@ namespace FactoryCompass {
             var map=Box(host,"Blueprint",x,y,w,h);
             var drawing=map.gameObject.AddComponent<PlanDrawing>();
             drawing.Configure(bp,w,h,small);
+            if(MallGoals&&Target!=null&&Target.Inventory&&shopResult!=null&&chain!=null){
+                var node=chain.Steps.FirstOrDefault(n=>n.IsFinal&&n.Id==Target.Item);
+                drawing.Trace=drawing.ShelfItem=Target.Item;
+                if(node!=null&&node.Recipe!=null)drawing.FocusRecipe=node.Recipe.Id;
+            }
             bool interactive=page==Page.Calc&&!small&&HasLayout&&bp==lineUi.Displayed.Pick.Layouts.Pages[0];
             var byRecipe=new Dictionary<int,int>();
             if(interactive){

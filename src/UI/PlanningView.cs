@@ -18,9 +18,13 @@ namespace FactoryCompass {
         // Estimate unallocated nominal production, not live inventory or guaranteed supply.
         PlantBalance ReadPlanet() {
             var stock=new PlantBalance();
+            foreach(int ignored in SamplePlanet(stock)){}
+            return stock;
+        }
+        IEnumerable<int> SamplePlanet(PlantBalance stock){
             var f=World.Playing && GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
             canBorrow=f!=null&&f.factorySystem!=null;
-            if(!canBorrow)return stock;
+            if(!canBorrow)yield break;
             var types=planner.Recipes.Values.SelectMany(v=>v).Concat(planner.Loops.Values).GroupBy(q=>q.Id).ToDictionary(q=>q.Key,q=>q.First());
             var system=f.factorySystem;
             var speeds=planner.Machines.Values.SelectMany(q=>q).GroupBy(m=>m.Id).ToDictionary(q=>q.Key,q=>q.First().Speed);
@@ -30,18 +34,20 @@ namespace FactoryCompass {
                 if(recipe>0 && types.TryGetValue(recipe,out form)&&speeds.TryGetValue(f.entityPool[entity].protoId,out speed))stock.Count(form,speed);
             };
             for(int i=1;i<system.assemblerCursor;i++) {
+                yield return 0;
                 var a=system.assemblerPool[i];if(a.id==i)register(a.entityId,a.recipeId);
             }
             for(int i=1;i<system.labCursor;i++) {
+                yield return 0;
                 var a=system.labPool[i];if(a.id==i&&!a.researchMode)register(a.entityId,a.recipeId);
             }
             if(f.transport!=null)for(int i=1;i<f.transport.dispenserCursor;i++){
+                yield return 0;
                 var d=f.transport.dispenserPool[i];
                 if(d==null||d.id!=i||FactoryScan.Power(f,d.pcId)<.94||d.storageMode!=EStorageDeliveryMode.Supply||d.filter<=0||d.storage==null)continue;
                 int amount;stock.Stores.TryGetValue(d.filter,out amount);
                 stock.Stores[d.filter]=amount+d.storage.GetItemCount(d.filter);
             }
-            return stock;
         }
         void OpenPlanning(){OpenOrder(null);}
         void OpenOrder(PlanSpec restored){
@@ -84,8 +90,9 @@ namespace FactoryCompass {
             CancelGoalSearch();planIssue="";shopResult=null;chain=null;sheets=null;mallUi.Choices.Clear();
             stagePage=0;
             try {
+                if(AtWorkspace&&MallGoals&&!PrepareShop())return;
                 CheckPlace();
-                if(refresh||local==null||!lineUi.FactoryMode)local=ReadPlanet();
+                if(!AtWorkspace&&(refresh||local==null||!lineUi.FactoryMode))local=ReadPlanet();
                 var s=Snapshot(mallUi.MallMode,mallUi.MallTier);
                 ConfigureFactory(s);
                 FreezeStock(s);
@@ -119,7 +126,7 @@ namespace FactoryCompass {
                 }
                 if(s.IntegratedMall){
                     var factory=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
-                    shopFeeds=factory==null?new Dictionary<int,LocalFeed>():CollectFeeds(factory,local,Stats(factory));
+                    shopFeeds=AtWorkspace?sampledFeeds:factory==null?new Dictionary<int,LocalFeed>():CollectFeeds(factory,local,Stats(factory));
                     PlanShop(s,trio);
                     Dirty();return;
                 }
@@ -173,7 +180,7 @@ namespace FactoryCompass {
             var localFeeds=shopFeeds;
             bool automatic=shopMode==0;
             int[] modes=ShopModes(s).ToArray();
-            var work=new ShopSearch();
+            var work=new ShopSearch{Ticket=AtWorkspace?shopTicket:null};
             work.Build=stop=>BuildShop(recipes,s,orders,speeds,modes,automatic,outside,inside,localFeeds,stop);
             shopSearch=work;
             lineUi.ActiveStock=s;

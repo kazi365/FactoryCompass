@@ -57,7 +57,8 @@ namespace FactoryCompass {
             TransportSelector(host,94,13,203,32,true);
             if(lineUi.Ports.Count>0)Label(host,PortSummary(),314,13,385,32,13,Blue);
             else if(ready&&lineUi.Displayed.Pick.Modular)Label(host,SplitSummary(lineUi.Displayed),314,13,280,32,13,Blue);
-            else if(lineUi.StationMode==0)Label(host,lineUi.BeltOnly?"仅使用传送带进料":"自动选择接入方式，必要时使用物流塔",314,13,368,32,13,Mute);
+            else if(lineUi.StationMode==0)Label(host,lineUi.BeltOnly?"仅使用传送带进料":
+                AtWorkspace&&workspace.Feed==SupplyPreset.Box?"使用配送箱，可逐项指定入口":"自动选择接入方式，必要时使用物流塔",314,13,368,32,13,Mute);
             else if(lineUi.DockSide!=1)Label(host,"同料满带可自动集装进塔",314,13,276,32,13,Mute);
             if(lineUi.StationMode==0){
                 Label(host,"成品出口",16,51,76,30,13,Mute);

@@ -11,11 +11,12 @@ function Invoke-ShopFixture([string]$name,[string]$body){
     try {
         Set-Content -LiteralPath $file -Value $body -Encoding utf8
         $spec=Join-Path $src 'Core\PlanSpec.cs'
+        $workspace=Join-Path $src 'Planning\ProductionWorkspace.cs'
         $ids=Join-Path $src 'Core\GameIds.cs'
         # Test doubles represent unobserved UI state too, including fields
         # assigned only by Unity. All other diagnostics are fatal.
         $flags=@(if($name -eq 'Interactions'){'/nowarn:0414,0649'})
-        & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /codepage:65001 /optimize+ /warn:4 /warnaserror+ @flags "/out:$target" $file $ids $spec
+        & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /codepage:65001 /optimize+ /warn:4 /warnaserror+ @flags "/out:$target" $file $ids $spec $workspace
         if($LASTEXITCODE){throw "Could not compile $name"}
         & $target
         if($LASTEXITCODE){throw "Shop workbench $name failed"}
@@ -31,7 +32,7 @@ $tests=@(
     @('UI\ShopWorkbench.cs','sealed class ShopGear {','ShopGear shopGear=new ShopGear()'),
     @('UI\ShopWorkbench.cs','HashSet<int> shopKinds=','void UpdateShelf('),
     @('UI\ShopWorkbench.cs','void UpdateShelf(','void EditShelf('),
-    @('UI\ShopWorkbench.cs','int[] targets=mallUi.Basket.Keys.OrderBy','void SaveShop('),
+    @('UI\ProductionControls.cs','void ProductionControls(','void SharedFeed('),
     @('UI\ShopWorkbench.cs','void ShopPreview()',"}#END"),
     @('UI\Workbench.cs','static readonly string[] WorkFamilies','static readonly string[] PowerModes'),
     @('Planning\LivePlanner.cs','const int BenchW=','// Keep only'),
@@ -39,7 +40,9 @@ $tests=@(
     @('UI\Dense.cs','void Grid(Transform parent',"}#END"),
     @('Mall\MallPlan.cs','public static readonly int[][] Pools=','internal static bool IsBelt('),
     @('Planning\Goals.cs','void GoalMetric(','static string ShopDuration('),
-    @('UI\ProductionTabs.cs','void ShopNavigation(',"}#END")
+    @('UI\ProductionTabs.cs','void ShopNavigation(',"}#END"),
+    @('UI\ShopWorkbench.cs','void ShopShelves(','void SaveShop('),
+    @('Planning\Planner.cs','public sealed class Expression','public sealed class Machine')
 )
 function Get-ShopSourceFragment([string]$text) { return ($text -replace '\s','') }
 $index=0
@@ -54,7 +57,7 @@ foreach ($test in $tests) {
 }
 $short=Get-ShopSourceFragment $code
 $route=Get-Content -LiteralPath (Join-Path $src 'Mall\ShopRoute.cs') -Encoding utf8
-$routeStarts=@('Label(body,"供料路线"', 'var tree=Border(body,', 'TabStrip(tree,', 'Label(tree,"外部入口', 'int height=Math.Min(3,', 'Grid(tree,"shop-chips"', 'Options(tree,', 'Tile(tree,11,501', 'Label(tree,note,', 'Label(tree,"本星近', 'ButtonAt(tree,"刷新"', 'Label(strip,rates,', 'Label(tree,"按每分钟')
+$routeStarts=@('var tree=Border(body,', 'TabStrip(tree,', 'Label(tree,"外部入口', 'int height=Math.Min(3,', 'Grid(tree,"shop-chips"', 'Options(tree,', 'Tile(tree,11,501', 'Label(tree,note,', 'Label(tree,"本星近', 'ButtonAt(tree,"刷新"', 'Label(strip,rates,', 'Label(tree,"按每分钟')
 foreach ($prefix in $routeStarts) {
     $line=@($route | Where-Object {$_.TrimStart().StartsWith($prefix,[StringComparison]::Ordinal)})
     if ($line.Count -ne 1 -or !$short.Contains((Get-ShopSourceFragment $line[0]))) {throw "Route projection changed at $prefix"}
@@ -87,6 +90,7 @@ $parts.Focus=Get-ShopInteractionFragment 'Mall\ShopRoute' 'void FocusShopInlet('
 $parts.Temp=Get-ShopInteractionFragment 'UI\Generator' 'void StartTemporary()' 'BlueprintData pendingLayout'
 $parts.Clear=Get-ShopInteractionFragment 'UI\Generator' 'void Replan()' 'void PickSet('
 $parts.Open=Get-ShopInteractionFragment 'UI\PlanningView' 'void OpenPlanning()' 'void ComputePlan('
-$parts.Tabs=Get-ShopInteractionFragment 'UI\ProductionTabs' 'bool lastShop;' 'void ShopNavigation('
+$shared=Get-Content -LiteralPath (Join-Path $src 'UI\ProductionControls.cs') -Raw -Encoding utf8
+$parts.Shared=$shared.Substring($shared.IndexOf('void SharedFeed()'),$shared.LastIndexOf("`n    }")-$shared.IndexOf('void SharedFeed()'))
 foreach ($key in $parts.Keys) { $code=$code.Replace("/*$key*/",$parts[$key]) }
 Invoke-ShopFixture 'Interactions' $code

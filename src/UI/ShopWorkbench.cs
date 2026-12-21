@@ -37,9 +37,9 @@ namespace FactoryCompass {
         void ShopWorkbench(){
             Header("建筑超市");
             Label(body,"一体图预览",354,10,125,39,16,Ice,TextAnchor.MiddleLeft,true);
-            ShopSelector();
+            ShopSelection();
             int right=354+ShopCenterWidth;
-            ButtonAt(body,"刷新",right-73,13,73,33,()=>ComputePlan(true),0,13);
+            ButtonAt(body,"刷新",right-73,13,73,33,RefreshProduction,0,13);
             ShopNavigation(right+15,WorkWidth-right-141);
             ShopShelves();
             ShopPreview();
@@ -81,72 +81,12 @@ namespace FactoryCompass {
             });
             field.Select();field.ActivateInputField();
         }
-        void ShopShelves(){
-            var panel=Border(body,20,66,316,597,Panel,LineC,6);
-            var picker=Border(panel,14,12,286,47,C(0x142a42),CyanLine,5);
-            ActionOn(picker,delegate{
-                CancelGoalSearch();
-                // The picker already owns the order. Do not push another Goals
-                // entry, even when this order was restored from the library.
-                if(trail.Count>0&&trail.Peek()==Page.Choose)Back();
-                else{
-                    page=Page.Choose;Dirty();
-                }
-                mallUi.MallGroup=4;mallSearch.text="";Top("choose");
-            });
-            int[] targets=mallUi.Basket.Keys.OrderBy(id=>id).ToArray();
-            for(int i=0;i<Math.Min(3,targets.Length);i++)Icon(picker,targets[i],7+i*23,10,23);
-            Title(picker,"已选 "+targets.Length+" 种",83,0,76,45,15);
-            Right(picker,"更换 / 增删建筑  ›",162,0,112,45,13,Teal);
-            Title(panel,"成品箱上限",14,66,103,26,14);
-            Right(panel,"满箱停产，取走就补",117,66,181,26,12,Mute);
-
-            var kinds=Enumerable.Range(0,WorkTypes.Length)
-                .Where(k=>shopKinds.Contains(k)||shopKinds.Count==0&&k==0).ToArray();
-            int gap=38,first=534-gap*(kinds.Length+1),heading=first-37;
-            Rows(panel,"goals",12,97,290,heading-107,targets.Length,33,(host,i)=>{
-                int id=targets[i],amount=(int)TargetFor(id,true),step=StackFor(id);
-                int cap=step*StorageDepth()*30,w=(int)host.sizeDelta.x;
-                var row=Round(host,0,0,w,30,RowTone(i),4);
-                Icon(row,id,4,4,22);
-                Label(row,World.Name(id),32,0,w-166,30,13,Ice);
-                ButtonAt(row,"−",w-129,2,25,26,amount>step?(Action)(()=>UpdateShelf(id,amount-step)):null,amount>step?0:4,14);
-                var value=ButtonAt(row,amount+" 件",w-101,2,71,26,null,1,12);
-                ActionOn(value,()=>EditShelf(value,id));
-                ButtonAt(row,"+",w-27,2,25,26,amount<cap?(Action)(()=>UpdateShelf(id,amount+step)):null,amount<cap?0:4,14);
-                int actual;
-                string detail=sheets!=null&&sheets.Shelf.TryGetValue(id,out actual)&&actual!=amount?"，分箱后共 "+actual+" 件":"";
-                HintOn(value,"每次增减一格（"+step+" 件），点击可输入上限"+detail);
-            });
-            Tile(panel,14,heading-6,286,1,LineC);
-            Title(panel,"设备等级",15,heading,118,28,14);
-            ButtonAt(panel,"全部自动",212,heading,86,27,delegate{
-                if(!shopGear.Manual)return;
-                shopGear=new ShopGear();ComputePlan();
-            },shopGear.Manual?1:5,12);
-            var bill=shopResult!=null?sheets.Layouts.Bill:null;
-            Func<int[],int> actualUse=pool=>{
-                if(bill==null)return 0;
-                var used=pool.Where(id=>bill.ContainsKey(id)&&bill[id]>0).ToArray();
-                return used.Length==0?0:used.Length==1?used[0]:-1;
-            };
-            int y=66+first;
-            foreach(int k in kinds){
-                int kind=k,machine;
-                int[] pool=Stock.Pools[kind];
-                int chosen=shopGear.Machines.TryGetValue(kind,out machine)?Array.IndexOf(pool,machine)+1:0;
-                ChoiceRow(WorkFamilies[kind],pool,y,chosen,level=>{
-                    if(level==0)shopGear.Machines.Remove(kind);
-                    else shopGear.Machines[kind]=pool[level-1];
-                    ComputePlan();
-                },false,32,actualUse(pool));
-                y+=gap;
-            }
-            ChoiceRow("传送带",Stock.Belts,y,shopGear.Belt,level=>{shopGear.Belt=level;ComputePlan();},false,32,actualUse(Stock.Belts));
-            ChoiceRow("分拣器",Stock.Arms,y+gap,shopGear.Arm,level=>{shopGear.Arm=level;ComputePlan();},false,32,actualUse(Stock.Arms));
-            Label(panel,shopGear.Manual?"手动选型已保留，缺件见材料明细":"自动优先已解锁的高等级设备",15,570,282,22,12,Mute);
+        void ShopShelves(){ProductionControls(null);}
+        void ShopSelection(){
+            if(Target==null)return;
+            Icon(body,Target.Item,483,16,27);
+            Label(body,World.Name(Target.Item)+"  ·  "+Target.Shelf+" 件",519,10,ShopCenterWidth-258,39,14,Teal);
         }
-
         void SaveShop(){
             // Saving a preview must not replace the active construction job.
             var prior=job;

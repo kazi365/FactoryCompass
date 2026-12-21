@@ -17,11 +17,7 @@ namespace FactoryCompass {
         }
         void ToProduct(int id) {
             if(!planner.Recipes.ContainsKey(id)) { Alert("该物品按外接原料处理。"); return; }
-            if(desk.Return!=null)desk.Return(false);
-            ClearSupplyContext();
-            if(id!=lineUi.Product){ResetInlets();manualLoop=0;planner.Choices.Clear();lineUi.LastSources.Clear();
-                planner.External.Clear();desk.Inside.Clear();Top("entries");lineUi.Folded.Clear();Top("route");lineUi.Fractionate=false;lineUi.LoopRecipe=0;}
-            ResetPlanTabs();RememberProduct(id);planner.Chain=true;lineUi.Product=id; Top("materials");Top("intakes");ResetLists(); Go(Page.Calc);
+            OpenProductTarget(id);
         }
 
         void OpenProducts(string query=""){

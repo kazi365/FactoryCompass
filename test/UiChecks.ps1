@@ -47,6 +47,7 @@ $members = [regex]::Match($text,'enum Page\s*\{([^}]+)\}').Groups[1].Value
 $pages = @(($members -split ',') | ForEach-Object { $_.Trim() })
 if ($pages.Count -ne 23) { $issues.Add("Unexpected page count $($pages.Count)") }
 foreach ($page in $pages) {
+    if ($page -eq 'Calc' -and $text.Contains('page=row.Inventory?Page.Goals:Page.Calc;')) { continue }
     if ($page -ne 'Home' -and $text -notmatch "\b(?:Go|OpenTask)\(Page\.$page\b") { $issues.Add("Missing entry $page") }
 }
 foreach ($ref in [regex]::Matches($text,'\bPage\.(\w+)')) {
@@ -65,12 +66,14 @@ foreach ($required in 'Go(Page.Power)','Go(Page.Upgrade)','配电方案','一键
     if (!$text.Contains($required)) { $issues.Add("Missing automatic planning result $required") }
 }
 $shop = [IO.File]::ReadAllText((Join-Path $Source 'UI/ShopWorkbench.cs'))
-foreach ($required in 'ShopShelves();','ShopPreview();','ShopRoute();','更换 / 增删建筑','全部自动','ChoiceRow(WorkFamilies','ChoiceRow("传送带"','ChoiceRow("分拣器"','放大查看','进料明细','功耗与配船','材料明细','预计备齐','保存蓝图','TryBeginJob(false)') {
+$shop += [IO.File]::ReadAllText((Join-Path $Source 'UI/ProductionControls.cs'))
+if ($text.Contains('PlanningTabs(')) { $issues.Add('Separate planning tabs reintroduced') }
+foreach ($required in 'ShopShelves();','ShopPreview();','ShopRoute();','添加物品','批量选建筑','仅用于按产量目标','供料预设','按库存','按产量','production-targets','全部自动','ChoiceRow(WorkFamilies','ChoiceRow("传送带"','ChoiceRow("分拣器"','放大查看','进料明细','功耗与配船','材料明细','预计备齐','保存蓝图','TryBeginJob(false)') {
     if (!$shop.Contains($required)) { $issues.Add("Missing shop workbench control $required") }
 }
 if ($text.Contains('看一体图  →')) { $issues.Add('Shop preview requires an extra step') }
 foreach ($entry in 'DashboardCard(0,"生产规划"','DashboardCard(1,"工厂诊断"','DashboardCard(2,"查找物品"',
-        'new[]{"单品产线","建筑超市"}','"定位超市"','"找空地"','"返回重点"','"查看全部  ›"',
+        'ProductionControls(theoretical)','ProductionControls(null)','workspace.Accepts(ready.Ticket)','workspace.Accepts(pendingTicket)','ScanBudget.Step(ref samplingSupply,deadline)','"定位超市"','"找空地"','"返回重点"','"查看全部  ›"',
         'Go(Page.Locate)','FactoryLocations.Current(site)','LocationTick();','PlanetFactory.onFactoryBuildEntity-=SiteComplete;') {
     if (!$text.Contains($entry)) { $issues.Add("Missing workspace or location action $entry") }
 }

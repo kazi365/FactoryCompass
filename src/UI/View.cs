@@ -35,10 +35,12 @@ namespace FactoryCompass {
         }
         void Go(Page next) {
             CloseFlyout();
+            bool child=AtWorkspace&&page!=next;
+            if(child){RememberTarget();parentTargets[trail.Count]=Target;}
             if(page==Page.Calc&&next!=Page.Calc&&next!=Page.Enlarge)DropPreview();
             if(next==Page.Calc)Schedule();
             if(page!=next) {
-                if(trail.Contains(next)) {
+                if(!child&&trail.Contains(next)) {
                     do { page=trail.Pop(); } while(page!=next);
                     RestoreIfLeavingWorkshop();
                 } else { trail.Push(page);page=next; }
@@ -47,26 +49,29 @@ namespace FactoryCompass {
         }
         void Back() {
             if(CloseFlyout())return;
+            if(page==Page.Calc&&showWeights){editingWeights=showWeights=false;Dirty();return;}
             if(page==Page.Home) {Hide();return;}
             if(page==Page.Locate&&CloseLocationDetail())return;
             if(page==Page.Calc && lineUi.Tab==PlanTab.Logistics && lineUi.Detail!=LogisticsDetail.None) {
                 lineUi.Detail=LogisticsDetail.None; Dirty(); return;
             }
             if(page==Page.Calc&&desk.Return!=null){desk.Return(false);return;}
+            if(AtWorkspace)RememberTarget();
             var prior=page;if(page==Page.Calc)DropPreview();
             page=trail.Count>0?trail.Pop():Page.Home;
             if(page==Page.Home)compactPageProduct=0;
-            if(page==Page.Calc&&(prior!=Page.Enlarge||!HasLayout))Schedule();
             if(prior==Page.Equipment && page==Page.Goals)ComputePlan(true);
-            if(prior==Page.Locate&&MallGoals&&shopSearch==null&&shopResult==null)ComputePlan(true);
             RestoreIfLeavingWorkshop();
+            ReturnToTarget(prior);
+            if(page==Page.Calc&&desk.Return!=null&&(prior!=Page.Enlarge||!HasLayout))Schedule();
             notice="";Dirty();
         }
         void RestoreIfLeavingWorkshop(){
-            if(mallUi.Transient && !IsWorkshop(page)&&!System.Linq.Enumerable.Any(trail,IsWorkshop)) RestoreBasket();
+            if(mallUi.Transient && (page==Page.Calc||!IsWorkshop(page)&&!System.Linq.Enumerable.Any(trail,IsWorkshop))) RestoreBasket();
         }
         static bool IsWorkshop(Page p) {return p>=Page.Choose && p<=Page.Stages||p==Page.Facilities;}
         void StartHome() {
+            RememberTarget();parentTargets.Clear();choosingShelves=false;
             compactPageProduct=0;
             if(desk.Return!=null)desk.Return(false);
             if(mallUi.Transient) RestoreBasket();
@@ -225,7 +230,7 @@ namespace FactoryCompass {
             plantTarget=InputBox(132,123,138,35,"200 或算式","200",60,t=>ResetPower());
             plantLatitude=InputBox(91,264,83,32,"纬度","0",10,t=>ResetPower());
             goalField=InputBox(236,240,432,60,"输入数量或算式","",28,delegate(string t){});
-            rateField=InputBox(36,170,151,39,"如 60 × 3","90",60,delegate(string t){ResetLists();if(page==Page.Calc)Schedule(true);else Dirty();});
+            rateField=InputBox(36,170,151,39,"如 60 × 3","90",60,delegate(string t){if(bindingTarget)return;ResetLists();if(page==Page.Calc)Schedule(true);else Dirty();});
             rateField.textComponent.fontSize=14;rateField.textComponent.fontStyle=FontStyle.Bold;
             toast=Border(window,0,H+10,W,48,C(0x122b40),C(0x597185));
             foot=Label(toast,"",16,0,W-32,46,16,Gold,TextAnchor.MiddleCenter);
@@ -288,7 +293,8 @@ namespace FactoryCompass {
             Field(productSearch,page==Page.Products);
             Field(plantTarget,page==Page.Power);
             Field(plantLatitude,page==Page.Power&&plantKind==3);
-            Field(rateField,page==Page.Calc);
+            ((RectTransform)rateField.transform.parent).anchoredPosition=new Vector2(35,desk.Return!=null?-169:-256);
+            Field(rateField,page==Page.Calc&&(desk.Return!=null||Target!=null&&!showWeights));
             Field(goalField,page==Page.EditTarget);
             ((RectTransform)toast.parent).anchoredPosition=new Vector2((w-W)*.5f,-h-9);
             Footer();

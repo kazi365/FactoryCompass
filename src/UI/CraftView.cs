@@ -16,7 +16,7 @@ namespace FactoryCompass {
             int dock=lineUi.StationMode,side=lineUi.DockSide,metres=lineUi.DeliveryMetres;
             bool belts=lineUi.BeltOnly,sender=lineUi.SenderDispatch;
             return delegate{
-                lineUi.Ports=ports;lineUi.InletRates=rates;
+                lineUi.Ports=new Dictionary<int,int>(ports);lineUi.InletRates=new Dictionary<int,double>(rates);
                 lineUi.StationMode=dock;lineUi.DockSide=side;lineUi.BeltOnly=belts;
                 lineUi.DeliveryMetres=metres;lineUi.SenderDispatch=sender;
             };
@@ -97,9 +97,15 @@ namespace FactoryCompass {
             bool mixed=lineUi.Ports.Count>0;
             string label=mode==0?(lineUi.BeltOnly?"传送带":"自动"):mode==1?"行星塔":"星际塔";
             if(mode>0&&lineUi.DockSide==2)label=detail?"带进料 · 塔收成品":"带进塔出";
+            if(AtWorkspace)label=detail?"逐项指定与配送":"混接";
             if(mixed)label=(detail?"逐项指定 ":"混接 ")+lineUi.Ports.Count;
             var selector=Selector(host,x,y,width,height,label,delegate{
                 var menu=new List<MenuEntry>();
+                if(desk.Return==null){
+                    menu.Add(new MenuEntry("清除逐项指定",()=>EditPorts(delegate{
+                        lineUi.Ports.Clear();ApplySharedSettings();
+                    }),!mixed));
+                }else{
                 Action<int,bool> set=(station,belt)=>EditPorts(delegate{
                     lineUi.Ports.Clear();
                     lineUi.StationMode=station;lineUi.BeltOnly=belt;lineUi.DockSide=0;
@@ -114,6 +120,7 @@ namespace FactoryCompass {
                     bool known=World.Item(id);
                     menu.Add(new MenuEntry("全部"+World.Name(id),known?(Action)(()=>set(station,false)):null,
                         !mixed&&mode==i,id,known?"":"未解锁"));
+                }
                 }
                 menu.Add(new MenuEntry("智能混接 · 少量用箱，多种大宗用塔",()=>AssignInlets(true)));
                 menu.Add(new MenuEntry("配送派机端 · "+(lineUi.SenderDispatch?"图外供货端":"图内需求端"),

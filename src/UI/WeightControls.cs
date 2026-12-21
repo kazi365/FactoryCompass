@@ -80,7 +80,7 @@ namespace FactoryCompass {
                 // refreshes the survey and inventory before committing.
                 var model=Capture(rate);
                 model.Stock.Weights=new OptimizeWeights(draftWeights[0],draftWeights[1],draftWeights[2],draftWeights[3]);
-                var search=new RecipeSearch(model,desk.Local,desk.Inside,planCache);
+                var search=new RecipeSearch(model,desk.Local,LineInputs(rate),planCache);
                 search.TryCached((m,r)=>{
                     ApplyPagePreference(m,r);
                     var q=r.Pick;

@@ -7,6 +7,7 @@ namespace FactoryCompass {
         // All layout work runs on a snapshot. Only the main thread may
         // replace the displayed result, and only for the same order.
         sealed class ShopSearch {
+            internal WorkspaceTicket Ticket;
             internal Func<Func<bool>,ShopPlan> Build;
             internal Action<string> Rejected;
             internal ShopPlan Result;
@@ -45,13 +46,14 @@ namespace FactoryCompass {
         string goalFailure="";
 
         void CancelGoalSearch(){
+            pendingShop=false;deferredShopFailure=null;
             if(shopSearch!=null)shopSearch.Stopped=true;
             shopSearch=null;
             if(goalSearch!=null)goalSearch.Stopped=true;
             goalSearch=null;goalFailure="";
         }
         void AssistTick(){
-            if(page==Page.Goals&&MallGoals&&(lastPlace!=Location()||!Here(lastSession)||
+            if(!AtWorkspace&&page==Page.Goals&&MallGoals&&(lastPlace!=Location()||!Here(lastSession)||
                 World.Playing&&shopResult!=null&&shopResult.Stock.Limit!=World.Limit)){
                 buy.Clear();ResetShopRoute();ComputePlan(true);return;
             }
@@ -59,6 +61,7 @@ namespace FactoryCompass {
                 if(page!=Page.Goals){CancelGoalSearch();return;}
                 if(!shopSearch.Done)return;
                 var ready=shopSearch;shopSearch=null;
+                if(ready.Ticket!=null&&(!AtWorkspace||!workspace.Accepts(ready.Ticket)))return;
                 if(ready.Result!=null)ShowShop(ready.Result);
                 else{
                     planIssue=ready.Error==null?"规划已取消":ready.Error.Message;

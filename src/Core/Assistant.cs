@@ -56,6 +56,7 @@ namespace FactoryCompass {
                     return;
                 }
                 CheckPlanSession();
+                if(visible&&playingAtOpen==World.Playing)WorkspaceTick();
                 LocationTick();
                 PollLine();
                 if(historyPending&&lineUi.LikeHistory&&visible&&page==Page.Calc&&Time.frameCount%2==0)ReadHistory();
@@ -116,6 +117,7 @@ namespace FactoryCompass {
             Logger.LogInfo("Open "+(playingAtOpen?"factory":"menu")+" / "+Screen.width+"x"+Screen.height+" / UI scale "+canvas.scaleFactor);
         }
         void Hide() {
+            RememberTarget();
             CloseFlyout();ClearHint();
             DropPreview();CancelGoalSearch();
             visible=false;

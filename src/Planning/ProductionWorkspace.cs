@@ -1,0 +1,164 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+namespace FactoryCompass {
+    internal enum SupplyPreset { Auto, Raw, Bus, Box, Planet, Interstellar, Belt }
+
+    // A row has its own identity. Step one deliberately resolves duplicates by item.
+    internal sealed class ProductionTarget {
+        internal readonly int Key,Item;
+        internal bool Inventory,Seconds;
+        internal string Rate="90";
+        internal int Shelf;
+        // Session-only overrides restored from a legacy single-line blueprint.
+        internal Dictionary<int,int> MachinePins=new Dictionary<int,int>();
+        internal ProductionTarget(int key,int item,int stack){
+            Key=key;Item=item;Shelf=stack;
+        }
+        internal void SetShelf(int amount,int stack){
+            if(amount<1||stack<1)throw new ArgumentOutOfRangeException();
+            Shelf=checked((int)(((long)amount+stack-1)/stack*stack));
+        }
+    }
+
+    internal sealed class WorkspaceTicket {
+        internal readonly ProductionTarget Target;
+        internal readonly int Settings,Generation,Context;
+        internal WorkspaceTicket(ProductionWorkspace state){
+            Target=state.Selected;Settings=state.SettingsVersion;
+            Generation=state.Generation;Context=state.ContextVersion;
+        }
+    }
+
+    internal sealed class ProductionWorkspace {
+        const int Format=1,MaxRows=4096;
+        internal readonly List<ProductionTarget> Targets=new List<ProductionTarget>();
+        internal readonly Dictionary<int,int> Machines=new Dictionary<int,int>();
+        internal ProductionTarget Selected {get;private set;}
+        internal IEnumerable<ProductionTarget> Shelves {get{return Targets.Where(t=>t.Inventory);}}
+        internal SupplyPreset Feed;
+        internal int Arm,Belt,Spray,Grade=3;
+        internal bool Wide,Coat;
+        internal int SettingsVersion,Generation,ContextVersion;
+        int sequence;
+        internal void ChangeSettings(){SettingsVersion++;}
+        internal void ChangeContext(){ContextVersion++;}
+        internal WorkspaceTicket Begin(){Generation++;return new WorkspaceTicket(this);}
+        internal bool Accepts(WorkspaceTicket t){
+            return t!=null&&t.Target==Selected&&t.Generation==Generation&&
+                t.Context==ContextVersion&&t.Settings==SettingsVersion;
+        }
+        internal void Select(ProductionTarget row){
+            if(row!=null&&!Targets.Contains(row))throw new ArgumentException();
+            if(Selected!=row){Selected=row;Generation++;}
+        }
+        internal ProductionTarget Add(int item,int stack,bool inventory=false){
+            var row=Targets.FirstOrDefault(t=>t.Item==item);
+            if(row==null){
+                Require(item>0&&stack>0&&Targets.Count<MaxRows);
+                row=new ProductionTarget(++sequence,item,stack){Inventory=inventory};
+                Targets.Add(row);Generation++;
+            }
+            Select(row);return row;
+        }
+        internal bool SetKind(ProductionTarget row,bool inventory,bool supported){
+            if(inventory&&!supported)return false;
+            Select(row);
+            if(row.Inventory!=inventory){row.Inventory=inventory;Generation++;}
+            return true;
+        }
+        internal void Remove(ProductionTarget row){
+            int i=Targets.IndexOf(row);
+            if(i<0)return;
+            Targets.RemoveAt(i);Generation++;
+            if(Selected==row)Select(Targets.Count==0?null:Targets[Math.Min(i,Targets.Count-1)]);
+        }
+        internal void ReplaceShelves(int[] items,Func<int,int> stack){
+            var keep=new HashSet<int>(items);
+            foreach(var row in Shelves.Where(t=>!keep.Contains(t.Item)).ToArray())Remove(row);
+            var prior=Selected;
+            foreach(int item in items.Where(i=>Targets.All(t=>t.Item!=i)))Add(item,stack(item),true);
+            if(prior!=Selected)return;
+            var duplicate=Targets.FirstOrDefault(t=>!t.Inventory&&keep.Contains(t.Item));
+            if(duplicate!=null)Select(duplicate);
+            else if(prior==null||!prior.Inventory)Select(Shelves.FirstOrDefault()??prior);
+        }
+        internal static string Unsupported(SupplyPreset feed,bool inventory){
+            if(inventory&&feed==SupplyPreset.Belt)return "按库存不支持强制纯带，请更换供料预设";
+            if(!inventory&&feed==SupplyPreset.Bus)return "按产量不支持零件总线，请更换供料预设";
+            return "";
+        }
+
+        internal static ProductionWorkspace Import(PlanSpec config,Func<int,int> stack,double defaultRate){
+            if(config.Orders.Count==0||config.Factory&&(config.Refill||config.Orders.Count!=1))return null;
+            var state=new ProductionWorkspace{Belt=config.BeltTier,Arm=config.ArmTier,
+                Spray=config.Spray,Grade=Math.Max(1,config.Grade),Coat=config.SelfSpray,
+                Wide=!config.Factory&&config.Narrow};
+            if(config.Dock>0)state.Feed=(SupplyPreset)(config.Dock+3);
+            else if(!config.Factory)state.Feed=config.Mode==2?SupplyPreset.Box:(SupplyPreset)config.Feed;
+            foreach(int id in config.Orders.Keys.OrderBy(x=>x)){
+                var row=state.Add(id,stack(id),!config.Factory);
+                double rate;int amount;
+                if(!config.Rates.TryGetValue(id,out rate))rate=defaultRate;
+                if(config.Factory)row.Rate=rate.ToString("0.###############",CultureInfo.InvariantCulture);
+                if(config.Limits.TryGetValue(id,out amount))row.SetShelf(amount,stack(id));
+            }
+            state.Select(state.Targets[0]);return state;
+        }
+
+        static void Require(bool valid){
+            if(!valid)throw new InvalidDataException("工作区文件损坏或版本不兼容");
+        }
+        internal void Save(string path){
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                using(var w=new BinaryWriter(File.Create(temp))){
+                    w.Write(0x574346);w.Write(Format);
+                    w.Write((int)Feed);w.Write(Wide);w.Write(Belt);w.Write(Arm);
+                    w.Write(Spray);w.Write(Grade);w.Write(Coat);
+                    w.Write(Machines.Count);
+                    foreach(var p in Machines.OrderBy(x=>x.Key)){w.Write(p.Key);w.Write(p.Value);}
+                    w.Write(Targets.Count);w.Write(Targets.IndexOf(Selected));
+                    foreach(var t in Targets){
+                        w.Write(t.Item);w.Write(t.Inventory);w.Write(t.Shelf);
+                        w.Write(t.Seconds);w.Write(t.Rate);
+                    }
+                }
+                if(File.Exists(path))File.Replace(temp,path,null);
+                else File.Move(temp,path);
+            }finally{if(File.Exists(temp))File.Delete(temp);}
+        }
+        internal static ProductionWorkspace Load(string path,Func<int,int> stack){
+            using(var r=new BinaryReader(File.OpenRead(path))){
+                Require(r.BaseStream.Length<=1048576&&r.ReadInt32()==0x574346&&r.ReadInt32()==Format);
+                var state=new ProductionWorkspace{Feed=(SupplyPreset)r.ReadInt32(),Wide=r.ReadBoolean(),
+                    Belt=r.ReadInt32(),Arm=r.ReadInt32(),Spray=r.ReadInt32(),Grade=r.ReadInt32(),Coat=r.ReadBoolean()};
+                Require(Enum.IsDefined(typeof(SupplyPreset),state.Feed)&&state.Belt>=0&&state.Belt<=3&&
+                    state.Arm>=0&&state.Arm<=4&&state.Spray>=0&&state.Spray<=2&&state.Grade>=1&&state.Grade<=3);
+                int count=r.ReadInt32();Require(count>=0&&count<=4);
+                for(int i=0;i<count;i++){
+                    int kind=r.ReadInt32(),machine=r.ReadInt32();
+                    Require(kind>=0&&kind<4&&machine>0&&!state.Machines.ContainsKey(kind));
+                    state.Machines.Add(kind,machine);
+                }
+                count=r.ReadInt32();int index=r.ReadInt32();
+                Require(count>=0&&count<=MaxRows&&(count==0?index==-1:index>=0&&index<count));
+                var items=new HashSet<int>();
+                for(int i=0;i<count;i++){
+                    int id=r.ReadInt32();Require(id>0&&items.Add(id));
+                    int step=stack(id);Require(step>0);
+                    var t=state.Add(id,step,r.ReadBoolean());
+                    t.SetShelf(r.ReadInt32(),step);
+                    t.Seconds=r.ReadBoolean();t.Rate=r.ReadString();Require(t.Rate.Length<=60);
+                }
+                Require(r.BaseStream.Position==r.BaseStream.Length);
+                if(count>0)state.Select(state.Targets[index]);
+                return state;
+            }
+        }
+    }
+}

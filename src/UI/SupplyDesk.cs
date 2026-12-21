@@ -46,17 +46,13 @@ namespace FactoryCompass {
             LocalFeed item;
             return desk.Local.TryGetValue(id,out item)?item:new LocalFeed();
         }
-        // Use a fresh dictionary every time. Workers only read the old snapshot.
-        void ReadSupply(){
-            InvalidateLoads();
-            desk.Online=false;desk.Local=new Dictionary<int,LocalFeed>();
-            var factory=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
-            if(factory==null||factory.factorySystem==null)return;
-            desk.Local=CollectFeeds(factory,ReadPlanet(),Stats(factory));
-            desk.Online=true;desk.TimeLabel=DateTime.Now.ToString("HH:mm:ss");
-        }
         static Dictionary<int,LocalFeed> CollectFeeds(PlanetFactory factory,PlantBalance planet,FactoryProductionStat stats){
             var feeds=new Dictionary<int,LocalFeed>();
+            foreach(int ignored in SampleFeeds(factory,planet,stats,feeds)){}
+            return feeds;
+        }
+        static IEnumerable<int> SampleFeeds(PlanetFactory factory,PlantBalance planet,FactoryProductionStat stats,
+            Dictionary<int,LocalFeed> feeds){
             Func<int,LocalFeed> ensure=id=>{
                 LocalFeed f;
                 if(!feeds.TryGetValue(id,out f))feeds.Add(id,f=new LocalFeed());
@@ -67,6 +63,7 @@ namespace FactoryCompass {
             foreach(var pair in planet.Stores)ensure(pair.Key).Stock=Math.Max(0,pair.Value);
             if(stats!=null&&stats.productPool!=null){
                 for(int i=1;i<Math.Min(stats.productCursor,stats.productPool.Length);i++){
+                    yield return 0;
                     var stat=stats.productPool[i];
                     if(stat==null||stat.itemId<=0||stat.total==null||stat.total.Length<4)continue;
                     var f=ensure(stat.itemId);
@@ -77,6 +74,7 @@ namespace FactoryCompass {
             var transport=factory.transport;
             if(transport!=null&&transport.stationPool!=null){
                 for(int i=1;i<Math.Min(transport.stationPool.Length,transport.stationCursor);i++){
+                    yield return 0;
                     var t=transport.stationPool[i];
                     if(t==null||t.id!=i||t.storage==null)continue;
                     foreach(var bin in t.storage)
@@ -84,7 +82,6 @@ namespace FactoryCompass {
                             ensure(bin.itemId).Stock+=bin.count;
                 }
             }
-            return feeds;
         }
         void SupplyTab(int index){
             ClearSupplyTrial();
@@ -186,7 +183,7 @@ namespace FactoryCompass {
             if(surveySnapshot!=null&&DrawResourceSurvey(tree))return;
             if(World.Playing){
                 ButtonAt(tree,"资源盘点",118,48,83,28,OpenResourceSurvey,0,12);
-                ButtonAt(tree,"刷新",207,48,57,28,()=>Schedule(),1,12);
+                ButtonAt(tree,"刷新",207,48,57,28,RefreshProduction,1,12);
             }
             Label(tree,desk.Online?"近1分 "+desk.TimeLabel:"本星生产统计",13,47,102,30,12,Blue);
             if(!desk.Online){

@@ -77,6 +77,8 @@ namespace FactoryCompass {
             Dirty();
         }
         void Schedule(bool typing=false){
+            SyncLineSettings();
+            lineTicket=AtWorkspace?workspace.Begin():null;
             ClearPlannedDelivery();
             if(compactPageProduct!=lineUi.Product)compactPageProduct=0;
             modulePage=0;
@@ -154,7 +156,8 @@ namespace FactoryCompass {
             var copy=FreezePlanner(s);
             var outside=planner.InputBoundary(lineUi.Product);
             ConfigureLine(s);
-            if(lineUi.Ports.Count>0){
+            if(AtWorkspace&&workspace.Feed==SupplyPreset.Box)BoxPreset(s,rate);
+            else if(lineUi.Ports.Count>0){
                 s.Inlets=new InletPolicy(lineUi.Ports,lineUi.DeliveryMetres);
                 s.ExternalSender=lineUi.SenderDispatch;
             }
@@ -169,7 +172,7 @@ namespace FactoryCompass {
                 Family=ProductionKind,Stock=s,Recipes=copy,ItemIds=allItems,Technology=technology};
         }
         void LiveTick(){
-            if(page!=Page.Calc)return;
+            if(page!=Page.Calc||AtWorkspace&&Target==null)return;
             var check=deliveryPreview;
             if(check!=null&&check.Ready&&!check.Canceled&&!check.Reported){
                 check.Reported=true;
@@ -191,7 +194,7 @@ namespace FactoryCompass {
                     lineUi.CalcGrid=available;changed=true;
                     Alert(name+"尚未解锁，已切回自动供电");
                 }
-                if(lineUi.StationMode!=0&&!World.Item(lineUi.StationMode==1?GameIds.PLS:GameIds.ILS)){lineUi.StationMode=0;lineUi.Detail=LogisticsDetail.None;changed=true;Alert("物流站尚未解锁，已恢复纯带接入");}
+                if(!AtWorkspace&&lineUi.StationMode!=0&&!World.Item(lineUi.StationMode==1?GameIds.PLS:GameIds.ILS)){lineUi.StationMode=0;lineUi.Detail=LogisticsDetail.None;changed=true;Alert("物流站尚未解锁，已恢复纯带接入");}
                 int maxStack=MaxStationStack();
                 if(lineUi.DockStack>maxStack){lineUi.DockStack=0;changed=true;Alert("当前档集装上限 "+maxStack+" 层，已切回自动");}
                 if(changed||tech!=lineUi.LastPowerTech){
@@ -200,7 +203,12 @@ namespace FactoryCompass {
                 }
             }
             if(lineUi.Awaiting&&Time.unscaledTime>=lineUi.RunAfter){
+                if(!SupplyReady())return;
                 lineUi.Awaiting=false;
+                var ticket=lineTicket;
+                if(ticket!=null&&!workspace.Accepts(ticket))return;
+                lineUi.Invalid=WorkspaceIssue();
+                if(lineUi.Invalid!=""){Dirty();return;}
                 double requested;
                 if(!Goal(out requested)){
                     lineUi.Invalid=requested>10000?"图纸目标最多 10,000 件 / 分，可拆成多条线":"输入大于零的产量或算式";Dirty();return;
@@ -208,9 +216,9 @@ namespace FactoryCompass {
                 if(!PreferCompactPages(lineUi.Product,requested))compactPageProduct=0;
                 try{
                     int id=lineUi.CurrentDesign;
-                    ReadSupply();
+                    AcceptLineSupply();
                     var model=Capture(requested);
-                    var search=new RecipeSearch(model,desk.Local,desk.Inside,planCache);
+                    var search=new RecipeSearch(model,desk.Local,LineInputs(requested),planCache);
                     lineUi.PreviewModel=model;
                     if(search.TryCached(ShowCandidate))return;
                     ThreadPool.QueueUserWorkItem(delegate(object state){
@@ -218,6 +226,7 @@ namespace FactoryCompass {
                             if(!result.Complete)return;
                             lock(lineUi.PendingLock){
                                 if(id!=lineUi.CurrentDesign)return;
+                                pendingTicket=ticket;
                                 lineUi.PendingDesign=id;lineUi.PendingModel=chosen;lineUi.PendingResult=result;
                             }
                         });
@@ -226,7 +235,7 @@ namespace FactoryCompass {
             }
             lock(lineUi.PendingLock){
                 if(lineUi.PendingResult!=null&&lineUi.PendingDesign==lineUi.CurrentDesign){
-                    ShowCandidate(lineUi.PendingModel,lineUi.PendingResult);
+                    if(pendingTicket==null||workspace.Accepts(pendingTicket))ShowCandidate(lineUi.PendingModel,lineUi.PendingResult);
                     lineUi.PendingModel=null;lineUi.PendingResult=null;
                 }
             }
@@ -237,7 +246,13 @@ namespace FactoryCompass {
             // Auto keeps the original candidate and page switch untouched.
             // An explicit belt request must never silently export a tower bank.
             if(result.Pick!=null&&model.Stock.Inlets!=null){
-                try{result.Pick.CheckInlets(model.Stock);}
+                try{
+                    result.Pick.CheckInlets(model.Stock);
+                    if(AtWorkspace&&workspace.Feed==SupplyPreset.Box&&
+                        result.Pick.NetInlets.Keys.Any(item=>!lineUi.Ports.ContainsKey(item)&&
+                        model.Stock.Inlets.Get(item)!=InletKind.Box))
+                        throw new InvalidOperationException("此路线有新入口未使用配送箱，请逐项指定或更换供料预设。");
+                }
                 catch(Exception ex){
                     if(!(ex is InvalidOperationException || ex is System.IO.InvalidDataException))throw;
                     lineUi.PreviewModel=model;lineUi.Displayed=null;lineUi.Invalid=ex.Message;Dirty();return;
@@ -303,7 +318,7 @@ namespace FactoryCompass {
             buy.UnionWith(spec.Buy);
             lineUi.LineRouting=spec.Routing;lineUi.LineGrid=spec.Grid;lineUi.LineOutlet=spec.Outlet;lineUi.LineBelt=spec.BeltTier;lineUi.LineArm=spec.ArmTier;lineUi.LineSpray=spec.Spray;lineUi.LineGrade=spec.Grade;
             mallUi.MallMode=spec.Mode;mallUi.MallFeed=spec.Feed;lineUi.PlanVariant=spec.Variant;lineUi.LabCap=spec.Height;
-            planIssue=savedRevision="";local=ReadPlanet();Top("goals");
+            planIssue=savedRevision="";local=workspaceBalance??new PlantBalance();Top("goals");
             lineUi.ActiveStock=lineUi.Displayed.Equipment;chain=model.Chain;sheets=best;
             if(plan){
                 mallUi.Choices.Clear();

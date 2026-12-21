@@ -94,6 +94,13 @@ namespace FactoryCompass {
             Console.WriteLine("recipe {0}, target {1}, {2}/{3} units, {4} cycles in {5}s, net={6}, Acceptance.Rates={7}, pass180={8}",f.Id,product,acceptance.Count,acceptance.Total,cycles,acceptance.Seconds,expected,acceptance.Rates[product],acceptance.Rates[product]>=180*.99);
             GameMain.localPlanet.factory=fac;
             var balance=ReadPlanet();
+            var sliced=new PlantBalance();
+            using(var steps=SamplePlanet(sliced).GetEnumerator()){
+                if(!steps.MoveNext()||sliced.Make.Count!=0)throw new Exception("planet reader did not yield before first machine");
+                int visited=1;
+                while(steps.MoveNext())visited++;
+                if(visited!=units||sliced.Free(product)!=balance.Free(product))throw new Exception("sliced planet totals differ");
+            }
             if(PlantBalance.At(balance.Make,product)!=180||balance.Free(product)!=180||PlantBalance.At(balance.Use,product)!=0)
                 throw new Exception("nominal capacity mismatch");
             if(f.Id==58&&(PlantBalance.At(balance.Use,1114)!=180||balance.Free(1109)!=180))throw new Exception("cracking coproduct or net input");
@@ -109,6 +116,9 @@ namespace FactoryCompass {
                 new StationStore{itemId=product,localLogic=ELogisticStorage.Demand,count=1300}};
             transport.stationPool=new[]{null,station,station};transport.stationCursor=3;
             var snapshot=CollectFeeds(fac,balance,stats)[product];
+            var partialFeeds=new Dictionary<int,LocalFeed>();
+            if(SampleFeeds(fac,balance,stats,partialFeeds).Count()!=4||partialFeeds[product].Stock!=snapshot.Stock||
+                partialFeeds[product].Available!=snapshot.Available)throw new Exception("feed reader skipped a sparse slot or changed supply");
             if(snapshot.Nominal!=180||snapshot.NominalUse!=0||snapshot.Inventory!=1250||snapshot.Stock!=50
                 ||snapshot.Available!=120||snapshot.Gap(180)!=60)throw new Exception("planet supply snapshot mismatch");
             if(CollectFeeds(fac,balance,null)[product].Available!=0)throw new Exception("inventory counted as rate");

@@ -26,7 +26,7 @@ namespace FactoryCompass {
             }
         }
         void Choose() {
-            Header("建筑超市","已选 "+mallUi.Basket.Count+" 种建筑");
+            Header("批量选择建筑","已选 "+mallUi.Basket.Count+" 种建筑");
             bool query=mallSearch.text.Trim().Length!=0;
             CompactSearch(mallSearch,307,68,60,33);
             Options(body,382,68,710,33,new[]{"常用","物流","生产","供电","全部","已选 "+mallUi.Basket.Count},query?-1:mallUi.MallGroup,
@@ -66,9 +66,9 @@ namespace FactoryCompass {
             Tile(body,20,578,1072,1,LineC);
             ButtonAt(body,"清空勾选",20,591,94,34,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();},0,13);
             Label(body,"每种建筑勾选一次，生产设备按目标自动安排",136,591,491,34,13,Mute);
-            if(mallUi.Basket.Count>0){
+            if(choosingShelves||mallUi.Basket.Count>0){
                 Right(body,"一张图，自动接好内部传送带",651,590,241,36,13,Teal);
-                ButtonAt(body,"打开超市工作台  →",905,590,187,36,OpenPlanning,2,14);
+                ButtonAt(body,"确认库存清单",905,590,187,36,ConfirmShelfPicker,2,14);
             }else Right(body,"请至少勾选一种建筑",757,591,329,34,13,Mute);
         }
         void Setup() {

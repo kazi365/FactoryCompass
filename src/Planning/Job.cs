@@ -177,6 +177,7 @@ namespace FactoryCompass {
             string name=Path.GetFileName(Path.GetDirectoryName(path));
             string prior=name.Substring(name.LastIndexOf(' ')+1);
             RestoreIntent(config,true);savedRevision=prior;
+            if(AtWorkspace){Alert("已导入目标和设备设置，按当前存档重新规划。");return;}
             if(!config.Factory){
                 if(sheets!=null)Alert("已按当前条件生成一体超市，原图仍保留。");
                 return;
@@ -188,6 +189,7 @@ namespace FactoryCompass {
         }
         void RestoreIntent(PlanSpec config,bool same){
             compactPageProduct=0;
+            if(ImportWorkspace(config))return;
             StartTemporary();CheckPlace();lineUi.LineSpec=config;
             foreach(var p in config.Orders)mallUi.Basket.Add(p.Key,config.Factory?p.Value:1);
             lineUi.LineRouting=config.Routing;lineUi.LineGrid=Stock.AvailableGrid(config.Grid,World.Item(GameIds.TeslaTower),World.Item(GameIds.SatelliteSubstation));lineUi.LineOutlet=config.Outlet;lineUi.LineBelt=config.BeltTier;lineUi.LineArm=config.ArmTier;lineUi.FactoryMode=config.Factory;lineUi.LineSpray=config.Spray;lineUi.LineGrade=config.Grade;lineUi.LabCap=config.Height;

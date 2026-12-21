@@ -63,6 +63,9 @@ namespace FactoryCompass {
             ChoiceRow("传送带",Stock.Belts,y,lineUi.CalcBelt,k=>{lineUi.CalcBelt=k;Schedule();},false,h);y+=gap;
             ChoiceRow("分拣器",Stock.Arms,y,lineUi.CalcArm,k=>{lineUi.CalcArm=k;Schedule();},false,h);y+=gap;
             }
+            SprayControls();
+        }
+        void SprayControls(){
             const float upper=527;
             Tile(body,36,upper,284,1,LineC);
             float sy=upper+12;
@@ -99,6 +102,7 @@ namespace FactoryCompass {
             }
         }
         void ResetControls(){
+            if(AtWorkspace){workspace.Feed=SupplyPreset.Auto;workspace.ChangeSettings();}
             preset.Value=0;editingWeights=false;referenceMetrics=null;autoSpray.Value=true;
             desk.Inside.Clear();desk.Before=null;lineUi.RouteTab=0;lineUi.RouteScale=1;
             lineUi.Folded.Clear();Top("route");Defaults();lineUi.CoatFeed=false;lineUi.StationMode=lineUi.DockSide=lineUi.DockStack=lineUi.LoopRecipe=lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=0;
@@ -234,6 +238,12 @@ namespace FactoryCompass {
         }
         void Workbench(){
             ButtonAt(body,"‹  返回",21,13,79,33,Back,0,14);
+            if(desk.Return==null&&Target==null){
+                Title(body,"生产规划",114,9,180,41,21);
+                ProductionControls(null);
+                Center(body,"选择目标后，在此查看蓝图与合成路线",354,185,WorkWidth-380,110,16,Mute);
+                return;
+            }
             Selector(body,WorkWidth-230,13,105,33,"更多",delegate{
                 var entries=new List<MenuEntry>();
                 if(HasLayout&&lineUi.Displayed.Complete){
@@ -245,7 +255,10 @@ namespace FactoryCompass {
                 entries.Add(new MenuEntry("恢复默认",ResetControls));
                 return entries;
             },0,164);
-            if(desk.Return==null)PlanningTabs(0);
+            if(desk.Return==null){
+                Title(body,"生产规划",114,9,137,41,21);
+                ButtonAt(body,"定位",255,13,77,33,()=>FindItem(lineUi.Product),1,13);
+            }
             else{
                 Title(body,"补产",114,9,68,41,21);
                 bool canConnect=FeederReady();
@@ -261,7 +274,7 @@ namespace FactoryCompass {
             bool valid=Goal(out goal);
             var theoretical=CurrentPlan(valid?goal:1);
             RouteOptions();RecipeNote(theoretical);
-            BenchControls(theoretical);
+            if(desk.Return==null)ProductionControls(theoretical);else BenchControls(theoretical);
             RecipeTree(theoretical);
             if(!lineUi.HideRoute&&lineUi.WideRoute&&lineUi.RouteTab==0)return;
             TabStrip(body,354,65,737,37,new[]{"图纸预览","物流与布局"},(int)lineUi.Tab,k=>{
@@ -318,7 +331,7 @@ namespace FactoryCompass {
                 Icon(map,lineUi.Product,340,42,57);
                 Center(map,message,48,110,641,46,16,!valid||lineUi.Invalid!=""?Gold:Ice,true);
                 if(!valid)Center(map,"例如  180    或    60 × 3",35,156,666,37,13,Mute);
-                if(valid&&lineUi.Invalid!=""){
+                if(valid&&lineUi.Invalid!=""&&WorkspaceIssue()==""){
                     Center(map,"在合成路线中选择已有原料，或降低目标后再试",36,155,664,32,13,Mute);
                     var goods=new CraftPlan(planner,theoretical,lineUi.Product).Materials.Where(e=>e.Editable&&e.Made).Select(e=>e.Item).ToList();
                     var f=planner.Get(lineUi.Product);

@@ -238,7 +238,9 @@ namespace FactoryCompass {
         }
         void Gap(int id,double amount){
             if(!planner.Recipes.ContainsKey(id)){ViewResource(id);return;}
-            ToProduct(id);lineUi.Seconds=false;
+            ToProduct(id);
+            if(page!=Page.Calc)return;
+            lineUi.Seconds=false;
             rateField.text=RateInput.Show(Math.Min(10000,Math.Max(1e-6,amount)),false);
             Schedule();
             if(amount>10000)Alert("所需 "+Num(amount)+" / 分，已填入单线目标上限 10000 / 分。");
