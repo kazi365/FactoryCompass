@@ -48,12 +48,14 @@ namespace FactoryCompass {
             }
             if(!ScanBudget.Step(ref shopRead,deadline))return;
             shopCard=buildingCard;buildingCard=null;stockDue=Time.unscaledTime+2;
-            // Some mods bypass the normal dismantle event.
-            if(shopCard.Center==null){
-                foreach(var m in site.Members.Values.Where(m=>m.Entity>0).ToArray())
-                    DropSiteMember(builtSites,SiteKey(site.Planet,m.Entity));
-                shopCard=null;
+            // Unloaded components are unknown. Prune only positively stale
+            // identities, even if the rest of the site is still operational.
+            foreach(var m in shopCard.Missing){
+                long key=SiteKey(site.Planet,m.Entity);
+                SiteMember current;
+                if(builtSites.TryGetValue(key,out current)&&m==current)DropSiteMember(builtSites,key);
             }
+            if(shopCard.Center==null)shopCard=null;
             Dirty();
         }
         void SelectShelf(int item){selectedShelf=item;boxIndex=0;locationCamera.Entity=0;Dirty();}

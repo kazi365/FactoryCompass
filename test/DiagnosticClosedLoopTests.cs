@@ -44,7 +44,10 @@ namespace FactoryCompass {
     // Exercise the actual game events, without starting a scene or player.
     public sealed partial class Assistant {
         static WeakReference SessionRef(){return new WeakReference(GameMain.data);}
-        static bool Here(WeakReference reference){return reference!=null&&reference.Target==GameMain.data;}
+        static bool Here(WeakReference reference){
+            if(injectSiteErrors)throw new InvalidOperationException("injected event failure");
+            return reference!=null&&reference.Target==GameMain.data;
+        }
         internal void PlacementChecks(PlanetFactory f,Action<bool,string> check){
             GameMain.localPlanet=f.planet;f.planet.factory=f;
             GameMain.mainPlayer.blueprint=(BlueprintData)FormatterServices.GetUninitializedObject(typeof(BlueprintData));
@@ -58,6 +61,10 @@ namespace FactoryCompass {
             f.prebuildPool[1]=new PrebuildData{id=1,protoId=f.entityPool[3].protoId,pos=f.entityPool[3].pos};
             try{
                 WatchPlacement(pendingShelves);
+                injectSiteErrors=true;
+                try{f.NotifyPrebuildChange(1,1);f.OnBuildEntity(3,1);f.OnDismantleObject(3);f.OnKillObject(0,3);}
+                finally{injectSiteErrors=false;}
+                check(siteErrors==4,"all four game event callbacks catch and log even when logging fails");
                 check(!result().Placed,"preview has no world marker");
                 f.NotifyPrebuildChange(1,1);
                 check(!result().Placed,"construction is still pending");
@@ -74,6 +81,7 @@ namespace FactoryCompass {
                 f.OnKillObject(0,3);
                 check(!result().Placed,"destroyed station");
                 SiteRoundTrip(f,check);
+                SaveSlotChecks(f,check);
                 StopWatchingBuild();
                 check(watching==null&&siteSession==null&&builtSites.Count==0&&queuedSites.Count==0,"release subscriptions and records");
             }finally{

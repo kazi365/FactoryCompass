@@ -15,6 +15,7 @@ namespace FactoryCompass {
         // Interpolate only the boundary of the last minute. Unobserved
         // machines, reset counters and paused time never imply zero output.
         internal void Sample(FactoryPlace p){
+            p.Rate=p.Seconds=0;
             if(!p.Counter)return;
             if(!p.Matches(source)||source.Component!=p.Component||p.Tick<last.Tick||
                 p.Tick-last.Tick>3600||p.Output<last.Output){
@@ -56,7 +57,7 @@ namespace FactoryCompass {
         internal static IEnumerable<LocationGroup> Ordered(IEnumerable<LocationGroup> groups,int local,Vector3 player,bool stocks){
             var set=groups.Where(g=>g.Head.Stock==stocks);
             if(!stocks)return set.OrderByDescending(g=>g.Measured&&g.Seconds>=60)
-                .ThenByDescending(g=>g.Rate).ThenByDescending(g=>g.Running)
+                .ThenByDescending(g=>g.Measured&&g.Seconds>=60?g.Rate:0).ThenByDescending(g=>g.Running)
                 .ThenBy(g=>g.Head.Planet!=local).ThenBy(g=>g.Head.Planet).ThenBy(g=>g.Head.Entity);
             return set.OrderBy(g=>g.Head.Kind==PlaceKind.Demand).ThenBy(g=>g.Head.Planet!=local)
                 .ThenBy(g=>g.Head.Kind).ThenBy(g=>g.Head.Planet==local?(g.Center.Position-player).sqrMagnitude:0)

@@ -9,7 +9,9 @@ namespace FactoryCompass {
         string registryName;
         long registryCreated;
         int registrySeed;
+        float nextSiteCheck;
         static int SiteFrame {get{return Time.frameCount;}}
+        void LogSiteEvent(Exception ex){Logger.LogWarning("Shop build event: "+ex);}
         void SiteError(Exception ex){
             Logger.LogWarning("Shop location file: "+ex.Message);
             if(visible)Alert("站点文件不可用，暂只保留本次读档的记录。");
@@ -21,8 +23,15 @@ namespace FactoryCompass {
             if(siteSession!=null&&(registryCreated!=d.creationTime.Ticks||registrySeed!=d.galaxySeed))StopWatchingBuild();
             if(siteSession!=null&&Here(siteSession)&&registryName==name)return;
             registryName=name;registryCreated=d.creationTime.Ticks;registrySeed=d.galaxySeed;
-            string id=PlanSpec.Hash(ShopArchive.Identity(registryCreated,registrySeed,name));
-            OpenSiteSession(Path.Combine(Paths.ConfigPath,"FactoryCompass",id+".shops"));
+            string root=Path.Combine(Paths.ConfigPath,"FactoryCompass");
+            string path=ShopArchive.Slot(root,registryCreated,registrySeed,name,PlanSpec.Hash);
+            try{
+                string source=ShopArchive.Source(root,registryCreated,registrySeed,name,PlanSpec.Hash,
+                    GameConfig.gameSaveFolder,siteSession==null);
+                OpenSiteSession(path,source);
+            }catch(Exception ex){
+                OpenSiteSession(path);siteReadFailed=true;SiteError(ex);
+            }
         }
         void WatchSavedShop(Entry e){
             if(!HasSpec(e))return;
@@ -55,6 +64,9 @@ namespace FactoryCompass {
             EnsureSiteSession();
             if(watching!=null&&!InWatchedPaste())StopWatchingPaste();
             if(!ScanBudget.Step(ref validatingSites,deadline))return;
+            if(retryValidation!=null||Time.unscaledTime>=nextSiteCheck){
+                RecheckDeferred(deadline);nextSiteCheck=Time.unscaledTime+3;
+            }
             if(sitesChanged&&!siteReadFailed&&Time.unscaledTime>=nextSiteWrite){
                 nextSiteWrite=Time.unscaledTime+1.2f;FlushSites();
             }

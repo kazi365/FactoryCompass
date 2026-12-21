@@ -64,7 +64,7 @@ namespace FactoryCompass {
         // A significant production loss can move an issue up two urgency
         // levels. Preserve the safety of the power-first ordering.
         internal double Urgency {
-            get{return Priority-(Priority<3?0:Math.Min(2,Math.Log10(1+Lost/30.0+Affected/10.0)));}
+            get{return Priority<3?Priority:Math.Max(2.5,Priority-Math.Min(2,Math.Log10(1+Lost/30.0+Affected/10.0)));}
         }
         internal bool Same(FocusIssue other){
             return other!=null&&other.Kind==Kind&&other.Item==Item&&other.Product==Product;

@@ -11,6 +11,10 @@ namespace FactoryCompass {
         internal int Entity,Proto,Recipe,Shelf;
         internal Vector3 Position;
         internal ShopSite Site;
+        internal bool Ready(PlanetFactory f){
+            return f!=null&&f.planet!=null&&(Site==null||Site.Planet==f.planet.id)&&
+                (Entity<0?f.prebuildPool!=null&&f.prebuildCursor>0:f.entityPool!=null&&f.entityCursor>0);
+        }
         internal bool Matches(PlanetFactory f){
             if(f==null||f.planet==null||Site!=null&&f.planet.id!=Site.Planet)return false;
             if(Entity<0){
@@ -49,6 +53,33 @@ namespace FactoryCompass {
     internal static class ShopArchive {
         internal static string Identity(long created,int seed,string name){
             return string.Format(System.Globalization.CultureInfo.InvariantCulture,"{0}|{1}|{2}",created,seed,name??"");
+        }
+        // Preserve a world prefix so sibling slots are discoverable without
+        // recording the player's save name or reading any game save contents.
+        internal static string Slot(string root,long created,int seed,string name,Func<string,string> hash){
+            return Path.Combine(root,hash(Identity(created,seed,""))+"."+hash(Identity(created,seed,name))+".shops");
+        }
+        internal static string Source(string root,long created,int seed,string name,Func<string,string> hash,
+            string saves,bool fallback){
+            string exact=Slot(root,created,seed,name,hash);
+            if(File.Exists(exact)||!Directory.Exists(root))return exact;
+            string legacy=Path.Combine(root,hash(Identity(created,seed,name))+".shops");
+            if(File.Exists(legacy))return legacy;
+            if(!fallback)return exact;
+            string prefix=hash(Identity(created,seed,""));
+            var candidates=new List<string>(Directory.GetFiles(root,prefix+".*.shops"));
+            // 57e534f stored only a hash of the full identity. Reconstruct
+            // candidates from local slot names, always using this world's key.
+            if(Directory.GetFiles(root,"*.shops").Any(p=>Path.GetFileNameWithoutExtension(p).IndexOf('.')<0)){
+                var slots=new List<string>{""};
+                if(Directory.Exists(saves))slots.AddRange(Directory.GetFiles(saves,"*.dsv").Select(Path.GetFileNameWithoutExtension));
+                foreach(string slot in slots){
+                    if(File.Exists(Slot(root,created,seed,slot,hash)))continue;
+                    string old=Path.Combine(root,hash(Identity(created,seed,slot))+".shops");
+                    if(File.Exists(old))candidates.Add(old);
+                }
+            }
+            return candidates.OrderByDescending(File.GetLastWriteTimeUtc).ThenBy(p=>p,StringComparer.Ordinal).FirstOrDefault()??exact;
         }
         const int Format=0x46435301;
         const int MaxSites=16384,MaxProducts=1024,MaxMembers=1000000;

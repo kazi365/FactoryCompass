@@ -11,7 +11,57 @@ namespace FactoryCompass {
         int frame,copy;
         int SiteFrame {get{return frame;}}
         int PasteCopy(PrebuildData data,ref int cursor){cursor++;return copy;}
+        static bool injectSiteErrors;
+        int siteErrors;
+        void LogSiteEvent(Exception ex){siteErrors++;throw new Exception("logger unavailable",ex);}
         void SiteError(Exception ex){throw new Exception("site persistence",ex);}
+        void SaveSlotChecks(PlanetFactory f,Action<bool,string> check){
+            StopWatchingBuild();
+            string root=testPath+".slots";
+            Directory.CreateDirectory(root);
+            Func<string,string> hash=PlanSpec.Hash;
+            Func<string,string> slot=name=>ShopArchive.Slot(root,10,11,name,hash);
+            Func<string,string> source=name=>ShopArchive.Source(root,10,11,name,hash,root,true);
+            var a=slot("A");var b=slot("B");var auto=slot("_autosave_0");
+            string other=ShopArchive.Slot(root,10,22,"Other",hash);
+            string older=ShopArchive.Slot(root,9,11,"Earlier",hash);
+            string legacy=Path.Combine(root,hash(ShopArchive.Identity(10,11,"Legacy"))+".shops");
+            var save=Path.Combine(root,"Legacy.dsv");
+            Func<int,ShopSite> site=id=>{
+                var e=f.entityPool[id];
+                var s=new ShopSite{Planet=f.planet.id,Id=1,Products=pendingShelves};
+                s.Members.Add(id,new SiteMember{Entity=id,Position=e.pos,Proto=e.protoId,Site=s});
+                return s;
+            };
+            try{
+                ShopArchive.Save(legacy,new[]{site(3)});File.WriteAllText(save,"");
+                check(source("Legacy")==legacy&&source("B")==legacy,"old hash-only main slot via local save names");
+                ShopArchive.Save(a,new[]{site(3)});ShopArchive.Save(b,new[]{site(4)});
+                File.SetLastWriteTimeUtc(legacy,DateTime.UtcNow.AddMinutes(-5));
+                File.SetLastWriteTimeUtc(b,DateTime.UtcNow.AddMinutes(-3));
+                ShopArchive.Save(other,new[]{site(5)});ShopArchive.Save(older,new[]{site(5)});
+                check(source("B")==b&&source("_autosave_0")==a,"prefer own slot then newest matching creation time and seed");
+                OpenSiteSession(auto,source("_autosave_0"));Reopen(auto);FlushSites();
+                check(shops.Values.Single().Members.ContainsKey(3)&&File.Exists(auto),"autosave inherits validated main shop");
+                StopWatchingBuild();File.Delete(b);File.Delete(auto);
+                OpenSiteSession(b,source("B"));Reopen(b);OpenSiteSession(a);FlushSites();
+                check(ShopArchive.Load(a).Single().Members.ContainsKey(3),"loading B without a file then saving over A retains A");
+                StopWatchingBuild();OpenSiteSession(b);
+                check(shops.Count==0,"simulate old empty in-memory slot");
+                OpenSiteSession(a);FlushSites();
+                check(ShopArchive.Load(a).Single().Members.ContainsKey(3),"empty save-as cannot erase target");
+                ShopArchive.Save(a,new[]{site(4)});ChangedSites();FlushSites();
+                var merged=ShopArchive.Load(a);
+                check(merged.Count==2&&merged.SelectMany(s=>s.Members.Keys).OrderBy(i=>i).SequenceEqual(new[]{3,4}),
+                    "preserve both sites when destination has a conflicting site ID");
+                f.OnDismantleObject(3);FlushSites();
+                check(ShopArchive.Load(a).Single().Members.ContainsKey(4),"merge does not resurrect dismantled records");
+            }finally{
+                StopWatchingBuild();
+                foreach(var path in new[]{a,b,auto,other,older,legacy,save})if(File.Exists(path))File.Delete(path);
+                Directory.Delete(root);
+            }
+        }
         void EnsureSiteSession(){OpenSiteSession(testPath);}
         void Reopen(string path){
             OpenSiteSession(path);
@@ -47,6 +97,16 @@ namespace FactoryCompass {
             var shelf=card.Shelves.Single(s=>s.Item==item);
             check(card.Facilities.Count==2&&card.Shelves.Count==2&&card.Shelves.All(s=>s.Amount==0)&&
                 shelf.Boxes.Single().Entity==3&&FactoryLocations.Current(shelf.Boxes[0]),"empty shelf still locatable, exclude nearby tower");
+            grids[2].filter=GameIds.Gear;
+            check(!FactoryLocations.Current(shelf.Boxes[0])&&Contents(site,f).Shelves.All(s=>s.Boxes.Count==0),
+                "reconfigured bin cannot silently replace a finished goods shelf");
+            grids[2].filter=item;
+            StopWatchingBuild();GameMain.data.factoryCount=0;Reopen(testPath);
+            check(deferredSites.Count==1&&shops.Count==1&&builtSites.Count==2,
+                "unloaded factory does not erase site");
+            GameMain.data.factoryCount=1;RecheckDeferred(long.MaxValue);
+            check(deferredSites.Count==0&&shops.Values.Single().Count==2,"recheck after planet loads");
+            site=shops.Values.Single();
             grids[0].count=20;grids[1].count=7;
             check(Contents(site,f).Shelves.Single(s=>s.Item==item).Amount==27,"shelf scope and grid sum");
             var upper=(StorageComponent)FormatterServices.GetUninitializedObject(typeof(StorageComponent));
@@ -178,6 +238,9 @@ namespace FactoryCompass {
             rows.Add(new Observation{Kind=Fault.Input,Item=9,Entity=5,Lost=4000,Hits=3});
             rows.Add(new Observation{Kind=Fault.Input,Item=10,Entity=6,Lost=15,Hits=3});
             Check(rank().Last().Item==10&&rank().Single(i=>i.Item==9).Lost==4000,"larger nominal loss outranks smaller symptoms");
+            rows.Add(new Observation{Kind=Fault.Range,Item=15,Entity=7,Lost=50000,Hits=3});
+            rows.Add(new Observation{Kind=Fault.Unpowered,Item=0,Entity=8,Hits=3});
+            Check(rank()[0].Kind==Fault.Unpowered,"very large transport alert cannot outrank power");
             var r=Recipe();
             Check(FactoryScan.OutputRate(r,2,0,GameIds.Hydrogen)==144&&FactoryScan.OutputRate(null,1,0,1)==0,
                 "speed and co-product estimate, avoid invented rates");

@@ -18,7 +18,7 @@ namespace FactoryCompass {
             var head=members[0];Vector3 sum=Vector3.zero;float length=0;
             foreach(var member in members){sum+=member.Position;length+=member.Position.magnitude;}
             return new FactoryPlace{Planet=head.Planet,WorldName=head.WorldName,Kind=PlaceKind.Center,
-                Position=sum.normalized*(length/members.Length),Members=members,Caption=caption,Item=head.Item,Entity=-head.Entity};
+                Position=sum.sqrMagnitude<.0001f?head.Position:sum.normalized*(length/members.Length),Members=members,Caption=caption,Item=head.Item,Entity=-head.Entity};
         }
         internal PlaceKind Kind;
         internal Vector3 Position;
@@ -149,10 +149,16 @@ namespace FactoryCompass {
             }
         }
         internal static PlanetFactory Planet(int id){
-            if(!World.Playing||GameMain.data.factories==null)return null;
+            if(id<=0||!World.Playing||GameMain.data==null||GameMain.data.factories==null)return null;
             var data=GameMain.data;
             if(data.galaxy!=null){
-                var p=data.galaxy.PlanetById(id);return p==null?null:p.factory;
+                var p=data.galaxy.PlanetById(id);
+                if(p==null)return null;
+                if(p.factory!=null)return p.factory;
+                int slot=p.factoryIndex;
+                if(slot<0||slot>=Math.Min(data.factoryCount,data.factories.Length))return null;
+                var loaded=data.factories[slot];
+                return loaded!=null&&loaded.planet==p?loaded:null;
             }
             for(int i=0;i<Math.Min(data.factoryCount,data.factories.Length);i++){
                 var f=data.factories[i];
@@ -163,9 +169,11 @@ namespace FactoryCompass {
         // Recheck the indexed component at click time. Never rescan the
         // planet, and never substitute a different facility after ID reuse.
         internal static bool Current(FactoryPlace target){
+            if(target==null)return false;
             var f=Planet(target.Planet);
             if(f==null)return false;
             if(target.Kind==PlaceKind.Center){
+                if(target.Members==null)return false;
                 var surviving=target.Members.Where(Current).ToArray();
                 if(surviving.Length==0)return false;
                 target.Position=FactoryPlace.CenterOf(surviving,target.Caption).Position;
@@ -177,33 +185,33 @@ namespace FactoryCompass {
             if(target.Kind==PlaceKind.Fault)return true;
             if(i<=0)return false;
             var e=f.entityPool[id];var fs=f.factoryStorage;var s=f.factorySystem;
-            if(e.storageId==i&&fs!=null&&fs.storagePool!=null&&i<fs.storageCursor){
+            if(e.storageId==i&&fs!=null&&fs.storagePool!=null&&i<Math.Min(fs.storageCursor,fs.storagePool.Length)){
                 var b=fs.storagePool[i];
                 return b!=null&&b.id==i&&b.entityId==id&&target.Kind==PlaceKind.Box&&
-                    (target.AllowEmpty||StockIn(b,item)>0);
+                    (target.AllowEmpty?ShopCard.ShelfItem(b,item)==item:StockIn(b,item)>0);
             }
-            if(e.tankId==i&&fs!=null&&fs.tankPool!=null&&i<fs.tankCursor){
+            if(e.tankId==i&&fs!=null&&fs.tankPool!=null&&i<Math.Min(fs.tankCursor,fs.tankPool.Length)){
                 var b=fs.tankPool[i];
                 return b.id==i&&b.entityId==id&&b.fluidId==item&&b.fluidCount>0&&target.Kind==PlaceKind.Tank;
             }
             if(s!=null&&target.Kind==PlaceKind.Producer){
-                if(e.assemblerId==i&&i<s.assemblerCursor){
+                if(e.assemblerId==i&&s.assemblerPool!=null&&i<Math.Min(s.assemblerCursor,s.assemblerPool.Length)){
                     var a=s.assemblerPool[i];return a.id==i&&a.entityId==id&&a.recipeId==target.Recipe;
                 }
-                if(e.labId==i&&i<s.labCursor){
+                if(e.labId==i&&s.labPool!=null&&i<Math.Min(s.labCursor,s.labPool.Length)){
                     var a=s.labPool[i];return a.id==i&&a.entityId==id&&!a.researchMode&&a.recipeId==target.Recipe;
                 }
-                if(e.fractionatorId==i&&i<s.fractionatorCursor){
+                if(e.fractionatorId==i&&s.fractionatorPool!=null&&i<Math.Min(s.fractionatorCursor,s.fractionatorPool.Length)){
                     var a=s.fractionatorPool[i];return a.id==i&&a.entityId==id&&a.productId==item;
                 }
-                if(e.minerId==i&&i<s.minerCursor){
+                if(e.minerId==i&&s.minerPool!=null&&i<Math.Min(s.minerCursor,s.minerPool.Length)){
                     var a=s.minerPool[i];return a.id==i&&a.entityId==id&&Extracts(f.planet,a,item);
                 }
-                if(e.powerGenId==i&&f.powerSystem!=null&&i<f.powerSystem.genCursor){
+                if(e.powerGenId==i&&f.powerSystem!=null&&f.powerSystem.genPool!=null&&i<Math.Min(f.powerSystem.genCursor,f.powerSystem.genPool.Length)){
                     var g=f.powerSystem.genPool[i];return g.id==i&&g.entityId==id&&g.gamma&&g.productId==item;
                 }
             }
-            if(e.stationId!=i||f.transport==null||i>=f.transport.stationCursor)return false;
+            if(e.stationId!=i||f.transport==null||f.transport.stationPool==null||i>=Math.Min(f.transport.stationCursor,f.transport.stationPool.Length))return false;
             var t=f.transport.stationPool[i];
             return t!=null&&t.id==i&&t.entityId==id&&t.storage!=null&&t.storage.Any(b=>b.itemId==item&&
                 (t.isCollector?target.Kind==PlaceKind.Producer:b.count>0&&TowerKind(b)==target.Kind));

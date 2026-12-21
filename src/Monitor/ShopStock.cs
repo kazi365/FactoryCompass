@@ -13,6 +13,18 @@ namespace FactoryCompass {
         internal readonly List<ShelfStock> Shelves=new List<ShelfStock>();
         internal FactoryPlace Center;
         internal float Radius;
+        internal readonly List<SiteMember> Missing=new List<SiteMember>();
+        internal static int ShelfItem(StorageComponent box,int recorded){
+            if(box.grids==null||box.isPlayerInventory)return 0;
+            int item=recorded;
+            for(int i=0;i<Math.Min(box.size,box.grids.Length);i++){
+                int filter=box.grids[i].filter;
+                if(filter<=0)continue;
+                if(item!=0&&item!=filter)return 0;
+                item=filter;
+            }
+            return item;
+        }
         // Resolve only members of this paste. A nearby public warehouse is
         // never a substitute for a missing or empty finished-goods shelf.
         internal IEnumerable<int> Read(ShopSite site,PlanetFactory f){
@@ -23,7 +35,8 @@ namespace FactoryCompass {
             }
             foreach(var m in site.Members.Values.ToArray()){
                 yield return 0;
-                if(m.Entity<=0||!m.Matches(f))continue;
+                if(m.Entity<=0||!m.Ready(f))continue;
+                if(!m.Matches(f)){Missing.Add(m);continue;}
                 var point=FactoryPlace.At(f,m.Entity,0,PlaceKind.Fault);
                 if(point==null)continue;
                 Facilities.Add(point);
@@ -32,12 +45,7 @@ namespace FactoryCompass {
                 if(id<=0||fs==null||fs.storagePool==null||id>=Math.Min(fs.storageCursor,fs.storagePool.Length))continue;
                 var b=fs.storagePool[id];
                 if(b==null||b.id!=id||b.entityId!=m.Entity||b.isPlayerInventory)continue;
-                int item=m.Shelf;
-                if(b.grids!=null)for(int i=0;i<Math.Min(b.size,b.grids.Length);i++){
-                    int filter=b.grids[i].filter;
-                    if(filter<=0)continue;
-                    item=filter;break;
-                }
+                int item=ShelfItem(b,m.Shelf);
                 ShelfStock shelf;
                 if(!byItem.TryGetValue(item,out shelf))continue;
                 int count=FactoryLocations.StockIn(b,item);

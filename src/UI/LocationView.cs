@@ -57,7 +57,7 @@ namespace FactoryCompass {
             }
             DiagnosticTick(deadline);
             if(!visible||page!=Page.Locate){
-                if(locating!=null){locating.Dispose();locating=null;}
+                if(locating!=null){locating.Dispose();locating=null;lastSearch=-120;}
                 if(shopRead!=null){shopRead.Dispose();shopRead=null;}
                 if(locationCamera.Planet!=0)locationCamera.Reset();
                 if(searchSession!=null&&!Here(searchSession)){
