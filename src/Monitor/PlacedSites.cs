@@ -9,18 +9,15 @@ namespace FactoryCompass {
         readonly Dictionary<long,SiteMember> queuedSites=new Dictionary<long,SiteMember>();
         readonly Dictionary<int,ShopSite> shops=new Dictionary<int,ShopSite>();
         readonly Dictionary<int,ShopSite> pasteSites=new Dictionary<int,ShopSite>();
-        readonly HashSet<long> removedMembers=new HashSet<long>();
         WeakReference siteSession;
         PlanetFactory watching;
         BlueprintData watchedBlueprint;
         int[] pendingShelves,watchedShelves;
         int nextShop,placementFrame=-1,pasteCursor,siteRevision;
-        bool sitesChanged,siteReadFailed;
-        string sitePath;
+        bool siteReadFailed;
         IEnumerator<int> validatingSites;
         readonly HashSet<ShopSite> deferredSites=new HashSet<ShopSite>();
         IEnumerator<int> retryValidation;
-        float nextSiteWrite;
 
         static long SiteKey(int planet,int id){return ((long)planet<<32)|(uint)id;}
         bool InWatchedPaste(){
@@ -29,63 +26,16 @@ namespace FactoryCompass {
             return c!=null&&c.actionBuild!=null&&c.actionBuild.blueprintMode==EBlueprintMode.Paste&&
                 c.actionBuild.blueprintPasteTool!=null&&c.actionBuild.blueprintPasteTool.blueprint==watchedBlueprint;
         }
-        void ChangedSites(){sitesChanged=true;siteRevision++;}
-        void FlushSites(){
-            if(!sitesChanged||siteReadFailed||string.IsNullOrEmpty(sitePath))return;
-            try{
-                // The same destination can be written by a different session.
-                // Retain new members but never resurrect explicit removals.
-                MergeSites(ShopArchive.Load(sitePath));
-                ShopArchive.Save(sitePath,shops.Values);sitesChanged=false;
-            }
-            catch(Exception ex){SiteError(ex);siteReadFailed=true;}
-        }
-        void MergeSites(List<ShopSite> loaded){
-            foreach(var old in loaded){
-                ShopSite match=null;
-                foreach(var m in old.Members.Values){
-                    SiteMember current;
-                    var index=m.Entity<0?queuedSites:builtSites;
-                    if(index.TryGetValue(SiteKey(old.Planet,Math.Abs(m.Entity)),out current)&&
-                        current.Site!=null&&current.Proto==m.Proto&&(current.Position-m.Position).sqrMagnitude<.01f){
-                        match=current.Site;break;
-                    }
-                }
-                foreach(var m in old.Members.Values){
-                    long key=SiteKey(old.Planet,Math.Abs(m.Entity));
-                    var index=m.Entity<0?queuedSites:builtSites;
-                    if(index.ContainsKey(key)||removedMembers.Contains(SiteKey(old.Planet,m.Entity)))continue;
-                    if(match==null){
-                        int id=shops.ContainsKey(old.Id)?checked(++nextShop):old.Id;
-                        nextShop=Math.Max(id,nextShop);
-                        match=new ShopSite{Planet=old.Planet,Products=old.Products,Id=id};
-                        shops.Add(id,match);
-                    }else if(m.Shelf>0&&!match.HasProduct(m.Shelf))
-                        match.Products=match.Products.Union(old.Products).OrderBy(i=>i).ToArray();
-                    m.Site=match;match.Members.Add(m.Entity,m);index.Add(key,m);
-                    deferredSites.Add(match);siteRevision++;
-                }
-            }
-        }
-        void OpenSiteSession(string path,string source=null){
-            if(siteSession!=null&&!Here(siteSession))StopWatchingBuild();
-            if(siteSession!=null){
-                // Save As keeps the same live factory. Fork the registry and leave
-                // the previous save's file in place.
-                if(path!=sitePath){
-                    sitePath=path;siteReadFailed=false;
-                    try{MergeSites(ShopArchive.Load(source??path));ChangedSites();}
-                    catch(Exception ex){siteReadFailed=true;SiteError(ex);}
-                }
-                return;
-            }
-            siteSession=SessionRef();sitePath=path;nextShop=0;nextSiteWrite=0;
+        void ChangedSites(){siteRevision++;}
+        void OpenSiteSession(string source){
+            if(siteSession!=null)StopWatchingBuild();
+            siteSession=new WeakReference(GameMain.data);nextShop=0;
             PlanetFactory.onFactoryBuildEntity+=SiteComplete;
             PlanetFactory.onFactoryDismantleObject+=SiteRemoved;
             PlanetFactory.onFactoryKillObject+=SiteKilled;
             try{
-                var loaded=ShopArchive.Load(source??path);
-                if(source!=null&&source!=path&&loaded.Count>0)ChangedSites();
+                if(source==null)return;
+                var loaded=ShopArchive.Load(source);
                 // Install the event index before validation starts. Drones can
                 // finish queued construction while a large save is being read.
                 foreach(var s in loaded){
@@ -174,7 +124,6 @@ namespace FactoryCompass {
             if(!index.TryGetValue(key,out m))return;
             index.Remove(key);
             if(m.Site==null)return;
-            removedMembers.Add(SiteKey(m.Site.Planet,m.Entity));
             m.Site.Members.Remove(m.Entity);
             if(m.Site.Members.Count==0)shops.Remove(m.Site.Id);
             ChangedSites();
@@ -192,7 +141,6 @@ namespace FactoryCompass {
                 (f.entityPool[entity].pos-m.Position).sqrMagnitude>=.01f){DropSiteMember(queuedSites,before);return;}
             queuedSites.Remove(before);
             if(m.Site!=null){
-                removedMembers.Add(SiteKey(m.Site.Planet,m.Entity));
                 m.Site.Members.Remove(m.Entity);m.Site.Members.Add(entity,m);ChangedSites();
             }
             m.Entity=entity;builtSites[key]=m;
@@ -220,15 +168,14 @@ namespace FactoryCompass {
         void StopWatchingBuild(){
             StopWatchingPaste();
             if(siteSession==null)return;
-            FlushSites();
             PlanetFactory.onFactoryBuildEntity-=SiteComplete;
             PlanetFactory.onFactoryDismantleObject-=SiteRemoved;
             PlanetFactory.onFactoryKillObject-=SiteKilled;
             if(validatingSites!=null)validatingSites.Dispose();
             if(retryValidation!=null)retryValidation.Dispose();
             retryValidation=null;deferredSites.Clear();
-            validatingSites=null;siteSession=null;sitePath=null;siteReadFailed=sitesChanged=false;
-            builtSites.Clear();queuedSites.Clear();shops.Clear();removedMembers.Clear();siteRevision++;
+            validatingSites=null;siteSession=null;siteReadFailed=false;
+            builtSites.Clear();queuedSites.Clear();shops.Clear();siteRevision++;
         }
     }
 }

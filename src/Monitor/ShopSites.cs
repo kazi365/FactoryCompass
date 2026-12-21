@@ -54,18 +54,45 @@ namespace FactoryCompass {
         internal static string Identity(long created,int seed,string name){
             return string.Format(System.Globalization.CultureInfo.InvariantCulture,"{0}|{1}|{2}",created,seed,name??"");
         }
-        // Preserve a world prefix so sibling slots are discoverable without
-        // recording the player's save name or reading any game save contents.
-        internal static string Slot(string root,long created,int seed,string name,Func<string,string> hash){
+        static readonly string[] AutoSlots={GameSave.AutoSave0,GameSave.AutoSave1,GameSave.AutoSave2,GameSave.AutoSave3};
+        static string OldSlot(string root,long created,int seed,string name,Func<string,string> hash){
             return Path.Combine(root,hash(Identity(created,seed,""))+"."+hash(Identity(created,seed,name))+".shops");
         }
+        static string AutoSuffix(int index){return ".auto"+index+".shops";}
+        internal static string Slot(string root,long created,int seed,string name,Func<string,string> hash){
+            string world=hash(Identity(created,seed,""));
+            if(name==GameSave.AutoSaveTmp)return Path.Combine(root,world+".auto.pending");
+            int index=Array.IndexOf(AutoSlots,name);
+            return index<0?OldSlot(root,created,seed,name,hash):Path.Combine(root,world+AutoSuffix(index));
+        }
+        // GameSave.AutoSave moves its temporary save to slot zero and shifts
+        // slots 0..2, even if a previous slot belongs to a different world.
+        // Only rotate our own numbered sidecars after the game commits.
+        internal static void Rotate(string root,long created,int seed,string staged){
+            if(!File.Exists(staged))throw new IOException("Missing staged shop snapshot");
+            for(int i=AutoSlots.Length-1;i>=0;i--){
+                string slot=Slot(root,created,seed,AutoSlots[i],PlanSpec.Hash);
+                string old=OldSlot(root,created,seed,AutoSlots[i],PlanSpec.Hash);
+                if(!File.Exists(slot)&&File.Exists(old))File.Move(old,slot);
+                string suffix=AutoSuffix(i);
+                foreach(string path in Directory.GetFiles(root,"*"+suffix)){
+                    string file=Path.GetFileName(path);
+                    if(file.Length!=16+suffix.Length||!file.Take(16).All(Uri.IsHexDigit)||
+                        !file.EndsWith(suffix,StringComparison.Ordinal))continue;
+                    if(i==AutoSlots.Length-1)File.Delete(path);
+                    else File.Move(path,Path.Combine(root,file.Substring(0,16)+AutoSuffix(i+1)));
+                }
+            }
+            File.Move(staged,Slot(root,created,seed,AutoSlots[0],PlanSpec.Hash));
+        }
         internal static string Source(string root,long created,int seed,string name,Func<string,string> hash,
-            string saves,bool fallback){
+            string saves){
             string exact=Slot(root,created,seed,name,hash);
             if(File.Exists(exact)||!Directory.Exists(root))return exact;
+            string oldSlot=OldSlot(root,created,seed,name,hash);
+            if(File.Exists(oldSlot))return oldSlot;
             string legacy=Path.Combine(root,hash(Identity(created,seed,name))+".shops");
             if(File.Exists(legacy))return legacy;
-            if(!fallback)return exact;
             string prefix=hash(Identity(created,seed,""));
             var candidates=new List<string>(Directory.GetFiles(root,prefix+".*.shops"));
             // 57e534f stored only a hash of the full identity. Reconstruct

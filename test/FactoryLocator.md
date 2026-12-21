@@ -1,6 +1,24 @@
 # FactoryCompass 0.4.1 定位与诊断验收记录
 
-## 57e534f 后的存档与事件修复
+## d96a2af 后的存档快照
+
+插件通过 BepInEx 自带的 HarmonyX 观察游戏方法的成功返回。读档使用 `LoadCurrentGame` 参数，站点增删和分帧校验只改内存。成功存档时按 `SaveCurrentGame` 参数写入完整快照，包括最后一座超市拆除后的空记录。另存和覆盖以当前世界为准。缺少对应文件时沿用同世界回退，文件损坏时保留原件并记警告。
+
+游戏先把普通自动存档写到临时文件，再从 0 到 3 轮换。站点临时文件不参与回退，`AutoSave` 成功返回后才随槽位轮转。旧版本的手动存档文件可直接读取，自动槽保留按旧哈希查找的兼容路径。
+
+| 变更文件 | 验证 |
+| --- | --- |
+| `build.ps1`、`src/Core/Assistant.cs`、`src/Monitor/ShopSaveHooks.cs`、`ShopSaveSession.cs` | 编译与程序集检查通过。`test/ShopSaveHookChecks.ps1` 读取游戏程序集元数据确认 5 个方法，`ShopSaveHookTests.cs` 在独立进程用实际 HarmonyX 补丁和模拟宿主通过 9 项检查，覆盖安装、原返回值、回调异常、轮换顺序和卸载。 |
+| `src/Monitor/PlacedSites.cs`、`ShopSiteRuntime.cs`、`ShopSites.cs` | `test/DiagnosticClosedLoopChecks.ps1`、`DiagnosticClosedLoopTests.cs`、`FactoryLocatorTests.cs` 共 133 项断言通过，含旧格式、跨世界、读取后名称不变、文件逐字节核对、无保存退出、退出与出错后保存、写盘和日志同时失败。 |
+
+实机查看 `BepInEx/LogOutput.log`，以下为预期日志和复核步骤，离线测试未启动游戏。
+
+1. 玩 A 时手动保存，看到 `Shop sites: saved saveName=A`。另存 B，确认 A 的文件保持不变。
+2. 触发自动保存，依次看到 `saved saveName=_autosave_tmp` 与 `autosave committed saveName=_autosave_0`。再建一座超市并手动保存 A。读较早的自动存档，确认出现 `loaded saveName=_autosave_0` 和 `restored saveName=_autosave_0 source=exact`。载入 A 仍有后来建造的站点。
+3. 拆除后不覆盖 A，正常退出时若游戏执行退出保存，确认 `saved saveName=_lastexit_`。重新读 A 仍有该站点，读退出存档时已拆除。出错后保存对应 `_autosave_errored`，无需为测试人为制造游戏崩溃。
+4. 确认老档回退会显示 `source=fallback`，工厂加载前不误删，实体编号、原型或坐标不符时仅剔除当前内存记录。
+
+## 历史记录 · 57e534f 后的存档与事件修复
 
 `DiagnosticClosedLoopChecks.ps1` 更新后通过 119 项断言。新增覆盖同世界最新记录与旧哈希文件、不同种子或开局时间隔离、自动存档回退、空 B 另存到 A、覆盖时合并同编号站点、拆除后不复活、星球暂时不可用与四种事件及日志同时异常。构建与程序集检查通过。
 

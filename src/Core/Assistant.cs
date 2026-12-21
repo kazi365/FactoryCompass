@@ -28,6 +28,7 @@ namespace FactoryCompass {
         string notice="";
         float noticeEnd;
         void Awake() {
+            InstallSiteHooks();
             toggle=Config.Bind("General","Toggle",KeyCode.F8,"打开或收起工业助手");
             recentItems=Config.Bind("Personal","RecentProducts","","最近选过的产品");
             saved=Config.Bind("Personal","Favorites","","收藏的本地蓝图编号");
@@ -124,6 +125,7 @@ namespace FactoryCompass {
             root.gameObject.SetActive(false);
         }
         void OnDestroy() {
+            RemoveSiteHooks();
             StopWatchingBuild();
             FlushPendingUpdate();
             DropPreview();CancelGoalSearch();

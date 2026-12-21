@@ -6,33 +6,13 @@ using UnityEngine;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
-        string registryName;
-        long registryCreated;
-        int registrySeed;
+        static string SiteRoot {get{return Path.Combine(Paths.ConfigPath,"FactoryCompass");}}
+        static string SiteSaveFolder {get{return GameConfig.gameSaveFolder;}}
+        void SiteInfo(string message){Logger.LogInfo(message);}
+        void SiteWarning(string message){Logger.LogWarning(message);}
         float nextSiteCheck;
         static int SiteFrame {get{return Time.frameCount;}}
         void LogSiteEvent(Exception ex){Logger.LogWarning("Shop build event: "+ex);}
-        void SiteError(Exception ex){
-            Logger.LogWarning("Shop location file: "+ex.Message);
-            if(visible)Alert("站点文件不可用，暂只保留本次读档的记录。");
-        }
-        void EnsureSiteSession(){
-            if(!World.Playing||GameMain.data==null||GameMain.data.gameDesc==null)return;
-            string name=GameMain.gameName??"";
-            var d=GameMain.data.gameDesc;
-            if(siteSession!=null&&(registryCreated!=d.creationTime.Ticks||registrySeed!=d.galaxySeed))StopWatchingBuild();
-            if(siteSession!=null&&Here(siteSession)&&registryName==name)return;
-            registryName=name;registryCreated=d.creationTime.Ticks;registrySeed=d.galaxySeed;
-            string root=Path.Combine(Paths.ConfigPath,"FactoryCompass");
-            string path=ShopArchive.Slot(root,registryCreated,registrySeed,name,PlanSpec.Hash);
-            try{
-                string source=ShopArchive.Source(root,registryCreated,registrySeed,name,PlanSpec.Hash,
-                    GameConfig.gameSaveFolder,siteSession==null);
-                OpenSiteSession(path,source);
-            }catch(Exception ex){
-                OpenSiteSession(path);siteReadFailed=true;SiteError(ex);
-            }
-        }
         void WatchSavedShop(Entry e){
             if(!HasSpec(e))return;
             try{
@@ -59,16 +39,13 @@ namespace FactoryCompass {
             return Math.Max(0,end-1)/count;
         }
         void SiteTick(long deadline){
-            if(siteSession!=null&&!Here(siteSession))StopWatchingBuild();
+            if(siteSession!=null&&(GameMain.data==null||siteSession.Target!=GameMain.data))StopWatchingBuild();
             if(!World.Playing)return;
             EnsureSiteSession();
             if(watching!=null&&!InWatchedPaste())StopWatchingPaste();
             if(!ScanBudget.Step(ref validatingSites,deadline))return;
             if(retryValidation!=null||Time.unscaledTime>=nextSiteCheck){
                 RecheckDeferred(deadline);nextSiteCheck=Time.unscaledTime+3;
-            }
-            if(sitesChanged&&!siteReadFailed&&Time.unscaledTime>=nextSiteWrite){
-                nextSiteWrite=Time.unscaledTime+1.2f;FlushSites();
             }
         }
     }

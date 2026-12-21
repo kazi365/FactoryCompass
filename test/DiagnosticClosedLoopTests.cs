@@ -8,6 +8,7 @@ namespace FactoryCompass {
     // Components, inventories, counters and station settings use game types.
     static class GameMain {
         public static GameData data;
+        public static string gameName {get{return data==null?"":data.gameName;}}
         public static long gameTick {get{return 3600;}}
         public static PlanetData localPlanet;
         public static readonly PlayerStub mainPlayer=new PlayerStub();
@@ -52,7 +53,12 @@ namespace FactoryCompass {
             GameMain.localPlanet=f.planet;f.planet.factory=f;
             GameMain.mainPlayer.blueprint=(BlueprintData)FormatterServices.GetUninitializedObject(typeof(BlueprintData));
             pendingShelves=new[]{GameIds.Hydrogen,GameIds.Gear};
-            testPath=System.IO.Path.Combine(System.IO.Path.GetTempPath(),Guid.NewGuid().ToString("N")+".shops");
+            SiteRoot=SiteSaveFolder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(SiteRoot);
+            GameMain.data.gameDesc=(GameDesc)FormatterServices.GetUninitializedObject(typeof(GameDesc));
+            GameMain.data.gameDesc.creationTime=new DateTime(10);GameMain.data.gameDesc.galaxySeed=11;
+            testPath=ShopArchive.Slot(SiteRoot,10,11,"A",PlanSpec.Hash);
+            siteOwner=this;AfterGameLoad("A",true);
             Func<FactoryPlace> result=()=>{
                 var site=FactoryPlace.At(f,3,9,PlaceKind.Box,3);
                 NoteSource(site);return site;
@@ -86,8 +92,9 @@ namespace FactoryCompass {
                 check(watching==null&&siteSession==null&&builtSites.Count==0&&queuedSites.Count==0,"release subscriptions and records");
             }finally{
                 StopWatchingBuild();
-                if(System.IO.File.Exists(testPath))System.IO.File.Delete(testPath);
-                if(System.IO.File.Exists(testPath+".other"))System.IO.File.Delete(testPath+".other");
+                siteOwner=null;
+                foreach(var file in System.IO.Directory.GetFiles(SiteSaveFolder))System.IO.File.Delete(file);
+                System.IO.Directory.Delete(SiteSaveFolder);
                 GameMain.localPlanet=null;
             }
         }

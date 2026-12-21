@@ -18,7 +18,7 @@ if ($end -le 0){throw 'Cannot find the Acceptance sampler'}
 Set-Content -LiteralPath "$Output\Acceptance.cs" -Value ($accept.Substring(0,$end)+'}') -Encoding utf8
 $files=@("$root\src\Core\GameIds.cs","$root\src\Core\PlanSpec.cs","$root\src\Monitor\DiagnosticClosedLoop.cs","$root\src\Monitor\Diagnostics.cs",
     "$root\src\Monitor\DiagnosticPriority.cs","$root\src\Monitor\FactoryLocations.cs","$root\src\Monitor\PlacedSites.cs",
-    "$root\src\Monitor\ShopSites.cs","$root\src\Monitor\ShopStock.cs","$root\src\Monitor\LocationGroups.cs",
+    "$root\src\Monitor\ShopSites.cs","$root\src\Monitor\ShopSaveSession.cs","$root\src\Monitor\ShopStock.cs","$root\src\Monitor\LocationGroups.cs",
     "$PSScriptRoot\FactoryLocatorTests.cs",
     "$Output\Acceptance.cs","$PSScriptRoot\DiagnosticClosedLoopTests.cs")
 & $csc /nologo /codepage:65001 /warnaserror+ /noconfig /nostdlib+ /target:library "/out:$Output\Diagnostics.dll" @refs @files

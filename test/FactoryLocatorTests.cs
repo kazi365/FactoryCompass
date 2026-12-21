@@ -8,64 +8,128 @@ using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         string testPath;
+        static string SiteRoot,SiteSaveFolder;
+        readonly List<string> messages=new List<string>();
+        int siteWarnings;
+        bool brokenLogger;
+        void SiteInfo(string msg){messages.Add(msg);}
+        void SiteWarning(string msg){
+            siteWarnings++;messages.Add(msg);
+            if(brokenLogger)throw new Exception("logger unavailable");
+        }
         int frame,copy;
         int SiteFrame {get{return frame;}}
         int PasteCopy(PrebuildData data,ref int cursor){cursor++;return copy;}
         static bool injectSiteErrors;
         int siteErrors;
         void LogSiteEvent(Exception ex){siteErrors++;throw new Exception("logger unavailable",ex);}
-        void SiteError(Exception ex){throw new Exception("site persistence",ex);}
+        void ValidateLoaded(){
+            EnsureSiteSession();
+            while(!ScanBudget.Step(ref validatingSites,ScanBudget.Deadline())){}
+        }
+        void ReadSlot(string slot){
+            AfterGameLoad(slot,true);ValidateLoaded();
+        }
+        void Reopen(string path){
+            if(siteSession==null||!Here(siteSession))OpenSiteSession(path);
+            while(!ScanBudget.Step(ref validatingSites,ScanBudget.Deadline())){}
+        }
         void SaveSlotChecks(PlanetFactory f,Action<bool,string> check){
             StopWatchingBuild();
-            string root=testPath+".slots";
-            Directory.CreateDirectory(root);
+            File.Delete(testPath);
+            string root=SiteRoot;
             Func<string,string> hash=PlanSpec.Hash;
             Func<string,string> slot=name=>ShopArchive.Slot(root,10,11,name,hash);
-            Func<string,string> source=name=>ShopArchive.Source(root,10,11,name,hash,root,true);
-            var a=slot("A");var b=slot("B");var auto=slot("_autosave_0");
-            string other=ShopArchive.Slot(root,10,22,"Other",hash);
-            string older=ShopArchive.Slot(root,9,11,"Earlier",hash);
+            Func<string,string> source=name=>ShopArchive.Source(root,10,11,name,hash,root);
+            string a=slot("A"),b=slot("B"),auto=slot(GameSave.AutoSave0);
             string legacy=Path.Combine(root,hash(ShopArchive.Identity(10,11,"Legacy"))+".shops");
-            var save=Path.Combine(root,"Legacy.dsv");
             Func<int,ShopSite> site=id=>{
                 var e=f.entityPool[id];
-                var s=new ShopSite{Planet=f.planet.id,Id=1,Products=pendingShelves};
+                var s=new ShopSite{Planet=f.planet.id,Id=id,Products=pendingShelves};
                 s.Members.Add(id,new SiteMember{Entity=id,Position=e.pos,Proto=e.protoId,Site=s});
                 return s;
             };
-            try{
-                ShopArchive.Save(legacy,new[]{site(3)});File.WriteAllText(save,"");
-                check(source("Legacy")==legacy&&source("B")==legacy,"old hash-only main slot via local save names");
-                ShopArchive.Save(a,new[]{site(3)});ShopArchive.Save(b,new[]{site(4)});
-                File.SetLastWriteTimeUtc(legacy,DateTime.UtcNow.AddMinutes(-5));
-                File.SetLastWriteTimeUtc(b,DateTime.UtcNow.AddMinutes(-3));
-                ShopArchive.Save(other,new[]{site(5)});ShopArchive.Save(older,new[]{site(5)});
-                check(source("B")==b&&source("_autosave_0")==a,"prefer own slot then newest matching creation time and seed");
-                OpenSiteSession(auto,source("_autosave_0"));Reopen(auto);FlushSites();
-                check(shops.Values.Single().Members.ContainsKey(3)&&File.Exists(auto),"autosave inherits validated main shop");
-                StopWatchingBuild();File.Delete(b);File.Delete(auto);
-                OpenSiteSession(b,source("B"));Reopen(b);OpenSiteSession(a);FlushSites();
-                check(ShopArchive.Load(a).Single().Members.ContainsKey(3),"loading B without a file then saving over A retains A");
-                StopWatchingBuild();OpenSiteSession(b);
-                check(shops.Count==0,"simulate old empty in-memory slot");
-                OpenSiteSession(a);FlushSites();
-                check(ShopArchive.Load(a).Single().Members.ContainsKey(3),"empty save-as cannot erase target");
-                ShopArchive.Save(a,new[]{site(4)});ChangedSites();FlushSites();
-                var merged=ShopArchive.Load(a);
-                check(merged.Count==2&&merged.SelectMany(s=>s.Members.Keys).OrderBy(i=>i).SequenceEqual(new[]{3,4}),
-                    "preserve both sites when destination has a conflicting site ID");
-                f.OnDismantleObject(3);FlushSites();
-                check(ShopArchive.Load(a).Single().Members.ContainsKey(4),"merge does not resurrect dismantled records");
-            }finally{
-                StopWatchingBuild();
-                foreach(var path in new[]{a,b,auto,other,older,legacy,save})if(File.Exists(path))File.Delete(path);
-                Directory.Delete(root);
-            }
-        }
-        void EnsureSiteSession(){OpenSiteSession(testPath);}
-        void Reopen(string path){
-            OpenSiteSession(path);
-            while(!ScanBudget.Step(ref validatingSites,ScanBudget.Deadline())){}
+            ShopArchive.Save(legacy,new[]{site(3)});File.WriteAllText(Path.Combine(root,"Legacy.dsv"),"");
+            check(source("Legacy")==legacy&&source("B")==legacy,"old hash-only main slot via local save names");
+            ShopArchive.Save(a,new[]{site(3)});ShopArchive.Save(b,new[]{site(4)});
+            File.SetLastWriteTimeUtc(legacy,DateTime.UtcNow.AddMinutes(-5));
+            File.SetLastWriteTimeUtc(b,DateTime.UtcNow.AddMinutes(-3));
+            ShopArchive.Save(ShopArchive.Slot(root,10,22,"Other",hash),new[]{site(5)});
+            ShopArchive.Save(ShopArchive.Slot(root,9,11,"Earlier",hash),new[]{site(5)});
+            check(source("B")==b&&source(GameSave.AutoSave0)==a,"own slot then newest matching creation time and seed");
+            ReadSlot(GameSave.AutoSave0);
+            check(shops.Count==1&&shops.ContainsKey(3)&&!File.Exists(auto),"fallback validated in memory only");
+            File.Delete(b);ReadSlot("B");AfterGameSave("A",true);
+            check(ShopArchive.Load(a).Single().Members.ContainsKey(3)&&!File.Exists(b),"save as A after B inherited A");
+
+            // The embedded name deliberately remains A throughout this timeline.
+            GameMain.data.gameName="A";
+            ReadSlot("A");
+            byte[] main=File.ReadAllBytes(a);
+            AfterGameSave(GameSave.AutoSaveTmp,true);
+            check(File.Exists(slot(GameSave.AutoSaveTmp))&&!File.Exists(auto)&&source("other")==a,
+                "temporary autosave is staged, not eligible for fallback");
+            AfterAutoSave(true);
+            check(ShopArchive.Load(auto).Single().Members.ContainsKey(3)&&main.SequenceEqual(File.ReadAllBytes(a)),
+                "A's autosave commits to slot zero and does not touch A");
+            // Simulate constructing another shop after the autosave, then saving A.
+            f.prebuildPool[2]=new PrebuildData{id=2,protoId=f.entityPool[4].protoId,pos=f.entityPool[4].pos};
+            WatchPlacement(pendingShelves);frame++;f.NotifyPrebuildChange(2,1);f.OnBuildEntity(4,2);StopWatchingPaste();
+            check(shops.Count==2&&main.SequenceEqual(File.ReadAllBytes(a)),"build events only change live records");
+            AfterGameSave("A",true);
+            check(ShopArchive.Load(a).Count==2&&ShopArchive.Load(auto).Count==1,"manual save captures later build");
+            main=File.ReadAllBytes(a);
+            byte[] savedAuto=File.ReadAllBytes(auto);
+            ReadSlot(GameSave.AutoSave0);
+            check(GameMain.gameName=="A"&&shops.Count==1&&shops.ContainsKey(3)&&
+                messages.Any(m=>m.Contains("loaded saveName="+GameSave.AutoSave0))&&
+                messages.Any(m=>m.Contains("restored saveName="+GameSave.AutoSave0+" source=exact")),
+                "load argument wins despite stale embedded name, logged with actual slot");
+            AfterGameLoad("A",false);
+            check(shops.Count==1&&loadedSlot==GameSave.AutoSave0,"failed load leaves current session alone");
+            f.OnDismantleObject(3);AfterGameSave("A",false);
+            check(shops.Count==0&&main.SequenceEqual(File.ReadAllBytes(a))&&savedAuto.SequenceEqual(File.ReadAllBytes(auto)),
+                "failed save and dismantle do not touch either snapshot");
+            StopWatchingBuild();ReadSlot(GameSave.AutoSave0);
+            check(shops.ContainsKey(3)&&main.SequenceEqual(File.ReadAllBytes(a)),"unsaved dismantle is rolled back after exit");
+            var original=f.entityPool[3];f.entityPool[3].pos.x+=5;
+            ReadSlot(GameSave.AutoSave0);
+            check(shops.Count==0&&savedAuto.SequenceEqual(File.ReadAllBytes(auto))&&main.SequenceEqual(File.ReadAllBytes(a)),
+                "load validation prunes only in memory");
+            f.entityPool[3]=original;ReadSlot("A");
+            f.OnKillObject(0,4);
+            AfterGameSave(GameSave.LastExit,true);AfterGameSave(GameSave.AutoSaveErrored,true);
+            check(ShopArchive.Load(slot(GameSave.LastExit)).Count==1&&ShopArchive.Load(slot(GameSave.AutoSaveErrored)).Count==1&&
+                main.SequenceEqual(File.ReadAllBytes(a)),"exit and error saves keep separate snapshots");
+            AfterGameSave("B",true);ReadSlot("B");
+            check(shops.Count==1&&shops.ContainsKey(3),"save as B without changing A");
+            f.OnDismantleObject(3);AfterGameSave("B",true);ReadSlot("B");
+            check(shops.Count==0&&ShopArchive.Load(b).Count==0,"explicit empty snapshot overrides world fallback");
+
+            string otherAuto=ShopArchive.Slot(root,10,22,GameSave.AutoSave1,hash);
+            ShopArchive.Save(otherAuto,new[]{site(5)});
+            AfterGameSave(GameSave.AutoSaveTmp,true);AfterAutoSave(true);
+            check(ShopArchive.Load(auto).Count==0&&ShopArchive.Load(slot(GameSave.AutoSave1)).Count==1&&
+                ShopArchive.Load(ShopArchive.Slot(root,10,22,GameSave.AutoSave2,hash)).Single().Id==5,
+                "numbered autosaves rotate globally while world keys remain isolated");
+            ReadSlot("A");
+            for(int n=0;n<3;n++){AfterGameSave(GameSave.AutoSaveTmp,true);AfterAutoSave(true);}
+            check(ShopArchive.Load(slot(GameSave.AutoSave3)).Count==0&&ShopArchive.Load(auto).Count==2&&
+                !File.Exists(ShopArchive.Slot(root,10,22,GameSave.AutoSave3,hash)),"oldest autosave retired after four rotations");
+            AfterGameSave(GameSave.AutoSaveTmp,true);AfterAutoSave(false);
+            check(ShopArchive.Load(slot(GameSave.AutoSave3)).Count==0,"failed outer autosave does not rotate");
+            int warnings=siteWarnings;
+            // A regular file in place of the destination directory forces a real IO error.
+            SiteRoot=a;brokenLogger=true;
+            try{AfterGameSave("A",true);}finally{SiteRoot=root;brokenLogger=false;}
+            check(siteWarnings==warnings+1&&main.SequenceEqual(File.ReadAllBytes(a))&&shops.Count==2,
+                "save and logger failure cannot escape the postfix or change a game result");
+            AfterGameSave("B",true);check(ShopArchive.Load(b).Count==2,"next successful save can write again");
+            var prior=GameMain.data;
+            GameMain.data=(GameData)FormatterServices.GetUninitializedObject(typeof(GameData));
+            GameMain.data.gameDesc=prior.gameDesc;
+            EnsureSiteSession();check(shops.Count==0,"a new game cannot reuse the last loaded slot");
+            GameMain.data=prior;StopWatchingBuild();
         }
         static ShopCard Contents(ShopSite site,PlanetFactory f){
             var result=new ShopCard();
@@ -82,15 +146,15 @@ namespace FactoryCompass {
             f.prebuildPool[1].parameters[10]=item;
             f.prebuildPool[2]=new PrebuildData{id=2,protoId=f.entityPool[1].protoId,pos=f.entityPool[1].pos,recipeId=1};
             WatchPlacement(pendingShelves);
-            check(nextSiteWrite==0,"new save resets write schedule");
+            check(!File.Exists(testPath),"opening a session does not write files");
             frame++;f.NotifyPrebuildChange(1,1);f.NotifyPrebuildChange(2,1);
             StopWatchingPaste();f.OnBuildEntity(3,1);
-            FlushSites();
+            AfterGameSave("A",true);
             var site=shops.Values.Single();
             check(site.Count==1&&site.Members[3].Shelf==item&&site.Members.ContainsKey(-2),"only completed members define footprint");
             StopWatchingBuild();OpenSiteSession(testPath);
             check(queuedSites.Count==1&&builtSites.Count==1,"construction may span save and reload");
-            f.OnBuildEntity(1,2);Reopen(testPath);FlushSites();
+            f.OnBuildEntity(1,2);Reopen(testPath);AfterGameSave("A",true);
             site=shops.Values.Single();
             check(site.Count==2&&site.Radius>0&&site.Center.y>190,"center and extent after pending machine completes");
             var card=Contents(site,f);
@@ -123,10 +187,10 @@ namespace FactoryCompass {
                 "aggregate multiple shelves, offer the fuller box first");
             upper.grids[0].count=0;
             var alt=testPath+".other";
-            OpenSiteSession(alt);FlushSites();
+            ShopArchive.Save(alt,shops.Values);
             check(ShopArchive.Load(alt).Single().Count==2&&ShopArchive.Load(testPath).Single().Count==2,
                 "save as preserves previous site file");
-            OpenSiteSession(testPath);FlushSites();File.Delete(alt);
+            File.Delete(alt);
             check(FactoryLocations.Current(card.Center)&&card.Center.Kind==PlaceKind.Center,"navigate to site centroid");
             var later=GameMain.data;
             GameMain.data=(GameData)FormatterServices.GetUninitializedObject(typeof(GameData));
@@ -144,21 +208,21 @@ namespace FactoryCompass {
             f.prebuildPool[2]=new PrebuildData{id=2,protoId=f.entityPool[5].protoId,pos=f.entityPool[5].pos};
             f.NotifyPrebuildChange(2,1);f.OnBuildEntity(5,2);StopWatchingPaste();
             check(shops.Count==3&&shops.Values.Count(s=>s.Members.Count==1)==2,"distinct copies in one paste frame");
-            StopWatchingBuild();Reopen(testPath);
+            AfterGameSave("A",true);StopWatchingBuild();Reopen(testPath);
             check(shops.Count==3&&shops.Values.Count(s=>Contents(s,f).Shelves.Any(b=>b.Amount>0))==1,
                 "multiple sites restored and stock kept separate");
             f.OnBuildEntity(5,0);
             check(shops.Count==2&&!builtSites.ContainsKey(SiteKey(f.planet.id,5)),"new entity reuses id without dismantle event");
             f.OnKillObject(0,4);
             check(shops.Count==1&&shops.ContainsKey(first.Id),"destroyed shop invalidated");
-            StopWatchingBuild();
+            AfterGameSave("A",true);StopWatchingBuild();
             f.entityPool[1].pos.x+=4;Reopen(testPath);
             check(shops.Values.Single().Count==1&&!builtSites.ContainsKey(SiteKey(f.planet.id,1)),
                 "identical prototype at a different position removed on reload");
             StopWatchingBuild();f.entityPool[3].protoId++;
             Reopen(testPath);
             check(shops.Count==0&&!FactoryLocations.Current(card.Center),"changed prototype invalidates last member and navigation");
-            FlushSites();check(ShopArchive.Load(testPath).Count==0,"pruned state persisted");
+            AfterGameSave("A",true);check(ShopArchive.Load(testPath).Count==0,"successful manual save replaces the pruned snapshot");
             StopWatchingBuild();
             File.WriteAllBytes(testPath,new byte[]{0,1,2,3});
             bool refused=false;
