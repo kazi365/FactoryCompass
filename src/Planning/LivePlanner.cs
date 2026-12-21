@@ -7,12 +7,47 @@ using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         const int BenchW=1112,BenchH=640,CalcW=1512,CalcH=684;
-        int WorkWidth {get{return MallGoals?1232:page==Page.Calc&&!lineUi.HideRoute?(Screen.width<1460||lineUi.RouteTab==1?1404:CalcW):BenchW;}}
+        int WorkWidth {get{return MallGoals?(Screen.width<1460?1404:CalcW):page==Page.Calc&&!lineUi.HideRoute?(Screen.width<1460||lineUi.RouteTab==1?1404:CalcW):BenchW;}}
 
         // Keep only the user's paging choice for this order. Every recompute
         // gets its own verified pair of layouts, never a previous blueprint.
         int compactPageProduct;
         double compactPageRate;
+        // Keep the finite-feed result separate from the full-load trial used
+        // for ranking. A warm-cache hit and a page switch also need a new
+        // measurement. No recipe solve or long simulation runs on the UI thread.
+        sealed class PlannedDelivery {
+            internal ChainSheets Pick;
+            internal bool Reported;
+            internal volatile bool Canceled,Ready;
+            internal SupplyTrial.Estimate Answer;
+            internal string Error;
+        }
+        PlannedDelivery deliveryPreview;
+        void ClearPlannedDelivery(){
+            if(deliveryPreview!=null)deliveryPreview.Canceled=true;
+            deliveryPreview=null;
+        }
+        void MeasurePlannedDelivery(){
+            ClearPlannedDelivery();
+            if(!SupplyPreview()||lineUi.Displayed.Pick.SpecialLine)return;
+            var run=deliveryPreview=new PlannedDelivery{Pick=lineUi.Displayed.Pick};
+            var model=lineUi.PreviewModel;
+            var stock=lineUi.Displayed.Equipment;
+            ThreadPool.QueueUserWorkItem(delegate(object ignored){
+                try{
+                    if(run.Canceled)return;
+                    var test=new SupplyTrial(run.Pick,model.Chain,stock,model.Product,model.PerMinute);
+                    run.Answer=test.MeasurePlan(()=>run.Canceled);
+                }catch(OperationCanceledException){run.Canceled=true;}
+                catch(Exception e){run.Error=e.Message;}
+                finally{run.Ready=true;}
+            });
+        }
+        SupplyTrial.Estimate DisplayedDelivery(ChainSheets pick){
+            var check=deliveryPreview;
+            return check!=null&&check.Pick==pick&&check.Ready&&!check.Canceled?check.Answer:null;
+        }
         bool PreferCompactPages(int product,double rate){
             return compactPageProduct==product&&Math.Abs(compactPageRate-rate)<1e-8;
         }
@@ -38,9 +73,11 @@ namespace FactoryCompass {
             InvalidateLoads();modulePage=0;
             result.SwitchPages();
             RememberPages(lineUi.Product,lineUi.PreviewModel.PerMinute,result.Pick);
+            MeasurePlannedDelivery();
             Dirty();
         }
         void Schedule(bool typing=false){
+            ClearPlannedDelivery();
             if(compactPageProduct!=lineUi.Product)compactPageProduct=0;
             modulePage=0;
             InvalidateLoads();lineUi.FocusItem=0;
@@ -52,6 +89,7 @@ namespace FactoryCompass {
             lineUi.Awaiting=true;Dirty();
         }
         void DropPreview(){
+            ClearPlannedDelivery();
             InvalidateLoads();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
             lineUi.Awaiting=false;lineUi.PreviewModel=null;lineUi.Displayed=null;
@@ -132,6 +170,12 @@ namespace FactoryCompass {
         }
         void LiveTick(){
             if(page!=Page.Calc)return;
+            var check=deliveryPreview;
+            if(check!=null&&check.Ready&&!check.Canceled&&!check.Reported){
+                check.Reported=true;
+                if(check.Error!=null)Logger.LogWarning("Planned feed check: "+check.Error);
+                if(!CheckingSupply()&&lineUi.Tab==PlanTab.Preview)Dirty();
+            }
             bool changed=lineUi.CalcLocation!=Location()||!Here(lineUi.CalcSession);
             if(changed){
                 if(desk.Return!=null)desk.Return(false);
@@ -188,6 +232,7 @@ namespace FactoryCompass {
             }
         }
         void ShowCandidate(AutoPlan model,AutoPlan.Result result){
+            ClearPlannedDelivery();
             ApplyPagePreference(model,result);
             // Auto keeps the original candidate and page switch untouched.
             // An explicit belt request must never silently export a tower bank.
@@ -212,12 +257,20 @@ namespace FactoryCompass {
             var chosen=result.Pick;
             lineUi.LoopRecipe=chosen==null?0:chosen.LoopRecipe;
             lineUi.Fractionate=chosen!=null&&chosen.IsFractionator;
+            MeasurePlannedDelivery();
             Dirty();
         }
         bool HasLayout {get{return lineUi.Displayed!=null&&AutoPlan.Verified(lineUi.Displayed.Pick)&&lineUi.PreviewModel!=null&&lineUi.Invalid=="";}}
+        // Preserve auto selection. For a locked tier, serialize the equipment
+        // actually exported, including a matrix selected on another probe.
+        static int MatrixTier(ChainSheets page,int[] grades,int selection){
+            if(selection==0)return 0;
+            var used=grades.Where(id=>page.BillCount(id)>0).ToList();
+            return used.Count==1?Array.IndexOf(grades,used[0])+1:0;
+        }
         PlanSpec PreviewSpec(){
             var model=lineUi.PreviewModel;var s=lineUi.Displayed.Equipment;var chosen=lineUi.Displayed.Pick;
-            return new PlanSpec{Factory=true,
+            return new PlanSpec{Factory=true,Matrix=chosen.IsMatrix,
                 Ports=s.Inlets==null?new Dictionary<int,int>():s.Inlets.Choices.Where(x=>chosen.NetInlets.ContainsKey(x.Key)).ToDictionary(x=>x.Key,x=>x.Value),
                 DeliveryMetres=s.Inlets==null?30:s.Inlets.Distance,SenderDispatch=s.ExternalSender,Orders=new Dictionary<int,int>{{lineUi.Product,1}},
                 Rates=new Dictionary<int,double>{{lineUi.Product,model.PerMinute}},
@@ -225,7 +278,8 @@ namespace FactoryCompass {
                 SelfSpray=s.SelfSpray,Narrow=s.Narrow,Dock=s.Dock,DockSide=s.DockSide,DockStack=s.StationStack,DockWarper=s.DockWarper,Fractionate=s.Fractionate,LoopRecipe=s.LoopRecipe,Trade=s.Trade,Cluster=s.Cluster,Reverse=s.Reverse,RowSpan=s.RowSpan,SiteWidth=s.SiteWidth,SiteHeight=s.SiteHeight,
                 Choice=chosen.Key,Mode=s.Mode,Feed=s.Feed,Variant=chosen.Variant,Height=s.LabDepth==1&&LabDepth()>1?1:0,
                 Machines=s.MachineIds,Recipes=s.RecipeIds,Buy=model.Outside,
-                BeltTier=s.BeltTier,ArmTier=s.ArmTier,Outlet=s.Outlet,Routing=chosen.Routing,Grid=s.Grid,Spray=s.Spray,Grade=lineUi.CalcGrade};
+                BeltTier=chosen.IsMatrix?MatrixTier(chosen,Stock.Belts,s.BeltTier):s.BeltTier,
+                ArmTier=chosen.IsMatrix?MatrixTier(chosen,Stock.Arms,s.ArmTier):s.ArmTier,Outlet=s.Outlet,Routing=chosen.Routing,Grid=s.Grid,Spray=s.Spray,Grade=lineUi.CalcGrade};
         }
         void SaveLive(){
             if(!HasLayout||!lineUi.Displayed.Complete)return;

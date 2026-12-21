@@ -175,7 +175,7 @@ namespace FactoryCompass {
                     throw new InvalidDataException("同侧进出带重叠");
                 var packs=PackTowers(lanes);
                 if(s.InGame&&s.Left(tower)<packs.Count)
-                    one.Constraints.Insert(0,s.Name(tower)+" 需 "+packs.Count+" 座，库存不足，可改用纯带");
+                    one.NoteTowerStock(s.Name(tower)+" 需 "+packs.Count+" 座，库存不足，可改用纯带");
                 Mount(lanes,packs,west,-1);
                 return;
             }
@@ -183,7 +183,7 @@ namespace FactoryCompass {
             var outPacks=s.DockSide==1?new List<List<TowerLane>>():PackTowers(outputs);
             if(s.InGame){
                 int need=inPacks.Count+outPacks.Count;
-                if(s.Left(tower)<need)one.Constraints.Insert(0,s.Name(tower)+" 需 "+need+" 座，库存不足，可改用纯带");
+                if(s.Left(tower)<need)one.NoteTowerStock(s.Name(tower)+" 需 "+need+" 座，库存不足，可改用纯带");
             }
             // Small module pages can turn just beyond the two-cell port stub.
             // Keep the full approach for the collider's extended body.

@@ -92,10 +92,12 @@ public static partial class ChainTests
         }
 
         var slow = inventory.Fresh(); slow.Factory = false; slow.ArmTier = 1;
-        var rejected = ProbePlan(planner, slow, 2303, 120);
-        A(rejected.Pick == null && rejected.Tested == 75 && rejected.Forecasts == 45,
-            "bounded uniform and original-lane retries");
-        A(rejected.Problem.Contains("1301") && rejected.Problem.Contains("分拣"), "limiting transfer");
+        var fixedGrade = ProbePlan(planner, slow, 2303, 120);
+        CheckLockedSupply(planner, slow, 2303, 120, fixedGrade);
+        A(fixedGrade.Tested > 0 && fixedGrade.Tested <= 21 &&
+            fixedGrade.Forecasts > 0 && fixedGrade.Forecasts <= 6, "bounded grade-I search");
+        A(fixedGrade.Pick.Units[2303].Count == 16 && fixedGrade.Pick.Units[1301].Count == 6,
+            "grade-I transfer requires enough assemblers and circuit producers");
         var small = inventory.Fresh(); small.SiteWidth = small.SiteHeight = 2;
         var noRoom = ProbePlan(planner, small, 1201, 720);
         A(noRoom.Pick == null && noRoom.Problem.Contains("宽") && noRoom.Problem.Contains("高") &&

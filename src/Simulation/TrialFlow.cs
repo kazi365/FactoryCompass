@@ -262,7 +262,14 @@ namespace FactoryCompass
             CheckSupply(plan,feed);
             const int seconds = 6 * 60 * 60;
             var sample = SimulateFlow(plan,stock,stop,true,seconds,false,feed,false,seconds/2,null,true);
-            return AutoPlan.Safe(sample) && PlantBalance.At(sample.Rate,id) >= rate * FlowResult.Target;
+            if(!AutoPlan.Safe(sample) || !(PlantBalance.At(sample.Rate,id)>=rate*FlowResult.Target))return false;
+            if(!plan.NeedsSorterTrial || feed.Count==0)return true;
+            // A shared ingredient may take a different path at saturation.
+            // Before accepting a re-packed sorter-limited row, require the
+            // same late-window throughput with the source caps removed.
+            var full=SimulateFlow(plan,stock,stop,true,seconds,false,
+                new Dictionary<int,double>(),false,seconds/2,null,true);
+            return AutoPlan.Safe(full) && PlantBalance.At(full.Rate,id)>=rate*FlowResult.Target;
         }
 
         static bool SameContents(Buffer[] cells, double[] previous)

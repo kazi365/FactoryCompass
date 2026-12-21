@@ -56,13 +56,15 @@ public static partial class ChainTests{
   var local=new Dictionary<int,LocalFeed>{{1402,new LocalFeed{Stock=100,Made=1000,Measured=true}}};
   var pins=new Dictionary<int,int>();
   int partLimit=300;
+  int splitParts=0;
+  bool starterGrades=false;
   Func<int[],int,int[],int[],ShopPlan> build=(ids,mode,buy,make)=>{
    var s=EarlyShop(p,basic,ids,partLimit);
    s.RecipeIds=new Dictionary<int,int>(pins);
    s.ShopBoundary=Math.Min(2,mode);
    if(mode==3){s.Mode=2;s.CanDeliver=true;}
    if(mode>=4)s.Dock=mode-3;
-   if(ids.Contains(2305)||ids.Contains(2205)){s.Unlocked=basic.Unlocked;s.BeltTier=s.ArmTier=3;s.Tier=0;}
+   if(ids.Contains(2305)||ids.Contains(2205)){s.Unlocked=basic.Unlocked;s.BeltTier=s.ArmTier=3;s.Tier=starterGrades?1:0;}
    var o=new ShopPlanner(p,s,i=>i,Basket(ids),1,new HashSet<int>(buy),new HashSet<int>(make),local).Choose();
    CheckBus(o,true);
    A(o.Layout.Parts<=s.Limit&&o.Service!=null&&o.Service.Fulfilment>=.999999&&
@@ -150,6 +152,7 @@ public static partial class ChainTests{
    // The uncompressed bus exceeds this limit. The exact same compact bus
    // still fits, with its original recipes, input quantities and shelf times.
    partLimit=split.Layout.Parts;
+   if(mode==0)splitParts=partLimit;
    var exact=build(pair,mode,imports,new[]{1105});
    A(exact.Layout.Layouts.Pages.Count==1&&exact.Layout.Area<=split.Layout.Area&&
      exact.Layout.Layouts.Strips.Single().InletQuantities.SequenceEqual(split.Layout.Layouts.Strips.Single().InletQuantities)&&
@@ -157,11 +160,21 @@ public static partial class ChainTests{
      "compact before rejecting a tight single-page shop in mode "+mode);
    partLimit=900;
   }
+  partLimit=splitParts-1;
+  var below=build(pair,0,imports,new[]{1105});
+  A(below.Stock.ShopPattern!=Stock.SplitBranches&&below.Chain.Nodes[1003].Recipe.Id==34&&below.Layout.Parts<=partLimit,
+    "when the split misses by one part keep the smaller shared route");
   partLimit=550;
+  var automatic=build(pair,0,imports,new[]{1105});
+  A(automatic.Stock.ShopPattern==Stock.SplitBranches&&automatic.Layout.Parts<=partLimit&&
+    automatic.Service.First.Values.Max()<=180,"automatic high tiers can now afford both branches");
+  // The original 550-part stress case used starter workshops and fast transport.
+  starterGrades=true;partLimit=550;
   var tight=build(pair,0,imports,new[]{1105});
-  A(tight.Stock.ShopPattern!=Stock.SplitSilicon&&tight.Chain.Nodes[1003].Recipe.Id==34,
-    "keep stone smelting on a smaller shared bus when separate lines exceed the cap");
-  pins.Clear();partLimit=300;
+  A(tight.Stock.ShopPattern==Stock.SplitBranches&&tight.Chain.Nodes[1003].Recipe.Id==34&&
+    tight.Layout.Parts<=partLimit&&tight.Service.First.Values.Max()<=180,
+    "refit the split before falling back to the slower shared starter bus");
+  starterGrades=false;pins.Clear();partLimit=300;
   local.Remove(1105);
   pins[1124]=35;
   var shared=build(new[]{2305,2211},2,new[]{1107,1205,1303,2304,1305,1113,1115},new int[0]);
@@ -188,6 +201,7 @@ public static partial class ChainTests{
   A(!ShopPlanner.OnBus(p.Recipes[1123].Single(f=>f.Id==32),3,false),"a coproduct needs a dedicated line");
   var preview=EarlyShop(p,basic,mk3,0);
   preview.InGame=false;preview.Unlocked=basic.Unlocked;preview.Tier=preview.Grid=preview.ArmTier=preview.BeltTier=0;
+  preview.ArmTier=1; // Preserve the original short-arm stress case even with high-tier automatic equipment.
   preview.RecipeIds=new Dictionary<int,int>{{1124,35},{1113,62}};
   var rare=BuildEarly(p,preview,mk3);
   CheckBus(rare,true);

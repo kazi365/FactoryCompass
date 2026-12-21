@@ -4,6 +4,13 @@ using System.Linq;
 using System.Text;
 using System.Collections.Generic;
 namespace FactoryCompass {
+    public sealed partial class ChainSheets {
+        internal void RestoreMatrixFlag() {
+            if(!Single || Layouts.Pages.Count!=1 || IntegratedMall || Modular)
+                throw new InvalidDataException("矩阵配置与原始分页不符");
+            IsMatrix=true;
+        }
+    }
     public sealed partial class Assistant {
         static string Numbers(IEnumerable<int> ids){return string.Join(",",ids.Select(n=>n.ToString()).ToArray());}
         static int[] ReadIds(string list){
@@ -142,6 +149,7 @@ namespace FactoryCompass {
             foreach(var g in set.Layouts.Pages.SelectMany(b=>b.buildings).GroupBy(b=>(int)b.itemId))set.Layouts.Bill[g.Key]=g.Count();
             if(header[0]=="6")set.RestoreWires(header[4]);
             if(bots!=0)set.Layouts.Bill[GameIds.LogisticsBot]=bots;
+            if(p.Matrix)set.RestoreMatrixFlag();
             string key=Revision(set,spec);
             if(!Path.GetFileName(folder).EndsWith(" "+key,StringComparison.Ordinal)||set.Key!=p.Choice)throw new InvalidDataException("原图或说明有修改，请改用整套选型");
             job=new Job{Spec=spec,Key=key,World=Location(),Inventory=InventoryFor(set),Pages=set,Session=SessionRef()};

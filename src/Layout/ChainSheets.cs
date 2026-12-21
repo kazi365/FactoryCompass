@@ -196,6 +196,7 @@ namespace FactoryCompass {
                 var pieces=bp.buildings;
                 var arms=pieces.Where(a=>Stock.IsArm(a.itemId)).ToList();
                 foreach(var arm in arms)if(arm.inputObj==null||arm.outputObj==null)throw new InvalidOperationException("分拣器缺少端点。");
+                if(Single && !SpecialLine && !IntegratedMall)PrioritizePickups(plan,s,arms,recipes);
                 var imports=AuditTransfers(k,pieces,arms,plan,recipes,s);
                 if(Single)return;
                 int belt=pieces.Where(b=>Stock.IsBelt(b.itemId)).Select(b=>(int)b.itemId).DefaultIfEmpty(GameIds.BeltIII).Min();

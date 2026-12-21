@@ -300,6 +300,12 @@ namespace FactoryCompass
                 q.Raw=RawValuation.Total(Recipes,q.NetInlets);
                 if(result.AlternativePages!=null)result.AlternativePages.Raw=q.Raw;
             }
+            // RecipeSearch owns the final bid when probing several processes.
+            // A standalone request has no front and publishes here instead.
+            if(Probes==null && Stock.Single && result.Complete && q!=null && !q.IsMatrix && !q.IsSeam &&
+                !q.SpecialLine && !q.IntegratedMall && q.Single && result.Equipment!=null &&
+                result.AlternativePages==null)
+                result.Pick=q.MatrixBid(this,result.Equipment,canceled,ref result.Forecasts);
             TraceChoice("Publish",result);
             output(result);
         }
@@ -407,7 +413,7 @@ namespace FactoryCompass
                     if(!Verified(page))continue;
                     // A multi-tap inlet, or an intermediate shared by two
                     // consumers, can be safe at saturation but starve its tail.
-                    if(map.Lanes.Any(l=>l.Taps.Count(t=>!t.Supply)>1) ||
+                    if(Chain.NeedsSorterTrial || map.Lanes.Any(l=>l.Taps.Count(t=>!t.Supply)>1) ||
                         map.Links.Length>0){
                         var feed=Chain.Active.Where(n=>n.Recipe==null&&n.Import>1e-8).ToDictionary(n=>n.Id,n=>n.Import);
                         if(!page.PassSupply(Chain,setup,feed,stop,Product,PerMinute))continue;
@@ -460,21 +466,114 @@ namespace FactoryCompass
                 }
                 first.Tested+=planar.Count;first.Forecasts+=planar.Count;
             }
+            CheckSorterSupply(first,stop);
             TraceChoice("SolveOne", first);
             if (stop()) throw new OperationCanceledException();
             if (first.Pick != null && Safe(first.Pick.Trial) && first.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(first.Pick.Layouts.Pages[0], Stock))
                 return first;
 
             var original = FitSingle(SearchSingle(size, stop, true),stop);
+            CheckSorterSupply(original,stop);
             TraceChoice("KeepOrder+KeepLanes", original);
             if (stop()) throw new OperationCanceledException();
+            bool fits = original.Pick != null && Safe(original.Pick.Trial) && original.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(original.Pick.Layouts.Pages[0], Stock);
+            if (!fits && !Stock.KeepLanes && Stock.Routing <= 1)
+            {
+                // Try order and lane compaction independently before splitting.
+                var rescue = Chain.NeedsSorterTrial ? TryFullRow(original, stop, false) : null;
+                // A row with no spare sockets can require unlocked splitters
+                // even if the backpack doesn't currently contain them.
+                if (rescue == null && Stock.InGame && Stock.Routing == 0 && Stock.Unlocked(GameIds.Splitter) &&
+                    Chain.Steps.Any(n => n.Kind < 2 && n.Recipe.In.Length + n.Recipe.Out.Length >= 6))
+                    rescue = TryFullRow(original, stop, true);
+                // A saturated machine face can leave the first parallel
+                // ordering short of supply even with enough installed arms.
+                // Keep the selected machine family and all transport locks.
+                if (rescue == null && Chain.NeedsSorterTrial && Stock.Routing == 0 &&
+                    Stock.Unlocked(GameIds.Splitter) && !Stock.IntegratedMall && Stock.Feed == 0 &&
+                    Chain.Steps.Any(n => n.NearestInputs && n.Kind < 2 && n.Recipe.In.Length + n.Recipe.Out.Length >= 6))
+                {
+                    if (!Stock.InGame) rescue = TryFullRow(original, stop, true);
+                    if (rescue == null) rescue = TryFullRow(original, stop, true, 1);
+                    if (rescue == null) rescue = TryFullRow(original, stop, true, 0, true);
+                    if (rescue == null && Stock.RowSpan == 0)
+                        rescue = TryFullRow(original, stop, true, 3, true, Layout.MatrixWidths(Chain, Stock).Min());
+                }
+                if (rescue != null)
+                {
+                    rescue.Tested += first.Tested;
+                    rescue.Forecasts += first.Forecasts;
+                    return rescue;
+                }
+            }
             if (first.Pick == null && original.Pick == null)
                 throw new InvalidOperationException(first.Problem);
-            bool fits = original.Pick != null && Safe(original.Pick.Trial) && original.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(original.Pick.Layouts.Pages[0], Stock);
             var chosen = fits || first.Pick == null ? original : first;
             chosen.Tested = first.Tested + original.Tested;
             chosen.Forecasts = first.Forecasts + original.Forecasts;
             return chosen;
+        }
+
+        Result TryFullRow(Result attempts, Func<bool> stop, bool branch, int variant = -1, bool retain = false, int width = 0)
+        {
+            if (stop()) throw new OperationCanceledException();
+            var state = Stock.Fresh();
+            state.ArmTier = Tiers(Stock.Arms, Stock.ArmTier).Max();
+            state.BeltTier = Tiers(Stock.Belts, Stock.BeltTier).Max();
+            state.KeepOrder = !branch || Stock.KeepOrder || retain;
+            if (width > 0) state.RowSpan = width;
+            state.Routing = branch ? 0 : 1;
+            state.PlanMissingTrunks = branch && Stock.InGame;
+            if (variant >= 0) state.Variant = variant;
+            attempts.Tested++;
+            try
+            {
+                var page = ChainSheets.One(Chain, state, Probes == null ? null : Probes.Coverage);
+                if (page.TransportBound >= .999999 && ChainSheets.FitsPage(page.Layouts.Pages[0], Stock) &&
+                    Layout.PasteClearance(page.Layouts.Pages[0]))
+                {
+                    attempts.Forecasts++;
+                    page.Trial = page.ForecastLine(Chain, state, stop, false, true);
+                    if (Verified(page))
+                    {
+                        var candidate = new Result { Pick = page, Equipment = state, Complete = true };
+                        CheckSorterSupply(candidate, stop, true);
+                        attempts.Forecasts += candidate.Forecasts;
+                        if (candidate.Pick != null)
+                        {
+                            candidate.Tested = attempts.Tested;
+                            candidate.Forecasts = attempts.Forecasts;
+                            return candidate;
+                        }
+                    }
+                }
+            }
+            catch (InvalidOperationException ex) { if (Trace != null) Trace(DescribeFailure(ex)); }
+            catch (System.IO.InvalidDataException ex) { if (Trace != null) Trace(DescribeFailure(ex)); }
+            if (stop()) throw new OperationCanceledException();
+            return null;
+        }
+
+        // A saturated tap can pass the aggregate transfer bound but still
+        // starve its neighbour on a finite raw supply. Check both row orders
+        // before admitting a sorter-limited line to the recipe/cache front.
+        void CheckSorterSupply(Result result,Func<bool> stop,bool force=false)
+        {
+            var q=result.Pick;
+            if(!force && !Chain.NeedsSorterTrial || !Verified(q) || !q.Single || q.PackedSupply ||
+                !ChainSheets.FitsPage(q.Layouts.Pages[0],Stock))return;
+            if(stop())throw new OperationCanceledException();
+            if(Probes!=null && Probes.SorterSupplied.Contains(q.Layouts))return;
+            var feed=Chain.Active.Where(n=>n.Recipe==null && n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+            result.Forecasts++;
+            bool passed=q.PassSupply(Chain,result.Equipment,feed,stop,Product,PerMinute);
+            if(stop())throw new OperationCanceledException();
+            if(passed){
+                if(Probes!=null)Probes.SorterSupplied.Add(q.Layouts);
+                return;
+            }
+            result.Pick=null;
+            result.Problem="分拣负载较高，未通过满供和按需供料验证。";
         }
 
         // A verified line above the paste cap still has a chance to fit

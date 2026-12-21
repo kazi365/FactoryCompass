@@ -91,8 +91,12 @@ namespace FactoryCompass {
                 if(CanSelectRecipe(id)&&!external.Contains(id))keep.Add(id);
             supplies=local;
         }
-        SupplyChain Graph(HashSet<int> buy,bool estimate,int parallel=0){
+        SupplyChain Graph(HashSet<int> buy,bool estimate,int parallel=0,Need paired=null){
             var sizing=stock.Fresh();sizing.ShopParallel=parallel;
+            if(paired!=null){
+                sizing.ShopPairedStage=paired.Id;
+                sizing.ShopPairedCount=paired.Machines.Count+1;
+            }
             return new SupplyChain(data,sizing,kind,orders,speed,buy,new PlantBalance(),false,estimate);
         }
         bool Covered(Need n){
@@ -212,10 +216,10 @@ namespace FactoryCompass {
             // pass. Try the same order and feed boundary before reducing stock
             // targets or asking the player to split the shop. Only accept a
             // verified, in-cap replay with the existing refill guarantees.
-            if(stock.Limits.Count>0&&CanDivideSilicon(selected)){
+            if(stock.Limits.Count>0&&SharedStage(selected.Chain)!=null){
                 best=selected;
                 best.Service=best.Layout.Forecast(best.Chain,best.Stock,canceled);
-                TryLayout(selected.External,2,Stock.SplitSilicon);
+                TryBranches(selected);
                 if(Fits(best) && Layout.WithinPageBudget(selected.Layout.Area,best.Layout.Area) &&
                     best.Layout.Layouts.Pages.All(Layout.NoLargeYard))return best;
             }
@@ -338,21 +342,38 @@ namespace FactoryCompass {
             // trunk before reserving the first pair for single-use items.
             if(stock.Dock>0&&!Prompt(best)&&selected.External.Count>6&&maxCopies>=2)
                 TryLayout(selected.External,maxCopies,Stock.StraightShop);
-            // On a finite order the first consumer can take the entire slow
-            // stone-smelting stream until its bin fills. Try separate feeds.
-            if(!Prompt(best)&&CanDivideSilicon(selected))
-                TryLayout(selected.External,2,Stock.SplitSilicon);
+            if(!Prompt(best))TryBranches(selected);
         }
-        bool CanDivideSilicon(ShopPlan selected){
-            Need ore;
-            return stock.RecipeIds.ContainsKey(GameIds.SiliconOre)&&
-                selected.Chain.Nodes.TryGetValue(GameIds.SiliconOre,out ore)&&ore.Machines.Count>=2&&
-                selected.Chain.Steps.Count(n=>n.Recipe.In.Contains(GameIds.HighPuritySilicon))==2;
+
+        // Two consumers compete for one intermediate. Its sole input must
+        // be made on site and have no other destination. Choose by the
+        // amount of upstream work, independently of product or recipe ids.
+        internal static Need SharedStage(SupplyChain chain){
+            var stages=chain.Steps.ToArray();
+            var consumers=stages.SelectMany(n=>n.Recipe.In).ToLookup(id=>id);
+            return stages.Where(m=>!m.IsFinal && m.Recipe.In.Length==1 && m.Machines.Count<=2 &&
+                    consumers[m.Id].Count()==2 && consumers[m.Recipe.In[0]].Count()==1)
+                .Where(m=>{
+                    var root=chain.Nodes[m.Recipe.In[0]];
+                    return !root.IsFinal && root.Recipe!=null && root.Machines.Count>=2 && root.Recipe.Out.Length==1;
+                })
+                .OrderByDescending(m=>chain.Nodes[m.Recipe.In[0]].Machines.Count)
+                .ThenByDescending(m=>m.Rate).FirstOrDefault();
         }
-        ShopPlan TryLayout(HashSet<int> buy,int parallel=0,int pattern=0){
+        void TryBranches(ShopPlan selected){
+            var middle=SharedStage(selected.Chain);
+            if(middle==null)return;
+            var root=selected.Chain.Nodes[middle.Recipe.In[0]];
+            TryLayout(selected.External,2,Stock.SplitBranches);
+            // If an odd bank leaves one branch starved, offer one more
+            // workshop. It must win the same first-item, refill and cap tests.
+            if((root.Machines.Count&1)!=0)
+                TryLayout(selected.External,2,Stock.SplitBranches,root);
+        }
+        ShopPlan TryLayout(HashSet<int> buy,int parallel=0,int pattern=0,Need paired=null){
             try{
                 if(canceled())throw new OperationCanceledException();
-                var plan=Graph(buy,false,parallel);
+                var plan=Graph(buy,false,parallel,paired);
                 var s=stock.Fresh();s.ShopPattern=pattern;
                 var inputs=plan.Active.Where(n=>n.Import>1e-7&&!Raw(n.Id)).ToList();
                 var sheet=ChainSheets.Mall(plan,s,canceled);
@@ -363,13 +384,13 @@ namespace FactoryCompass {
                 };
                 // Check finite shelves and sustained orders separately. A
                 // cheap shared upstream stage can starve its last customer.
-                if(pattern==Stock.SplitSilicon&&!Fits(best)&&!Fits(option)){
+                if(pattern==Stock.SplitBranches&&!Fits(option)){
                     FitEnvelope(option,canceled);
                     sheet=option.Layout;
                 }
                 if(Fits(option)&&option.Service==null&&sheet.Units.Values.Sum(u=>u.Count)<=32)
                     option.Service=sheet.Forecast(plan,s,canceled);
-                if(pattern==Stock.SplitSilicon&&(best.Service==null||option.Service==null||option.Service.Fulfilment<.999999||
+                if(pattern==Stock.SplitBranches&&(best.Service==null||option.Service==null||option.Service.Fulfilment<.999999||
                     option.Service.First.Count!=sheet.Shelf.Count||option.Service.Seconds>best.Service.Seconds||
                     option.Service.First.Values.Max()>=best.Service.First.Values.DefaultIfEmpty(0).Max()||
                     sheet.Constraints.Count>best.Layout.Constraints.Count))return null;

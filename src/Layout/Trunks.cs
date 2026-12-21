@@ -103,8 +103,11 @@ namespace FactoryCompass
         {
             if (s.Routing == 1 || !s.Unlocked(Splitter))
                 return;
-            int availableSplitters = s.InGame ? Math.Max(0, s.Left(Splitter)) : int.MaxValue;
-            int availablePilers = s.InGame ? Math.Max(0, s.Left(Piler)) : int.MaxValue;
+            // A last single-page attempt may plan purchases, but never
+            // change unlocks, the inventory snapshot or the construction bill.
+            bool onHand = s.InGame && !s.PlanMissingTrunks;
+            int availableSplitters = onHand ? Math.Max(0, s.Left(Splitter)) : int.MaxValue;
+            int availablePilers = onHand ? Math.Max(0, s.Left(Piler)) : int.MaxValue;
             if ((s.Routing == 0 || s.Routing == 3) && s.Unlocked(Piler))
             {
                 if (PackingShape && !paths.Any(p => !p.External && !p.Finish && p.Rate <= bandwidth * .9 + 1e-7 &&

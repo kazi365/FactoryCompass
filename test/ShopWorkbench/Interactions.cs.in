@@ -1,0 +1,155 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Collections.Generic;
+namespace FactoryCompass {
+  /*Expression*/
+  class Stock { /*Pools*/ public int Dock=1; }
+  class Interactions {
+    const int Ice=1,Gold=2,Blue=3,Mute=4;
+    enum TextAnchor{MiddleLeft} enum KeyCode{Return,KeypadEnter} enum Page{Choose,Goals}
+    class Text{public int color;public string text="";}
+    class RectTransform {
+      public RectTransform parent;
+      public int width=1512,height=684;
+      public RectTransform rect{get{return this;}}
+      public static implicit operator bool(RectTransform r){return r!=null;}
+      public void SetParent(RectTransform p,bool keep){parent=p;}
+    }
+    class Field {
+      public string text;public RectTransform transform=new RectTransform();
+      public bool activeInHierarchy=true;
+      public static implicit operator bool(Field f){return f!=null;}
+      public Field gameObject{get{return this;}}
+      public Field onEndEdit{get{return this;}}
+      public Action<string> Commit;
+      public void AddListener(Action<string> apply){Commit=apply;}
+      public void Select(){} public void ActivateInputField(){}
+    }
+    static class Input{public static bool GetKeyDown(KeyCode k){return k==KeyCode.Return;}}
+    class MenuEntry{
+      public string title;public Action click;
+      public MenuEntry(string t,Action fn,bool selected,int id=0,string status=""){title=t;click=fn;}
+    }
+    class Line {public bool FactoryMode=false;}
+    class Request {public Action<string> Rejected;}
+    class Response {public Stock Stock=new Stock();public HashSet<int> External=new HashSet<int>();}
+    class Layouts {public bool TowerIn=true,Bots=false;public Layouts LayoutsData{get{return this;}}public Layouts[] Strips{get{return new[]{this};}} public int[] Feeds={GameIds.IronOre};}
+    class Sheets:Layouts{public Layouts Layouts{get{return this;}}}
+    class Design {public int Id;}
+    class Catalog{
+      public Dictionary<int,Design[]> Recipes=new Dictionary<int,Design[]>{{GameIds.SiliconOre,new[]{new Design{Id=RecipeIds.SiliconFromStone}}}};
+      public bool HasIngredientChoices(int id){return Recipes.ContainsKey(id);}
+    }
+    static class ShopPlanner{public static bool CanSelectRecipe(int id){return true;}public static string FeedName(int[] x){return "原矿";}}
+    static class World{public static string Name(int id){return id.ToString();}public static bool Item(int id){return true;}public static bool Playing=true;}
+    class History{public bool dispenserUnlocked=true;}
+    static class GameMain{public static History history=new History();}
+    class Item{public int StackSize=100;}
+    class Db{public Item Select(int id){return new Item();}}
+    static class LDB{public static Db items=new Db();}
+    int[] targets={2,6,12};
+    static readonly int[] WorkTypes={0,1,2,3};
+    RectTransform window=new RectTransform(),flyout,body=new RectTransform(),panel;
+    Field input;Text last;
+    List<MenuEntry> menu;
+    Dictionary<string,Action> actions=new Dictionary<string,Action>();
+    RectTransform Box(RectTransform host,string name,int x,int y,int w,int h){return new RectTransform{parent=host,width=w,height=h};}
+    RectTransform FloatCard(RectTransform host,int w,int h){return panel=new RectTransform{parent=host,width=w,height=h};}
+    void Icon(RectTransform host,int id,int x,int y,int size){}void Right(RectTransform host,string s,int x,int y,int w,int h,int size,int color){}
+    void ClearHint(){}void Fill(RectTransform host,int color,bool hit){}int C(int rgb,int alpha){return 0;}
+    void ActionOn(RectTransform r,Action a){}
+    void ButtonAt(RectTransform target,string s,int x,int y,int w,int h,Action a,int kind,int size){actions[s]=a;}
+    void Selector(RectTransform host,int x,int y,int w,int h,string title,Func<List<MenuEntry>> fn,int icon,int size){menu=fn();}
+    void PlaceNear(RectTransform a,RectTransform layer,bool below){}void CloseFlyout(){flyout=null;}
+    Field InputBox(int x,int y,int w,int h,string hint,string initial,int n,Action<string> changed,RectTransform host=null){input=new Field{text=initial};input.transform.parent=Box(host??window,"edge",x-1,y-1,w+2,h+2);return input;}
+    Text Label(RectTransform r,string s,int x,int y,int w,int h,int size,int color,TextAnchor anchor=TextAnchor.MiddleLeft,bool bold=false){return last=new Text{text=s,color=color};}
+    string IngredientRestriction(int id,Design f,bool shop){return "";}
+    int StorageDepth(){return 2;}
+    Page page=Page.Choose;
+    string notice="",savedRevision="",planIssue="拒绝";
+    int goalIndex,refreshes,redraws;bool borrowLocal;
+    bool deferred;
+    HashSet<int> buy=new HashSet<int>(),shopKinds=new HashSet<int>();
+    Request shopSearch;
+    Response shopResult=new Response();Sheets sheets=new Sheets();
+    Catalog planner=new Catalog();
+    Line lineUi=new Line();
+    MallState mallUi=new MallState();
+    void CheckPlace(){}void Top(string name){}void Go(Page p){page=p;}void ResetFactory(){lineUi.FactoryMode=false;}
+    void Dirty(){redraws++;}void Alert(string s){notice=s;}
+    string Location(){return "test";}WeakReference SessionRef(){return null;}bool Here(WeakReference w){return true;}
+    void ComputePlan(bool refresh=false){
+      refreshes++;
+      shopSearch=deferred?new Request():null;shopResult=deferred?null:new Response();deferred=false;
+    }
+    /*MallState*/
+    /*Gear*/
+    /*Targets*/
+    /*Editor*/
+    /*Routes*/
+    /*Selector*/
+    /*Focus*/
+    /*Temp*/
+    /*Clear*/
+    /*Open*/
+    static void Need(bool ok,string reason){if(!ok)throw new Exception(reason);}
+    void Test(){
+      int product=GameIds.BeltI,source=GameIds.SiliconOre,recipe=RecipeIds.SiliconFromStone;
+      mallUi.Basket.Add(product,1);
+      shopGear.Belt=2;shopGear.Arm=4;shopGear.Machines[0]=GameIds.AssemblerIII;
+      var original=shopGear;
+      OpenPlanning();Need(page==Page.Goals&&original==shopGear&&refreshes==1,"manual settings erased");
+      EditShelf(body,product);
+      Need(input.text=="100"&&input.transform.parent.parent==panel&&window.parent==null,"edit box attached to wrong host");
+      foreach(string text in new[]{"0","-1","6001","0.9","1.3","1/0","bad",""}){
+        input.text=text;actions["应用"]();
+        Need(flyout&&last.color==Gold&&TargetFor(product,true)==100&&refreshes==1,"bad input "+text);
+      }
+      input.text="（2＋1）×50";input.Commit(input.text);
+      Need(flyout==null&&TargetFor(product,true)==200&&refreshes==2,"Enter did not round 150 to two stacks");
+      EditShelf(body,product);input.text="101";actions["应用"]();
+      Need(refreshes==2&&TargetFor(product,true)==200,"unchanged rounding");
+      EditShelf(body,product);input.text="6000";actions["应用"]();
+      Need(refreshes==3&&TargetFor(product,true)==6000,"max stack");
+      Console.WriteLine("PASS shelf form: field belongs to flyout, rejected 8 bad inputs, rounded expression, no-change, cap, Enter/Apply");
+      ShopSelector();
+      Need(menu.Count==7&&menu.All(x=>x.click!=null),"route selector");
+      foreach(int mode in new[]{1,2,3,4,5,0}){
+        int before=refreshes;menu[mode].click();Need(refreshes==before+1&&shopMode==mode,"route "+mode);
+      }
+      menu[6].click();Need(wideShopTowers,"tower spacing");
+      shopTab=1;shopView=1;int t=refreshes;FocusShopInlet(source);
+      Need(shopTab==2&&shopView==0&&shopFocus==source&&redraws==1&&refreshes==t,"focus");
+      SetShopFeed(source,true);
+      Need(buy.Contains(source)&&shopFocus==0&&!shopSelf.Contains(source)&&refreshes==t+1,"external");
+      ChooseShopRecipe(source,recipe);
+      Need(shopRecipes[source]==recipe&&!buy.Contains(source)&&refreshes==t+2,"recipe");
+      ChangeShopRoute(shopUndo,true);
+      Need(buy.Contains(source)&&!shopRecipes.ContainsKey(source)&&refreshes==t+3,"undo");
+      SetShopFeed(source,false);
+      Need(!buy.Contains(source)&&shopSelf.Contains(source)&&refreshes==t+4,"in-house");
+      deferred=true;SetShopFeed(source,true);Need(shopSearch!=null&&buy.Contains(source),"queued");
+      shopSearch.Rejected("模拟失败");
+      Need(!buy.Contains(source)&&shopSelf.Contains(source)&&refreshes==t+6&&notice.Contains("已保留原路线"),"undo rejection");
+      ChooseShopRecipe(source,recipe);SetShopFeed(0,false);
+      Need(!ShopEdited&&shopGear==original&&wideShopTowers,"reset routing affected equipment");
+      Console.WriteLine("PASS route callbacks: 6 routes, tower spacing, focus, sourcing, recipe, undo, async rejection rollback, restore automatic");
+      SetShopFeed(source,false);ChooseShopRecipe(source,recipe);shopMode=4;shopView=1;shopTab=1;
+      for(int i=0;i<3;i++){page=Page.Choose;OpenPlanning();}
+      Need(shopGear==original&&shopGear.Belt==2&&shopGear.Arm==4&&shopGear.Machines[0]==GameIds.AssemblerIII&&TargetFor(product,true)==6000&&shopView==1&&shopTab==1,"picker return");
+      StartTemporary();
+      Need(!shopGear.Manual&&mallUi.Basket.Count==0&&shopRecipes.Count==0&&shopMode==0,"temporary isolation");
+      shopGear.Belt=3;mallUi.Basket[GameIds.WindTurbine]=1;
+      RestoreBasket();
+      Need(shopGear==original&&shopGear.Belt==2&&shopMode==4&&shopRecipes[source]==recipe&&shopSelf.Contains(source)&&shopView==1&&TargetFor(product,true)==6000&&mallUi.Basket.Count==1&&mallUi.Basket.ContainsKey(product),"temporary recovery");
+      var spec=new PlanSpec{Choice="JB8",Refill=true,Orders=mallUi.Basket,BeltTier=1,ArmTier=2,Dock=2,Narrow=true};
+      spec.Machines[GameIds.AssemblerI]=GameIds.AssemblerII;spec.ShopRecipes[source]=recipe;
+      OpenOrder(PlanSpec.Parse(spec.Encode()));
+      Need(shopMode==5&&wideShopTowers&&shopGear.Belt==1&&shopGear.Arm==2&&shopGear.Machines[0]==GameIds.AssemblerII&&shopRecipes[source]==recipe,"restore saved shop");
+      Console.WriteLine("PASS persistence: 3 picker returns, isolated temporary order and restore, saved FC10 intent");
+      Console.WriteLine("Offline state transitions. Pointer dispatch, text rendering and planner jobs simulated.");
+    }
+    public static int Main(){try{new Interactions().Test();return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}
+  }
+}

@@ -7,18 +7,20 @@ namespace FactoryCompass {
         static readonly string[] StepNames={"自动","I","II","III","IV"};
         static readonly string[] WorkFamilies={"制造台","熔炉","研究站","化工厂"};
         static readonly int[] WorkTypes={(int)ERecipeType.Assemble,(int)ERecipeType.Smelt,(int)ERecipeType.Research,(int)ERecipeType.Chemical};
-        void ChoiceRow(string name,int[] items,float y,int pick,Action<int> apply,bool spray=false,float height=31){
+        void ChoiceRow(string name,int[] items,float y,int pick,Action<int> apply,bool spray=false,float height=31,int actual=0){
             Label(body,name,36,y,72,height,13,Ice);
             string automatic=spray?"关":"自动";
-            string caption=pick>0?World.Name(items[pick-1]):pick<0?"混合选型":automatic;
+            string caption=pick>0?World.Name(items[pick-1]):pick<0?"混合选型":
+                actual>0?automatic+" · "+World.Name(actual):actual<0?automatic+" · 混合选型":automatic;
             Selector(body,110,y,210,height,caption,delegate{
                 var choices=new List<MenuEntry>{new MenuEntry(automatic,()=>apply(0),pick==0)};
                 for(int i=0;i<items.Length;i++){
                     int id=items[i],level=i+1;bool ok=World.Item(id);
-                    choices.Add(new MenuEntry(World.Name(id),ok?(Action)(()=>apply(level)):null,pick==level,id,ok?"":"未解锁"));
+                    string stock=MallGoals&&World.Playing?"有 "+CompactRate(World.Have(id)):"";
+                    choices.Add(new MenuEntry(World.Name(id),ok?(Action)(()=>apply(level)):null,pick==level,id,ok?stock:"未解锁"));
                 }
                 return choices;
-            },pick>0?items[pick-1]:0);
+            },pick>0?items[pick-1]:Math.Max(0,actual),MallGoals?266:208);
         }
         static readonly string[] PowerModes={"自动","仅电塔","卫星优先","仅卫星"};
         static readonly string[] PowerDetails={
@@ -436,8 +438,15 @@ namespace FactoryCompass {
         void Summary(double goal){
             var r=lineUi.Displayed.Pick;
             int total=r.Units.Values.Sum(x=>x.Count);
-            double rate=r.Trial.Rate[lineUi.Product];bool slow=rate+.01<lineUi.PreviewModel.PerMinute;
-            Metric(358,r.SpecialLine||rate>lineUi.PreviewModel.PerMinute+.01?"满载预估 / 分":"预计出货 / 分",Num(Math.Round(rate,2)),slow?Gold:Teal);
+            var delivery=DisplayedDelivery(r);
+            double full=r.Trial.Rate[lineUi.Product];
+            double rate=delivery==null?full:delivery.Rate;
+            bool slow=delivery==null?rate+.01<lineUi.PreviewModel.PerMinute:!delivery.Met;
+            bool queued=deliveryPreview!=null&&deliveryPreview.Pick==r;
+            string caption=queued?"按需试算 / 分":
+                r.SpecialLine||rate>lineUi.PreviewModel.PerMinute+.01?"满载预估 / 分":"预计出货 / 分";
+            string quantity=queued&&delivery==null?(deliveryPreview.Ready?"未核实":"计算中…"):Num(Math.Round(rate,2));
+            Metric(358,caption,quantity,queued&&delivery==null?Mute:slow?Gold:Teal);
             Metric(507,"占地",Num(r.Area)+" 格",Ice);
             Metric(655,"建造用料",Num(r.Parts)+" 件",Ice);
             Label(body,"总功率",803,509,56,23,12,Mute);
@@ -449,10 +458,17 @@ namespace FactoryCompass {
             Label(body,note,358,581,404,24,12,Mute);
             bool limited=World.Playing&&!World.Fits(r.LargestPage);
             string reason=SelectionReason(r,goal);
+            string feedTip=delivery==null?"带头标记为每分钟需求":"满供 "+Num(Math.Round(full,2))+" / 分  ·  带头标注为需求量";
             string tip=limited?"本档上限 "+World.Limit+" 件，可多选外接料":
                 rate<=0?"模拟结束时还未出货，可外接中间品":
                 slow?ShortStep(r):
-                r.Constraints.Count>0?r.Constraints[0]:reason!=""?reason:r.BeltCopies?"各页单独供料，全部建成后达到总目标":r.Modular?"最大 "+r.LargestPage+" 件 / 张，按同星塔间足额供货估算":r.Reuse.Count>0?"回用 "+RatesText(r.Reuse)+"/分，留意下游堵塞":r.FeedPilers>0?"同料满带集装合流，分给下游工序":r.Pilers>0?"集装需连续进料，未提高单机产量":r.Splitters>0?"两路合计，单路堵塞时另一侧可接走":r.Drug>0?World.Name(r.Drug)+" · "+sprayNames[planner.Spray]:r.Docks>0?"塔内供需已设，需对端供货和运输工具":r.FeedSplitters>0&&total>=60?"多级分流可能等料，建成后请验收":r.Linked>0?"机间直连 "+r.Linked+" 处":r.Paired>0?"双排共用进料带":"带头标记为每分钟需求";
+                r.Constraints.Count>0?r.Constraints[0]:reason!=""?reason:r.BeltCopies?"各页单独供料，全部建成后达到总目标":r.Modular?"最大 "+r.LargestPage+" 件 / 张，按同星塔间足额供货估算":r.Reuse.Count>0?"回用 "+RatesText(r.Reuse)+"/分，留意下游堵塞":r.FeedPilers>0?"同料满带集装合流，分给下游工序":r.Pilers>0?"集装需连续进料，未提高单机产量":r.Splitters>0?"两路合计，单路堵塞时另一侧可接走":r.Drug>0?World.Name(r.Drug)+" · "+sprayNames[planner.Spray]:r.Docks>0?"塔内供需已设，需对端供货和运输工具":r.FeedSplitters>0&&total>=60?"多级分流可能等料，建成后请验收":r.Linked>0?"机间直连 "+r.Linked+" 处":r.Paired>0?"双排共用进料带":feedTip;
+            if(!limited&&queued&&delivery==null)
+                tip=deliveryPreview.Ready?"按需试算失败，请核对实际到带量":"正在按各入口需求试算 6 小时";
+            else if(!limited&&delivery!=null){
+                if(slow)tip=delivery.SideBlocked?"副产物积压，请检查出料口":
+                    delivery.Missing>0?World.Name(delivery.Stage)+" 缺 "+World.Name(delivery.Missing)+"，请核对实供":"按需试算未达标，请核对进料与出货";
+            }
             Right(body,tip,766,563,322,39,12,limited||slow||r.Constraints.Count>0?Gold:Blue);
         }
     }

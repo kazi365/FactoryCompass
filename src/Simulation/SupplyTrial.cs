@@ -96,7 +96,13 @@ namespace FactoryCompass {
             }
         }
 
-        internal Estimate Measure(IDictionary<Port,double> rates,Func<bool> stop=null){
+        // A target label on a belt specifies demand, not measured delivery.
+        // Do not enter the per-lane fields as well as the material totals.
+        internal Estimate MeasurePlan(Func<bool> stop=null){
+            return Measure(Ports.Where(p=>!p.IsLane).ToDictionary(p=>p,p=>p.Demand),stop,true);
+        }
+
+        internal Estimate Measure(IDictionary<Port,double> rates,Func<bool> stop=null,bool longWindow=false){
             if(rates==null||rates.Count==0)throw new ArgumentException("请填写至少一项到带量");
             var totals=new Dictionary<int,double>();
             var lanes=new Dictionary<int,double>();
@@ -115,6 +121,7 @@ namespace FactoryCompass {
             foreach(int index in coaterFeeds)lanes.Add(index,0);
             if(stop!=null&&stop())throw new OperationCanceledException();
             var flow=Pick.SpecialLine?Pick.ForecastSpecialSupply(stock,totals,stop,headRates:lanes):
+                longWindow?Pick.ForecastSupply(plan,stock,totals,stop,21600,false,10800,lanes):
                 Pick.ForecastSupply(plan,stock,totals,stop,headRates:lanes);
             // Some long chains still fill buffers during a short sample.
             // Confirm near misses against the same six-hour finite-inlet
@@ -123,7 +130,7 @@ namespace FactoryCompass {
             foreach(var r in rates.Where(r=>!r.Key.IsLane))
                 expected=Math.Min(expected,goal*r.Value/r.Key.Demand);
             double rate=PlantBalance.At(flow.Rate,product);
-            if(!Pick.SpecialLine&&rate<expected*FlowResult.Target&&rate>=expected*.99)
+            if(!longWindow&&!Pick.SpecialLine&&rate<expected*FlowResult.Target&&rate>=expected*.99)
                 flow=Pick.ForecastSupply(plan,stock,totals,stop,21600,false,10800,lanes);
             var answer=new Estimate{Rate=PlantBalance.At(flow.Rate,product),Target=goal,
                 Seconds=flow.Seconds,SideBlocked=flow.SteadySideBlocked>0,

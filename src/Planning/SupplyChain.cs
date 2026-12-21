@@ -31,6 +31,11 @@ namespace FactoryCompass {
         public int Id,Level,MinCount,Kind;
         public Formula Recipe;
         public double Final,Input,Borrow,Reused,Rate,Capacity;
+        // Nominal machine capacity is still used for duty and power. A row
+        // cannot deliver more than its finite sorter sockets can move.
+        internal double SorterLimit=double.PositiveInfinity;
+        internal double OriginalSorterLimit=double.PositiveInfinity;
+        internal bool NearestInputs;
         public double Gain=1,Speed=1,Draw=1;
         public string Boundary="";
         public List<Request> Machines=new List<Request>();
@@ -48,6 +53,7 @@ namespace FactoryCompass {
         public readonly HashSet<int> ManualSupply=new HashSet<int>();
         public readonly PlantBalance Planet;
         public double Power;
+        internal bool NeedsSorterTrial;
         public int Stages;
         public readonly Planner Data;
         readonly Stock stock;
@@ -126,16 +132,35 @@ namespace FactoryCompass {
                 int minimum=n.MinCount;
                 if(stock.IntegratedMall&&!n.IsFinal&&stock.ShopParallel>1)
                     minimum=Math.Min(stock.ShopParallel,Steps.Count(step=>step.Recipe.In.Contains(n.Id)));
-                while(n.Capacity+1e-7<n.Rate || n.Machines.Count<minimum){
+                if(stock.IntegratedMall&&n.Id==stock.ShopPairedStage)
+                    minimum=Math.Max(minimum,stock.ShopPairedCount);
+                double deliverable=0,originalDelivery=0;
+                while(deliverable+1e-7<n.Rate || n.Machines.Count<minimum){
                     if(++allocated>budget)throw new MachineBudgetExceeded(budget);
                     int selected;
                     int machine=stock.MachineIds.TryGetValue(n.Id,out selected)&&stock.Tier==0&&Stock.Pools[n.Kind].Contains(selected)?
                         stock.Take(new[]{selected}):stock.Take(Stock.Pools[n.Kind],1,true);
                     var m=p.Machines[f.Type].FirstOrDefault(x=>x.Id==machine);
                     if(m==null || m.Speed<=0)throw new InvalidOperationException("无法读取 "+stock.Name(machine)+" 的生产速度。");
-                    n.Capacity+=n.Gain*n.Speed*m.Speed*3600*f.Amount(n.Id)/f.Ticks;
+                    double capacity=n.Gain*n.Speed*m.Speed*3600*f.Amount(n.Id)/f.Ticks;
+                    if(n.Machines.Count==0)n.SorterLimit=ArmTransport.RowLimit(stock,n,capacity);
+                    // Price the old row only over machines the recipe would
+                    // have requested before accounting for sorter limits.
+                    // An extra machine needed by that old row must not mask
+                    // a genuine shortfall when checking the new row.
+                    if(n.Capacity+1e-7<n.Rate || n.Machines.Count<minimum)
+                        originalDelivery+=Math.Min(capacity,n.OriginalSorterLimit);
+                    deliverable+=Math.Min(capacity,n.SorterLimit);
+                    n.Capacity+=capacity;
                     Power+=m.MW*n.Draw;
                     n.Machines.Add(new Request(n.Id,f.Id,n.Kind,f.In,f.Qty,machine));
+                }
+                if(originalDelivery+1e-7<n.Rate)NeedsSorterTrial=true;
+                else if(n.NearestInputs){
+                    // Rounding the mechanical production count up can leave
+                    // enough capacity to keep the existing socket order.
+                    n.NearestInputs=false;
+                    n.SorterLimit=n.OriginalSorterLimit;
                 }
             }
         }

@@ -53,6 +53,9 @@ $v031 = 'FacilityEstimates','PlanKey','PlanCache'
     foreach ($name in 'RouteRefinement','ModuleRefinement','LeaderRefinement','ConstructionFront','DeliveryAudit','BoardRoutes','RowCompaction','PlacementPages','PageBudget','JointShelves','ProcessPages') {
         if ($root -eq $current -or $byName.ContainsKey($name)) { $units += $name }
     }
+    foreach ($name in 'MatrixRows','MatrixChannels','MatrixBus','MatrixPorts','MatrixContour','MatrixSeams','MatrixBid') {
+        if ($root -eq $current -or $byName.ContainsKey($name)) { $units += $name }
+    }
     if (!$legacy) {
         $required = $units + @(
             'Assistant','Industry','PanelState','PlanSpec','Profile','Updater',

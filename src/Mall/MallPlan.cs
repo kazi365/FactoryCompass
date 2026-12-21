@@ -23,7 +23,7 @@ namespace FactoryCompass {
         public bool Bidirectional;
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
-        internal bool MixedBelts,ShortDock;
+        internal bool MixedBelts,ShortDock,PlanMissingTrunks;
         internal bool FoldPorts;
         internal int FoldLinks;
         // Frozen together with the planner snapshot. A null policy is the original solver.
@@ -66,7 +66,16 @@ namespace FactoryCompass {
         public Dictionary<int,Request> Prep=new Dictionary<int,Request>();
         public int BeltTier,ArmTier,Grade=3,Doses=60;
         public bool Single,IntegratedMall;
-        internal const int ParallelDepot=-1,StraightShop=-2,SplitSilicon=-3;
+        // Family overrides belong to the shop snapshot, never to a product.
+        Dictionary<int,int> shopMachines;
+        internal Dictionary<int,int> ShopMachines {
+            get {return shopMachines??(shopMachines=new Dictionary<int,int>());}
+            set {shopMachines=value==null?null:new Dictionary<int,int>(value);}
+        }
+        internal bool PreferShopTech=false;
+        internal const int ParallelDepot=-1,StraightShop=-2,SplitBranches=-3;
+        internal const int SplitSilicon=SplitBranches; // previous diagnostic name
+        internal int ShopPairedStage,ShopPairedCount;
         internal int ShopPattern; // 0 clustered, 1..4 facing pairs
         internal bool FitShop; // one disposable replay of the selected bus
         internal int ShopParallel; // spare parallel workshops for shared intermediates
@@ -96,10 +105,34 @@ namespace FactoryCompass {
         internal static bool IsBelt(int id) { return id==Belts[0] || id==Belts[1] || id==Belts[2]; }
         internal static bool IsArm(int id) { return id==Arms[0] || id==Arms[1] || id==Arms[2] || id==Arms[3]; }
         public Dictionary<int,int> Used=new Dictionary<int,int>();
-        public Stock Fresh() { var t=(Stock)MemberwiseClone(); t.Used=new Dictionary<int,int>(); return t; }
+        public Stock Fresh() {
+            var t=(Stock)MemberwiseClone();
+            t.Used=new Dictionary<int,int>();
+            if(shopMachines!=null)t.ShopMachines=shopMachines;
+            return t;
+        }
         public int Left(int id) { int n; Used.TryGetValue(id,out n); return Bag(id)-n; }
         public int Take(int[] ids,int n=1,bool strict=false) {
             int forced=ids==Belts?BeltTier:ids==Arms?ArmTier:0;
+            if(IntegratedMall && Tier==0 && ids.Length>1 && forced==0){
+                int family=Array.IndexOf(Pools,ids),manual;
+                if(family>=0 && shopMachines!=null && shopMachines.TryGetValue(family,out manual)){
+                    forced=Array.IndexOf(ids,manual)+1;
+                    if(forced==0)throw new InvalidOperationException("请选择与超市工序匹配的设备");
+                }else if(family>=0 || ids==Belts || ids==Arms){
+                    // Model a purchase at the highest regular unlocked grade.
+                    // In a starter game use available pieces first. Never let
+                    // the last piece used turn all further purchases yellow.
+                    int regular=ids.Length;
+                    if(ids==Pools[0] || ids==Pools[1] || ids==Pools[2])regular--;
+                    for(int k=regular-1;k>=0;k--){
+                        if(!Unlocked(ids[k]))continue;
+                        if(forced==0)forced=k+1;
+                        if(!InGame || PreferShopTech || Left(ids[k])>=n){forced=k+1;break;}
+                    }
+                    if(forced==0)throw new InvalidOperationException("尚未解锁 "+Name(ids[0]));
+                }
+            }
             if(forced>0){
                 if(forced>ids.Length)throw new InvalidOperationException("设备档位超出范围");
                 int picked=ids[forced-1];

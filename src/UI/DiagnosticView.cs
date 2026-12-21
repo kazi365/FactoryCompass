@@ -46,24 +46,19 @@ namespace FactoryCompass {
             return scan.PowerIssue??DiagnosticClosedLoop.Primary(scan.Rows.Where(r=>r.Kind!=Fault.Other)
                 .Select(r=>WithDeficit(r.Kind,r.Entity,r.Item,r.Count)));
         }
-        Diagnosis LineCause(Acceptance line,double lost){
+        Diagnosis LineCause(Acceptance line){
             var scan=diagnosticsUi.Scan;
-            if(scan==null||scan.Factory==null)return null;
+            if(!line.Complete||scan==null||scan.Factory==null)return null;
             var causes=new List<Diagnosis>();
             foreach(var s in line.Symptoms){
                 if(s.Kind==Fault.Unpowered&&scan.PowerIssue!=null&&FactoryScan.HasDeficit(scan.Factory,s.Entity))
                     return scan.PowerIssue;
                 if(s.Kind!=Fault.Input){causes.Add(s);continue;}
-                double need;
-                if(!job.Pages.NetInlets.TryGetValue(s.Item,out need))
-                    job.Pages.Capacity.TryGetValue(s.Item,out need);
-                causes.Add(WithDeficit(s.Kind,s.Entity,s.Item,s.Count,need*lost));
-                // A matching tower is a lead on this planet, not proof that
-                // the observed input belt is physically connected to it.
-                if(scan.Rows.Any(row=>row.Kind==Fault.Warper))causes.Add(scan.MissingWarper(s.Item));
-                foreach(var row in scan.Rows)
-                    if(row.Item==s.Item&&(row.Kind==Fault.Vessel||row.Kind==Fault.Drone))
-                        causes.Add(new Diagnosis(row.Kind,row.Entity,row.Item,row.Count));
+                // An unrelated tower waiting on this planet or a low final
+                // rate does not establish a shortfall at this line's inlet.
+                // Keep the observed machine as the navigation target. Planet
+                // totals remain available separately as a top-up reference.
+                causes.Add(WithDeficit(s.Kind,s.Entity,s.Item,s.Count));
             }
             return DiagnosticClosedLoop.Primary(causes);
         }
@@ -83,16 +78,16 @@ namespace FactoryCompass {
                 default:return "检查 "+item+" 回流带和出口";
             }
         }
-        void DiagnosisBar(Diagnosis cause,int y,string empty){
+        void DiagnosisBar(Diagnosis cause,int y,string empty,bool line=false){
             if(cause==null){Label(body,empty,36,y,831,34,13,Mute);return;}
-            Label(body,"首要原因   "+DiagnosisText(cause),36,y,538,34,13,Gold);
+            Label(body,(line?"连续信号   ":"首要原因   ")+DiagnosisText(cause),36,y,538,34,13,Gold);
             if(cause.Entity>0)ButtonAt(body,"定位设备",582,y,116,34,
                 ()=>MarkEntity(diagnosticsUi.Scan.Factory,cause.Entity),0,13);
             if(cause.Action==Remedy.AddPower)
                 ButtonAt(body,"一键补电",708,y,161,34,()=>OpenPower(cause.Amount),1,14);
             else if(cause.Action==Remedy.MakeItem){
                 if(planner.Recipes.ContainsKey(cause.Item))
-                    ButtonAt(body,"一键补产差额",708,y,161,34,()=>Gap(cause.Item,cause.Amount),1,14);
+                    ButtonAt(body,line?"参考本星补产":"一键补产差额",708,y,161,34,()=>Gap(cause.Item,cause.Amount),1,14);
                 else ButtonAt(body,"查看矿源",708,y,161,34,()=>ViewResource(cause.Item),0,14);
             }
         }

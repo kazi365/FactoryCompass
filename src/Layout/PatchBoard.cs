@@ -20,6 +20,7 @@ namespace FactoryCompass
 
             readonly int width, height, stride, layer;
             readonly bool west;
+            readonly bool joined;
             readonly int[] directions;
             readonly List<Gap> links = new List<Gap>();
             int[] used, fee;
@@ -39,7 +40,8 @@ namespace FactoryCompass
                 stride = w + 10;
                 layer = stride * (h + 10);
                 directions = new[] { 1, stride, -1, -stride };
-                int n = 2 * layer;
+                joined=session!=null && session.Stop!=null;
+                int n = (joined && session.Overflow ? 3 : 2) * layer;
                 fixedCell = new bool[n];
                 // Mark only the five-cell border and mirror it onto the roof.
                 for(int p=0;p<5*stride;p++)fixedCell[p]=fixedCell[layer-1-p]=true;
@@ -51,7 +53,11 @@ namespace FactoryCompass
             internal int At(int x, int y) { return (y + 5) * stride + x + 5; }
             internal int X(int p) { return p % stride - 5; }
             internal int Y(int p) { return (p % layer) / stride - 5; }
-            internal float Z(int p) { return p >= 2 * layer ? .5f : p >= layer ? 1f : 0; }
+            // Flat cells occupy contiguous planes. A half-height marker is
+            // encoded after all the flat planes, indexed by its lower deck.
+            internal float Z(int p) {
+                return p<fixedCell.Length?p/layer:(p-fixedCell.Length)/layer+.5f;
+            }
             internal void Reserve(int cell, bool up = false)
             {
                 if (fixedCell[cell]) throw new InvalidOperationException("工序或接料位重叠");
@@ -100,6 +106,7 @@ namespace FactoryCompass
                     // Only ordinary cells enter the heap (ramps are atomic).
                     // Decode X and Y with one division, on either deck.
                     int pos=p>=layer?p-layer:p;
+                    if(pos>=layer)pos-=layer;
                     int row=pos/stride,x=pos-row*stride-5,y=row-5;
                     int estimate;
                     if(target!=0)estimate=Math.Abs(x-goalX)+Math.Abs(y-goalY);
@@ -178,13 +185,17 @@ namespace FactoryCompass
                         Trace(gap, i);
                         return true;
                     }
-                    int dz = i >= layer ? -layer : layer;
                     int prior=visits[i].Parent,heading=i-prior;
+                    // The parent of a landing is four steps and one deck
+                    // away. The next step must not go back into its own
+                    // slope. A price increase can never resolve a self-hit.
+                    int back=joined && prior>=0 && Math.Abs(heading)>stride?
+                        (prior%layer-i%layer)/4:0;
                     int step=costHere+(i<layer?10:13);
                     foreach (int d in directions)
                     {
                         int next = i + d;
-                        if (next == prior) continue;
+                        if (next == prior || d==back) continue;
                         int flat = step;
                         // A ramp advances four cells across decks. Its
                         // displacement can never equal a one-cell step,
@@ -194,12 +205,16 @@ namespace FactoryCompass
                         if (fixedCell[next]) continue;
                         flat += Fee(next);
                         Offer(next, flat, i, target);
-                        int ramp = i + 2 * d, top = i + 3 * d + dz, land = top + d;
-                        if (fixedCell[ramp] || fixedCell[ramp + dz] || fixedCell[top] ||
-                            (land != target && fixedCell[land])) continue;
-                        int cost = flat + 56 + Fee(ramp) + Fee(ramp + dz) + Fee(top);
-                        if (land != target) cost += Fee(land);
-                        Offer(land, cost, i, target);
+                        int ramp=i+2*d;
+                        if(fixedCell[ramp])continue;
+                        for(int dz=i<layer?layer:-layer;dz<=layer && i+dz<fixedCell.Length;dz+=2*layer) {
+                            int top=i+3*d+dz, land=top+d;
+                            if(fixedCell[ramp+dz] || fixedCell[top] || land!=target && fixedCell[land])continue;
+                            int cost=flat+56+Fee(ramp)+Fee(ramp+dz)+Fee(top);
+                            if(land!=target)cost+=Fee(land);
+                            if(i>=2*layer || land>=2*layer)cost+=24;
+                            Offer(land,cost,i,target);
+                        }
                     }
                 }
                 return false;
@@ -212,11 +227,11 @@ namespace FactoryCompass
                 while (p != g.Source)
                 {
                     int prev = visits[p].Parent;
-                    if ((p < layer) != (prev < layer))
+                    if (Math.Abs(p-prev)>stride)
                     {
                         int d = (p % layer - prev % layer) / 4;
                         path.Add(p - d);
-                        path.Add(p % layer - 2 * d + 2 * layer);
+                        path.Add(p % layer - 2 * d + fixedCell.Length + Math.Min(p,prev)/layer*layer);
                         path.Add(prev + d);
                     }
                     p = prev;
@@ -234,34 +249,39 @@ namespace FactoryCompass
             {
                 foreach (int p in gap.Cells)
                 {
-                    if (p < 2 * layer) Charge(p,delta);
-                    else { Charge(p-2*layer,delta); Charge(p-layer,delta); }
+                    if (p < fixedCell.Length) Charge(p,delta);
+                    else { Charge(p-fixedCell.Length,delta); Charge(p-fixedCell.Length+layer,delta); }
                 }
             }
 
             bool Contested(Gap gap)
             {
                 foreach (int p in gap.Cells)
-                    if (p < 2 * layer ? used[p] > 1 : used[p - 2 * layer] > 1 || used[p - layer] > 1)
+                    if (p < fixedCell.Length ? used[p] > 1 :
+                            used[p-fixedCell.Length] > 1 || used[p-fixedCell.Length+layer] > 1)
                         return true;
                 return false;
             }
 
-            // Deterministic negotiated congestion. Only contested connectors
-            // are ripped up. A conflict after the budget rejects the entire
-            // proposal before any belt is materialized.
+            // The joined search periodically reopens a cut occupied by an
+            // uncontested link. Otherwise that link can permanently lock a
+            // required approach to the only available coater or inlet.
             string RouteAll()
             {
                 int n = fixedCell.Length;
+                if(n>2*layer)Array.Copy(fixedCell,layer,fixedCell,2*layer,layer);
                 used = new int[n]; fee = new int[n]; visits = new Visit[n];
                 queue = new Item[Math.Min(n,256)];
                 var order = links.OrderBy(g => g.Target == 0 ? Edge(g.Source) : Estimate(g.Source,g.Target)).ToArray();
-                for (int pass = 0; pass < 18; ++pass)
+                int rise=joined?6:12;
+                for (int pass = 0; pass < (joined?58:18); ++pass)
                 {
-                    penalty = 28 + pass * 12;
+                    if(joined && session.Stop())throw new OperationCanceledException();
+                    penalty = (joined?40:28) + pass * rise;
+                    if(joined && pass%5==4)Array.Reverse(order);
                     foreach (var gap in order)
                     {
-                        if (pass > 0 && !Contested(gap)) continue;
+                        if (pass > 0 && (!joined || pass%7!=0) && !Contested(gap)) continue;
                         Mark(gap,-1); gap.Cells.Clear();
                         if (!Find(gap)) return "工序带口不通";
                         Mark(gap,1);
@@ -271,7 +291,7 @@ namespace FactoryCompass
                     bool clear = true;
                     for (int p = 0; p < used.Length; p++)
                         if (used[p]>0) {
-                            fee[p]+=12*used[p];
+                            fee[p]+=rise*used[p];
                             if(used[p]>1) {clear=false;fee[p]+=36;}
                         }
                     if (clear) return null;

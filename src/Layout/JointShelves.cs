@@ -6,6 +6,7 @@ namespace FactoryCompass {
         internal sealed class JointInput {
             internal readonly int Seed,Span;
             internal readonly bool FollowConsumer;
+            internal bool WideEnds,TightEnds,Budgeted;
             internal readonly Func<bool> Stop;
             internal JointInput(int seed,int span,bool followConsumer,Func<bool> stop){
                 Seed=seed;Span=span;FollowConsumer=followConsumer;Stop=stop;
@@ -25,17 +26,22 @@ namespace FactoryCompass {
             readonly List<int>[] lanes;
             readonly int[] px,py,span,high;
             readonly Seam[] links;
-            readonly int gutter,aisle,space,margin,goal;
+            readonly int gutter,aisle,space,margin,goal,areaBudget;
             readonly bool ink;
             int width,height,centre;
             internal BatchOrder(Layout layout,List<Block> items,int seed){
                 blocks=items.ToArray();
                 int n=items.Count;
                 ink=layout.ink;
-                space=ink?5+seed%3:0;
+                // Dense fan-in needs a longer flat lead on both sides of
+                // the coating ports and an extra track at the row ends.
+                bool wide=layout.Joint!=null && layout.Joint.WideEnds;
+                bool tight=layout.Joint!=null && layout.Joint.TightEnds;
+                areaBudget=layout.Joint!=null && layout.Joint.Budgeted?layout.MaxArea:0;
+                space=ink?(tight?5:(wide?7:5)+seed%3):0;
                 margin=layout.paths.Any(c=>c.Trunk)?4:2;
-                gutter=3;
-                aisle=seed%4==3?2:1;
+                gutter=wide?4:3;
+                aisle=wide || !tight && seed%4==3?2:1;
                 goal=layout.targetSpan;
                 px=new int[n];py=new int[n];
                 var owner=new Dictionary<Band,int>();
@@ -84,7 +90,11 @@ namespace FactoryCompass {
                 centre=ink?margin+span[0]+space:margin;
                 width=centre+(ink?space+1+span[1]:span[0])+1;
                 height=Math.Max(top,Math.Max(high[0],ink?high[1]:0));
-                int cost=(width+6)*height/3+max*10;
+                // Include the western station approach before committing
+                // rows. The final mounted footprint still has to pass the
+                // exact area, tower clearance and site checks.
+                int cost=areaBudget>0?(width+9)*height/3+max*10+Math.Max(0,(width+8)*height-areaBudget):
+                    (width+6)*height/3+max*10;
                 foreach(var e in links){
                     int b=e.B,a=e.A;
                     int dx=px[b]*2+blocks[b].Width;

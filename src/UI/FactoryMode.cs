@@ -16,6 +16,7 @@ namespace FactoryCompass {
             s.BeltTier=lineUi.LineBelt;s.ArmTier=lineUi.LineArm;s.Grid=Stock.AvailableGrid(lineUi.LineGrid,s.Unlocked(GameIds.TeslaTower),s.Unlocked(GameIds.SatelliteSubstation));s.Routing=lineUi.LineRouting;s.Outlet=lineUi.LineOutlet;
             s.Factory=lineUi.FactoryMode;s.Single=lineUi.FactoryMode&&!mallUi.Refill;s.Grade=lineUi.LineGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.LineGrade)).HpMax;s.Spray=lineUi.LineSpray;s.RecipeIds=lineUi.LockedRecipes;s.MachineIds=lineUi.LockedUnits;
             if(s.Single){
+                if(lineUi.LineSpec.Matrix)s.RowPolicy=5;
                 s.Weights=CurrentWeights;
                 if(lineUi.LineSpec.Ports.Count!=0){
                     s.Inlets=new InletPolicy(lineUi.LineSpec.Ports,lineUi.LineSpec.DeliveryMetres);

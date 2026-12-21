@@ -279,7 +279,7 @@ namespace FactoryCompass {
                     var pick=AssembleOne(sub,setup.Fresh(),false,true,null,true,null,dense?3:0,maxArea,maxParts);
                     set.ModuleCandidates++;
                     if(pick.Docks>2 || pick.Docks>towers || pick.Area>area*1.12 || pick.Parts>parts*1.1 ||
-                        pick.Missing>old.Sum(p=>p.Missing) || pick.TransportBound<.999999 ||
+                        LosesReadyBuild(old.Sum(p=>p.Missing),pick.Missing) || pick.TransportBound<.999999 ||
                         !pick.IntakeNetwork || !pick.TowerOut || pick.Docks<1 ||
                         pick.Power>old.Sum(p=>p.Pick.Power)+1e-6)continue;
                     var bp=pick.Layouts.Pages.Single();

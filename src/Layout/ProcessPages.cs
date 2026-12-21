@@ -5,11 +5,22 @@ using System.Linq;
 
 namespace FactoryCompass {
     public sealed partial class ChainSheets {
-        // Only independent conveyor copies have a separate logical layout.
-        // Rebuilt pages are simulated, wired and saved as the actual new graph.
-        internal ChainSheets LogicalPages {get{return pasteOf==null?this:ModulesBeforePlacement;}}
+        // Tower regions retain their fully rebuilt supply graph even when
+        // several verified regions are mounted together under the paste cap.
+        internal ChainSheets LogicalPages {get{return pasteOf==null?this:stitchedRegions??ModulesBeforePlacement;}}
         internal bool ReducedPages {get{return ModulesBeforePlacement!=null;}}
         internal Stock PageEquipment;
+        // A modular bill and a single tower bank present their inventory
+        // warnings differently. Compare stock once, using the complete bill,
+        // and keep every other safety or throughput warning in the gate.
+        int towerStockNotes;
+        internal void NoteTowerStock(string message){
+            Constraints.Insert(0,message);
+            towerStockNotes++;
+        }
+        internal static bool LosesReadyBuild(int before,int after){
+            return before==0 && after>0;
+        }
 
         internal ChainSheets ReducePages(AutoPlan model,Func<bool> stop,ref int tested,ref int forecasts){
             if(stop())throw new OperationCanceledException();
@@ -54,12 +65,120 @@ namespace FactoryCompass {
             Stock Settings(bool whole){
                 var trial=whole?requested.Fresh():ModuleStock(plan,requested,false);
                 if(trial.Dock==0)trial.Dock=trial.Unlocked(GameIds.PLS)?1:2;
-                trial.ArmTier=ModuleTiers(trial,Stock.Arms,trial.ArmTier).First();
-                trial.BeltTier=ModuleTiers(trial,Stock.Belts,trial.BeltTier).First();
+                var arms=ModuleTiers(trial,Stock.Arms,trial.ArmTier);
+                var belts=ModuleTiers(trial,Stock.Belts,trial.BeltTier);
+                // A handful of low tier items can otherwise force every
+                // branch of a tall stack to share that one slow grade.
+                // Explicit grades remain singleton sets in ModuleTiers.
+                bool tall=whole && original.Missing>0 && trial.LabDepth>1 &&
+                    plan.Steps.Any(n=>n.Kind==2 && n.Machines.Count>1);
+                trial.ArmTier=tall?arms.Max():arms.First();
+                trial.BeltTier=tall?belts.Max():belts.First();
                 trial.Limit=cap;
                 trial.WestBank=true;
                 trial.ShortDock=true;
                 return trial;
+            }
+
+            // LabDepth is an upper limit. A tall stack removes horizontal
+            // tap runs without removing a single edge from the recipe DAG.
+            // Try near-square stacks and a column for every occupied face
+            // port as well as the highest individually legal stack.
+            sealed class Panel {
+                internal int Width,Depth,Pass,Mode,Seed;
+                internal bool Matrix,Wide,Tight,Budgeted,Overflow,Follow;
+            }
+            IEnumerable<Panel> Panels(SupplyChain sub,Stock setup,bool whole,bool heated,int span,int cargo,int tries){
+                var labs=sub.Steps.Where(n=>n.Kind==2).OrderByDescending(n=>n.Machines.Count).FirstOrDefault();
+                int count=labs==null?0:labs.Machines.Count;
+                int ports=labs==null?1:labs.Recipe.In.Length+labs.Recipe.Out.Length;
+                int layers=Math.Max(1,setup.LabDepth);
+                int stages=sub.Steps.Count();
+                if(!whole){
+                    // Small independent sections also need the ordinary
+                    // shelf and plain panel probes, even on a tight cap.
+                    for(int flat=0;flat<2;flat++){
+                        int width=Math.Max(9,span+2*flat);
+                        if(setup.RowSpan>=12)width=Math.Min(setup.RowSpan,width);
+                        yield return new Panel{Width=width,Depth=layers,Mode=4,Pass=flat==0?5:9,
+                            Follow=true,Seed=width*width+stages+cargo*flat};
+                    }
+                    yield return new Panel{Mode=4,Depth=layers,Pass=6};
+                    yield return new Panel{Mode=0,Depth=layers};
+                    yield break;
+                }
+                var depths=new[]{
+                    Math.Min(layers,Math.Max(1,(int)Math.Ceiling(Math.Sqrt(count)))),
+                    Math.Min(layers,Math.Max(1,(count+ports-1)/ports)),layers
+                };
+                if(whole && sub.Steps.All(n=>n.Machines.Count>0 && n.Borrow<1e-7)){
+                    // Start with real straight-channel layouts. A failed
+                    // candidate goes through exactly the same physical gates
+                    // as the shared tower panels below.
+                    foreach(int width in Layout.MatrixWidths(sub,setup).Take(2))
+                        yield return new Panel{Matrix=true,Width=width,Depth=layers,Mode=Layout.FlowFold};
+                }
+                bool tall=whole && count>1 && layers>1 && stages>1;
+                if(tall){
+                    // At a bus end, keep a socket for each feed and export.
+                    // Budget a flat lead at either end when widening rows.
+                    // A second direction weights the whole tower approach,
+                    // so dense panels can trade width for fewer short runs.
+                    int traffic=Math.Max(1,cargo-1);
+                    int square=Math.Max(1,(int)Math.Sqrt(count));
+                    int paired=(count+1)/2;
+                    // A two-sided row needs a full bank of ports at each
+                    // end. Test both orientations of that bank, then the
+                    // single-ended and flush forms. The annealing sequence
+                    // depends only on the physical shape and traffic.
+                    foreach(var shape in new[]{
+                        new{Lead=ports+1,Stack=paired,Phase=2*ports-1,Wide=false,Pass=9},
+                        new{Lead=2*ports,Stack=square,Phase=4*ports-1,Wide=false,Pass=9},
+                        new{Lead=2*ports,Stack=depths[1],Phase=ports,Wide=true,Pass=9},
+                        new{Lead=ports,Stack=layers,Phase=ports+1,Wide=true,Pass=9},
+                        new{Lead=0,Stack=layers,Phase=ports+1,Wide=true,Pass=9},
+                        new{Lead=0,Stack=square,Phase=2*ports-1,Wide=true,Pass=9},
+                        new{Lead=ports+2,Stack=depths[0],Phase=4*ports,Wide=false,Pass=5},
+                        new{Lead=ports+2,Stack=layers,Phase=2*ports-1,Wide=false,Pass=5},
+                        new{Lead=2*ports+1,Stack=layers,Phase=ports+1,Wide=false,Pass=9}}){
+                        int width=Math.Max(9,span+shape.Lead);
+                        if(setup.RowSpan>=12)width=Math.Min(setup.RowSpan,width);
+                        bool costed=shape.Lead==2*ports+1;
+                        int seed=costed?stages*width:width*width+stages;
+                        yield return new Panel{Width=width,Depth=Math.Min(layers,shape.Stack),Mode=4,
+                            Seed=seed+traffic*shape.Phase,Follow=true,Pass=shape.Pass,
+                            Wide=shape.Wide,Budgeted=costed};
+                    }
+                }
+                var seen=new HashSet<string>();
+                int passes=tall?2:1;
+                for(int bridge=0;bridge<passes;bridge++){
+                    int admitted=0;
+                    // Vary the lead, row width and orientation together.
+                    // On a tight budget the third plane is available only
+                    // to joint shelves after all two-plane attempts fail.
+                    foreach(int shift in new[]{3,-1,-3,1,5,7})
+                    foreach(int family in new[]{2,0,1})
+                    foreach(int side in new[]{0,1}){
+                        if(admitted>=(tall?tries*3:tries))break;
+                        bool wide=heated && (shift==-1 && side==1 || shift==3 && family==2 && side==0 && bridge==0);
+                        int width=Math.Max(9,span+shift);
+                        if(setup.RowSpan>=12)width=Math.Min(setup.RowSpan,width);
+                        int phase=2*family+side;
+                        int seed=width*width+stages+Math.Max(1,cargo-1)*phase;
+                        int depth=depths[family];
+                        string key=seed+"/"+width+"/"+depth+"/"+bridge;
+                        if(!seen.Add(key))continue;
+                        admitted++;
+                        yield return new Panel{Width=width,Depth=depth,Mode=4,Seed=seed,
+                            Overflow=bridge!=0,Wide=wide,Tight=shift<0 && !wide,
+                            Follow=shift!=1,Pass=shift%4==1 || shift%4==-3?5:9};
+                    }
+                    if(bridge==0 && tries>=4){
+                        yield return new Panel{Mode=4,Depth=layers,Pass=6};
+                        yield return new Panel{Mode=0,Depth=layers};
+                    }
+                }
             }
 
             // Use the actual material net of the selected recipe graph. Only
@@ -106,31 +225,28 @@ namespace FactoryCompass {
                 int physical=sub.Steps.Sum(n=>n.Machines.Count*(n.Kind==2?1:n.Recipe.In.Length+2));
                 if(physical>cap)return null;
                 int span=(int)Math.Round(Math.Sqrt(area)*(heated?.42:.81));
-                for(int i=0;i<tries;i++){
+                int i=0;
+                ModulePage best=null;
+                foreach(var panel in Panels(sub,setup,whole,heated,span,cargo,tries)){
                     if(stop())throw new OperationCanceledException();
+                    if(!whole && i>=tries)break;
                     var trial=setup.Fresh();
+                    trial.LabDepth=panel.Depth;
                     if(canTrade && (cargo>slots*maxTowers || i==tries-1))trial.Dock=2;
+                    i++;
                     int capacity=trial.Dock==1 || trial.DockWarper?4:5;
                     int minTowers=(cargo+capacity-1)/capacity;
-                    Layout.JointInput input=null;
-                    int refine=0;
-                    // Retry wide dependency graphs with folded panels and a
-                    // shared coating gate. Seeds are deterministic search starts,
-                    // shared by all products, independent of recipe or item IDs.
-                    if(i<2 || i>=4){
-                        int width=i==0?span:i==1?span+2:i==4?span*7/6:span*3/4;
-                        if(trial.RowSpan>=12)width=Math.Min(trial.RowSpan,width);
-                        trial.Shelves=i==5?3:4;
-                        refine=i==0 || i==4?5:9;
-                        input=new Layout.JointInput(i==0?2321:i==1?1478:i==4?17:53,Math.Max(9,width),i<=1,stop);
-                    }else{
-                        trial.Shelves=i==2?4:0;
-                        refine=i==2?6:0;
-                    }
+                    trial.Shelves=panel.Mode;
+                    var input=panel.Seed==0?null:
+                        new Layout.JointInput(panel.Seed,panel.Width,panel.Follow,stop){
+                            WideEnds=panel.Wide,TightEnds=panel.Tight,Budgeted=panel.Budgeted};
                     Tested++;
                     try{
-                        var pick=AssembleOne(sub,trial.Fresh(),false,true,null,true,null,refine,
-                            allowance,cap,RowFit.Slide,input);
+                        ChainSheets pick;
+                        if(panel.Matrix)pick=MatrixBuild(sub,trial,panel.Width,panel.Mode);
+                        else using(input==null?null:Layout.BeginJointRouting(panel.Overflow,stop))
+                            pick=AssembleOne(sub,trial.Fresh(),false,true,null,true,null,panel.Pass,
+                                allowance,cap,RowFit.Slide,input);
                         var bp=pick.Layouts.Pages.Single();
                         if(pick.Docks<1 || pick.Docks>maxTowers || pick.Docks>minTowers+1 ||
                             !pick.IntakeNetwork || !pick.TowerOut || !FitsPage(bp,trial) ||
@@ -155,12 +271,21 @@ namespace FactoryCompass {
                             Forecasts++;
                             if(!ModuleFed(pick,sub,trial,exports,stop)){Skip("分区限量供料不足");continue;}
                         }
-                        return new ModulePage{Group=group,Sub=sub,Setup=trial,Pick=pick,Copies=1,
+                        var option=new ModulePage{Group=group,Sub=sub,Setup=trial,Pick=pick,Copies=1,
                             Exports=exports,Missing=pick.Missing};
+                        if(whole)return option;
+                        // An oversized subpage can exhaust the global area
+                        // allowance. Spend only the remaining local probes
+                        // on a tighter replacement before fixing this cut.
+                        if(best==null || pick.Area<best.Pick.Area && pick.Docks<=best.Pick.Docks &&
+                            !LosesReadyBuild(original.Missing,pick.Missing) &&
+                            pick.Power<=best.Pick.Power+1e-6 && pick.TotalMW<=best.Pick.TotalMW+1e-6 &&
+                            pick.Parts<=old.Sum(p=>p.Pick.Parts*p.Copies))best=option;
+                        if(best.Pick.Area<=area)return best;
                     }catch(InvalidDataException ex){Skip(ex.Message);}
                     catch(InvalidOperationException ex){Skip(ex.Message);}
                 }
-                return null;
+                return best;
             }
 
             static bool SameRates(Dictionary<int,double> before,Dictionary<int,double> after){
@@ -169,7 +294,8 @@ namespace FactoryCompass {
             }
             bool Accept(ChainSheets next,Stock equipment){
                 if(next.Level.Count>=original.Level.Count || next.Docks>=original.Docks ||
-                    next.Missing>original.Missing || next.Constraints.Count>original.Constraints.Count ||
+                    LosesReadyBuild(original.Missing,next.Missing) ||
+                    next.Constraints.Count-next.towerStockNotes>original.Constraints.Count-original.towerStockNotes ||
                     next.Power>original.Power+1e-6 || next.TotalMW>original.TotalMW+1e-6 ||
                     next.Drug!=original.Drug || Math.Abs(next.Bottles-original.Bottles)>1e-6 ||
                     !Layout.WithinPageBudget(original.Area,next.Area) || !SameRates(original.NetInlets,next.NetInlets) ||
@@ -180,14 +306,29 @@ namespace FactoryCompass {
                     next.Layouts.Pages.Any(p=>!FitsPage(p,requested)))return false;
                 next.Raw=RawValuation.Total(plan.Data,next.NetInlets);
                 if(original.Raw>0 && next.Raw>original.Raw+1e-6)return false;
+                if(next.Single){
+                    // Uncapped imports may saturate a route which passed
+                    // at exact net input. Verify the exported graph again
+                    // with no external throttle over the full horizon.
+                    Forecasts++;
+                    var full=next.ForecastModuleSample(plan,equipment,new Dictionary<int,double>(),stop,false);
+                    if(full.Seconds!=SupplyWindow || !AutoPlan.Safe(full) || full.SideBlocked!=0 ||
+                        PlantBalance.At(full.Rate,model.Product)+1e-6<model.PerMinute){
+                        Skip("六小时满供未达标");return false;
+                    }
+                }
                 int primary=feed.OrderByDescending(p=>p.Value).ThenBy(p=>p.Key).Select(p=>p.Key).FirstOrDefault();
                 for(int scenario=0;scenario<=(feed.Count<2?1:2);scenario++){
                     var limits=feed.ToDictionary(p=>p.Key,p=>p.Value*(scenario==2 || scenario==1&&p.Key==primary?.5:1));
                     Forecasts++;
                     var trial=next.Modular?
                         next.ForecastModuleSupply(plan,equipment,limits,stop,SupplyWindow,SupplyWindow/2,null,samples):
-                        next.ForecastSupply(plan,equipment,limits,stop,SupplyWindow,false,SupplyWindow/2);
+                        next.ForecastModuleSample(plan,equipment,limits,stop,false);
                     double rate=PlantBalance.At(trial.Rate,model.Product);
+                    if(next.Single && (trial.Seconds!=SupplyWindow || trial.SideBlocked!=0 ||
+                        rate+1e-6<model.PerMinute*(scenario==0?1:.5))){
+                        Skip("六小时供料场景 "+scenario+" 未达标 "+rate);return false;
+                    }
                     if(scenario==0){
                         if(!AutoPlan.Safe(trial)||trial.SideBlocked>0||rate<model.PerMinute*FlowResult.Target){
                             Skip("六小时实供未达标");return false;
@@ -270,7 +411,13 @@ namespace FactoryCompass {
                 try{
                     Stock chosen;
                     var next=AssembleModules(plan,requested,stop,out chosen,true,original,false,null,null,partition);
-                    if(Accept(next,chosen))return next;
+                    if(!Accept(next,chosen))return null;
+                    try{
+                        var regions=next.PlaceRegions(requested,model.Product,stop,original.Area);
+                        if(regions!=next && Accept(regions,chosen))return regions;
+                    }catch(InvalidOperationException e){Skip(e.Message);}
+                    catch(InvalidDataException e){Skip(e.Message);}
+                    return next;
                 }catch(InvalidOperationException e){Skip(e.Message);}
                 catch(InvalidDataException e){Skip(e.Message);}
                 return null;
@@ -279,6 +426,10 @@ namespace FactoryCompass {
                 var full=Attempt(0,pages.Count,6);
                 if(full!=null)return full.Pick;
                 if(pages.Count<3)return original;
+                // Whole-page routing attempts do not consume the separate
+                // partition budget. Otherwise a tall graph that exceeds the
+                // paste cap would never even have its regions evaluated.
+                budget=Tested+PrimaryBudget;
                 int lowFlow=Cut(0,pages.Count);
                 for(int pass=0;pass<2;pass++){
                     // The cheapest material cut may peel off a single

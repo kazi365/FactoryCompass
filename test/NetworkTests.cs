@@ -96,26 +96,32 @@ public static partial class ChainTests {
         AssertPublished(result.Pick,s);
         return result;
     }
+    static void CheckLockedSupply(Planner p,Stock s,int id,int rate,AutoPlan.Result result,params int[] outside){
+        A(result!=null&&result.Complete&&result.Pick!=null&&result.Pick.Single&&
+            AutoPlan.Verified(result.Pick)&&result.Pick.TransportBound>=.999999,"locked single-page supply "+id);
+        var q=result.Pick;
+        AssertPublished(q,s);
+        var arms=q.Layouts.Pages.Single().buildings.Where(b=>Stock.IsArm(b.itemId)).ToList();
+        A(s.ArmTier>0&&result.Equipment.ArmTier==s.ArmTier&&arms.Count>0&&
+            arms.All(b=>b.itemId==Stock.Arms[s.ArmTier-1]),"locked grade preserved "+id);
+        var chain=new SupplyChain(p,s,k=>k,Basket(id),rate,new HashSet<int>(outside),new PlantBalance(),false);
+        var feed=chain.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
+        A(feed.Count>0,"missing supply in locked test "+id);
+        foreach(var limits in new[]{feed,new Dictionary<int,double>()}){
+            var f=q.ForecastSupply(chain,result.Equipment,limits,()=>false,21600,false,10800);
+            A(f.Seconds==21600&&AutoPlan.Safe(f)&&f.Rate[id]>=rate-1e-7,"locked 6h delivery "+id);
+        }
+    }
     static ChainSheets GeometryOne(Planner p,Stock s,int id,int rate,bool lockedArm=false){
         if(lockedArm){
-            // The belt recipe meets its target on grade II. The other
-            // locked fixtures have a real 25% transport shortfall.
+            // The former grade-II bottleneck now splits the motor demand
+            // over two units while keeping both the grade and the target.
             var single=DiagnosticSingle(p,s,id,rate);
             var fixedGrade=PlanNetwork(p,s,id,rate);
-            if(id==GameIds.BeltI){
-                A(single.Trial.Backpressure>0&&AutoPlan.Safe(single.Trial)&&single.Trial.Rate[id]>=rate-1e-8,
-                    "locked sorter handles the requested belt rate");
-                A(fixedGrade!=null&&fixedGrade.Complete&&fixedGrade.Pick!=null&&fixedGrade.Pick.Single,
-                    "lock-compatible belt line must be published without splitting");
-                AssertPublished(fixedGrade.Pick,s);
-                A(fixedGrade.Pick.Layouts.Pages.Single().buildings.Where(b=>Stock.Arms.Contains(b.itemId))
-                    .All(b=>b.itemId==GameIds.SorterII),"locked grade preserved");
-            }else{
-                A(single.Trial.FatalBlocked>0&&single.Trial.Fulfilment<1&&single.TransportBound<1&&
-                    !AutoPlan.Safe(single.Trial),"locked sorter cannot meet demand "+id);
-                A(fixedGrade!=null&&fixedGrade.Complete&&fixedGrade.Pick==null&&fixedGrade.Problem.Length>0,
-                    "undersupplied locked sorter published "+id);
-            }
+            A(s.ArmTier==2&&single.Trial.Backpressure>0&&AutoPlan.Safe(single.Trial)&&
+                single.Trial.Rate[id]>=rate-1e-8&&single.TransportBound>=.999999,"locked sorter demand "+id);
+            CheckLockedSupply(p,s,id,rate,fixedGrade,1120,1121,1208);
+            if(id!=GameIds.BeltI)A(fixedGrade.Pick.Units[1203].Count==2,"two units cover the motor input "+id);
             var automatic=s.Fresh();automatic.ArmTier=0;
             GetOne(p,automatic,id,rate);
             return single;

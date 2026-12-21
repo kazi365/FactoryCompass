@@ -172,8 +172,8 @@ namespace FactoryCompass {
             var img=Box(host,"Item",x,y,size,size).gameObject.AddComponent<Image>();
             img.sprite=item.iconSprite; img.preserveAspect=true; img.raycastTarget=false;
         }
-        InputField InputBox(float x,float y,float w,float h,string prompt,string initial,int length,Action<string> changed) {
-            var t=Border(window,x-1,y-1,w+2,h+2,Ink,C(0x41617b));
+        InputField InputBox(float x,float y,float w,float h,string prompt,string initial,int length,Action<string> changed,Transform host=null) {
+            var t=Border(host??window,x-1,y-1,w+2,h+2,Ink,C(0x41617b));
             var im=t.GetComponent<Image>(); im.raycastTarget=true;
 
             var a=Label(t,"",10,0,w-20,h,14,Ice);
@@ -230,7 +230,8 @@ namespace FactoryCompass {
         }
         void Resize() {
             resX=Screen.width;resY=Screen.height;
-            float fit=Mathf.Min(resX/(Broad?WorkWidth+36f:946f),resY/(page==Page.Calc?CalcH+109f:Broad?749f:697f));
+            float fit=Mathf.Min(resX/(Broad?WorkWidth+36f:946f),resY/(page==Page.Calc||MallGoals?CalcH+109f:Broad?749f:697f));
+            if(MallGoals&&window!=null&&window.sizeDelta.x!=WorkWidth)Dirty();
             float target=Mathf.Max(1,Mathf.Min(resX/1410f,resY/910f));
             canvas.scaleFactor=Mathf.Clamp(page==Page.Enlarge?Mathf.Min(resX/1150f,resY/696f):Mathf.Min(fit,target),.40f,2.7f);
         }
@@ -248,7 +249,7 @@ namespace FactoryCompass {
             dirty=false;flip=null;
             if(body!=null) { body.gameObject.SetActive(false);Destroy(body.gameObject); }
             bool wide=Broad;
-            int w=wide?WorkWidth:W,h=page==Page.Calc?CalcH:wide?BenchH:H;
+            int w=wide?WorkWidth:W,h=page==Page.Calc||MallGoals?CalcH:wide?BenchH:H;
             Resize();
             window.sizeDelta=new Vector2(w,h);
             body=Box(window,"Panel",0,0,w,h);

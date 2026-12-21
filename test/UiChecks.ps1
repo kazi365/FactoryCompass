@@ -1,4 +1,4 @@
-﻿# Run separately from the unchanged production and blueprint regression suite.
+# Run separately from the unchanged production and blueprint regression suite.
 # Requires PowerShell 7 with its bundled Roslyn runtime. Never launches DSP.
 param([string]$Source=(Join-Path (Split-Path $PSScriptRoot -Parent) 'src'))
 $ErrorActionPreference = 'Stop'
@@ -61,8 +61,13 @@ foreach ($tab in '图纸预览','物流与布局','工厂诊断','星球供需',
 foreach ($removed in '补库存','持续生产','批量设置','返回选料','返回物料','工序与检查','比较方案','方案对比','试运行','布局偏好','保产量','省材料','深度优选','CalcPriority','Page.ComparePlans','配方与物料','常规配方','生产方式','外接推荐','一键外接余量充足的材料','RecipeSelector(','MaterialTab','FeedComparison','PlanTab.Materials','Page.Machines','Page.Basket','SetCount(','点 − / + 调台数') {
     if ($text.Contains($removed)) { $issues.Add("Retired manual planning control found $removed") }
 }
-foreach ($required in 'Go(Page.Power)','Go(Page.Upgrade)','配电方案','一键补电','去规划燃料产线','Go(Page.Facilities)','LogisticsDetail.Facilities','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowCandidate)','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','看一体图','看布局','GoalStatus(inputs,pending)') {
+foreach ($required in 'Go(Page.Power)','Go(Page.Upgrade)','配电方案','一键补电','去规划燃料产线','Go(Page.Facilities)','LogisticsDetail.Facilities','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowCandidate)','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
     if (!$text.Contains($required)) { $issues.Add("Missing automatic planning result $required") }
 }
+$shop = [IO.File]::ReadAllText((Join-Path $Source 'UI/ShopWorkbench.cs'))
+foreach ($required in 'ShopShelves();','ShopPreview();','ShopRoute();','更换 / 增删建筑','全部自动','ChoiceRow(WorkFamilies','ChoiceRow("传送带"','ChoiceRow("分拣器"','放大查看','进料明细','功耗与配船','材料明细','预计备齐','保存蓝图','TryBeginJob(false)') {
+    if (!$shop.Contains($required)) { $issues.Add("Missing shop workbench control $required") }
+}
+if ($text.Contains('看一体图  →')) { $issues.Add('Shop preview requires an extra step') }
 if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
 "UI checks OK. $($files.Count) source files, $coordinates geometry arguments, $($pages.Count) pages."

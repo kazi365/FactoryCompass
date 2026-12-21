@@ -14,6 +14,9 @@ namespace FactoryCompass {
             new[]{GameIds.MiningMachine,GameIds.ArcSmelter,GameIds.AssemblerI,GameIds.MatrixLab,GameIds.WindTurbine},new[]{GameIds.BeltIII,GameIds.SorterIII,GameIds.Dispenser,GameIds.PLS,GameIds.ILS},new[]{GameIds.BeltI,GameIds.SorterI},new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI}};
         void StartTemporary() {
             if(!mallUi.Transient) {
+                parkedShopGear=shopGear;shopGear=new ShopGear();
+                parkedShopRoute=CaptureShopRoute();
+                ResetShopRoute();
                 mallUi.Parked=new Dictionary<int,int>(mallUi.Basket);
                 mallUi.ParkedGoal=goalIndex;mallUi.ParkedRefill=mallUi.Refill;mallUi.ParkedBorrow=borrowLocal;
                 mallUi.ParkedShelf=new Dictionary<int,int>(mallUi.ShelfTargets);mallUi.ParkedRates=new Dictionary<int,double>(mallUi.RateTargets);
@@ -27,6 +30,9 @@ namespace FactoryCompass {
         }
         void RestoreBasket() {
             ClearBasket();
+            shopGear=parkedShopGear;parkedShopGear=null;
+            if(parkedShopRoute!=null){parkedShopRoute();parkedShopRoute=null;}
+            shopUndo=null;shopResult=null;
             foreach(var pair in mallUi.Parked)mallUi.Basket.Add(pair.Key,pair.Value);
             mallUi.ExternalSender=mallUi.ParkedExternal;mallUi.MallShape=mallUi.ParkedShape;mallUi.MallFeed=mallUi.ParkedFeed;mallUi.MallMode=mallUi.ParkedMode;mallUi.MallTier=mallUi.ParkedTier;
             goalIndex=mallUi.ParkedGoal;mallUi.Refill=mallUi.ParkedRefill;mallUi.ShelfTargets=mallUi.ParkedShelf;mallUi.RateTargets=mallUi.ParkedRates;
@@ -92,6 +98,7 @@ namespace FactoryCompass {
         Stock Snapshot(int mode,int tier) {
             var known=new Dictionary<int,bool>();var bag=new Dictionary<int,int>();
             var stock=new Stock {InGame=World.Playing,
+                PreferShopTech=World.Playing&&(GameMain.sandboxToolsEnabled||World.Stage()>=4),
                 StackInput=World.Playing?GameMain.history.inserterStackInput:2,
                 StackOutput=World.Playing?GameMain.history.inserterStackOutput:1,
                 LegacyStack=World.Playing?GameMain.history.inserterStackCountObsolete:1,

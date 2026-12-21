@@ -32,7 +32,8 @@ namespace FactoryCompass {
         }
         Stock alternativePageStock;
         void GoalsView(){
-            Section(lineUi.FactoryMode?"一体工厂":"建筑超市",lineUi.FactoryMode?"按科技和背包试排":"第 2 步    设箱子上限");
+            if(MallGoals){ShopWorkbench();return;}
+            Section("一体工厂","按科技和背包试排");
             if(lineUi.FactoryMode){
                 mallUi.Refill=false;FactorySettings();
                 Label(body,"点产量修改目标，支持输入算式",34,75,414,34,14,Mute);
@@ -53,13 +54,9 @@ namespace FactoryCompass {
                             sheets=other;stagePage=0;Dirty();
                         },1,14);
                 }
-            }else{
-                ShopRoute();ShopSelector();
-                Title(body,"成品箱上限",32,75,162,34,17);
-                Right(body,"点件数设上限，满箱停产，取走就补",522,75,350,34,14,Mute);
             }
             var items=mallUi.Basket.OrderBy(q=>q.Key).ToArray();
-            Rows(body,"goals",32,123,840,lineUi.FactoryMode?80:320,items.Length,37,(host,i)=>{
+            Rows(body,"goals",32,123,840,80,items.Length,37,(host,i)=>{
                 int id=items[i].Key;
                 int actual;double n=TargetFor(id,mallUi.Refill);
                 var row=Round(host,0,0,host.sizeDelta.x,34,RowTone(i),5);
@@ -73,7 +70,7 @@ namespace FactoryCompass {
             });
             bool pending=shopSearch!=null||ReplanningFactory||sheets!=null&&sheets.Trial==null&&chain!=null&&goalFailure=="";
             if(sheets!=null){
-                var bar=Round(body,32,MallGoals?455:425,840,61,Selected,9);
+                var bar=Round(body,32,425,840,61,Selected,9);
                 var bp=sheets.Layouts.Pages[0];
                 string size=sheets.OnePlacement?bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格":sheets.Area+" 格";
                 int machines=sheets.Units.Values.Sum(x=>x.Count);
@@ -81,18 +78,17 @@ namespace FactoryCompass {
                 GoalMetric(bar,17,214,"占地",size);
                 GoalMetric(bar,247,147,"进料",inputs.Length+" 种");
                 GoalMetric(bar,425,178,"生产设备",machines+" 台");
-                int limit=MallGoals?lineUi.ActiveStock.Limit:0;
-                GoalMetric(bar,634,184,sheets.Modular?sheets.Level.Count+" 张 · 单页最多":"建造用料",(sheets.Modular?sheets.LargestPage:sheets.Parts)+(limit>0?" / "+limit:"")+" 件");
+                GoalMetric(bar,634,184,sheets.Modular?sheets.Level.Count+" 张 · 单页最多":"建造用料",(sheets.Modular?sheets.LargestPage:sheets.Parts)+" 件");
                 GoalStatus(inputs,pending);
             }else if(!pending)Center(body,planIssue,33,424,838,56,16,Gold);
-            int actionY=MallGoals?557:515;
-            if(MallGoals)Tile(body,32,536,840,1,LineC);else Rule();
+            const int actionY=515;
+            Rule();
             if(pending)Right(body,"正在计算…",652,actionY,218,52,15,Blue);
-            else if(sheets!=null)ButtonAt(body,lineUi.FactoryMode?"看布局  →":"看一体图  →",649,actionY,223,53,BeginJob,2,18);
+            else if(sheets!=null)ButtonAt(body,"看布局  →",649,actionY,223,53,BeginJob,2,18);
             else ButtonAt(body,"重新计算",649,actionY,223,53,delegate{ComputePlan(true);},2,18);
         }
         void GoalMetric(RectTransform bar,int x,int w,string label,string value){
-            Label(bar,label,x,3,w,22,12,Mute);
+            Label(bar,label,x,3,w,MallGoals?20:22,12,Mute);
             Title(bar,value,x,24,w,31,16);
         }
         static string ShopDuration(int seconds){

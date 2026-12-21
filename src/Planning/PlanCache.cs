@@ -21,6 +21,9 @@ namespace FactoryCompass {
         internal readonly Dictionary<SearchOption,Probe> Normal=new Dictionary<SearchOption,Probe>();
         internal readonly Dictionary<SearchOption,Probe> Original=new Dictionary<SearchOption,Probe>();
         internal readonly HashSet<Draft> Checked=new HashSet<Draft>();
+        // This cold run owns one request and one process. RankingCopy shares
+        // the exact draft (including sorter grades), never a rebuilt page.
+        internal readonly HashSet<Draft> SorterSupplied=new HashSet<Draft>();
         internal readonly Layout.PowerMemo Coverage = new Layout.PowerMemo();
         internal List<ChainSheets> Planar;
         internal ChainSheets Module;
@@ -179,6 +182,7 @@ namespace FactoryCompass {
                 ComposeConstruction(measured,search,stop,ref tested,ref count,samples);
                 PreparePages(stock,search.cache!=null,stop,ref tested,ref count);
                 PrepareFolds(stock,search.cache!=null,stop,ref count);
+                PrepareMatrices(stock,search.cache!=null,stop,ref count);
                 return count;
             }
             void PreparePages(Stock stock,bool cached,Func<bool> stop,ref int tested,ref int forecasts){
@@ -386,6 +390,7 @@ namespace FactoryCompass {
                     result.SwitchPages();
                 }
                 ApplyFold(result);
+                ApplyMatrix(result);
                 publish(model,result);
                 return true;
             }
@@ -435,6 +440,9 @@ namespace FactoryCompass {
                 Action<OptimizeWeights> sample=w=>{
                     if(stop())throw new OperationCanceledException();
                     var input=root.Stock.Fresh();input.Weights=w;
+                    // An explicit matrix request still needs the exact same
+                    // fallback as Auto when the chosen DAG has no legal page.
+                    if(input.RowPolicy==5)input.RowPolicy=0;
                     var model=new AutoPlan{Product=root.Product,PerMinute=root.PerMinute,Recipes=root.Recipes,
                         Family=root.Family,Stock=input,Outside=new HashSet<int>(root.Outside),Trace=root.Trace};
                     var run=new RecipeSearch(model,local,inside){probes=shared};

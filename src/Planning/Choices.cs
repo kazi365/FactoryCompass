@@ -49,6 +49,7 @@ namespace FactoryCompass {
             get {
                 if(Modular)return (BeltCopies?"独立并行 · ":"塔进塔出 · ")+Level.Count+" 张";
                 if(IntegratedMall)return "一体超市";
+                if(IsMatrix)return "紧凑矩阵 · "+OutfeedName;
                 if(Single)return "一体产线 · "+OutfeedName;
                 string shape=Variant>=16?"独立供料":Layouts.Strips.Any(v=>v.Form==6)?"专用共线":Layouts.Strips.Any(v=>v.Form==5)?"双侧直连":Balanced?"分路供铁":Joined?"原矿共线":Layouts.Strips.Any(v=>v.Form==3)?"五带续接":Layouts.Strips.Any(v=>v.Form==2)?"双排":"单排";
                 return shape+(Layouts.Pages.Count>1?"分段":"")+" · "+(Bots?"配送":"带运");

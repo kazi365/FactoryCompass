@@ -13,7 +13,13 @@ class SpecTests {
         }
         if(PlanSpec.Hash(raw+"8") == PlanSpec.Hash(raw+"12"))throw new Exception("metadata collision");
         var shop=new PlanSpec{Choice="JB8",Mode=1,Feed=1,Refill=true};
-        shop.Orders[2305]=1;shop.Buy.Add(2304);shop.Recipes[1124]=33;
+        shop.Orders[2305]=1;
+        shop.Machines[GameIds.AssemblerI]=GameIds.AssemblerIII;
+        var manualShop=PlanSpec.Parse(shop.Encode());
+        if(manualShop.Machines[GameIds.AssemblerI]!=GameIds.AssemblerIII||manualShop.Encode()!=shop.Encode())
+            throw new Exception("shop family grade lost without belt or sorter override");
+        shop.Machines.Clear();
+        shop.Buy.Add(2304);shop.Recipes[1124]=33;
         var saved=PlanSpec.Parse(shop.Encode());
         if(saved.Factory||saved.Feed!=1||!saved.Buy.SetEquals(shop.Buy)||saved.Recipes[1124]!=33)
             throw new Exception("shop supply overrides");
@@ -65,6 +71,18 @@ class SpecTests {
            v9.Encode()!=factory.Encode())throw new Exception("FC9");
         bool refusedGrade=false;try{PlanSpec.Parse(line.Replace("|2|2|19|3|","|2|5|19|3|"));}catch(InvalidDataException){refusedGrade=true;}
         if(!refusedGrade)throw new Exception("invalid grade");
-        Console.WriteLine("Settings roundtrip, bounds, signature and non-overwrite checks OK");
+        var matrix=new PlanSpec{Factory=true,Matrix=true,Choice="JB7",Grid=3,DeliveryMetres=64};
+        matrix.Orders[6001]=1;matrix.Rates[6001]=90;
+        for(int mode=0;mode<=3;mode++){
+            if(mode>0)matrix.Ports[1101]=mode;
+            var encodedMatrix=matrix.Encode();var round=PlanSpec.Parse(encodedMatrix);
+            if(!encodedMatrix.StartsWith("FC12|")||round.Encode()!=encodedMatrix||!round.Matrix||round.Grid!=3||
+                round.DeliveryMetres!=64||round.Ports.Count!=matrix.Ports.Count)throw new Exception("FC12");
+            foreach(string invalid in new[]{encodedMatrix+"|0",encodedMatrix.Replace("JB7","JB8"),encodedMatrix.Substring(0,encodedMatrix.Length-1)+"6"}){
+                try{PlanSpec.Parse(invalid);}catch(InvalidDataException){continue;}
+                throw new Exception("FC12 invalid option");
+            }
+        }
+        Console.WriteLine("Settings roundtrip, matrix mode, bounds, signature and non-overwrite checks OK");
     }
 }

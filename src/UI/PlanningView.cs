@@ -49,10 +49,18 @@ namespace FactoryCompass {
                 // Restore material choices for integrated shops only. Recheck
                 // local availability and unlocked recipes in the current save.
                 ResetFactory();mallUi.MallMode=1;mallUi.MallShape=mallUi.MallFeed=0;
-                mallUi.MallTier=0;mallUi.ExternalSender=false;
+                mallUi.ExternalSender=false;
                 mallUi.Refill=true;mallUi.RateTargets=new Dictionary<int,double>();
-                buy.Clear();borrowLocal=false;mallUi.Confirmed.Clear();
-                ResetShopRoute();
+                borrowLocal=false;mallUi.Confirmed.Clear();
+                if(restored!=null){
+                    buy.Clear();ResetShopRoute();
+                    shopGear=ShopGear.Restore(restored);
+                }else{
+                    // An ingredient that has become a shelf product cannot stay an inlet.
+                    buy.ExceptWith(mallUi.Basket.Keys);shopSelf.ExceptWith(mallUi.Basket.Keys);
+                    foreach(int target in mallUi.Basket.Keys)shopRecipes.Remove(target);
+                    shopUndo=null;shopFocus=0;
+                }
                 if(restored!=null&&restored.Choice.Length==3&&"89".Contains(restored.Choice[2])){
                     wideShopTowers=restored.Narrow;
                     shopMode=restored.Dock>0?restored.Dock+3:restored.Mode==2?3:restored.Feed;
@@ -84,6 +92,8 @@ namespace FactoryCompass {
                 s.Shape=mallUi.MallShape;s.Feed=mallUi.MallFeed;
                 if(!lineUi.FactoryMode){
                     s.IntegratedMall=s.Factory=s.Single=true;
+                    s.Tier=0;s.BeltTier=shopGear.Belt;s.ArmTier=shopGear.Arm;
+                    s.ShopMachines=new Dictionary<int,int>(shopGear.Machines);
                     s.Narrow=wideShopTowers;
                     s.Mode=1;s.Shape=s.Feed=0;
                 }
@@ -205,6 +215,7 @@ namespace FactoryCompass {
         }
         void ShowShop(ShopPlan chosen){
             shopResult=chosen;chain=chosen.Chain;sheets=chosen.Layout;
+            shopKinds=new HashSet<int>(chain.Steps.Select(n=>n.Kind));
             mallUi.Choices.Clear();mallUi.Choices.Add(sheets);lineUi.ActiveStock=chosen.Stock;
         }
         static string SafeName(string s) {
@@ -245,7 +256,7 @@ namespace FactoryCompass {
                 Right(line,(rawBatch?"本批 ":"")+Num(qty)+unit,600,0,196,30,14,Teal,true);
             });
             Label(body,rawBatch?"满负荷按图内设备计算。矿机或进料带供料不足时，后排出货会变慢。请预留周转量。":batch?"按单批生产计算，实际还需预留设备和运输的周转量。":"按目标产量计算，同种进料的消耗已合并。",34,450,828,35,14,Mute);
-            Rule();ButtonAt(body,"返回建造",662,516,210,52,Back,2,17);
+            Rule();ButtonAt(body,trail.Count>0&&trail.Peek()==Page.Goals?"返回超市":"返回建造",662,516,210,52,Back,2,17);
         }
         void PortsPage(){
             var current=sheets.Layouts.Strips[stagePage];

@@ -215,6 +215,9 @@ namespace FactoryCompass {
         }
         string SelectionReason(ChainSheets q,double goal){
             var r=lineUi.Displayed;var s=r.Equipment;
+            if(q.IsMatrix)return "紧凑矩阵 · 共享直带 "+q.Paired+" 条，直连 "+q.Linked+" 处，喷涂机 "+q.Coaters+" 台";
+            if(q.IsSeam)return lineUi.FormMode==5?"矩阵未胜出，已压紧原图并保留直连":"已压紧原图，保留机间直连";
+            if(lineUi.FormMode==5)return "矩阵未同时满足紧凑度和供料要求，已保留原布局";
             bool same=referenceMetrics.HasValue&&referenceProduct==lineUi.Product&&Math.Abs(goal-referenceRate)<1e-8;
             if(r.CoatedAlternativeRaw>0 && q.Coaters==0)
                 return "按当前权重选用无喷涂工艺，原矿当量 "+Num(q.Raw)+"，喷涂备选 "+Num(r.CoatedAlternativeRaw);

@@ -10,7 +10,7 @@ namespace FactoryCompass {
     // Immutable text snapshots carry intent independently of the generated buildings.
     // Only numbers and a layout key, never file paths, are accepted on import.
     internal sealed class PlanSpec {
-        public bool Factory;
+        public bool Factory,Matrix;
         public int BeltTier,ArmTier,Outlet,Routing,Grid;
         public int Spray,Grade=3,Variant,Height;
         public int Dock,DockSide,DockStack,LoopRecipe,RowSpan,SiteWidth,SiteHeight;
@@ -49,7 +49,8 @@ namespace FactoryCompass {
             return string.Join(",",items.OrderBy(p=>p).Select(p=>p.ToString()).ToArray());
         }
         public string Encode(){
-            bool v11=Ports.Count>0;
+            bool v11=Ports.Count>0||Matrix;
+            if(Matrix&&(!Factory||Refill||Choice!="JB7"||Orders.Count!=1))throw new InvalidDataException("矩阵配置需要单页产线");
             if(v11&&(!Factory||ShopRecipes.Count>0))throw new InvalidDataException("逐项进料只能用于产线");
             bool v10=v11||ShopRecipes.Count>0;
             bool v9=v10||AirBridge||SprayRecipes!=null||KeepOrder||KeepLanes||MixedBelts||Rates.Values.Any(v=>v!=Math.Truncate(v));
@@ -59,11 +60,11 @@ namespace FactoryCompass {
             bool network=layout||Routing!=0||Grid!=0;
             bool ports=network||Outlet!=0;
             bool live=ports||BeltTier>0||ArmTier>0;
-            bool extra=live||Factory||Variant!=0||Height!=0||Spray!=0||Recipes.Count>0;
-            string raw=string.Join("|",new[]{v11?"FC11":v10?"FC10":v9?"FC9":v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
+            bool extra=live||Factory||Variant!=0||Height!=0||Spray!=0||Recipes.Count>0||Machines.Count>0;
+            string raw=string.Join("|",new[]{Matrix?"FC12":v11?"FC11":v10?"FC10":v9?"FC9":v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
                 External?"1":"0",UsePlanet?"1":"0",Refill?"1":"0",Choice,Show(Orders),Show(Limits),Show(Rates),Show(Buy),Show(Confirmed)});
             string encoded=!extra?raw:raw+"|"+(Factory?1:0)+"|"+Spray+"|"+Grade+"|"+Variant+"|"+Height+"|"+Show(Machines)+"|"+Show(Recipes)+(live?"|"+BeltTier+"|"+ArmTier:"")+(ports?"|"+Outlet:"")+(network?"|"+Routing+"|"+Grid:"")+(layout?"|"+Dock+"|"+RowSpan+"|"+SiteWidth+"|"+SiteHeight+"|"+(Cluster?1:0)+"|"+(Reverse?1:0)+"|"+Show(Trade.Where(k=>k.Value>0).ToDictionary(k=>k.Key,k=>k.Value))+"|"+DockSide:"")+(advanced?"|"+(Narrow?1:0)+"|"+(SelfSpray?1:0):"")+(v8?"|"+DockStack+"|"+(DockWarper?1:0)+"|"+(Fractionate?1:0)+"|"+LoopRecipe:"")+(v9?"|"+(SprayRecipes==null?"*":Show(SprayRecipes))+"|"+(KeepOrder?1:0)+"|"+(KeepLanes?1:0)+"|"+(MixedBelts?1:0)+"|"+(AirBridge?1:0):"");
-            if(v11)return encoded+"|"+Show(Ports)+"|"+DeliveryMetres+"|"+(SenderDispatch?1:0);
+            if(v11)return encoded+"|"+Show(Ports)+"|"+DeliveryMetres+"|"+(SenderDispatch?1:0)+(Matrix?"|5":"");
             return v10?encoded+"|"+Show(ShopRecipes):encoded;
         }
         static int Number(string raw,int low,int high){
@@ -86,7 +87,8 @@ namespace FactoryCompass {
         public static PlanSpec Parse(string raw){
             if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
             var t=raw.Split('|');
-            bool v11=t.Length==49&&t[0]=="FC11";
+            bool v12=t.Length==50&&t[0]=="FC12"&&t[49]=="5";
+            bool v11=v12||t.Length==49&&t[0]=="FC11";
             bool v10=v11||t.Length==47&&t[0]=="FC10";
             bool v9=v10||t.Length==46&&t[0]=="FC9";
             bool v8=v9||(t.Length==40||t.Length==41)&&t[0]=="FC8";
@@ -118,7 +120,11 @@ namespace FactoryCompass {
                     p.KeepOrder=Number(t[42],0,1)!=0;p.KeepLanes=Number(t[43],0,1)!=0;p.MixedBelts=Number(t[44],0,1)!=0;p.AirBridge=Number(t[45],0,1)!=0;
                 }
                 if(v11){
-                    if(!p.Factory||t[46].Length==0)throw new InvalidDataException("产线进料配置有误");
+                    if(v12){
+                        if(p.Refill||p.Choice!="JB7"||p.Orders.Count!=1)throw new InvalidDataException("矩阵配置需要单页产线");
+                        p.Matrix=true;
+                    }
+                    if(!p.Factory||!v12&&t[46].Length==0)throw new InvalidDataException("产线进料配置有误");
                     p.Ports=Pairs(t[46],3);
                     p.DeliveryMetres=Number(t[47],1,650);
                     p.SenderDispatch=Number(t[48],0,1)==1;

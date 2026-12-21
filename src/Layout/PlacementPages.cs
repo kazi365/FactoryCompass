@@ -10,6 +10,7 @@ namespace FactoryCompass {
         // actual blueprint indices for wiring, starvation and construction.
         internal bool Grouped;
         internal ChainSheets ModulesBeforePlacement;
+        ChainSheets stitchedRegions;
         int[] pasteOf,priorTowers,buildingIndex;
 
         ChainSheets GroupedCopy(){
@@ -32,11 +33,16 @@ namespace FactoryCompass {
             return next;
         }
 
-        void AddPlacement(int first,int end,BlueprintData page,ref int sourceIndex,ref int targetIndex){
+        void AddPlacement(int first,int end,BlueprintData page,ref int sourceIndex,ref int targetIndex,
+            int[] order=null,int[] offsets=null){
             var old=ModulesBeforePlacement;
             var record=new StripInfo{Form=7,Orders=new List<Request>()};
             int next=targetIndex,towers=0;
-            for(int i=first;i<end;i++){
+            int level=int.MaxValue;
+            for(int k=first;k<end;k++){
+                int i=order==null?k:order[k];
+                if(offsets!=null)sourceIndex=offsets[i];
+                level=Math.Min(level,old.Level[i]);
                 pasteOf[i]=Level.Count+1;priorTowers[i]=towers;
                 var row=old.Layouts.Strips[i];
                 if(row.Orders!=null)record.Orders.AddRange(row.Orders);
@@ -51,7 +57,7 @@ namespace FactoryCompass {
             foreach(var b in page.buildings)AddBill(Layouts.Bill,b.itemId,1);
             record.Feeds=record.InputRates.Keys.ToArray();
             Layouts.Pages.Add(page);Layouts.Strips.Add(record);Layouts.Delivery.Add(false);
-            Flights.Add("");Level.Add(old.Level.Skip(first).Take(end-first).Min());
+            Flights.Add("");Level.Add(level);
         }
 
         void DescribePlacements(){
@@ -79,12 +85,12 @@ namespace FactoryCompass {
 
         // Keep a contiguous range of the original supply order. No extra
         // items, connections or new flight endpoints buy a page reduction.
-        BlueprintData PackRange(Layout.BlockPrint[] blocks,Stock stock,int product,Func<bool> stop){
+        BlueprintData PackRange(Layout.BlockPrint[] blocks,Stock stock,int product,Func<bool> stop,bool region=false){
             int parts=blocks.Sum(b=>b.SourcePage.buildings.Length);
             int cap=PasteBudget(stock);
             if(blocks.Sum(b=>b.Parts)>=cap)return null;
             var shapes=Layout.Placements(blocks,stock,stop);
-            int trials=blocks.Length==Level.Count?16:5;
+            int trials=region?3:blocks.Length==Level.Count?16:5;
             var candidates=shapes.GroupBy(a=>new{a.Area,a.Height}).Select(g=>g.First()).ToList();
             // If the tightest rectangles crowd the outer latitudes, also
             // test flatter ones before giving up a full paste.
@@ -108,6 +114,82 @@ namespace FactoryCompass {
                  catch(InvalidOperationException){}
             }
             return null;
+        }
+
+        // Once a lower-tower partition has passed its supply checks, join
+        // small physical regions on the same sheet without changing a port.
+        // The graph may have a different order from the pasted regions.
+        // Track that correspondence for saved wires and machine indices.
+        ChainSheets PlaceRegions(Stock stock,int product,Func<bool> stop,int oldArea){
+            int count=Level.Count,cap=PasteBudget(stock);
+            if(count<5 || count>12 || Parts<=cap || BeltCopies || HasMixedPorts ||
+                Grouped || !PackedSupply || !TowerIn || !TowerOut)return this;
+            var blocks=Layouts.Pages.Select((b,i)=>new Layout.BlockPrint(b,i)).ToArray();
+            int size=1<<count;
+            var prints=new BlueprintData[size];
+            var offsets=new int[count];
+            var choices=Enumerable.Range(0,count).Select(i=>new List<int>()).ToArray();
+            for(int i=1;i<count;i++)offsets[i]=offsets[i-1]+Layouts.Pages[i-1].buildings.Length;
+            // At most O(n^3) physical probes. Reject an impossible set
+            // before running the contour and power-grid placement.
+            for(int mask=1;mask<size;mask++){
+                if(stop())throw new OperationCanceledException();
+                var group=blocks.Where(b=>(mask&(1<<b.Index))!=0).ToArray();
+                if(group.Length>3 || group.Sum(b=>b.Parts)>=cap)continue;
+                var bp=group[0].SourcePage;
+                if(group.Length>1){
+                    int min=group.Max(b=>b.SourcePage.dragBoxSize_x)*group.Max(b=>b.SourcePage.dragBoxSize_y);
+                    if(!Layout.WithinPageBudget(group.Sum(b=>b.Area),min))continue;
+                    bp=PackRange(group,stock,product,stop,true);
+                    if(bp==null)continue;
+                }
+                prints[mask]=bp;
+                choices[group[0].Index].Add(mask);
+            }
+            // Exact cover by increasing page count. For each subset keep
+            // its minimum area and predecessor, subject to the original
+            // whole-chain allowance, not a compounded page allowance.
+            var cost=new int[size];
+            var steps=new List<int[]>();
+            for(int pages=1;pages<count;pages++){
+                var best=new int[size];
+                var take=new int[size];
+                steps.Add(take);
+                for(int used=0;used<size-1;used++){
+                    if(pages>1?cost[used]==0:used!=0)continue;
+                    int first=0;
+                    while((used&(1<<first))!=0)first++;
+                    foreach(int mask in choices[first]){
+                        if((mask&used)!=0)continue;
+                        var bp=prints[mask];
+                        int area=cost[used]+bp.dragBoxSize_x*bp.dragBoxSize_y;
+                        int key=mask|used;
+                        if(!Layout.WithinPageBudget(oldArea,area) || best[key]>0 && best[key]<=area)continue;
+                        best[key]=area;take[key]=mask;
+                    }
+                }
+                cost=best;
+                if(cost[size-1]==0)continue;
+                var sets=new int[pages];
+                int left=size-1;
+                for(int i=pages-1;i>=0;i--){
+                    sets[i]=steps[i][left];left^=sets[i];
+                }
+                var next=GroupedCopy();
+                int source=0,target=0;
+                foreach(int mask in sets){
+                    var order=blocks.Where(b=>(mask&(1<<b.Index))!=0).Select(b=>b.Index).ToArray();
+                    next.AddPlacement(0,order.Length,RoundTripModule(prints[mask],false),
+                        ref source,ref target,order,offsets);
+                }
+                next.stitchedRegions=this;
+                next.DescribePlacements();
+                next.Missing=next.Layouts.Short=stock.InGame?
+                    next.Layouts.Bill.Sum(p=>Math.Max(0,p.Value-stock.Bag(p.Key))):0;
+                next.EstimateSite(0,0);
+                if(next.TotalMW<=TotalMW+1e-7 && next.Parts<=Parts)return next;
+            }
+            return this;
         }
 
         internal ChainSheets PlaceModules(Stock stock,int product,Func<bool> stop){

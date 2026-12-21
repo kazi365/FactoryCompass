@@ -229,7 +229,8 @@ namespace FactoryCompass
 
         static double UnitCapacity(SupplyChain plan, Need stage, Request machine)
         {
-            return plan.Data.Machines[stage.Recipe.Type].First(m => m.Id == machine.FixedMachine).Speed * 3600 * stage.Speed * stage.Gain * stage.Recipe.Amount(stage.Id) / stage.Recipe.Ticks;
+            double capacity=plan.Data.Machines[stage.Recipe.Type].First(m => m.Id == machine.FixedMachine).Speed * 3600 * stage.Speed * stage.Gain * stage.Recipe.Amount(stage.Id) / stage.Recipe.Ticks;
+            return Math.Min(capacity,stage.SorterLimit);
         }
 
         List<Circuit> LinesFor(int id)
@@ -288,14 +289,21 @@ namespace FactoryCompass
             int[] inputOrder = Enumerable.Range(0, recipe.In.Length).OrderByDescending(i => recipe.Qty[i]).ToArray();
             bool sixInputs = inputOrder.Length == 6;
             int bottom = stage.Kind == 3 ? 2 : first;
+            // If a near-lane row pulled every last input past the first
+            // assembler, the original-lane replay can throttle that tap.
+            // Never use the prior lanes if doing so would need another unit.
+            bool nearest = stage.NearestInputs && (!s.KeepLanes || load>stage.OriginalSorterLimit*jobs.Count+1e-7);
+            int outlet = nearest ? 2 : 0;
             var output = new Route
             {
                 Id = stage.Id,
                 Out = true,
-                Dy = sixInputs ? 0 : -bottom,
+                Port = outlet,
+                Dy = sixInputs ? 0 : -bottom-outlet,
                 Row = band,
                 Rate = load
             };
+            band.Bottom = Math.Max(band.Bottom,-output.Dy);
             band.Positions.Add(output);
             path.Sources.Add(output);
             int side = recipe.Out.FirstOrDefault(x => x != stage.Id);
@@ -335,12 +343,13 @@ namespace FactoryCompass
             for (int j = 0; j < inputOrder.Length; j++)
             {
                 int index = inputOrder[j], id = recipe.In[index];
+                int lane = ArmTransport.InputLane(j,inputOrder.Length,nearest);
                 var inputRoute = new Route
                 {
                     Id = id,
-                    Dy = j < 3 ? first + j : -(first + j - (sixInputs ? 3 : 2)),
+                    Dy = lane < 3 ? first + lane : -(first + lane - 3),
                     Row = band,
-                    Port = j < 3 ? j : j - (sixInputs ? 3 : 2),
+                    Port = lane % 3,
                     Rate = load * recipe.Qty[index] / (stage.Gain * recipe.Amount(stage.Id)),
                     Spray = s.Applies(recipe)
                 };

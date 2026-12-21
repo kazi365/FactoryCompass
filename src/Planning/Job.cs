@@ -65,9 +65,10 @@ namespace FactoryCompass {
                     .ToDictionary(n=>n.Id,n=>n.Recipe.Id);
             if(sheets.Modular)
                 foreach(var part in sheets.Units)selected[part.Key]=part.Value.First().Recipe;
-            return new PlanSpec{Ports=extra.Ports,DeliveryMetres=extra.DeliveryMetres,SenderDispatch=extra.SenderDispatch,AirBridge=extra.AirBridge,SprayRecipes=extra.SprayRecipes,KeepOrder=extra.KeepOrder,KeepLanes=extra.KeepLanes,MixedBelts=extra.MixedBelts,SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
-                Tier=mallUi.MallTier,Mode=sheets.IntegratedMall&&shopMode==3?2:mallUi.MallMode,Shape=mallUi.MallShape,Feed=sheets.IntegratedMall?Math.Min(2,shopMode):mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
-                BeltTier=lineUi.LineBelt,ArmTier=lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single||sheets.Modular?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=lineUi.LockedUnits,
+            return new PlanSpec{Matrix=sheets.IsMatrix,Ports=extra.Ports,DeliveryMetres=extra.DeliveryMetres,SenderDispatch=extra.SenderDispatch,AirBridge=extra.AirBridge,SprayRecipes=extra.SprayRecipes,KeepOrder=extra.KeepOrder,KeepLanes=extra.KeepLanes,MixedBelts=extra.MixedBelts,SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
+                Tier=sheets.IntegratedMall?0:mallUi.MallTier,Mode=sheets.IntegratedMall&&shopMode==3?2:mallUi.MallMode,Shape=mallUi.MallShape,Feed=sheets.IntegratedMall?Math.Min(2,shopMode):mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
+                BeltTier=sheets.IntegratedMall?shopGear.Belt:sheets.IsMatrix?MatrixTier(sheets,Stock.Belts,lineUi.LineBelt):lineUi.LineBelt,
+                ArmTier=sheets.IntegratedMall?shopGear.Arm:sheets.IsMatrix?MatrixTier(sheets,Stock.Arms,lineUi.LineArm):lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single||sheets.Modular?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=sheets.IntegratedMall?shopGear.Saved():lineUi.LockedUnits,
                 Recipes=selected,ShopRecipes=sheets.IntegratedMall?new Dictionary<int,int>(shopRecipes):new Dictionary<int,int>(),
                 UsePlanet=borrowLocal&&canBorrow,Refill=mallUi.Refill,Choice=sheets.Key,Orders=mallUi.Basket,
                 Limits=mallUi.Basket.Keys.ToDictionary(i=>i,i=>(int)TargetFor(i,true)),Rates=mallUi.Basket.Keys.ToDictionary(i=>i,i=>TargetFor(i,false)),
@@ -81,7 +82,7 @@ namespace FactoryCompass {
                 p.ToBase64String().Split('"')[1]+" "+p.desc).ToArray())+"\n"+string.Join("\n",set.Flights.ToArray()));
         }
         void BeginJob(){TryBeginJob();}
-        bool TryBeginJob(){
+        bool TryBeginJob(bool show=true){
             if(sheets==null)return false;
             if(lineUi.FactoryMode&&!mallUi.Refill&&(sheets.Single||sheets.Modular)&&
                 (!AutoPlan.Verified(sheets)||
@@ -95,7 +96,7 @@ namespace FactoryCompass {
                 LoadProgress();
             }
             stagePage=job.Page;
-            SetBaseline();Go(Page.Stages);
+            SetBaseline();if(show)Go(Page.Stages);
             if(savedRevision!=""&&savedRevision!=key)Alert("与保存时的配置或图纸有变化，已单独记录进度。");
             else if(job.Done.Count>0)Alert("已完成 "+job.Done.Count+" / "+sheets.Layouts.Pages.Count+" 张。");
             else if(sheets.Constraints.Count>0)Alert(sheets.Constraints[0]);

@@ -78,7 +78,7 @@ namespace FactoryCompass {
             RoutingOptions(host);
             Tile(host,16,202,704,1,LineC);
             Label(host,"布局排列",16,214,76,32,13,Ice);
-            ChoiceList(host,94,214,203,32,new[]{"自动","普通排","共带 / 直连","短排续建","窄纬带"},lineUi.FormMode,k=>{lineUi.FormMode=k;Schedule();});
+            ChoiceList(host,94,214,203,32,new[]{"自动","普通排","共带 / 直连","短排续建","窄纬带","紧凑矩阵"},lineUi.FormMode,k=>{lineUi.FormMode=k;Schedule();});
             Label(host,"走向",372,214,70,32,13,Mute);
             ChoiceList(host,445,214,217,32,new[]{"左进右出","右进左出"},lineUi.ReverseLine?1:0,k=>{lineUi.ReverseLine=k==1;Schedule();});
             ButtonAt(host,"参考本地蓝图  "+(lineUi.LikeHistory?"开":"关"),16,384,174,32,delegate{lineUi.LikeHistory=!lineUi.LikeHistory;Schedule();},lineUi.LikeHistory?1:0,13);

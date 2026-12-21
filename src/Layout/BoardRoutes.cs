@@ -8,6 +8,11 @@ namespace FactoryCompass
         // All shelf builders run synchronously inside one cold search. Never
         // put routing scratch data on a Stock or a retained Pareto front.
         internal static IDisposable BeginRouting() { return new PatchBoard.Session(); }
+        // A joined tower panel may negotiate its crossings more aggressively.
+        // Never reuse such paths in the caller's regular two-deck cache.
+        internal static IDisposable BeginJointRouting(bool overflow,Func<bool> stop) {
+            return new PatchBoard.Session(overflow,stop);
+        }
 
         sealed partial class PatchBoard
         {
@@ -19,12 +24,16 @@ namespace FactoryCompass
                 readonly Dictionary<int, Solution> solutions = new Dictionary<int, Solution>();
                 int bytesLeft = 8 * 1024 * 1024;
                 internal int Hits { get; private set; }
+                internal readonly bool Overflow;
+                internal readonly Func<bool> Stop;
 
                 internal Session() { previous = session; session = this; }
+                internal Session(bool overflow,Func<bool> stop):this(){Overflow=overflow;Stop=stop;}
                 public void Dispose() { session = previous; }
 
                 internal string Solve(PatchBoard board)
                 {
+                    if(Stop!=null)return board.RouteAll();
                     // Hashes are a lookup hint only. Every match also checks
                     // dimensions, edge policy, ordered pins and both masks.
                     int key = board.IndexKey();
