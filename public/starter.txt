@@ -2,7 +2,7 @@
 Windows 64 位｜游戏测试版本 0.10.35.29659｜含 BepInEx 5.4.23.5
 
 先确认安装环境
-本包适合第一次安装 Mod 的玩家。已安装 BepInEx 或使用 r2modman 的玩家请改用单插件包，勿直接覆盖原有 BepInEx。
+本包适合第一次安装 Mod 的玩家。已手动安装 BepInEx 的玩家请改用单插件包。使用 r2modman 的玩家请在管理器中本地导入 Thunderstore 包。请勿覆盖原有 BepInEx。
 
 Steam 安装三步
 1. 退出游戏。在 Steam 库右键《戴森球计划》→ 管理 → 浏览本地文件。

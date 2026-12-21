@@ -5,7 +5,7 @@
 
 ---
 
-## 0.4.1 开发版 · 生产规划、诊断与定位
+## 0.4.1 · 统一生产规划、诊断与定位
 
 | 想做什么 | 从 F8 首页进入 |
 | --- | --- |
@@ -31,7 +31,9 @@
 
 用左侧「清单」保存或读取目标和公共设置，路径为 `BepInEx/config/FactoryCompass/Production.fcw`。保存会更新这一份本机清单，读取会替换当前工作区。新版清单可以读取第一步的旧文件，缺少配方的物品会跳过并提示。逐项进料和配方请随实际图纸保存。
 
-此分支包含 [0.4.0 紧凑矩阵](test/MatrixEngine.md) 和 [玩家场景修复](test/OfflinePlayerChecks.md)。下方已发布版本下载链接仍指向正式版。
+本版也包含[紧凑矩阵布局](test/MatrixEngine.md)和[玩家场景修复](test/OfflinePlayerChecks.md)。指定「紧凑矩阵」的产线方案使用 FC12 格式，需 v0.4.1 或更高版本打开。原生蓝图格式不变。
+
+[下载 v0.4.1](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.1) · [统一工作台测试记录](test/UnifiedProduction.md)
 
 ## 0.3.8 · 逐项进料、少塔合页与长图折行
 
