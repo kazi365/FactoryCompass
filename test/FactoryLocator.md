@@ -1,37 +1,29 @@
 # FactoryCompass 0.4.1 定位与诊断验收记录
 
-## 8da5cae 之后的轮换与切换修复
+## 0.4.1 站点快照
 
-Windows 普通槽位按不区分大小写的名称写入，读档兼容以前按原名保存的记录。自动保存成功后即使本站点临时文件写入失败，已有站点文件也跟随游戏移槽。目标文件存在时用替换写入。配置目录的 `autosave.history` 只记录最近四次轮换是否缺失快照，供旧版记录跨世界迁移及缺失判断。确认写入失败的那个槽不套用其他时间点的记录。目录整体不可写或升级前已经错位的记录无法保证恢复。
+使用 BepInEx 自带的 HarmonyX 观察游戏存读档方法的成功返回。以 `LoadCurrentGame` 和 `SaveCurrentGame` 的实际参数为准，Windows 普通槽位名忽略大小写。建造、拆除和分帧校验只改内存。另存和覆盖会写入当前完整快照，包括最后一座超市拆除后的空记录。
 
-- `DiagnosticClosedLoopChecks.ps1` 通过 144 项断言，含重名覆盖、旧版跨世界、移槽留下重复文件及一次临时写入失败。
-- `ShopSaveHookChecks.ps1` 核对本机游戏方法，隔离 HarmonyX 宿主通过 11 项检查。
-- `ProductionWorkspaceChecks.ps1` 通过 96 项断言，含两条线切换星球后各自恢复配方、分馏、设备、折叠、接口与页签。换星球清除本星供料决策和撤销记录，换存档清除旧路线。宽高、布局、塔供需、集装和预留翘曲器按行保留，读清单不会带入旧面板状态。
-- `ShopWorkbenchChecks.ps1` 和 `UiChecks.ps1` 通过。目标下拉框扣除箭头和内边距后需能放下三个汉字。
+站点仅使用插件配置目录中的 `<世界>.slot.<槽位>.shops` 和 `<世界>.auto0.shops` 至 `<世界>.auto3.shops`。未发布的其他格式不再读取。优先加载本档快照，即使该快照为空。仅当文件缺失时，回退开局时间、种子都相同且最近更新的快照，按实体、原型和坐标校验。损坏文件保留原件并记警告。
 
-## d96a2af 后的存档快照
-
-插件通过 BepInEx 自带的 HarmonyX 观察游戏方法的成功返回。读档使用 `LoadCurrentGame` 参数，站点增删和分帧校验只改内存。成功存档时按 `SaveCurrentGame` 参数写入完整快照，包括最后一座超市拆除后的空记录。另存和覆盖以当前世界为准。缺少对应文件时沿用同世界回退，文件损坏时保留原件并记警告。
-
-游戏先把普通自动存档写到临时文件，再从 0 到 3 轮换。站点临时文件不参与回退，`AutoSave` 成功返回后才随槽位轮转。旧版本的手动存档文件可直接读取，自动槽保留按旧哈希查找的兼容路径。
+`AutoSave` 成功后淘汰所有世界的 3 号快照，依次将 2、1、0 号移到下一槽，再放入本次快照。已有目标会被替换。插件临时快照写入失败时，已有快照仍随游戏轮转，缺失槽照常回退。临时文件不参与回退。目录整体不可写时无法保证轮换。
 
 | 变更文件 | 验证 |
 | --- | --- |
-| `build.ps1`、`src/Core/Assistant.cs`、`src/Monitor/ShopSaveHooks.cs`、`ShopSaveSession.cs` | 编译与程序集检查通过。`test/ShopSaveHookChecks.ps1` 读取游戏程序集元数据确认 5 个方法，`ShopSaveHookTests.cs` 在独立进程用实际 HarmonyX 补丁和模拟宿主通过 9 项检查，覆盖安装、原返回值、回调异常、轮换顺序和卸载。 |
-| `src/Monitor/PlacedSites.cs`、`ShopSiteRuntime.cs`、`ShopSites.cs` | `test/DiagnosticClosedLoopChecks.ps1`、`DiagnosticClosedLoopTests.cs`、`FactoryLocatorTests.cs` 共 133 项断言通过，含旧格式、跨世界、读取后名称不变、文件逐字节核对、无保存退出、退出与出错后保存、写盘和日志同时失败。 |
+| `src/Monitor/ShopSaveSession.cs`、`test/ShopSaveHookTests.cs` | `test/ShopSaveHookChecks.ps1` 确认 5 个游戏方法，隔离 HarmonyX 宿主通过 11 项检查，覆盖安装、原返回值、回调异常、轮换顺序和卸载。 |
+| `src/Monitor/ShopSiteRuntime.cs`、`ShopSites.cs`、`test/DiagnosticClosedLoopTests.cs`、`FactoryLocatorTests.cs` | `test/DiagnosticClosedLoopChecks.ps1` 共 143 项断言通过，含读档、另存、大小写覆盖、跨世界轮换、重复文件、写入失败后回退和分帧校验、空快照、退出与出错后保存。 |
 
 实机查看 `BepInEx/LogOutput.log`，以下为预期日志和复核步骤，离线测试未启动游戏。
 
 1. 玩 A 时手动保存，看到 `Shop sites: saved saveName=A`。另存 B，确认 A 的文件保持不变。
 2. 触发自动保存，依次看到 `saved saveName=_autosave_tmp` 与 `autosave committed saveName=_autosave_0`。再建一座超市并手动保存 A。读较早的自动存档，确认出现 `loaded saveName=_autosave_0` 和 `restored saveName=_autosave_0 source=exact`。载入 A 仍有后来建造的站点。
 3. 拆除后不覆盖 A，正常退出时若游戏执行退出保存，确认 `saved saveName=_lastexit_`。重新读 A 仍有该站点，读退出存档时已拆除。出错后保存对应 `_autosave_errored`，无需为测试人为制造游戏崩溃。
-4. 确认老档回退会显示 `source=fallback`，工厂加载前不误删，实体编号、原型或坐标不符时仅剔除当前内存记录。
+4. 在隔离沙盒阻止一次插件临时文件写入，再读缺失记录的自动档，确认有同世界快照时显示 `source=fallback`。工厂加载前不误删，实体编号、原型或坐标不符时仅剔除当前内存记录。
 
-## 历史记录 · 57e534f 后的存档与事件修复
+## 历史记录 · 8da5cae 之后的工作台切换修复
 
-`DiagnosticClosedLoopChecks.ps1` 更新后通过 119 项断言。新增覆盖同世界最新记录与旧哈希文件、不同种子或开局时间隔离、自动存档回退、空 B 另存到 A、覆盖时合并同编号站点、拆除后不复活、星球暂时不可用与四种事件及日志同时异常。构建与程序集检查通过。
-
-实机需分别读取自动存档、从无记录的 B 另存到 A、覆盖已有记录的 A，重启后核对成品箱、拆除项和跨星加载。旧格式只有文件名哈希，同世界回退依靠本地仍存在的存档文件名辨认旧记录，不读取存档内容。
+- `ProductionWorkspaceChecks.ps1` 通过 96 项断言，含两条线切换星球后各自恢复配方、分馏、设备、折叠、接口与页签。换星球清除本星供料决策和撤销记录，换存档清除旧路线。宽高、布局、塔供需、集装和预留翘曲器按行保留，读清单不会带入旧面板状态。
+- `ShopWorkbenchChecks.ps1` 和 `UiChecks.ps1` 通过。目标下拉框扣除箭头和内边距后需能放下三个汉字。
 
 ## 初版记录
 

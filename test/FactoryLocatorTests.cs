@@ -8,7 +8,7 @@ using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         string testPath;
-        static string SiteRoot,SiteSaveFolder;
+        static string SiteRoot;
         readonly List<string> messages=new List<string>();
         int siteWarnings;
         bool brokenLogger;
@@ -40,22 +40,25 @@ namespace FactoryCompass {
             string root=SiteRoot;
             Func<string,string> hash=PlanSpec.Hash;
             Func<string,string> slot=name=>ShopArchive.Slot(root,10,11,name,hash);
-            Func<string,string> source=name=>ShopArchive.Source(root,10,11,name,hash,root);
+            Func<string,string> source=name=>ShopArchive.Source(root,10,11,name,hash);
             string a=slot("A"),b=slot("B"),auto=slot(GameSave.AutoSave0);
-            string legacy=Path.Combine(root,hash(ShopArchive.Identity(10,11,"Legacy"))+".shops");
             Func<int,ShopSite> site=id=>{
                 var e=f.entityPool[id];
                 var s=new ShopSite{Planet=f.planet.id,Id=id,Products=pendingShelves};
                 s.Members.Add(id,new SiteMember{Entity=id,Position=e.pos,Proto=e.protoId,Site=s});
                 return s;
             };
-            ShopArchive.Save(legacy,new[]{site(3)});File.WriteAllText(Path.Combine(root,"Legacy.dsv"),"");
-            check(source("Legacy")==legacy&&source("B")==legacy,"old hash-only main slot via local save names");
-            ShopArchive.Save(a,new[]{site(3)});ShopArchive.Save(b,new[]{site(4)});
-            File.SetLastWriteTimeUtc(legacy,DateTime.UtcNow.AddMinutes(-5));
-            File.SetLastWriteTimeUtc(b,DateTime.UtcNow.AddMinutes(-3));
             ShopArchive.Save(ShopArchive.Slot(root,10,22,"Other",hash),new[]{site(5)});
             ShopArchive.Save(ShopArchive.Slot(root,9,11,"Earlier",hash),new[]{site(5)});
+            string world=hash(ShopArchive.Identity(10,11,""));
+            File.WriteAllText(Path.Combine(root,world+".other.shops"),"unrelated file");
+            File.WriteAllText(Path.Combine(root,world+".auto4.shops"),"not a game slot");
+            ReadSlot("B");
+            check(shops.Count==0&&!siteReadFailed&&messages.Last().Contains("source=empty"),
+                "only numbered or named snapshots for the same world are eligible");
+            ShopArchive.Save(a,new[]{site(3)});ShopArchive.Save(b,new[]{site(4)});
+            File.SetLastWriteTimeUtc(a,DateTime.UtcNow.AddMinutes(-2));
+            File.SetLastWriteTimeUtc(b,DateTime.UtcNow.AddMinutes(-3));
             check(source("B")==b&&source(GameSave.AutoSave0)==a,"own slot then newest matching creation time and seed");
             ReadSlot(GameSave.AutoSave0);
             check(shops.Count==1&&shops.ContainsKey(3)&&!File.Exists(auto),"fallback validated in memory only");
@@ -125,32 +128,28 @@ namespace FactoryCompass {
             check(siteWarnings==warnings+1&&main.SequenceEqual(File.ReadAllBytes(a))&&shops.Count==2,
                 "save and logger failure cannot escape the postfix or change a game result");
             AfterGameSave("B",true);check(ShopArchive.Load(b).Count==2,"next successful save can write again");
-            RecoveryChecks(site,check);
+            RecoveryChecks(f,site,check);
             var prior=GameMain.data;
             GameMain.data=(GameData)FormatterServices.GetUninitializedObject(typeof(GameData));
             GameMain.data.gameDesc=prior.gameDesc;
             EnsureSiteSession();check(shops.Count==0,"a new game cannot reuse the last loaded slot");
             GameMain.data=prior;StopWatchingBuild();
         }
-        void RecoveryChecks(Func<int,ShopSite> site,Action<bool,string> check){
+        void RecoveryChecks(PlanetFactory f,Func<int,ShopSite> site,Action<bool,string> check){
             string parent=SiteRoot;
             string folder=Path.Combine(parent,"rotation");
-            SiteRoot=SiteSaveFolder=folder;
+            SiteRoot=folder;
             Func<string,string> slot=name=>ShopArchive.Slot(folder,10,11,name,PlanSpec.Hash);
-            Func<int,string,string> old=(seed,name)=>Path.Combine(folder,
-                PlanSpec.Hash(ShopArchive.Identity(10,seed,""))+"."+PlanSpec.Hash(ShopArchive.Identity(10,seed,name))+".shops");
             try{
-                ShopArchive.Save(old(11,"MiXeD"),new[]{site(3)});
+                ShopArchive.Save(slot("MiXeD"),new[]{site(3)});
                 ShopArchive.Save(slot("B"),new[]{site(4)});
                 ReadSlot("MiXeD");
-                check(shops.ContainsKey(3),"d96a2af mixed-case manual slot is still readable");
+                check(shops.ContainsKey(3),"mixed-case manual slot is readable");
                 ReadSlot("B");AfterGameSave("mixed",true);
                 if(Path.DirectorySeparatorChar=='\\'){
                     ReadSlot("MiXeD");
-                    check(shops.ContainsKey(4)&&slot("mixed")==slot("MiXeD"),"Windows case-only overwrite supersedes legacy file");
+                    check(shops.ContainsKey(4)&&slot("mixed")==slot("MiXeD"),"Windows case-only overwrite updates the same snapshot");
                 }
-                ShopArchive.Save(old(22,GameSave.AutoSave0),new[]{site(3)});
-                ShopArchive.Save(old(22,GameSave.AutoSave1),new[]{site(5)});
                 // A partial rotation left two copies and an abandoned temp file.
                 string zero=slot(GameSave.AutoSave0),one=slot(GameSave.AutoSave1),two=slot(GameSave.AutoSave2);
                 ShopArchive.Save(zero,new[]{site(3)});ShopArchive.Save(one,new[]{site(5)});
@@ -161,12 +160,6 @@ namespace FactoryCompass {
                 ReadSlot("B");AfterGameSave(GameSave.AutoSaveTmp,true);AfterAutoSave(true);
                 check(ShopArchive.Load(zero).Single().Id==4&&ShopArchive.Load(one).Single().Id==3&&
                     ShopArchive.Load(two).Single().Id==3,"interrupted rotation with duplicate snapshots can advance");
-                GameMain.data.gameDesc.galaxySeed=22;
-                ReadSlot(GameSave.AutoSave1);
-                check(shops.ContainsKey(3),"another world's legacy slot zero follows global rotation");
-                ReadSlot(GameSave.AutoSave2);
-                check(shops.ContainsKey(5),"another world's legacy slot one follows global rotation");
-                GameMain.data.gameDesc.galaxySeed=11;
                 ReadSlot("B");int warnings=siteWarnings;
                 // Keep the game successful while the plugin's temporary archive fails.
                 SiteRoot=zero;
@@ -174,19 +167,28 @@ namespace FactoryCompass {
                 AfterAutoSave(true);
                 check(siteWarnings>warnings&&!File.Exists(zero)&&ShopArchive.Load(one).Single().Id==4&&
                     ShopArchive.Load(two).Single().Id==3,"failed stage still moves existing slots");
+                File.SetLastWriteTimeUtc(two,DateTime.UtcNow.AddMinutes(5));
+                byte[] latest=File.ReadAllBytes(two);
                 ReadSlot(GameSave.AutoSave0);
-                check(shops.Count==0&&!siteReadFailed&&messages.Last().Contains("source=empty"),
-                    "failed slot cannot impersonate the previous autosave or block later saves");
+                check(shops.ContainsKey(3)&&!siteReadFailed&&!File.Exists(zero)&&messages.Last().Contains("source=fallback"),
+                    "failed slot falls back to the newest same-world snapshot without writing");
+                var original=f.entityPool[3];f.entityPool[3].pos.x+=5;
+                try{
+                    ReadSlot(GameSave.AutoSave0);
+                    check(shops.Count==0&&latest.SequenceEqual(File.ReadAllBytes(two))&&!File.Exists(zero),
+                        "fallback validates coordinates and prunes stale members only in memory");
+                }finally{f.entityPool[3]=original;}
                 ReadSlot("B");AfterGameSave(GameSave.AutoSaveTmp,true);AfterAutoSave(true);
                 ReadSlot(GameSave.AutoSave2);
                 check(shops.ContainsKey(4)&&messages.Last().Contains("source=exact"),"successful save after a write failure preserves slot alignment");
                 ReadSlot(GameSave.AutoSave1);
-                check(!shops.ContainsKey(4),"the failed slot moves with the game");
+                check(!File.Exists(one)&&shops.ContainsKey(3)&&messages.Last().Contains("source=fallback"),
+                    "a gap shifted to slot one still uses the newest same-world snapshot");
                 ReadSlot(GameSave.AutoSave0);
                 check(shops.ContainsKey(4)&&!siteReadFailed,"healthy current slot readable after a failed write");
             }finally{
-                StopWatchingBuild();GameMain.data.gameDesc.galaxySeed=11;
-                SiteRoot=SiteSaveFolder=parent;
+                StopWatchingBuild();
+                SiteRoot=parent;
                 if(Directory.Exists(folder)){
                     foreach(string path in Directory.GetFiles(folder))File.Delete(path);
                     Directory.Delete(folder);

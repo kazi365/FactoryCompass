@@ -33,7 +33,7 @@ namespace FactoryCompass {
         internal static string Saved,Rotated;
         internal static bool RejectStage;
         internal static string Slot(string root,long created,int seed,string name,Func<string,string> hash){return name;}
-        internal static string Source(string root,long created,int seed,string name,Func<string,string> hash,string folder){return null;}
+        internal static string Source(string root,long created,int seed,string name,Func<string,string> hash){return null;}
         internal static void Save(string path,IEnumerable<int> entries){
             if(path=="readonly"||RejectStage&&path==GameSave.AutoSaveTmp)throw new IOException("read-only test");
             Saved=path;
@@ -41,7 +41,7 @@ namespace FactoryCompass {
         internal static void Rotate(string root,long created,int seed,string stage){Rotated=stage;}
     }
     public sealed partial class Assistant {
-        const string SiteRoot="",SiteSaveFolder="";
+        const string SiteRoot="";
         readonly Dictionary<int,int> shops=new Dictionary<int,int>();
         WeakReference siteSession;
         bool siteReadFailed;

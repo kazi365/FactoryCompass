@@ -66,7 +66,7 @@ namespace FactoryCompass {
             if(name==null){OpenSiteSession(null);return;} // New game. No previous slot to inherit.
             try{
                 string path=ShopArchive.Slot(SiteRoot,registryCreated,registrySeed,name,PlanSpec.Hash);
-                string source=ShopArchive.Source(SiteRoot,registryCreated,registrySeed,name,PlanSpec.Hash,SiteSaveFolder);
+                string source=ShopArchive.Source(SiteRoot,registryCreated,registrySeed,name,PlanSpec.Hash);
                 OpenSiteSession(source);
                 if(!siteReadFailed)TraceSlot("restored saveName="+name+" source="+
                     (!File.Exists(source)?"empty":source==path?"exact":"fallback")+" sites="+shops.Count);

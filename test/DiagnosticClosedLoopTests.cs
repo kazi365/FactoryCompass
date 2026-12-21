@@ -53,7 +53,7 @@ namespace FactoryCompass {
             GameMain.localPlanet=f.planet;f.planet.factory=f;
             GameMain.mainPlayer.blueprint=(BlueprintData)FormatterServices.GetUninitializedObject(typeof(BlueprintData));
             pendingShelves=new[]{GameIds.Hydrogen,GameIds.Gear};
-            SiteRoot=SiteSaveFolder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+            SiteRoot=System.IO.Path.Combine(System.IO.Path.GetTempPath(),Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(SiteRoot);
             GameMain.data.gameDesc=(GameDesc)FormatterServices.GetUninitializedObject(typeof(GameDesc));
             GameMain.data.gameDesc.creationTime=new DateTime(10);GameMain.data.gameDesc.galaxySeed=11;
@@ -93,8 +93,8 @@ namespace FactoryCompass {
             }finally{
                 StopWatchingBuild();
                 siteOwner=null;
-                foreach(var file in System.IO.Directory.GetFiles(SiteSaveFolder))System.IO.File.Delete(file);
-                System.IO.Directory.Delete(SiteSaveFolder);
+                foreach(var file in System.IO.Directory.GetFiles(SiteRoot))System.IO.File.Delete(file);
+                System.IO.Directory.Delete(SiteRoot);
                 GameMain.localPlanet=null;
             }
         }

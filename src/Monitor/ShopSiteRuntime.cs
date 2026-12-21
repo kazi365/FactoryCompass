@@ -7,7 +7,6 @@ using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         static string SiteRoot {get{return Path.Combine(Paths.ConfigPath,"FactoryCompass");}}
-        static string SiteSaveFolder {get{return GameConfig.gameSaveFolder;}}
         void SiteInfo(string message){Logger.LogInfo(message);}
         void SiteWarning(string message){Logger.LogWarning(message);}
         float nextSiteCheck;
