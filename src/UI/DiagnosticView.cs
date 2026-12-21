@@ -5,22 +5,63 @@ using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
 
+        IEnumerator<int> diagnosticSample;
+        PlanetFactory samplingFactory;
+        void ResetDiagnosticSample(){
+            if(diagnosticSample!=null)diagnosticSample.Dispose();
+            diagnosticSample=null;samplingFactory=null;
+            diagnosticsUi.Scan=new FactoryScan();diagnosticsUi.DiagnosticBalance=null;
+            focus.Clear();rankedCount=0;SelectIssue(null,true);
+        }
         void OpenScan(){
-            scanDetails=false;selectedIssue=null;diagnosticStock=false;diagnosticIndex=0;
-            diagnosticsUi.Scan=new FactoryScan();diagnosticsUi.DiagnosticTab=0;Top("scan");
+            scanDetails=false;ResetDiagnosticSample();
+            diagnosticsUi.DiagnosticTab=0;Top("scan");
             ReadScan();ShowMonitor(MonitorTab.Diagnostics);
         }
         void ReadScan(){
-            if(diagnosticsUi.Scan==null)diagnosticsUi.Scan=new FactoryScan();
             diagnosticsUi.ScanTime=Time.unscaledTime+1.35f;
             var f=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
-            if(f==null){if(diagnosticsUi.Scan.Factory!=null){diagnosticsUi.Scan=new FactoryScan();Dirty();}return;}
-            var last=diagnosticsUi.Scan.Factory;
-            int prev=diagnosticsUi.Scan.Samples;
-            diagnosticsUi.Scan.Read(f,GameMain.gameTick);
-            if(diagnosticsUi.Scan.Samples==prev&&last==diagnosticsUi.Scan.Factory)return;
-            if(diagnosticsUi.Scan.Samples==1||diagnosticsUi.DiagnosticBalance==null||diagnosticsUi.Scan.Samples%6==0)diagnosticsUi.DiagnosticBalance=ReadPlanet();
-            Dirty();
+            if(diagnosticsUi.Scan==null||samplingFactory!=f||diagnosticsUi.Scan.Factory!=null&&diagnosticsUi.Scan.Factory!=f){
+                ResetDiagnosticSample();samplingFactory=f;Dirty();
+            }
+            if(f==null||diagnosticSample!=null||!diagnosticsUi.Scan.Due(f,GameMain.gameTick))return;
+            diagnosticSample=CollectDiagnostics(f,GameMain.gameTick).GetEnumerator();
+        }
+        IEnumerable<int> CollectDiagnostics(PlanetFactory f,long tick){
+            var next=new FactoryScan();var balance=new PlantBalance();
+            var types=planner.Recipes.Values.SelectMany(v=>v).Concat(planner.Loops.Values)
+                .GroupBy(q=>q.Id).ToDictionary(q=>q.Key,q=>q.First());
+            var speeds=planner.Machines.Values.SelectMany(q=>q).GroupBy(m=>m.Id).ToDictionary(q=>q.Key,q=>q.First().Speed);
+            Action<int,int> register=(entity,recipe)=>{
+                if(entity<1||entity>=f.entityCursor||f.entityPool[entity].id!=entity)return;
+                Formula form;double speed;
+                if(types.TryGetValue(recipe,out form)&&speeds.TryGetValue(f.entityPool[entity].protoId,out speed))
+                    balance.Count(form,speed);
+            };
+            foreach(var step in next.Sample(f,tick,diagnosticsUi.Scan,register))yield return step;
+            if(next.Samples==0)yield break;
+            yield return 0;
+            diagnosticsUi.Scan=next;diagnosticsUi.DiagnosticBalance=balance;
+            UpdateFocus(next);Dirty();
+        }
+        void DiagnosticTick(long deadline){
+            if(worldRead!=null){
+                if(!visible||!ViewingMonitor(MonitorTab.Supply)||!Here(reportSession)){
+                    worldRead.Dispose();worldRead=null;
+                }else ScanBudget.Step(ref worldRead,deadline);
+            }
+            bool priority=ViewingMonitor(MonitorTab.Diagnostics);
+            if(!visible||!World.Playing||!priority&&!ViewingMonitor(MonitorTab.Acceptance)){
+                if(samplingFactory!=null&&(!visible||!World.Playing||!trail.Contains(Page.Monitor)&&page!=Page.Monitor))
+                    ResetDiagnosticSample();
+                return;
+            }
+            var f=GameMain.localPlanet==null?null:GameMain.localPlanet.factory;
+            if(samplingFactory!=f||diagnosticsUi.Scan==null)ReadScan();
+            if(diagnosticCamera.Dragging)return;
+            if(priority&&inventoryRead!=null)ScanBudget.Step(ref inventoryRead,deadline);
+            ScanBudget.Step(ref diagnosticSample,deadline);
+            if(priority&&diagnosticCamera.Tick(deadline))Dirty();
         }
         double Shortage(int id){
             return diagnosticsUi.DiagnosticBalance==null?0:Math.Max(0,PlantBalance.At(diagnosticsUi.DiagnosticBalance.Use,id)-PlantBalance.At(diagnosticsUi.DiagnosticBalance.Make,id));
@@ -102,6 +143,9 @@ namespace FactoryCompass {
         void ScanView(){
             Section("工厂诊断",diagnosticsUi.Scan.Factory==null?"只读检查":"本星  ·  采样 "+diagnosticsUi.Scan.Samples+" 次");
             if(diagnosticsUi.Scan.Factory==null){
+                if(diagnosticSample!=null){
+                    Center(body,"正在分帧检查本星设施…",45,246,814,56,19,Teal);return;
+                }
                 Icon(body,GameIds.Dispenser,413,165,78);
                 Center(body,"降落到行星，再打开工厂诊断",45,246,814,56,22,Ice,true);
                 Center(body,"连续观察供电、等料、积货和配送。选择缺少的零件可直接规划产线。",42,309,820,49,16,Mute);

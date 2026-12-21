@@ -51,6 +51,21 @@ namespace FactoryCompass {
         internal string Tip;
         internal readonly List<int> Entities=new List<int>();
         internal int Supplier;
+        readonly Dictionary<int,double> losses=new Dictionary<int,double>();
+        internal int Affected {get{return losses.Count;}}
+        internal double Lost {get;private set;}
+        internal void Include(int id,double rate){
+            double prior;losses.TryGetValue(id,out prior);
+            losses[id]=Math.Max(prior,rate);Lost+=losses[id]-prior;
+        }
+        internal void Include(FocusIssue issue){
+            foreach(var entry in issue.losses)Include(entry.Key,entry.Value);
+        }
+        // A significant production loss can move an issue up two urgency
+        // levels. Preserve the safety of the power-first ordering.
+        internal double Urgency {
+            get{return Priority-(Priority<3?0:Math.Min(2,Math.Log10(1+Lost/30.0+Affected/10.0)));}
+        }
         internal bool Same(FocusIssue other){
             return other!=null&&other.Kind==Kind&&other.Item==Item&&other.Product==Product;
         }
@@ -66,7 +81,8 @@ namespace FactoryCompass {
                 case Fault.Drone:case Fault.Vessel:case Fault.Delivery:return 4;
                 case Fault.Matrix:return 5;
                 case Fault.Input:return 6;
-                case Fault.Warper:return 7;
+                case Fault.Blocked:return 7;
+                case Fault.Warper:return 8;
                 default:return 8;
             }
         }
@@ -76,7 +92,15 @@ namespace FactoryCompass {
         // This is a lead to check, not proof of belt connectivity.
         internal static List<FocusIssue> Rank(IEnumerable<Observation> samples,
             IDictionary<int,int> producers,bool grid,Func<int,bool> inGrid){
-            var rows=samples.Where(o=>o.Hits>=3&&o.Kind!=Fault.Other&&o.Kind!=Fault.Blocked)
+            var all=samples.ToList();
+            var waiting=new HashSet<int>(all.Where(o=>o.Kind==Fault.Input||o.Kind==Fault.Matrix).Select(o=>o.Item));
+            var blocked=new HashSet<int>();
+            foreach(var g in all.Where(o=>o.Kind==Fault.Blocked&&o.Hits>=3).GroupBy(o=>o.Item)){
+                int count;
+                if(!waiting.Contains(g.Key)&&producers.TryGetValue(g.Key,out count)&&count>0&&
+                    g.Select(o=>o.Entity).Distinct().Count()==count)blocked.Add(g.Key);
+            }
+            var rows=all.Where(o=>o.Hits>=3&&o.Kind!=Fault.Other&&(o.Kind!=Fault.Blocked||blocked.Contains(o.Item)))
                 .OrderBy(o=>o.Entity).ThenBy(o=>o.Item).ToList();
             var upstream=new Dictionary<int,int>();
             foreach(var set in rows.Where(o=>o.Kind==Fault.Input).GroupBy(o=>o.Product)){
@@ -94,6 +118,7 @@ namespace FactoryCompass {
                     Kind=group.Key.Kind,Item=group.Key.Item,Product=group.Key.Product,
                     Priority=Priority(group.Key.Kind),Tip=first.Tip,Supplier=first.Related};
                 issue.Entities.AddRange(group.Select(o=>o.Entity).Distinct());
+                foreach(var signal in group)issue.Include(signal.Entity,signal.Lost);
                 if(issue.Kind!=Fault.Grid)issues.Add(issue);
             }
             var roots=issues.Where(i=>i.Kind==Fault.Input).ToDictionary(i=>i.Item);
@@ -107,16 +132,16 @@ namespace FactoryCompass {
                 if(!roots.TryGetValue(root,out lead))continue;
                 lead.Downstream=issue.Kind==Fault.Matrix||lead.Downstream==0?issue.Item:lead.Downstream;
                 lead.Priority=Math.Min(lead.Priority,issue.Priority);
-                hidden.Add(issue);
+                lead.Include(issue);hidden.Add(issue);
             }
             // A tower and machines waiting for the same item share one card.
             foreach(var issue in issues.Where(i=>i.Kind==Fault.Range||i.Kind==Fault.Drone||i.Kind==Fault.Vessel||i.Kind==Fault.Delivery)){
                 FocusIssue wait;
                 if(!roots.TryGetValue(issue.Item,out wait))continue;
-                issue.Downstream=wait.Downstream;hidden.Add(wait);
+                issue.Downstream=wait.Downstream;issue.Include(wait);hidden.Add(wait);
             }
-            return issues.Where(i=>!hidden.Contains(i)).OrderBy(i=>i.Priority)
-                .ThenByDescending(i=>i.Entities.Count).ThenBy(i=>i.Item).ThenBy(i=>i.Product).ToList();
+            return issues.Where(i=>!hidden.Contains(i)).OrderBy(i=>i.Urgency)
+                .ThenByDescending(i=>i.Lost).ThenByDescending(i=>i.Affected).ThenBy(i=>i.Item).ThenBy(i=>i.Product).ToList();
         }
     }
 }

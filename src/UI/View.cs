@@ -48,6 +48,7 @@ namespace FactoryCompass {
         void Back() {
             if(CloseFlyout())return;
             if(page==Page.Home) {Hide();return;}
+            if(page==Page.Locate&&CloseLocationDetail())return;
             if(page==Page.Calc && lineUi.Tab==PlanTab.Logistics && lineUi.Detail!=LogisticsDetail.None) {
                 lineUi.Detail=LogisticsDetail.None; Dirty(); return;
             }
@@ -278,8 +279,8 @@ namespace FactoryCompass {
             ButtonAt(body,"关闭   "+toggle.Value,w-110,13,90,33,Hide,0,13);
             Field(worldFilter,ViewingMonitor(MonitorTab.Supply));
             Field(quickFind,page==Page.Home);
-            Field(locationQuery,page==Page.Locate);
-            if(page==Page.Locate&&focusLocationSearch){
+            Field(locationQuery,page==Page.Locate&&!locatingShops);
+            if(page==Page.Locate&&!locatingShops&&focusLocationSearch){
                 focusLocationSearch=false;locationQuery.Select();locationQuery.ActivateInputField();
             }
             Field(mallSearch,page==Page.Choose);

@@ -265,7 +265,14 @@ namespace FactoryCompass {
         void PreviewPage(BlueprintData source) {
             string reason=PasteBlock(new Entry{Count=source.buildings.Length});
             if(reason!="") {Alert(reason);return;}
-            pendingShop=sheets!=null&&sheets.IntegratedMall&&sheets.Layouts.Pages.Contains(source);
+            pendingShelves=null;
+            if(sheets!=null&&sheets.IntegratedMall&&sheets.Layouts.Pages.Contains(source)){
+                // Restored page sets carry the original order, but do not
+                // recreate the planner's temporary shelf capacity table.
+                pendingShelves=sheets.Shelf.Keys.ToArray();
+                if(pendingShelves.Length==0&&hasJob&&job.Pages==sheets)
+                    pendingShelves=PlanSpec.Parse(job.Spec).Orders.Keys.ToArray();
+            }
             rotating=0;pendingLayout=CheckCopy(source);pendingFrame=Time.frameCount+2;Hide();
         }
         void BeginLayout(BlueprintData bp) {
@@ -275,7 +282,7 @@ namespace FactoryCompass {
                 if(block!="") {Show();Alert(block);return;}
                 if(bp.buildings.Any(z=>!World.Item(z.itemId) || z.recipeId>0 && !World.Known(z.recipeId))) {Show(); Alert("科技有变化，请返回并重新选型。");return;}
                 GameMain.mainPlayer.controller.OpenBlueprintPasteMode(bp,"",true);
-                WatchPlacement(pendingShop);
+                WatchPlacement(pendingShelves);
                 if(rotating!=0)GameMain.mainPlayer.controller.actionBuild.blueprintPasteTool.yaw=rotating;rotating=0;
             } catch(Exception ex) {Show();Alert("预览未能打开  "+ex.Message);Logger.LogWarning(ex);}
         }

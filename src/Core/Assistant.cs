@@ -164,6 +164,7 @@ namespace FactoryCompass {
                 var data=e.Load(); var reason=PasteBlock(e);
                 if(reason!="") { Show(); Alert(reason); return; }
                 GameMain.mainPlayer.controller.OpenBlueprintPasteMode(data,e.Full,true);
+                WatchSavedShop(e);
             } catch(Exception ex) { Show(); Alert("预览未打开  "+ex.Message); Logger.LogWarning(ex); }
         }
     }

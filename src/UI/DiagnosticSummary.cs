@@ -8,6 +8,10 @@ namespace FactoryCompass {
         bool scanDetails,diagnosticStock;
         int diagnosticIndex;
         FocusIssue selectedIssue;
+        readonly List<FocusIssue> focus=new List<FocusIssue>();
+        int rankedCount;
+        List<FactoryPlace> devices=new List<FactoryPlace>(),stock=new List<FactoryPlace>();
+        IEnumerator<int> inventoryRead;
         static int Subject(FocusIssue issue){
             return issue.Kind==Fault.GeneratorFuel&&issue.Product==issue.Item?0:issue.Item;
         }
@@ -23,42 +27,66 @@ namespace FactoryCompass {
                 case Fault.Drone:return name+"   ·   缺运输机";
                 case Fault.Delivery:return name+"   ·   配送箱缺货";
                 case Fault.Warper:return count+" 座星际塔缺翘曲器";
+                case Fault.Blocked:return name+"   ·   出料堵塞";
                 case Fault.Matrix:return count+" 台研究站缺"+name;
                 default:return count+" 台设备等"+name;
             }
         }
         string IssueReason(FocusIssue issue){
+            if(issue.Downstream>0)return "因此 "+World.Name(issue.Downstream)+" 也停工 · 先补 "+World.Name(issue.Item);
             switch(issue.Kind){
                 case Fault.GeneratorFuel:return Subject(issue)>0?"检查"+World.Name(issue.Item)+"供料和分拣器":"未检测到燃料，检查燃料入口";
                 case Fault.Grid:return diagnosticsUi.Scan.PowerIssue.Basis+"   ·   "+diagnosticsUi.Scan.PowerIssue.Count+" 个电网";
                 case Fault.Input:
-                    if(issue.Downstream>0)return World.Name(issue.Downstream)+"也在等料，先查上游";
                     double gap=Shortage(issue.Item);
                     return gap>0?"本星名义缺口 "+Num(gap)+" / 分，先核对实际供料":"检查进料带、分拣器和上游库存";
                 case Fault.Unpowered:return "检查电塔覆盖及设备所在电网";
                 default:return issue.Tip;
             }
         }
-        void SelectIssue(FocusIssue issue){
-            selectedIssue=issue;diagnosticStock=false;diagnosticIndex=0;
-            diagnosticCamera.Entity=0;diagnosticCamera.Zoom=1;
+        void SelectIssue(FocusIssue issue,bool refresh=false){
+            if(!refresh&&issue==selectedIssue)return;
+            if(inventoryRead!=null){inventoryRead.Dispose();inventoryRead=null;}
+            if(issue==null||!issue.Same(selectedIssue)){
+                diagnosticStock=false;diagnosticIndex=0;devices.Clear();stock.Clear();
+                diagnosticCamera.Reset();diagnosticCamera.Zoom=1;
+            }
+            selectedIssue=issue;
+            if(issue!=null)inventoryRead=InspectIssue(diagnosticsUi.Scan.Factory,issue).GetEnumerator();
+        }
+        IEnumerable<int> InspectIssue(PlanetFactory factory,FocusIssue choice){
+            var targets=new List<FactoryPlace>();var found=new List<FactoryPlace>();
+            int item=Subject(choice),n=0;
+            foreach(int id in choice.Entities){
+                if((n++&31)==0)yield return 0;
+                var point=FactoryPlace.At(factory,id,item,PlaceKind.Fault);
+                if(point!=null)targets.Add(point);
+            }
+            if(item>0)foreach(var step in FactoryLocations.Scan(factory,item,found,true))yield return step;
+            stock=FactoryPlace.Ranked(found,LocalId,GameMain.mainPlayer.position,false)
+                .OrderByDescending(p=>p.Entity==choice.Supplier).ToList();
+            devices=targets;
+            if(stock.Count==0)diagnosticStock=false;
+            Dirty();
+        }
+        void UpdateFocus(FactoryScan scan){
+            var ranked=DiagnosticPriority.Rank(scan.Observations,scan.ProducerCounts,scan.GridSamples>=3,
+                id=>FactoryScan.HasDeficit(scan.Factory,id));
+            rankedCount=ranked.Count;focus.Clear();focus.AddRange(ranked.Take(3));
+            var current=focus.FirstOrDefault(f=>f.Same(selectedIssue));
+            SelectIssue(current??focus.FirstOrDefault(),true);
         }
         void PriorityView(){
             var scan=diagnosticsUi.Scan;
-            var ranked=DiagnosticPriority.Rank(scan.Sustained,scan.ProducerCounts,scan.GridSamples>=3,
-                id=>FactoryScan.HasDeficit(scan.Factory,id));
-            var focus=ranked.Take(3).ToList();
-            var current=focus.FirstOrDefault(f=>f.Same(selectedIssue));
-            if(current==null)SelectIssue(focus.FirstOrDefault());else selectedIssue=current;
             Title(body,"优先处理",24,68,155,36,19);
-            Right(body,ranked.Count>3?"另有 "+(ranked.Count-3)+" 项   ·   查看全部":"本星  ·  连续三次采样",201,70,264,32,13,Mute);
+            Right(body,rankedCount>3?"另有 "+(rankedCount-3)+" 项":"本星  ·  连续三次采样",201,70,264,32,13,Mute);
             ButtonAt(body,"查看全部  ›",23,516,147,45,()=>{scanDetails=true;Top("scan");Dirty();},0,15);
             ButtonAt(body,"重新采样",180,516,121,45,OpenScan,0,14);
             if(focus.Count==0){
                 var empty=Border(body,23,124,858,348,Ink,LineC,8);
                 Icon(empty,GameIds.TeslaTower,397,77,63);
                 Center(empty,scan.Samples<3?"正在确认持续异常…":"暂时没有优先处理项",30,151,798,47,21,Teal,true);
-                Center(empty,"供电、供料与配送会持续采样，积货与带路密度保留在全部详情。",23,209,812,36,14,Mute);
+                Center(empty,"持续采样供电、供料与配送，全线出料堵塞时也会提示。",23,209,812,36,14,Mute);
                 ButtonAt(body,"查产线 / 库存",690,516,191,45,()=>OpenLocator(""),1,15);
                 return;
             }
@@ -68,19 +96,16 @@ namespace FactoryCompass {
                 var row=Border(body,23,113+i*81,442,74,active?Selected:Panel,active?CyanLine:LineC,7);
                 int icon=issue.Kind==Fault.GeneratorFuel?issue.Product:issue.Item>0?issue.Item:GameIds.TeslaTower;
                 Icon(row,icon,13,17,38);
-                Title(row,IssueTitle(issue),64,6,344,32,17);
-                Label(row,IssueReason(issue),64,37,360,28,13,active?Ice:Mute);
+                Title(row,IssueTitle(issue),64,2,365,25,16);
+                string impact=issue.Affected+" 台受影响   ·   "+(issue.Lost>0?
+                    "估计少产 "+Num(issue.Lost)+" 件 / 分":"每分钟少产量待定");
+                Label(row,impact,64,26,365,22,13,Gold);
+                Label(row,IssueReason(issue),64,48,365,22,13,active?Ice:Mute);
                 if(active)Tile(row,1,12,3,50,Teal);
                 ActionOn(row,()=>{SelectIssue(issue);Dirty();});
             }
             var choice=selectedIssue;
             int item=Subject(choice);
-            var devices=choice.Entities.Select(id=>FactoryPlace.At(scan.Factory,id,item,PlaceKind.Fault)).Where(p=>p!=null).ToList();
-            var stock=new List<FactoryPlace>();
-            if(item>0)FactoryLocations.Read(scan.Factory,item,stock,true);
-            stock=FactoryPlace.Ranked(stock,LocalId,GameMain.mainPlayer.position,false)
-                .OrderByDescending(p=>p.Entity==choice.Supplier).ToList();
-            if(stock.Count==0)diagnosticStock=false;
             var advice=Border(body,23,365,442,130,Ink,LineC,7);
             Label(advice,"下一步",14,7,163,27,13,Blue,TextAnchor.MiddleLeft,true);
             string action=choice.Kind==Fault.Range?"核对最近的有货供货塔，在有运输机的一端提高运输范围。":
@@ -103,7 +128,7 @@ namespace FactoryCompass {
                 diagnosticStock?1:0,k=>{diagnosticStock=k==1;diagnosticIndex=0;Dirty();});
             else Center(map,scan.Factory.planet.displayName+"  ·  异常设备",12,7,375,38,15,Ice,true);
             if(points.Count==0){
-                Center(map,"暂无可标记的设备",10,162,379,53,16,Mute);return;
+                Center(map,inventoryRead!=null?"正在核对设备和库存…":"暂无可标记的设备",10,162,379,53,16,Mute);return;
             }
             diagnosticIndex=Math.Min(diagnosticIndex,points.Count-1);
             var point=points[diagnosticIndex];

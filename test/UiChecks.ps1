@@ -74,5 +74,35 @@ foreach ($entry in 'DashboardCard(0,"生产规划"','DashboardCard(1,"工厂诊�
         'Go(Page.Locate)','FactoryLocations.Current(site)','LocationTick();','PlanetFactory.onFactoryBuildEntity-=SiteComplete;') {
     if (!$text.Contains($entry)) { $issues.Add("Missing workspace or location action $entry") }
 }
+# Guard the redraw path, including the globe. Selection and sampling own
+# the cached arrays. Neither scrolling nor changing a marker re-reads pools.
+$views = 'PriorityView','LocationView','LocationRows','ShopLocationView','Globe','GalaxyPage'
+$seen = @()
+foreach ($file in $files | Where-Object { $_.BaseName -in 'DiagnosticSummary','LocationView','ShopLocationView','SiteGlobe','PlanetReport' }) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName))
+    foreach ($method in $tree.GetRoot().DescendantNodes()) {
+        if ($method -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { continue }
+        $name = $method.Identifier.ValueText
+        if ($name -notin $views) { continue }
+        $seen += $name
+        if ($method.ToString() -match 'DiagnosticPriority\.Rank|FactoryLocations\.(Read|Scan)|\.\w+Pool\b|\.ReadContext\(|\.Sample\(') {
+            $issues.Add("Pool scan or new ranking during $name redraw")
+        }
+        if ($name -eq 'PriorityView' -and [regex]::Matches($method.ToString(),'查看全部').Count -ne 1) {
+            $issues.Add('Keep a single show-all action')
+        }
+    }
+}
+foreach ($view in $views) { if ($view -notin $seen) { $issues.Add("Missing draw path $view") } }
+foreach ($entry in 'SelectShelf(stock.Item)','标记超市中心','跨星导航至超市','"缺货   ›"','ChooseShop',
+        'GroupTitle(g)','Fill(row,Color.clear)','"展开"','"收起明细"','"近 1 分钟 "','需求槽 · 慎取',
+        '因此 ',' 也停工 · 先补 ','出料堵塞','估计少产','issue.Affected','ScanBudget.Deadline()',
+        'ScanBudget.Step(ref locating,deadline)','ScanBudget.Step(ref worldRead,deadline)',
+        'ScanBudget.Step(ref diagnosticSample,deadline)','ScanBudget.Step(ref inventoryRead,deadline)',
+        'ScanBudget.Step(ref reading,deadline)','ScanBudget.Step(ref shopRead,deadline)',
+        'WatchPlacement(pendingShelves)','WatchSavedShop(e)','page==Page.Locate&&!locatingShops',
+        'pendingShelves=PlanSpec.Parse(job.Spec).Orders.Keys.ToArray()','distance/GalaxyData.LY') {
+    if (!$text.Contains($entry)) { $issues.Add("Missing location or diagnosis behavior $entry") }
+}
 if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
 "UI checks OK. $($files.Count) source files, $coordinates geometry arguments, $($pages.Count) pages."

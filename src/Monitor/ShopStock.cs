@@ -1,0 +1,55 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace FactoryCompass {
+    internal sealed class ShelfStock {
+        internal int Item;
+        internal long Amount;
+        internal readonly List<FactoryPlace> Boxes=new List<FactoryPlace>();
+    }
+    internal sealed class ShopCard {
+        internal readonly List<FactoryPlace> Facilities=new List<FactoryPlace>();
+        internal readonly List<ShelfStock> Shelves=new List<ShelfStock>();
+        internal FactoryPlace Center;
+        internal float Radius;
+        // Resolve only members of this paste. A nearby public warehouse is
+        // never a substitute for a missing or empty finished-goods shelf.
+        internal IEnumerable<int> Read(ShopSite site,PlanetFactory f){
+            var byItem=new Dictionary<int,ShelfStock>();
+            foreach(int item in site.Products){
+                var shelf=new ShelfStock{Item=item};
+                Shelves.Add(shelf);byItem.Add(item,shelf);
+            }
+            foreach(var m in site.Members.Values.ToArray()){
+                yield return 0;
+                if(m.Entity<=0||!m.Matches(f))continue;
+                var point=FactoryPlace.At(f,m.Entity,0,PlaceKind.Fault);
+                if(point==null)continue;
+                Facilities.Add(point);
+                int id=f.entityPool[m.Entity].storageId;
+                var fs=f.factoryStorage;
+                if(id<=0||fs==null||fs.storagePool==null||id>=Math.Min(fs.storageCursor,fs.storagePool.Length))continue;
+                var b=fs.storagePool[id];
+                if(b==null||b.id!=id||b.entityId!=m.Entity||b.isPlayerInventory)continue;
+                int item=m.Shelf;
+                if(b.grids!=null)for(int i=0;i<Math.Min(b.size,b.grids.Length);i++){
+                    int filter=b.grids[i].filter;
+                    if(filter<=0)continue;
+                    item=filter;break;
+                }
+                ShelfStock shelf;
+                if(!byItem.TryGetValue(item,out shelf))continue;
+                int count=FactoryLocations.StockIn(b,item);
+                var box=FactoryPlace.At(f,m.Entity,item,PlaceKind.Box,count);
+                box.Component=id;box.Shop=box.AllowEmpty=true;
+                shelf.Amount+=count;shelf.Boxes.Add(box);
+            }
+            if(Facilities.Count==0)yield break;
+            Center=FactoryPlace.CenterOf(Facilities.ToArray(),"超市中心");
+            foreach(var p in Facilities)Radius=Math.Max(Radius,(p.Position-Center.Position).magnitude);
+            foreach(var shelf in Shelves)
+                shelf.Boxes.Sort((a,b)=>a.Amount!=b.Amount?b.Amount.CompareTo(a.Amount):a.Entity.CompareTo(b.Entity));
+        }
+    }
+}

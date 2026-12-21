@@ -41,17 +41,23 @@ namespace FactoryCompass {
             return Math.Max(0,net.energyRequired+(double)net.energyExport-net.energyServed);
         }
         internal static Diagnosis Grid(PowerSystem system){
-            if(system==null||system.netPool==null)return null;
+            Diagnosis result=null;
+            foreach(var step in ReadGrid(system,d=>result=d)){}
+            return result;
+        }
+        internal static IEnumerable<int> ReadGrid(PowerSystem system,System.Action<Diagnosis> publish){
+            if(system==null||system.netPool==null){publish(null);yield break;}
             double missing=0,lowest=1;
             int n=0;
             for(int i=1;i<Math.Min(system.netCursor,system.netPool.Length);i++){
+                if((i&31)==1)yield return 0;
                 var net=system.netPool[i];
                 if(net==null||net.id!=i)continue;
                 double gap=MissingJoules(net);
                 if(gap<=0)continue;
                 lowest=Math.Min(lowest,net.consumerRatio);missing+=gap;n++;
             }
-            return n==0?null:new Diagnosis(Fault.Grid,0,0,n,missing*60/1000000,"最低满足率 "+lowest.ToString("P1"));
+            publish(n==0?null:new Diagnosis(Fault.Grid,0,0,n,missing*60/1000000,"最低满足率 "+lowest.ToString("P1")));
         }
 
         // AssemblerComponent.InternalUpdate and LabComponent.InternalUpdateAssemble

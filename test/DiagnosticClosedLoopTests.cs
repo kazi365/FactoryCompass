@@ -8,6 +8,7 @@ namespace FactoryCompass {
     // Components, inventories, counters and station settings use game types.
     static class GameMain {
         public static GameData data;
+        public static long gameTick {get{return 3600;}}
         public static PlanetData localPlanet;
         public static readonly PlayerStub mainPlayer=new PlayerStub();
         internal sealed class PlayerStub {
@@ -47,7 +48,8 @@ namespace FactoryCompass {
         internal void PlacementChecks(PlanetFactory f,Action<bool,string> check){
             GameMain.localPlanet=f.planet;f.planet.factory=f;
             GameMain.mainPlayer.blueprint=(BlueprintData)FormatterServices.GetUninitializedObject(typeof(BlueprintData));
-            pendingShop=true;
+            pendingShelves=new[]{GameIds.Hydrogen,GameIds.Gear};
+            testPath=System.IO.Path.Combine(System.IO.Path.GetTempPath(),Guid.NewGuid().ToString("N")+".shops");
             Func<FactoryPlace> result=()=>{
                 var site=FactoryPlace.At(f,3,9,PlaceKind.Box,3);
                 NoteSource(site);return site;
@@ -55,7 +57,7 @@ namespace FactoryCompass {
             f.prebuildPool=new PrebuildData[3];f.prebuildCursor=3;
             f.prebuildPool[1]=new PrebuildData{id=1,protoId=f.entityPool[3].protoId,pos=f.entityPool[3].pos};
             try{
-                WatchPlacement(pendingShop);
+                WatchPlacement(pendingShelves);
                 check(!result().Placed,"preview has no world marker");
                 f.NotifyPrebuildChange(1,1);
                 check(!result().Placed,"construction is still pending");
@@ -66,20 +68,23 @@ namespace FactoryCompass {
                 check(result().Placed&&result().Shop,"actual construction after exiting paste mode");
                 f.OnDismantleObject(3);
                 check(!result().Placed,"dismantled shop");
-                WatchPlacement(false);f.NotifyPrebuildChange(1,1);
+                WatchPlacement(null);f.NotifyPrebuildChange(1,1);
                 f.OnBuildEntity(3,1);
                 check(result().Placed&&!result().Shop,"single line tag");
                 f.OnKillObject(0,3);
                 check(!result().Placed,"destroyed station");
+                SiteRoundTrip(f,check);
                 StopWatchingBuild();
                 check(watching==null&&siteSession==null&&builtSites.Count==0&&queuedSites.Count==0,"release subscriptions and records");
             }finally{
                 StopWatchingBuild();
+                if(System.IO.File.Exists(testPath))System.IO.File.Delete(testPath);
+                if(System.IO.File.Exists(testPath+".other"))System.IO.File.Delete(testPath+".other");
                 GameMain.localPlanet=null;
             }
         }
     }
-    public static class DiagnosticClosedLoopTests {
+    public static partial class DiagnosticClosedLoopTests {
         static int checks;
         static T Empty<T>() { return (T)FormatterServices.GetUninitializedObject(typeof(T)); }
         static void Check(bool pass,string label){
@@ -162,6 +167,14 @@ namespace FactoryCompass {
             Check(scan.Rows.Count(x=>x.Kind==Fault.Matrix&&x.Count==2&&x.Item==6002)==1,"two labs missing red matrix");
             Check(scan.Rows.Count(x=>x.Group==4)==3&&scan.Samples==3,"independent tower symptoms, paused ticks");
             Check(scan.Rows.Single(x=>x.Kind==Fault.Blocked).Item==GameIds.Hydrogen,"blocked co-product, not first output");
+            Check(!scan.Due(f,120)&&scan.Due(f,180),"paused frames do not schedule a new diagnostic sample");
+            var next=new FactoryScan();
+            sys.assemblerPool[1].speed=2;
+            int work=0;
+            foreach(var step in next.Sample(f,180,scan))work++;
+            var trouble=DiagnosticPriority.Rank(next.Observations,next.ProducerCounts,false,id=>false);
+            Check(work>2&&scan.Samples==3&&next.Samples==4&&trouble.Single(x=>x.Kind==Fault.Blocked).Lost==144,
+                "time-sliced snapshot, actual speed and co-product loss");
             Check(scan.MissingWarper(GameIds.IronIngot).Entity==2&&scan.MissingWarper(GameIds.Gear)==null,"warper must match input");
             tr.stationPool[1].storage[0].count=20;
             Check(scan.MissingWarper(GameIds.IronIngot)==null,"do not blame a stocked station");
@@ -255,24 +268,34 @@ namespace FactoryCompass {
             f.entityPool[3].storageId=1;fs.storageCursor=2;fs.storagePool=new[]{null,b};
             var tower=Station();tower.entityId=4;tower.storage[0].itemId=item;tower.storage[0].count=200;
             var tr=f.transport=Empty<PlanetTransport>();tr.stationCursor=2;tr.stationPool=new[]{null,tower};
-            var hits=new List<FactoryPlace>();FactoryLocations.Read(f,item,hits);
+            f.entityPool[1].assemblerId=1;f.entityPool[4].stationId=1;
+            var hits=new List<FactoryPlace>();foreach(var step in FactoryLocations.Scan(f,item,hits)){}
+            Check(FactoryLocations.Current(hits[0])&&hits[0].Tick==3600,"direct lookup uses the component identity");
             Check(hits.Count==3&&hits.Single(h=>!h.Stock).Entity==1,"co-product production and no research labs");
             var box=hits.Single(h=>h.Kind==PlaceKind.Box);
             Check(box.Amount==6&&FactoryLocations.Current(box),"sum real grids only");
             var remote=FactoryPlace.At(f,5,item,PlaceKind.Box,400);remote.Planet=18;remote.Shop=true;remote.Placed=true;
             var sorted=FactoryPlace.Ranked(hits.Where(h=>h.Stock).Concat(new[]{remote}),17,new UnityEngine.Vector3(),true).ToArray();
-            Check(sorted[0]==box&&sorted[1].Kind==PlaceKind.Demand&&sorted[2]==remote,"prefer a local box, separate demand stock");
+            Check(sorted[0]==box&&sorted[2].Kind==PlaceKind.Demand&&sorted[1]==remote,"prefer a local box, separate demand stock");
             b.grids[0].count=b.grids[1].count=0;
+            box.Shop=true;
             Check(!FactoryLocations.Current(box),"empty storage must not remain a pickup point");
             f.entityPool[1].pos=new UnityEngine.Vector3(2,190,1);
             Check(!FactoryLocations.Current(hits[0]),"do not mark recycled entity id");
+            s.assemblerPool=new AssemblerComponent[4097];s.assemblerCursor=4097;
+            s.assemblerPool[4096]=new AssemblerComponent{id=4096,entityId=1,recipeId=1};
+            var sparse=new List<FactoryPlace>();
+            var scan=FactoryLocations.Scan(f,item,sparse).GetEnumerator();
+            Check(scan.MoveNext()&&scan.MoveNext()&&sparse.Count==0,"single sparse planet yields within an empty pool");
+            while(!ScanBudget.Step(ref scan,ScanBudget.Deadline())){}
+            Check(sparse.Single(x=>x.Kind==PlaceKind.Producer).Component==4096,"resume single planet to final slot");
             new Assistant().PlacementChecks(f,Check);
             GameMain.data=null;
             Check(!FactoryLocations.Current(hits[0]),"clear locations across sessions");
         }
         public static void Run(){
             checks=0;Power();Shortage();Logistics();ScanAndLine();
-            Priority();Flights();Locations();
+            Priority();Flights();Locations();Clustering();Impact();
             Console.WriteLine("Diagnostic closed loop OK, {0} assertions",checks);
         }
     }

@@ -7,6 +7,7 @@ namespace FactoryCompass {
     internal sealed class Observation {
         public int Group,Entity,Item,Product,Value,Hits,Count,Sample,Related;
         public Fault Kind;
+        public double Lost;
         public string Note,Tip;
     }
     internal sealed class FactoryScan {
@@ -14,7 +15,18 @@ namespace FactoryCompass {
         public Diagnosis PowerIssue;
         internal int GridSamples;
         internal readonly Dictionary<int,int> ProducerCounts=new Dictionary<int,int>();
-        internal IEnumerable<Observation> Sustained {get{return history.Values.Where(r=>r.Hits>=3);}}
+        internal IEnumerable<Observation> Observations {get{return history.Values;}}
+        readonly Dictionary<int,double> rates=new Dictionary<int,double>();
+        // Nominal output foregone per minute if this sample persists.
+        // Unknown rates (research hashes, logistics, generators) stay unknown.
+        internal static double OutputRate(RecipeExecuteData recipe,int speed,int extra,int product){
+            if(recipe==null||recipe.timeSpend<=0||recipe.products==null||recipe.productCounts==null||speed<=0)return 0;
+            int index=Array.IndexOf(recipe.products,product);
+            if(index<0||index>=recipe.productCounts.Length)return 0;
+            double batches=(double)speed/recipe.timeSpend;
+            if(extra>0&&recipe.extraTimeSpend>0)batches+=(double)extra/recipe.extraTimeSpend;
+            return 3600*batches*recipe.productCounts[index];
+        }
         void CountProducer(int product){
             int n;ProducerCounts.TryGetValue(product,out n);ProducerCounts[product]=n+1;
         }
@@ -57,7 +69,9 @@ namespace FactoryCompass {
             int count=1;
             if(history.TryGetValue(key,out prior)&&prior.Product==product&&prior.Related==related)
                 count=prior.Hits+(prior.Sample==Samples?0:1);
-            history[key]=new Observation{Entity=entity,Group=k,Item=item,Product=product,Note=msg,
+            double lost;rates.TryGetValue(entity,out lost);
+            if(kind==Fault.Unpowered)lost*=Math.Max(0,1-value/100.0);
+            history[key]=new Observation{Entity=entity,Group=k,Item=item,Product=product,Note=msg,Lost=lost,
                 Tip=fix,Hits=count,Value=value,Sample=Samples,Kind=kind,Related=related};
         }
         bool Brownout(int entity,int pc,int product){
@@ -84,23 +98,40 @@ namespace FactoryCompass {
             return count>0?new Diagnosis(Fault.Warper,first,GameIds.SpaceWarper,count):null;
         }
         public void Read(PlanetFactory f,long now){
-            if(f==null||f.factorySystem==null)return;
+            foreach(var step in Sample(f,now)){}
+        }
+        internal bool Due(PlanetFactory f,long now){return f!=Factory||tick<0||now<tick||now-tick>=60;}
+        // Build into a fresh scan so renderers never see half a planet.
+        internal IEnumerable<int> Sample(PlanetFactory f,long now,FactoryScan previous=null,Action<int,int> register=null){
+            if(f==null||f.factorySystem==null)yield break;
+            if(previous!=null&&previous.Factory==f&&now>=previous.tick&&now-previous.tick<=DiagnosticClosedLoop.MinuteTicks){
+                Factory=f;tick=previous.tick;pathCursor=previous.pathCursor;
+                Samples=previous.Samples;GridSamples=previous.GridSamples;
+                foreach(var pair in previous.history){
+                    if((history.Count&63)==0)yield return 0;
+                    history.Add(pair.Key,pair.Value);
+                }
+            }
             if(f!=Factory||now<tick||tick>=0&&now-tick>DiagnosticClosedLoop.MinuteTicks){Factory=f;history.Clear();Samples=0;pathCursor=1;tick=-1;}
-            if(tick>=0&&now-tick<60)return;
+            if(tick>=0&&now-tick<60)yield break;
             tick=now;Samples++;Workshops=Labs=Stations=Boxes=Paths=0;Partial=false;
             var sys=f.factorySystem;
-            PowerIssue=DiagnosticClosedLoop.Grid(f.powerSystem);
+            foreach(var step in DiagnosticClosedLoop.ReadGrid(f.powerSystem,d=>PowerIssue=d))yield return step;
             GridSamples=PowerIssue==null?0:Samples==1?1:GridSamples+1;
-            ProducerCounts.Clear();
+            ProducerCounts.Clear();rates.Clear();
             for(int i=1;i<sys.assemblerCursor;i++) {
+                if((i&15)==1)yield return 0;
                 var a=sys.assemblerPool[i];if(a.id!=i||a.recipeId<=0)continue;
                 var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                 Workshops++;int product=r.Results[0];
-                foreach(var output in r.Results)CountProducer(output);
+                if(register!=null)register(a.entityId,a.recipeId);
+                rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,product);
+                for(int j=0;j<r.Results.Length;j++)if(Array.IndexOf(r.Results,r.Results[j])==j)CountProducer(r.Results[j]);
                 if(Brownout(a.entityId,a.pcId,product))continue;
                 if(a.replicating)continue;
                 int blocked=DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,a.recipeType);
                 if(blocked>0){
+                    rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,blocked);
                     Flag(3,a.entityId,blocked,product,"出料堵机","检查该物品的出料口、下游和仓储",kind:Fault.Blocked);
                     continue;
                 }
@@ -109,15 +140,19 @@ namespace FactoryCompass {
                     Flag(2,a.entityId,r.Items[j],product,"等原料","检查进料带和分拣器",kind:Fault.Input);
             }
             if(sys.labPool!=null)for(int i=1;i<sys.labCursor;i++){
+                if((i&15)==1)yield return 0;
                 var a=sys.labPool[i];if(a.id!=i)continue;
                 if(!a.researchMode&&a.recipeId>0){
                     var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                     Labs++;int product=r.Results[0];
-                    foreach(var output in r.Results)CountProducer(output);
+                    if(register!=null)register(a.entityId,a.recipeId);
+                    rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,product);
+                    for(int j=0;j<r.Results.Length;j++)if(Array.IndexOf(r.Results,r.Results[j])==j)CountProducer(r.Results[j]);
                     if(Brownout(a.entityId,a.pcId,product))continue;
                     if(a.replicating)continue;
                     int blocked=DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,ERecipeType.Research,a.speedOverride);
                     if(blocked>0){
+                        rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,blocked);
                         Flag(3,a.entityId,blocked,product,"研究站出料堵机","检查矩阵出口和下游消耗",kind:Fault.Blocked);
                         continue;
                     }
@@ -133,6 +168,7 @@ namespace FactoryCompass {
                 }
             }
             if(sys.fractionatorPool!=null)for(int i=1;i<sys.fractionatorCursor;i++){
+                if((i&15)==1)yield return 0;
                 var fr=sys.fractionatorPool[i];if(fr.id!=i)continue;
                 Workshops++;
                 CountProducer(GameIds.Deuterium);
@@ -146,6 +182,7 @@ namespace FactoryCompass {
             }
             var ps=f.powerSystem;
             if(ps!=null&&ps.genPool!=null)for(int i=1;i<ps.genCursor;i++){
+                if((i&15)==1)yield return 0;
                 var g=ps.genPool[i];
                 if(g.id!=i||g.photovoltaic||g.gamma||g.fuelMask==0||g.useFuelPerTick<=0)continue;
                 // On the last charge the stack and fuelHeat are cleared,
@@ -162,6 +199,7 @@ namespace FactoryCompass {
             var localDroneSenders=new HashSet<int>();
             var remoteShipSenders=new HashSet<int>();
             if(tr!=null&&tr.stationPool!=null)for(int i=1;i<tr.stationCursor;i++){
+                if((i&15)==1)yield return 0;
                 var s=tr.stationPool[i];
                 if(s==null||s.id!=i||s.isCollector||s.storage==null)continue;
                 flights.Include(s);
@@ -170,11 +208,13 @@ namespace FactoryCompass {
             }
             var gt=GameMain.data!=null?GameMain.data.galacticTransport:null;
             if(gt!=null&&gt.stationPool!=null)for(int i=1;i<gt.stationCursor;i++){
+                if((i&15)==1)yield return 0;
                 var s=gt.stationPool[i];
                 if(s==null||s.gid!=i||s.storage==null||s.idleShipCount+s.workShipCount<=0)continue;
                 for(int j=0;j<s.storage.Length;j++)if(s.storage[j].itemId>0&&s.storage[j].remoteLogic==ELogisticStorage.Supply)remoteShipSenders.Add(s.storage[j].itemId);
             }
             if(tr!=null&&tr.stationPool!=null)for(int i=1;i<tr.stationCursor;i++){
+                if((i&15)==1)yield return 0;
                 var s=tr.stationPool[i];if(s==null||s.id!=i||s.isCollector)continue;
                 Stations++;
                 int proto=s.isVeinCollector?GameIds.MiningMachine:s.isStellar?GameIds.ILS:GameIds.PLS;
@@ -194,10 +234,12 @@ namespace FactoryCompass {
             }
             var senders=new HashSet<int>();
             if(tr!=null)for(int i=1;i<tr.dispenserCursor;i++){
+                if((i&15)==1)yield return 0;
                 var d=tr.dispenserPool[i];if(d!=null&&d.id==i&&d.storageMode==EStorageDeliveryMode.Supply&&d.workCourierCount+d.idleCourierCount>0&&Power(f,d.pcId)>=DiagnosticClosedLoop.GridThreshold)
                     senders.Add(d.filter);
             }
             if(tr!=null)for(int i=1;i<tr.dispenserCursor;i++){
+                if((i&15)==1)yield return 0;
                 var d=tr.dispenserPool[i];if(d==null||d.id!=i||d.filter<=0||d.storage==null||d.storageMode!=EStorageDeliveryMode.Demand)continue;
                 Boxes++;
                 if(!Brownout(d.entityId,d.pcId,d.filter)){
@@ -214,6 +256,8 @@ namespace FactoryCompass {
             if(t!=null&&t.pathCursor>1){
                 int remaining=t.pathCursor-1,budget=240000;
                 while(remaining>0&&budget>0&&Paths<480){
+                    if((remaining&7)==0)yield return 0;
+                    if(t.pathCursor<=1)break;
                     if(pathCursor>=t.pathCursor)pathCursor=1;
                     int i=pathCursor++;remaining--;
                     var path=t.pathPool[i];
@@ -230,7 +274,9 @@ namespace FactoryCompass {
                 }
                 Partial=remaining>0;
             }
+            int seen=0;
             foreach(var entry in history.ToArray()){
+                if((seen++&63)==0)yield return 0;
                 var r=entry.Value;int id=r.Entity;
                 if(r.Item>0?r.Sample!=Samples:id>=f.entityCursor||f.entityPool[id].id!=id||f.entityPool[id].beltId<=0||t==null)
                     history.Remove(entry.Key);

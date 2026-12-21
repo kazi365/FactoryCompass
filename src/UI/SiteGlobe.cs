@@ -17,24 +17,39 @@ namespace FactoryCompass {
             internal bool Machine;
             internal Landmark(Vector3 start,Vector3 end,bool machine){Start=start;End=end;Machine=machine;}
         }
-        readonly List<Landmark> context=new List<Landmark>();
+        List<Landmark> context=new List<Landmark>();
         WeakReference factory;
         long sampled;
-        int cursor;
-        internal void ReadContext(PlanetFactory f,long tick){
-            if(f==null||f.entityPool==null){context.Clear();factory=null;return;}
-            if(factory!=null&&factory.Target==f&&tick>=sampled&&tick-sampled<300&&cursor==f.entityCursor)return;
-            sampled=tick;factory=new WeakReference(f);cursor=f.entityCursor;
-            context.Clear();
-            int end=Math.Min(cursor,f.entityPool.Length);
+        IEnumerator<int> reading;
+        internal void Reset(){
+            if(reading!=null)reading.Dispose();
+            reading=null;factory=null;context.Clear();Entity=Planet=0;
+        }
+        internal bool Tick(long deadline){
+            if(Planet==0||Dragging)return false;
+            var f=FactoryLocations.Planet(Planet);
+            if(f==null||f.entityPool==null){Reset();return false;}
+            long tick=GameMain.gameTick;
+            if(factory==null||factory.Target!=f||tick<sampled){
+                if(reading!=null)reading.Dispose();
+                reading=null;context.Clear();factory=new WeakReference(f);
+            }else if(reading==null&&tick-sampled<300)return false;
+            if(reading==null){sampled=tick;reading=ReadContext(f).GetEnumerator();}
+            return ScanBudget.Step(ref reading,deadline);
+        }
+        IEnumerable<int> ReadContext(PlanetFactory f){
+            var nextContext=new List<Landmark>();
+            int end=Math.Min(f.entityCursor,f.entityPool.Length);
             var traffic=f.cargoTraffic;
             // Bound both traversal and generated UI vertices on industrial planets.
             int step=Math.Max(1,(end+5999)/6000);
-            for(int i=1;i<end&&context.Count<3200;i+=step){
+            int inspected=0;
+            for(int i=1;i<end&&nextContext.Count<3200;i+=step){
+                if((inspected++&31)==0)yield return 0;
                 var e=f.entityPool[i];
                 if(e.id!=i||e.pos.sqrMagnitude<1)continue;
                 if(e.assemblerId>0||e.labId>0||e.storageId>0||e.stationId>0||e.powerGenId>0||e.minerId>0){
-                    context.Add(new Landmark(e.pos.normalized,Vector3.zero,true));continue;
+                    nextContext.Add(new Landmark(e.pos.normalized,Vector3.zero,true));continue;
                 }
                 int belt=e.beltId;
                 if(traffic==null||traffic.beltPool==null||belt<=0||belt>=Math.Min(traffic.beltCursor,traffic.beltPool.Length))continue;
@@ -42,8 +57,9 @@ namespace FactoryCompass {
                 if(b.id!=belt||next<=0||next>=Math.Min(traffic.beltCursor,traffic.beltPool.Length))continue;
                 int target=traffic.beltPool[next].entityId;
                 if(traffic.beltPool[next].id!=next||target<=0||target>=end||f.entityPool[target].id!=target)continue;
-                context.Add(new Landmark(e.pos.normalized,f.entityPool[target].pos.normalized,false));
+                nextContext.Add(new Landmark(e.pos.normalized,f.entityPool[target].pos.normalized,false));
             }
+            context=nextContext;
         }
         internal void Draw(SiteGlobe globe,VertexHelper mesh){
             var belt=new Color(.42f,.70f,.90f,.34f);
@@ -164,8 +180,8 @@ namespace FactoryCompass {
             return (n?"北纬":s?"南纬":"纬度")+a+"°"+b.ToString("00")+"′    "+(e?"东经":w?"西经":"经度")+c+"°"+d.ToString("00")+"′";
         }
         void Globe(RectTransform panel,int w,int y,int h,FactoryPlace site,IEnumerable<FactoryPlace> places,GlobeView view){
-            if(view.Planet!=site.Planet||view.Entity!=site.Entity)view.Focus(site);
-            view.ReadContext(FactoryLocations.Planet(site.Planet),GameMain.gameTick);
+            if(view.Planet!=site.Planet)view.Reset();
+            if(view.Entity!=site.Entity)view.Focus(site);
             var surface=Box(panel,"Globe",4,y,w-8,h).gameObject.AddComponent<SiteGlobe>();
             surface.View=view;surface.Target=site.Position.normalized;
             if(GameMain.localPlanet!=null&&site.Planet==GameMain.localPlanet.id)

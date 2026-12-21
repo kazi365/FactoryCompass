@@ -32,18 +32,28 @@ namespace FactoryCompass {
             worldFilter.text="";diagnosticsUi.WorldTab=0;Top("worlds");
             OpenScan();
         }
+        IEnumerator<int> worldRead;
+        WeakReference reportSession;
         void ReadWorlds(){
+            if(worldRead!=null)worldRead.Dispose();
+            reportSession=SessionRef();
+            worldRead=World.Playing?WorldSample().GetEnumerator():null;
             diagnosticsUi.WorldRows.Clear();
-            if(!World.Playing)return;
+        }
+        IEnumerable<int> WorldSample(){
+            var rows=new List<Report>();
             var data=GameMain.data;
             for(int i=0;i<data.factoryCount&&i<data.factories.Length;i++){
+                yield return 0;
                 var f=data.factories[i];if(f==null||f.planet==null)continue;
                 var pool=Stats(f);var list=new Dictionary<int,Report>();
                 if(pool!=null&&pool.productPool!=null)for(int j=1;j<pool.productCursor;j++){
+                    if((j&15)==1)yield return 0;
                     var stat=pool.productPool[j];if(stat!=null&&stat.itemId>0)list[stat.itemId]=Measure(f,stat.itemId);
                 }
                 var tr=f.transport;
                 if(tr!=null&&tr.stationPool!=null)for(int j=1;j<tr.stationCursor;j++){
+                    if((j&15)==1)yield return 0;
                     var station=tr.stationPool[j];
                     if(station==null||station.id!=j||station.storage==null)continue;
                     foreach(var slot in station.storage){
@@ -53,12 +63,12 @@ namespace FactoryCompass {
                         if(slot.remoteLogic==ELogisticStorage.Demand){v.Request+=slot.count;v.Destinations++;}
                     }
                 }
-                diagnosticsUi.WorldRows.AddRange(list.Values.Where(x=>x.Sources+x.Destinations>0||x.Make+x.Use+x.Inventory>0));
+                rows.AddRange(list.Values.Where(x=>x.Sources+x.Destinations>0||x.Make+x.Use+x.Inventory>0));
             }
-            Dirty();
+            diagnosticsUi.WorldRows.AddRange(rows);Dirty();
         }
         void GalaxyPage(){
-            Section("星球供需","近一分钟   ·   "+diagnosticsUi.WorldRows.Select(x=>x.Planet).Distinct().Count()+" 星球");
+            Section("星球供需",worldRead!=null?"正在分帧采样…":"近一分钟   ·   "+diagnosticsUi.WorldRows.Select(x=>x.Planet).Distinct().Count()+" 星球");
             Options(body,433,76,303,34,new[]{"全部","净消耗","星际站"},diagnosticsUi.WorldTab,tab=>{diagnosticsUi.WorldTab=tab;Top("worlds");Dirty();},15);
             ButtonAt(body,"刷新",747,76,125,34,ReadWorlds,0,16);
             var rows=diagnosticsUi.WorldRows.Where(x=>(diagnosticsUi.WorldTab==0||diagnosticsUi.WorldTab==1&&x.Use>x.Make||diagnosticsUi.WorldTab==2&&x.Sources+x.Destinations>0)

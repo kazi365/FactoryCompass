@@ -4,11 +4,22 @@ using System.Collections.Generic;
 using UnityEngine;
 
 namespace FactoryCompass {
-    internal enum PlaceKind { Box, Tank, Supply, Store, Demand, Producer, Fault }
+    internal enum PlaceKind { Box, Tank, Supply, Store, Demand, Producer, Fault, Center }
     // Store numeric snapshots only. A search result must never keep a save alive.
     internal sealed class FactoryPlace {
         internal int Planet,Entity,Proto,Item,Amount,Recipe;
-        internal bool Shop,Placed;
+        internal bool Shop,Placed,Running,Counter,AllowEmpty;
+        internal long Output,Tick;
+        internal double Rate,Seconds;
+        internal int Component;
+        internal FactoryPlace[] Members;
+        internal string Caption;
+        internal static FactoryPlace CenterOf(FactoryPlace[] members,string caption){
+            var head=members[0];Vector3 sum=Vector3.zero;float length=0;
+            foreach(var member in members){sum+=member.Position;length+=member.Position.magnitude;}
+            return new FactoryPlace{Planet=head.Planet,WorldName=head.WorldName,Kind=PlaceKind.Center,
+                Position=sum.normalized*(length/members.Length),Members=members,Caption=caption,Item=head.Item,Entity=-head.Entity};
+        }
         internal PlaceKind Kind;
         internal Vector3 Position;
         internal string WorldName;
@@ -25,7 +36,7 @@ namespace FactoryCompass {
                 Position=e.pos,Item=item,Kind=kind,Amount=amount,Recipe=recipe};
         }
         internal static IEnumerable<FactoryPlace> Ranked(IEnumerable<FactoryPlace> places,int local,Vector3 player,bool shop){
-            return places.OrderBy(p=>p.Planet!=local).ThenBy(p=>p.Kind==PlaceKind.Demand)
+            return places.OrderBy(p=>p.Kind==PlaceKind.Demand).ThenBy(p=>p.Planet!=local)
                 .ThenBy(p=>shop&&!p.Shop).ThenBy(p=>p.Kind).ThenBy(p=>!p.Placed)
                 .ThenBy(p=>p.Planet).ThenBy(p=>p.Planet==local?(p.Position-player).sqrMagnitude:0)
                 .ThenByDescending(p=>p.Amount).ThenBy(p=>p.Entity);
@@ -49,84 +60,153 @@ namespace FactoryCompass {
             }
             return false;
         }
-        static void Add(List<FactoryPlace> hits,PlanetFactory f,int entity,int item,PlaceKind kind=PlaceKind.Producer,int amount=0,int recipe=0){
-            var point=FactoryPlace.At(f,entity,item,kind,amount,recipe);
-            if(point!=null)hits.Add(point);
+        internal static int StockIn(StorageComponent b,int item){
+            if(b==null||b.grids==null||b.isPlayerInventory)return 0;
+            int count=0;
+            for(int j=0;j<Math.Min(b.size,b.grids.Length);j++)
+                if(b.grids[j].itemId==item&&b.grids[j].count>0)count+=b.grids[j].count;
+            return count;
         }
-        // Walk component pools, never the entire belt or entity pool. No
-        // speculative stock from logistics orders, filters or machine buffers.
-        internal static void Read(PlanetFactory f,int item,List<FactoryPlace> hits,bool stocksOnly=false){
-            if(f==null||f.planet==null||f.entityPool==null||item<=0)return;
+        static PlaceKind TowerKind(StationStore bin){
+            if(bin.localLogic==ELogisticStorage.Demand||bin.remoteLogic==ELogisticStorage.Demand)return PlaceKind.Demand;
+            return bin.localLogic==ELogisticStorage.Supply||bin.remoteLogic==ELogisticStorage.Supply?PlaceKind.Supply:PlaceKind.Store;
+        }
+        internal static long RecipeOutput(RecipeProto r,int item,long cycles,long extra){
+            int per=0,returned=0;
+            for(int j=0;j<r.Results.Length;j++)if(r.Results[j]==item)per+=r.ResultCounts[j];
+            for(int j=0;j<r.Items.Length;j++)if(r.Items[j]==item)returned+=r.ItemCounts[j];
+            return Acceptance.NetOutput(cycles,extra,per,returned);
+        }
+        static void Producer(List<FactoryPlace> hits,PlanetFactory f,int entity,int item,int recipe,
+            bool running,int component,long cycles=-1,long extra=0){
+            var p=FactoryPlace.At(f,entity,item,PlaceKind.Producer,recipe:recipe);
+            if(p==null)return;
+            p.Running=running;p.Counter=cycles>=0;p.Component=component;
+            p.Output=recipe>0?RecipeOutput(LDB.recipes.Select(recipe),item,cycles,extra):cycles;
+            p.Tick=GameMain.gameTick;hits.Add(p);
+        }
+        static void Stock(List<FactoryPlace> hits,PlanetFactory f,int entity,int item,PlaceKind kind,int amount,int component){
+            if(amount<=0)return;
+            var p=FactoryPlace.At(f,entity,item,kind,amount);
+            if(p!=null){p.Component=component;hits.Add(p);}
+        }
+        // Yield on empty slots as well as matches. A single very large planet
+        // is never a unit of work for the frame scheduler.
+        internal static IEnumerable<int> Scan(PlanetFactory f,int item,List<FactoryPlace> hits,bool stocksOnly=false){
+            if(f==null||f.planet==null||f.entityPool==null||item<=0)yield break;
             var s=f.factorySystem;
             if(!stocksOnly&&s!=null){
                 if(s.assemblerPool!=null)for(int i=1;i<Math.Min(s.assemblerCursor,s.assemblerPool.Length);i++){
+                    if((i&15)==1)yield return 0;
                     var a=s.assemblerPool[i];
-                    if(a.id==i&&Makes(a.recipeId,item))Add(hits,f,a.entityId,item,recipe:a.recipeId);
+                    if(a.id==i&&Makes(a.recipeId,item))Producer(hits,f,a.entityId,item,a.recipeId,a.replicating,i,a.cycleCount,a.extraCycleCount);
                 }
                 if(s.labPool!=null)for(int i=1;i<Math.Min(s.labCursor,s.labPool.Length);i++){
+                    if((i&15)==1)yield return 0;
                     var a=s.labPool[i];
-                    if(a.id==i&&!a.researchMode&&Makes(a.recipeId,item))Add(hits,f,a.entityId,item,recipe:a.recipeId);
+                    if(a.id==i&&!a.researchMode&&Makes(a.recipeId,item))Producer(hits,f,a.entityId,item,a.recipeId,a.replicating,i,a.cycleCount,a.extraCycleCount);
                 }
                 if(s.fractionatorPool!=null)for(int i=1;i<Math.Min(s.fractionatorCursor,s.fractionatorPool.Length);i++){
+                    if((i&15)==1)yield return 0;
                     var a=s.fractionatorPool[i];
-                    if(a.id==i&&a.productId==item)Add(hits,f,a.entityId,item);
+                    if(a.id==i&&a.productId==item)Producer(hits,f,a.entityId,item,0,a.isWorking,i,a.productOutputTotal);
                 }
                 if(s.minerPool!=null)for(int i=1;i<Math.Min(s.minerCursor,s.minerPool.Length);i++){
+                    if((i&15)==1)yield return 0;
                     var a=s.minerPool[i];
-                    if(a.id==i&&Extracts(f.planet,a,item))Add(hits,f,a.entityId,item);
+                    if(a.id==i&&Extracts(f.planet,a,item))Producer(hits,f,a.entityId,item,0,a.workstate==EWorkState.Running,i);
                 }
                 var power=f.powerSystem;
                 if(power!=null&&power.genPool!=null)for(int i=1;i<Math.Min(power.genCursor,power.genPool.Length);i++){
+                    if((i&15)==1)yield return 0;
                     var g=power.genPool[i];
-                    if(g.id==i&&g.gamma&&g.productId==item)Add(hits,f,g.entityId,item);
+                    if(g.id==i&&g.gamma&&g.productId==item)Producer(hits,f,g.entityId,item,0,g.productive,i);
                 }
             }
             var fs=f.factoryStorage;
             if(fs!=null&&fs.storagePool!=null)for(int i=1;i<Math.Min(fs.storageCursor,fs.storagePool.Length);i++){
+                if((i&15)==1)yield return 0;
                 var b=fs.storagePool[i];
-                if(b==null||b.id!=i||b.isPlayerInventory||b.grids==null||b.entityId<=0||
-                    b.entityId>=f.entityPool.Length||f.entityPool[b.entityId].storageId!=i)continue;
-                int count=0;
-                for(int j=0;j<Math.Min(b.size,b.grids.Length);j++)
-                    if(b.grids[j].itemId==item&&b.grids[j].count>0)count+=b.grids[j].count;
-                if(count>0)Add(hits,f,b.entityId,item,PlaceKind.Box,count);
+                if(b==null||b.id!=i||b.entityId<=0||b.entityId>=f.entityPool.Length||f.entityPool[b.entityId].storageId!=i)continue;
+                Stock(hits,f,b.entityId,item,PlaceKind.Box,StockIn(b,item),i);
             }
             if(fs!=null&&fs.tankPool!=null)for(int i=1;i<Math.Min(fs.tankCursor,fs.tankPool.Length);i++){
+                if((i&15)==1)yield return 0;
                 var b=fs.tankPool[i];
-                if(b.id==i&&b.fluidId==item&&b.fluidCount>0)Add(hits,f,b.entityId,item,PlaceKind.Tank,b.fluidCount);
+                if(b.id==i&&b.fluidId==item)Stock(hits,f,b.entityId,item,PlaceKind.Tank,b.fluidCount,i);
             }
             var tr=f.transport;
-            if(tr==null||tr.stationPool==null)return;
+            if(tr==null||tr.stationPool==null)yield break;
             for(int i=1;i<Math.Min(tr.stationCursor,tr.stationPool.Length);i++){
+                if((i&15)==1)yield return 0;
                 var t=tr.stationPool[i];
                 if(t==null||t.id!=i||t.storage==null)continue;
                 foreach(var bin in t.storage){
                     if(bin.itemId!=item)continue;
-                    if(t.isCollector){if(!stocksOnly)Add(hits,f,t.entityId,item);continue;}
-                    if(bin.count<=0)continue;
-                    var kind=bin.localLogic==ELogisticStorage.Demand||bin.remoteLogic==ELogisticStorage.Demand?
-                        PlaceKind.Demand:bin.localLogic==ELogisticStorage.Supply||bin.remoteLogic==ELogisticStorage.Supply?
-                        PlaceKind.Supply:PlaceKind.Store;
-                    Add(hits,f,t.entityId,item,kind,bin.count);
+                    if(t.isCollector){if(!stocksOnly)Producer(hits,f,t.entityId,item,0,bin.count<bin.max,i);continue;}
+                    Stock(hits,f,t.entityId,item,TowerKind(bin),bin.count,i);
                 }
             }
         }
         internal static PlanetFactory Planet(int id){
             if(!World.Playing||GameMain.data.factories==null)return null;
             var data=GameMain.data;
+            if(data.galaxy!=null){
+                var p=data.galaxy.PlanetById(id);return p==null?null:p.factory;
+            }
             for(int i=0;i<Math.Min(data.factoryCount,data.factories.Length);i++){
                 var f=data.factories[i];
                 if(f!=null&&f.planet!=null&&f.planet.id==id)return f;
             }
             return null;
         }
+        // Recheck the indexed component at click time. Never rescan the
+        // planet, and never substitute a different facility after ID reuse.
         internal static bool Current(FactoryPlace target){
             var f=Planet(target.Planet);
             if(f==null)return false;
-            if(target.Kind==PlaceKind.Fault)return target.Matches(FactoryPlace.At(f,target.Entity,target.Item,target.Kind));
-            var hits=new List<FactoryPlace>();
-            Read(f,target.Item,hits,target.Stock);
-            return hits.Any(target.Matches);
+            if(target.Kind==PlaceKind.Center){
+                var surviving=target.Members.Where(Current).ToArray();
+                if(surviving.Length==0)return false;
+                target.Position=FactoryPlace.CenterOf(surviving,target.Caption).Position;
+                return true;
+            }
+            int id=target.Entity,i=target.Component,item=target.Item;
+            var point=FactoryPlace.At(f,id,item,target.Kind,recipe:target.Recipe);
+            if(!target.Matches(point))return false;
+            if(target.Kind==PlaceKind.Fault)return true;
+            if(i<=0)return false;
+            var e=f.entityPool[id];var fs=f.factoryStorage;var s=f.factorySystem;
+            if(e.storageId==i&&fs!=null&&fs.storagePool!=null&&i<fs.storageCursor){
+                var b=fs.storagePool[i];
+                return b!=null&&b.id==i&&b.entityId==id&&target.Kind==PlaceKind.Box&&
+                    (target.AllowEmpty||StockIn(b,item)>0);
+            }
+            if(e.tankId==i&&fs!=null&&fs.tankPool!=null&&i<fs.tankCursor){
+                var b=fs.tankPool[i];
+                return b.id==i&&b.entityId==id&&b.fluidId==item&&b.fluidCount>0&&target.Kind==PlaceKind.Tank;
+            }
+            if(s!=null&&target.Kind==PlaceKind.Producer){
+                if(e.assemblerId==i&&i<s.assemblerCursor){
+                    var a=s.assemblerPool[i];return a.id==i&&a.entityId==id&&a.recipeId==target.Recipe;
+                }
+                if(e.labId==i&&i<s.labCursor){
+                    var a=s.labPool[i];return a.id==i&&a.entityId==id&&!a.researchMode&&a.recipeId==target.Recipe;
+                }
+                if(e.fractionatorId==i&&i<s.fractionatorCursor){
+                    var a=s.fractionatorPool[i];return a.id==i&&a.entityId==id&&a.productId==item;
+                }
+                if(e.minerId==i&&i<s.minerCursor){
+                    var a=s.minerPool[i];return a.id==i&&a.entityId==id&&Extracts(f.planet,a,item);
+                }
+                if(e.powerGenId==i&&f.powerSystem!=null&&i<f.powerSystem.genCursor){
+                    var g=f.powerSystem.genPool[i];return g.id==i&&g.entityId==id&&g.gamma&&g.productId==item;
+                }
+            }
+            if(e.stationId!=i||f.transport==null||i>=f.transport.stationCursor)return false;
+            var t=f.transport.stationPool[i];
+            return t!=null&&t.id==i&&t.entityId==id&&t.storage!=null&&t.storage.Any(b=>b.itemId==item&&
+                (t.isCollector?target.Kind==PlaceKind.Producer:b.count>0&&TowerKind(b)==target.Kind));
         }
     }
 }
