@@ -7,7 +7,11 @@ using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         const int BenchW=1112,BenchH=640,CalcW=1512,CalcH=684;
-        int WorkWidth {get{return MallGoals?(Screen.width<1460?1404:CalcW):page==Page.Calc&&!lineUi.HideRoute?(Screen.width<1460||lineUi.RouteTab==1?1404:CalcW):BenchW;}}
+        int WorkWidth {get{
+            if(!MallGoals&&(page!=Page.Calc||lineUi.HideRoute))return BenchW;
+            bool local=MallGoals?shopView==1:lineUi.RouteTab==1;
+            return Screen.width<1460||local?1404:CalcW;
+        }}
 
         // Keep only the user's paging choice for this order. Every recompute
         // gets its own verified pair of layouts, never a previous blueprint.

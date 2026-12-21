@@ -44,9 +44,13 @@ $tests=@(
     @('UI\ShopWorkbench.cs','void ShopShelves(','void SaveShop('),
     @('Planning\Planner.cs','public sealed class Expression','public sealed class Machine'),
     @('Mall\ShopRoute.cs','static readonly string[] ShopLabels','IEnumerable<int> ShopModes('),
-    @('UI\CraftView.cs','void TransportSelector(','bool CanSelectSource(')
+    @('UI\CraftView.cs','void TransportSelector(','bool CanSelectSource('),
+    @('UI\RouteWidgets.cs','const int RouteLeft=',"}#END"),
+    @('Mall\ShopRoute.cs','sealed class ShopLine','void ShopSource('),
+    @('Mall\ShopRoute.cs','List<RouteChip> ShopChips(','bool ShopHasRecipes('),
+    @('Mall\ShopRoute.cs','void DrawShopLine(','            DataHint(cell,delegate{'),
+    @('Planning\AutoPlan.cs','internal sealed class LocalFeed','// The key describes')
 )
-function Get-ShopSourceFragment([string]$text) { return ($text -replace '\s','') }
 $index=0
 foreach ($test in $tests) {
     $current=Get-Content -LiteralPath (Join-Path $src $test[0]) -Raw -Encoding utf8
@@ -57,15 +61,19 @@ foreach ($test in $tests) {
     $code=$code.Replace("/*Source$index*/",$current.Substring($start,$stop-$start))
     $index++
 }
-$short=Get-ShopSourceFragment $code
-$route=Get-Content -LiteralPath (Join-Path $src 'Mall\ShopRoute.cs') -Encoding utf8
-$routeStarts=@('var tree=Border(body,', 'TabStrip(tree,', 'InletHeader(tree,w-2,inlets.', 'int height=Math.Min(3,', 'Grid(tree,"shop-chips"', 'Options(tree,', 'Tile(tree,11,501', 'Label(tree,note,', 'Label(tree,"本星近', 'ButtonAt(tree,"刷新"', 'Label(strip,rates,', 'Label(tree,"按每分钟')
-foreach ($prefix in $routeStarts) {
-    $line=@($route | Where-Object {$_.TrimStart().StartsWith($prefix,[StringComparison]::Ordinal)})
-    if ($line.Count -ne 1 -or !$short.Contains((Get-ShopSourceFragment $line[0]))) {throw "Route projection changed at $prefix"}
+foreach($file in 'UI\SupplyDesk.cs','Mall\ShopRoute.cs'){
+    $projection=Get-Content -LiteralPath (Join-Path $src $file) -Raw -Encoding utf8
+    foreach($widget in 'CapacityHeader','CapacityRow','CapacityFooter'){
+        if(!$projection.Contains($widget+'(')){throw "$file must share $widget"}
+    }
 }
-$verified="Verified $($tests.Count) code segments and $($routeStarts.Count) route anchors match live UI, machine pools and scaling logic"
-$verified
+foreach($file in 'UI\CraftView.cs','Mall\ShopRoute.cs'){
+    $projection=Get-Content -LiteralPath (Join-Path $src $file) -Raw -Encoding utf8
+    foreach($widget in 'RouteInlets','RouteTools','RouteLevel','RouteRow','RouteFooter'){
+        if(!$projection.Contains($widget+'(')){throw "$file must share $widget"}
+    }
+}
+"Verified $($tests.Count) live fragments, shared route and capacity panels, machine pools and scaling logic"
 Invoke-ShopFixture 'Geometry' $code
 
 $view=Get-Content -LiteralPath (Join-Path $src 'UI\View.cs') -Raw -Encoding utf8

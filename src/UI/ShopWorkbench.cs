@@ -31,18 +31,19 @@ namespace FactoryCompass {
         ShopGear shopGear=new ShopGear(),parkedShopGear;
         Action parkedShopRoute;
         HashSet<int> shopKinds=new HashSet<int>();
-        int ShopRightWidth {get{return WorkWidth==CalcW?384:326;}}
+        int ShopRightWidth {get{return WorkWidth-RouteLeft-20;}}
+        bool ShopExpanded {get{return shopWideRoute&&shopView==0;}}
         int ShopCenterWidth {get{return WorkWidth-354-16-ShopRightWidth-20;}}
 
         void ShopWorkbench(){
             Header("建筑超市");
             Label(body,workspace.HasPair?"超市 · 一体图":"一体图预览",354,10,125,39,16,Ice,TextAnchor.MiddleLeft,true);
-            ShopSelection();
-            int right=354+ShopCenterWidth;
+            int right=Math.Min(354+ShopCenterWidth,WorkWidth-328);
+            ShopSelection(right);
             ButtonAt(body,"刷新",right-73,13,73,33,RefreshProduction,0,13);
             ShopNavigation(right+15,WorkWidth-right-141);
             ShopShelves();
-            ShopPreview();
+            if(!ShopExpanded)ShopPreview();
             ShopRoute();
         }
         void UpdateShelf(int id,int amount){
@@ -82,10 +83,10 @@ namespace FactoryCompass {
             field.Select();field.ActivateInputField();
         }
         void ShopShelves(){ProductionControls(null);}
-        void ShopSelection(){
+        void ShopSelection(int right){
             if(Target==null)return;
             Icon(body,Target.Item,483,16,27);
-            Label(body,World.Name(Target.Item)+"  ·  "+Target.Shelf+" 件",519,10,ShopCenterWidth-258,39,14,Teal);
+            Label(body,World.Name(Target.Item)+"  ·  "+Target.Shelf+" 件",519,10,right-611,39,14,Teal);
         }
         void SaveShop(){
             // Saving a preview must not replace the active construction job.

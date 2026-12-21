@@ -21,7 +21,7 @@ namespace FactoryCompass {
       public static float Clamp(float a,float b,float c){return Max(b,Min(a,c));}
     }
     class Transform {
-      internal string label; internal int x,y,w,h;
+      internal Action click; internal string label; internal int x,y,w,h;
       internal Transform sizeDelta {get{return new Transform{x=w,y=h};}}
       internal int x2 {get{return x+w;}} internal int y2 {get{return y+h;}}
       internal List<RectTransform> children=new List<RectTransform>();
@@ -46,7 +46,7 @@ namespace FactoryCompass {
       Test(r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x2<=host.w&&r.y2<=host.h,"Bounds: "+r+" at "+host);
       host.children.Add(r);return r;
     }
-    const int Ghost=0,Strip=1,Ink=2,LineC=3,Teal=4,Panel=5,Blue=6,Ice=7,CyanLine=8,Gold=9,Mute=10,Selected=11,AmberBg=12,AmberLine=13;
+    const int Ghost=0,Strip=1,Ink=2,LineC=3,Teal=4,Panel=5,Blue=6,Ice=7,CyanLine=8,Gold=9,Mute=10,Selected=11,AmberBg=12,AmberLine=13,Side=14;
     enum ERecipeType{Assemble,Smelt,Research,Chemical}
     enum TextAnchor{MiddleLeft}
     enum Page{Calc,Enlarge,Ports,Facilities,SuiteBill,Goals}
@@ -63,7 +63,7 @@ namespace FactoryCompass {
     Desk desk=new Desk();
     class Canvas{public float scaleFactor;}
     Canvas canvas=new Canvas();LineUi lineUi=new LineUi();int resX,resY;
-    int C(int color){return color;}
+    int C(int color,float opacity=1){return color;}
     int RowTone(int i){return 0;}
     RectTransform Border(Transform p,float x,float y,float w,float h,int bg,int edge,int r){
         var frame=Box(p,"Border",x,y,w,h);
@@ -76,14 +76,14 @@ namespace FactoryCompass {
     void Right(Transform p,string s,float x,float y,float w,float h,int size,int color){Box(p,s,x,y,w,h);}
     void Center(Transform p,string s,float x,float y,float w,float h,int size,int color,bool bold=false){Box(p,s,x,y,w,h);}
     void Icon(Transform p,int id,float x,float y,float n){Box(p,"icon",x,y,n,n);}
-    void ActionOn(Transform target,Action callback){}
+    void ActionOn(Transform target,Action callback){target.click=callback;}
     void HintOn(Transform target,string s){}
     void TabStrip(Transform p,float x,float y,float w,float h,string[] tabs,int current,Action<int> change){Box(p,"tabs",x,y,w,h);}
     void Options(Transform p,float x,float y,float w,float h,string[] tabs,int current,Action<int> change,int size){Box(p,"options",x,y,w,h);}
     RectTransform ButtonAt(Transform p,string caption,float x,float y,float w,float h,Action fn,int kind=0,int size=15){
         if(caption=="全部自动")reset=fn;
         if(caption=="+"&&plus==null)plus=fn;
-        return Box(p,caption,x,y,w,h);
+        var b=Box(p,caption,x,y,w,h);b.click=fn;return b;
     }
     class MenuEntry {
       public Action apply;public string title,note;
@@ -124,7 +124,7 @@ namespace FactoryCompass {
       public static bool Playing=true;
       public static bool Item(int id){return true;}
       public static int Have(int id){return 0;}
-      public static string Name(int id){return id.ToString();}
+      public static string Name(int id){return id==ids[2]?"星际物流运输站":id.ToString();} public static string RecipeName(int id){return "配方";}
     }
     class Customer {
       public Dictionary<int,int> Basket=ids.ToDictionary(x=>x,x=>1);
@@ -151,14 +151,15 @@ namespace FactoryCompass {
     class Sheets {
       public Dictionary<int,int> Shelf=ids.ToDictionary(x=>x,x=>100);
       public Layouts Layouts=new Layouts(); public bool TowerIn=true,Bots=false;
+      public Dictionary<int,List<int>> Units=ids.Take(5).ToDictionary(i=>i,i=>new List<int>{i});
       public int Area=8400,Parts=2400,Missing=2400,Docks=12;
       public List<string> Constraints=new List<string>();public Trial Trial=new Trial();
     }
     class Result {
-      public Stock Stock=new Stock();public Sheets Layout=new Sheets();public int Required=0;
+      public Stock Stock=new Stock();public Sheets Layout=new Sheets();public int Required=3,OrePreviewParts=0;public HashSet<int> External=new HashSet<int>();
     }
     static class PlantBalance{public static double At(Dictionary<int,double> a,int id){return 10;}}
-    object chain=new object(),shopSearch=null;
+    Chain chain=new Chain();object shopSearch=null;
     Result shopResult=new Result();Sheets sheets {get{return shopResult.Layout;}}
     string ShopDuration(int n){return n.ToString();}
     string CompactRate(double x){return x.ToString();}string Num(double x){return x.ToString();}
@@ -170,7 +171,7 @@ namespace FactoryCompass {
     void SaveShop(){}bool TryBeginJob(bool show){return false;}
     void PreviewPage(Blueprint bp){}void OpenLarge(Blueprint bp){}
     void PaintPlan(Transform host,Blueprint bp,int x,int y,int w,int h,bool b){Box(host,"map",x,y,w,h);}
-    void Go(Page p){}void Top(string s){}void FocusShopInlet(int id){}
+    void Go(Page p){}void Top(string s){}
     void Dirty(){} void Alert(string s){throw new Exception(s);}
     int updates;
     void ComputePlan(bool refresh=false){updates++;}
@@ -226,56 +227,94 @@ namespace FactoryCompass {
             Title(body,"生产规划",115,8,220,42,23);
             Tile(body,20,57,width-40,1,LineC);
     }
-    void ShopRoute(){
-      bool focused=false,ore=false,totals=false;
-      var inlets=ids;
-      string note="本外供";
-                  int w=ShopRightWidth;
-            var tree=Border(body,WorkWidth-w-20,66,w,597,Panel,LineC,6);
-            TabStrip(tree,6,4,w-14,33,new[]{"合成路线","本星产能"},shopView,k=>{shopView=k;Dirty();});
-            var counts=new {Batch=true};
-            InletHeader(tree,w-2,inlets.Length,true,counts.Batch);
-            int height=Math.Min(3,(inlets.Length+1)/2)*28;
-            Grid(tree,"shop-chips",10,71,w-22,height,inlets.Length,2,28,(host,i,width)=>{
-int id=inlets[i];double value=100;
-                var chip=Border(host,0,0,width,25,focused?Selected:ore?Strip:AmberBg,focused?Teal:ore?LineC:AmberLine,4);
-                Icon(chip,id,3,3,18);
-                Label(chip,World.Name(id),24,0,width-74,23,12,Ice);
-                Right(chip,CompactRate(value),width-50,0,44,23,12,ore?Blue:Gold);
-                ActionOn(chip,()=>FocusShopInlet(id));
-                HintOn(chip,World.Name(id)+"  "+Num(value)+(true?" 件":" / 分")+" · 点击定位进料");
-            },false);
-            int y=80+height;
-            Options(tree,10,y,w-22,29,new[]{"按等级","配方树","进料合计"},shopTab,k=>{
-                shopTab=k;shopFocus=0;Dirty();
-            },12);
-            y+=37;
-            Rows(tree,totals?"shop-feed":shopTab==1?"shop-tree":"shop-level",9,y,w-20,494-y,24,33,(host,i)=>{},false);
-            Tile(tree,11,501,w-24,1,LineC);
-            Label(tree,note,12,505,w-25,22,12,Blue);
-Label(tree,shopResult.Required>0?"需确认 "+shopResult.Required+" 种外供 · 点材料切换来源":"点材料切换自制或外供，子配方全店共用",12,529,w-25,25,12,shopResult.Required>0?Gold:Mute);
-            ButtonAt(tree,"取消定位",11,560,85,27,()=>FocusShopInlet(shopFocus),1,12);
-            ButtonAt(tree,"撤销",w-165,560,60,27,null,1,12);
-            ButtonAt(tree,"恢复自动",w-99,560,86,27,null,0,12);
+    // Draw the production widgets and the real shop route with a synthetic
+    // chain. The game-only tooltip and data services are not part of this test.
+    /*Source16*/
+    /*Source17*/
+    /*Source18*/
+    /*Source19*/
+    }
+    class Formula {
+      public int[] In,Qty;public int Id=1;
+      public Formula(params int[] inputs){In=inputs;Qty=inputs.Select(i=>1).ToArray();}
+    }
+    class Need { public int Id;public bool IsFinal;public Formula Recipe;public double Import,Input=10; }
+    class Chain {
+      public Dictionary<int,Need> Nodes=new Dictionary<int,Need>();
+      public IEnumerable<Need> Active {get{return Nodes.Values;}}
+      public IEnumerable<Need> Steps {get{return Active.Where(n=>n.Recipe!=null);}}
+      public Chain(){
+        for(int i=0;i<ids.Length;i++){
+          int id=ids[i];
+          Nodes.Add(id,new Need{Id=id,IsFinal=i==0,Recipe=i<5?new Formula(ids[i+1]):null,Import=i<5?0:120});
+        }
+        Nodes[ids[4]].Recipe=new Formula(ids.Skip(5).ToArray());
+      }
+    }
+    class ShopDemand{
+      public bool Batch;
+      public Dictionary<int,double> Total=new Dictionary<int,double>(),Incoming=new Dictionary<int,double>(),Goals=new Dictionary<int,double>();
+      public ShopDemand(Chain plan,Dictionary<int,int> shelf){
+        Batch=shelf.Count>0;
+        foreach(var n in plan.Active){
+          Total.Add(n.Id,100);
+          if(n.IsFinal)Goals[n.Id]=100;
+          if(n.Import>0)Incoming.Add(n.Id,n.Import);
+        }
+      }
+      public double Allocate(Need n,double amount,Dictionary<int,double> used){return amount/2;}
+    }
+    class ShopRouteLevels {
+      public ShopRouteLevels(Chain c,Dictionary<int,int> pins,Func<int,Formula,bool> check){}
+      public int Level(int id){return id==ids.Last()?1:id==ids[0]?7:id==ids[1]?6:2;}
+      public bool Editable(int id){return id!=ids.Last()&&id!=ids[0];}
+      public int[] Eligible(){return ids.Where(Editable).ToArray();}
+    }
+    static class Layout {
+      public const string EquatorAdvice="赤道";
+      public static bool CompactTowers(Blueprint bp){return true;}
+    }
+    static class ShopPlanner{
+      public static bool Raw(int id){return id==ids.Last();}
+      public static string FeedName(IEnumerable<int> keys){return "原矿";}
+    }
+    /*Source20*/
+    Dictionary<int,LocalFeed> shopFeeds=new Dictionary<int,LocalFeed>();
+    Dictionary<int,int> shopRecipes=new Dictionary<int,int>();
+    Dictionary<string,float> offsets=new Dictionary<string,float>();
+    HashSet<int> buy=new HashSet<int>(),shopSelf=new HashSet<int>(),shopFolded=new HashSet<int>();
+    bool shopWideRoute=false,shopHighFirst=true,ShopEdited=true;
+    Action shopUndo=delegate{};
+    object surveySnapshot=null;
+    bool DrawResourceSurvey(RectTransform tree){return false;}
+    bool canBorrow=true;
+    void OpenResourceSurvey(){}
+    string IngredientRestriction(int id,Formula f,bool shop){return "";}
+    void ShopSource(RectTransform b,Need n){}
+    bool ShopHasRecipes(Need n){return !n.IsFinal;}
+    void SetShopFeed(int id,bool outside){changed=id;isOutside=outside;}
+    int changed;bool isOutside;
+    void ChangeShopRoute(Action edit,bool undo){}
+    void SetShopGroup(int[] group,Func<int,bool> choose,bool preset){foreach(int id in group)SetShopFeed(id,choose(id));}
+    Action IngredientButton(RectTransform p,int x,int id,bool external,int current,bool shop){return delegate{};}
+    int IndependentNotice(RectTransform tree,int w,int bottom,Chain c,Dictionary<int,LocalFeed> f,IEnumerable<int> pins,HashSet<int> used,Func<int,bool> editable,Action<int> supply){
+      Box(tree,"independent",9,bottom-92,w-20,92);return bottom-92;
     }
     void Local(){
-      int w=ShopRightWidth;
-      var tree=Border(body,WorkWidth-w-20,66,w,597,Panel,LineC,6);
-                  Label(tree,"本星近 1 分钟产耗",12,43,w-110,30,13,Blue);
-            ButtonAt(tree,"刷新",w-83,43,69,29,RefreshProduction,1,12);
-            Rows(tree,"shop-local",10,84,w-22,451,24,62,(host,i)=>{
-int id=ids[i%ids.Length]; double demand=10,gap=1;bool canEdit=true,external=false;
-                int width=(int)host.sizeDelta.x;
-                var strip=Round(host,0,0,width,58,RowTone(i),6);
-                Icon(strip,id,5,5,21);Label(strip,World.Name(id),31,1,width-178,27,13,Ice);
-                Right(strip,"需 "+CompactRate(demand)+"/分",width-146,1,85,27,12,Mute);
-                ButtonAt(strip,canEdit?(external?"外供":"自制"):external?"采集":"图内",width-57,4,52,23,null,1,12);
-string rates="0";
-                Label(strip,rates,7,28,width-156,26,12,Mute);
-                Right(strip,"可供 "+CompactRate(0)+"  缺 "+CompactRate(gap),width-145,28,137,26,12,gap>1e-7?Gold:Teal);
-            },false);
-            Label(tree,"按每分钟需求比较，非本批用量。只有供货箱或供应塔有库存时才计可供余量。",11,539,w-24,50,12,Mute,TextAnchor.MiddleLeft,false,true);
-      tree.Separate();
+      shopView=1;ShopRoute();
+      var frame=body.Find("Border");frame.Separate();
+      var tree=frame.Find("inside");
+      Test(frame.x==1108&&frame.w==276,"local capacity uses production columns");
+      Test(tree.Find("资源盘点").y==48&&tree.Find("刷新").y==48,"shared capacity header");
+      var list=tree.Find("shop-local");
+      Test(list.y==132&&list.h==366&&list.Find("Viewport").children.All(c=>c.h==73),"local capacity pitch");
+      changed=0;isOutside=false;
+      var cards=list.Find("Viewport").children.Select(t=>t.Find("Round"));
+      cards.First(c=>c.children.Any(t=>t.label=="改外供")).Find("改外供").click();
+      Test(changed!=ids[0]&&isOutside,"shop local menu chooses external");
+      cards.First(c=>c.children.Any(t=>t.label=="改自制")).Find("改自制").click();
+      Test(changed!=ids.Last()&&!isOutside,"shop local menu chooses internal");
+      shopView=0;
     }
     void CheckScreen(int sw,int sh){
       Screen.width=sw;Screen.height=sh;
@@ -351,7 +390,7 @@ string rates="0";
       var shelf=workspace.Add(ids[0],100,true);
       Test(workspace.HasPair,"paired workbench title");
       var shop=new RectTransform{w=ShopRightWidth-2,h=595};
-      InletHeader(shop,shop.w,16,true,true);shop.Separate();
+      InletHeader(shop,shop.w,16,true);shop.Separate();
       int right=shop.w-access.x;
       Test(accessLabel=="行星塔 × 12"&&access.y==42&&access.w>=116&&access.h==26,"actual tower count");
       Test(accessItems[0].title.StartsWith("与左侧供料预设同步")&&accessItems[0].apply==null,"shop menu help");
@@ -369,10 +408,64 @@ string rates="0";
       workspace.Select(rate);
       var line=new RectTransform{w=WorkWidth-1108-22,h=595};
       InletHeader(line,line.w,16,false);line.Separate();
-      Test(line.w-access.x==right&&access.y==42&&access.w==AccessWidth&&access.h==26,"shared selector position");
+      Test(line.w==shop.w&&line.w-access.x==right&&access.y==42&&access.w==AccessWidth&&access.h==26,"shared selector position");
       Test(accessItems[0].title.StartsWith("整体方式在左侧供料预设")&&accessItems[0].apply==null,"line menu help");
+      workspace.Add(ids[1],100,true);workspace.Add(ids[2],100,true);
+      workspace.Select(shelf);
+      CheckRoutes();
       workspace.Remove(shelf);Test(!workspace.HasPair,"single target title");
       Console.WriteLine("PASS line and shop inlet headers and actual transport at "+Screen.width);
+    }
+    void CheckRoutes(){
+      int baseline=0;
+      foreach(bool wide in new[]{false,true}){
+        shopWideRoute=wide;
+        foreach(int tab in new[]{0,1,2}){
+          shopTab=tab;shopFocus=0;shopHighFirst=true;menus.Clear();
+          window=body=new RectTransform{label="route",w=WorkWidth,h=CalcH};
+          ShopWorkbench();
+          var panel=body.children.Single(b=>b.label=="Border"&&b.x==(wide?354:1108)&&b.y==66);
+          Test(panel.x2==WorkWidth-20,"shop and line right edge");
+          Test(!wide||!body.children.Any(b=>b.label=="map"||b.label=="建造"),"wide view must replace preview");
+          var tree=panel.Find("inside");
+          tree.Separate();
+          var rows=tree.Find(ShopListKey);
+          var chips=tree.Find("shop-chips");
+          baseline=rows.y;
+          Test(rows.y==chips.y2+7+58&&chips.h==100&&rows.h>=4*CraftPitch,"route baseline with two supply warnings");
+          var groups=chips.Find("Viewport").children;
+          Test(groups.First().children.Single().label.Contains("外部输入")&&groups.Any(group=>group.children.Any(c=>c.label.Contains("直采"))),"group inputs by source");
+          var cells=groups.SelectMany(g=>g.children).Where(c=>c.label=="Border").Select(c=>c.Find("inside")).ToArray();
+          foreach(var cell in cells){
+            var amount=cell.children.Single(t=>t.label.EndsWith("件/批"));
+            Test(amount.w>=amount.label.Sum(c=>c>127?12:7),"batch unit wraps");
+          }
+          var list=rows.Find("Viewport").children;
+          Test(list.All(o=>o.h==44),"two-line material pitch");
+          var buttons=list.SelectMany(c=>c.children).ToList();
+          if(tab==0){
+            Test(buttons.Any(c=>c.label=="本级外供")&&buttons.Any(c=>c.label=="本级自制"),"level controls");
+            tree.Find("高→低").click();Test(!shopHighFirst,"sort callback");
+            var supply=buttons.Where(c=>c.label=="Border").Select(c=>c.Find("inside"))
+              .First(c=>c.children.Any(t=>t.label=="外供"));
+            supply.Find("外供").click();Test(changed==ids[1]&&isOutside,"selected material external callback");
+            tree.Find("2级全外供").click();Test(isOutside&&changed!=ids.Last(),"preset protects direct resources");
+            tree.Find("合计").click();Test(shopTab==2,"totals shortcut");
+          }else if(tab==1){
+            shopFolded.Add(ids[0]);tree.Find("展开").click();Test(shopFolded.Count==0,"expand callback");
+          }else Test(list.Count==cells.Length,"all inputs in totals");
+          tree.Find(wide?"缩小":"放大").click();Test(shopWideRoute!=wide,"zoom callback");shopWideRoute=wide;
+        }
+      }
+      shopTab=0;shopWideRoute=false;shopFocus=0;
+      var line=new RectTransform{w=ShopRightWidth-2,h=595};
+      var inputs=new List<RouteChip>{new RouteChip{Item=ids[0],Level=2,Quantity="100/m",Tip="test",
+          Focus=delegate{},Cancel=delegate{},Transport=(host,x)=>ButtonAt(host,"自",x,1,22,19,delegate{})}};
+      int y=RouteInlets(line,line.w,"entries",inputs,0);
+      RouteTools(line,y,line.w,0,true,delegate{},delegate{},delegate{},"/分",delegate{},delegate{});
+      Test(y+58==baseline,"matching line and shop rows across inlet counts");
+      line.Separate();
+      Console.WriteLine("PASS shared route widgets: level, tree, totals, 2 widths, supply edits, zoom, chips and units");
     }
     void RoundTrips(){
       int combinations=Stock.Pools.Take(WorkTypes.Length).Aggregate(1,(n,p)=>n*(p.Length+1));

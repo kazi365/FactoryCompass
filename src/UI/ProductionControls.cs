@@ -165,7 +165,7 @@ namespace FactoryCompass {
         }
         // Use the inner width of the route panel in both workbenches.
         const int AccessWidth=118;
-        void InletHeader(Transform tree,int width,int count,bool inventory,bool batch=false){
+        void InletHeader(Transform tree,int width,int count,bool inventory){
             int x=width-60-AccessWidth;
             string title=inventory?"外部入口":"最终入口";
             Label(tree,title+" · "+(count<0?"—":count.ToString()),11,42,x-14,26,13,Ice,TextAnchor.MiddleLeft,true);
@@ -183,7 +183,9 @@ namespace FactoryCompass {
                 var access=Selector(tree,x,42,AccessWidth,26,kind,()=>FeedMenu(true),0,350);
                 HintOn(access,"接入方式 · 与左侧供料预设同步，超市不能逐项指定入口");
             }else Right(tree,kind,x,42,AccessWidth,26,13,Ice);
-            if(count>=0)Right(tree,batch?"件/批":"件/分",width-56,42,46,26,12,Blue);
+            ButtonAt(tree,shopWideRoute?"缩小":"放大",width-56,42,46,26,delegate{
+                shopWideRoute=!shopWideRoute;Top("shop-chips");Dirty();
+            },0,12);
         }
     }
 }
