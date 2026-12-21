@@ -25,7 +25,9 @@
 
 诊断连续三次确认异常。只有本星同一产品的全部生产设备持续堵塞且没有下游正在等该物品时，才提示「出料堵塞」。估计少产量按当前设备速度和配方产出计算，供电不足按缺电比例折减，合并卡按设备去重汇总，可能涉及不同成品。没有可靠产量依据时显示待定。上下游关联需结合现场带路核实。
 
-[统一生产规划第一步](docs/UnifiedProductionPlan.md)每种物品保留一行。再次添加会选中原行。设备等级和供料预设共用，增产剂只影响按产量目标。选中库存行时，蓝图会高亮该成品的设备和箱子。用左侧「清单」保存或读取目标和公共设置，文件为 `BepInEx/config/FactoryCompass/Production.fcw`。保存会更新这一份本机清单，读取会替换当前工作区。逐项进料和配方请随实际图纸保存。
+[统一生产规划](docs/UnifiedProductionPlan.md)支持同一物品同时按产量和库存生产。在产量行点「加入超市」，保留原产线并增加一行库存目标。两行独立算料，需要建两套设施。再次添加时优先选中当前类型的行。要把一边的成品供给另一边，请在用料方手动选「外供」并接入物料。设备等级和供料预设共用，增产剂只影响产量目标。选中库存行时，蓝图会高亮该成品的设备和箱子。
+
+用左侧「清单」保存或读取目标和公共设置，路径为 `BepInEx/config/FactoryCompass/Production.fcw`。保存会更新这一份本机清单，读取会替换当前工作区。新版清单可以读取第一步的旧文件，缺少配方的物品会跳过并提示。逐项进料和配方请随实际图纸保存。
 
 此分支包含 [0.4.0 紧凑矩阵](test/MatrixEngine.md) 和 [玩家场景修复](test/OfflinePlayerChecks.md)。下方已发布版本下载链接仍指向正式版。
 
@@ -206,6 +208,8 @@ pwsh -NoProfile -File .\test\LineMeterChecks.ps1 -GameRoot $game
 pwsh -NoProfile -File .\test\UiChecks.ps1
 pwsh -NoProfile -File .\test\ShopWorkbenchChecks.ps1
 pwsh -NoProfile -File .\test\ProductionWorkspaceChecks.ps1
+# $fixture 为本机原版配方 TSV 快照的路径，与 Benchmark.ps1 的参数相同
+pwsh -NoProfile -File .\test\DualTargetChecks.ps1 -GameRoot $game -Fixture $fixture
 ```
 
 [定位与诊断验收记录](test/FactoryLocator.md)列出分项结果和实机场景。诊断测试用游戏组件、事件与临时站点文件验证建造生命周期、跨存档、分群、周期采样、缺货和堵塞条件。UI 规则检查验证入口和重绘边界。以上命令不会启动游戏或安装插件。实际蓝图拖放、多座超市切换、存读档、抵达异星后的标记、界面排版与超大存档的帧耗需在游戏中复核。

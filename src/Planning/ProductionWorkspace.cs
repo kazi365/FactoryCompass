@@ -7,7 +7,7 @@ using System.Linq;
 namespace FactoryCompass {
     internal enum SupplyPreset { Auto, Raw, Bus, Box, Planet, Interstellar, Belt }
 
-    // A row has its own identity. Step one deliberately resolves duplicates by item.
+    // Key stays stable while a row changes kind. A pair has two distinct keys.
     internal sealed class ProductionTarget {
         internal readonly int Key,Item;
         internal bool Inventory,Seconds;
@@ -34,7 +34,8 @@ namespace FactoryCompass {
     }
 
     internal sealed class ProductionWorkspace {
-        const int Format=1,MaxRows=4096;
+        const int Format=2,MaxRows=4096;
+        internal readonly HashSet<int> MissingRecipes=new HashSet<int>();
         internal readonly List<ProductionTarget> Targets=new List<ProductionTarget>();
         internal readonly Dictionary<int,int> Machines=new Dictionary<int,int>();
         internal ProductionTarget Selected {get;private set;}
@@ -55,8 +56,16 @@ namespace FactoryCompass {
             if(row!=null&&!Targets.Contains(row))throw new ArgumentException();
             if(Selected!=row){Selected=row;Generation++;}
         }
+        internal ProductionTarget Find(int item,bool inventory){
+            return Targets.FirstOrDefault(t=>t.Item==item&&t.Inventory==inventory);
+        }
+        internal ProductionTarget FocusOrAdd(int item,int stack){
+            var row=Find(item,Selected!=null&&Selected.Inventory)??Targets.FirstOrDefault(t=>t.Item==item);
+            if(row==null)return Add(item,stack);
+            Select(row);return row;
+        }
         internal ProductionTarget Add(int item,int stack,bool inventory=false){
-            var row=Targets.FirstOrDefault(t=>t.Item==item);
+            var row=Find(item,inventory);
             if(row==null){
                 Require(item>0&&stack>0&&Targets.Count<MaxRows);
                 row=new ProductionTarget(++sequence,item,stack){Inventory=inventory};
@@ -66,9 +75,22 @@ namespace FactoryCompass {
         }
         internal bool SetKind(ProductionTarget row,bool inventory,bool supported){
             if(inventory&&!supported)return false;
+            var other=Find(row.Item,inventory);
+            if(other!=null&&other!=row){Select(other);return true;}
             Select(row);
             if(row.Inventory!=inventory){row.Inventory=inventory;Generation++;}
             return true;
+        }
+        // Only constrain the calculation being requested. Do not insert orders
+        // or allocate the other blueprint's output to this one.
+        internal HashSet<int> IndependentInputs(bool inventory,IEnumerable<int> inside,ISet<int> outside){
+            var result=new HashSet<int>(inside);
+            foreach(var row in Targets)
+                if(row.Inventory!=inventory)result.Add(row.Item);
+            result.ExceptWith(outside);
+            if(inventory)result.ExceptWith(Shelves.Select(s=>s.Item));
+            else if(Selected!=null)result.Remove(Selected.Item);
+            return result;
         }
         internal void Remove(ProductionTarget row){
             int i=Targets.IndexOf(row);
@@ -79,12 +101,8 @@ namespace FactoryCompass {
         internal void ReplaceShelves(int[] items,Func<int,int> stack){
             var keep=new HashSet<int>(items);
             foreach(var row in Shelves.Where(t=>!keep.Contains(t.Item)).ToArray())Remove(row);
-            var prior=Selected;
-            foreach(int item in items.Where(i=>Targets.All(t=>t.Item!=i)))Add(item,stack(item),true);
-            if(prior!=Selected)return;
-            var duplicate=Targets.FirstOrDefault(t=>!t.Inventory&&keep.Contains(t.Item));
-            if(duplicate!=null)Select(duplicate);
-            else if(prior==null||!prior.Inventory)Select(Shelves.FirstOrDefault()??prior);
+            foreach(int item in items)if(Find(item,true)==null)Add(item,stack(item),true);
+            if(Selected==null||!Selected.Inventory)Select(Shelves.FirstOrDefault()??Selected);
         }
         internal static string Unsupported(SupplyPreset feed,bool inventory){
             if(inventory&&feed==SupplyPreset.Belt)return "按库存不支持强制纯带，请更换供料预设";
@@ -134,7 +152,9 @@ namespace FactoryCompass {
         }
         internal static ProductionWorkspace Load(string path,Func<int,int> stack){
             using(var r=new BinaryReader(File.OpenRead(path))){
-                Require(r.BaseStream.Length<=1048576&&r.ReadInt32()==0x574346&&r.ReadInt32()==Format);
+                Require(r.BaseStream.Length<=1048576&&r.ReadInt32()==0x574346);
+                int version=r.ReadInt32();
+                Require(version==1||version==Format);
                 var state=new ProductionWorkspace{Feed=(SupplyPreset)r.ReadInt32(),Wide=r.ReadBoolean(),
                     Belt=r.ReadInt32(),Arm=r.ReadInt32(),Spray=r.ReadInt32(),Grade=r.ReadInt32(),Coat=r.ReadBoolean()};
                 Require(Enum.IsDefined(typeof(SupplyPreset),state.Feed)&&state.Belt>=0&&state.Belt<=3&&
@@ -147,16 +167,20 @@ namespace FactoryCompass {
                 }
                 count=r.ReadInt32();int index=r.ReadInt32();
                 Require(count>=0&&count<=MaxRows&&(count==0?index==-1:index>=0&&index<count));
-                var items=new HashSet<int>();
+                var items=new HashSet<long>();
+                ProductionTarget selected=null;
                 for(int i=0;i<count;i++){
-                    int id=r.ReadInt32();Require(id>0&&items.Add(id));
-                    int step=stack(id);Require(step>0);
-                    var t=state.Add(id,step,r.ReadBoolean());
-                    t.SetShelf(r.ReadInt32(),step);
-                    t.Seconds=r.ReadBoolean();t.Rate=r.ReadString();Require(t.Rate.Length<=60);
+                    int id=r.ReadInt32();bool inventory=r.ReadBoolean();int amount=r.ReadInt32();
+                    bool seconds=r.ReadBoolean();string rate=r.ReadString();
+                    Require(id>0&&items.Add(2L*id+(version==2&&inventory?1L:0L))&&amount>0&&rate.Length<=60);
+                    int step=stack(id);
+                    if(step<=0){state.MissingRecipes.Add(id);continue;}
+                    var t=state.Add(id,step,inventory);
+                    t.SetShelf(amount,step);t.Seconds=seconds;t.Rate=rate;
+                    if(i==index)selected=t;
                 }
                 Require(r.BaseStream.Position==r.BaseStream.Length);
-                if(count>0)state.Select(state.Targets[index]);
+                state.Select(selected??state.Targets.FirstOrDefault());
                 return state;
             }
         }

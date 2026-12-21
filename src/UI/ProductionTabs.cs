@@ -10,7 +10,7 @@ namespace FactoryCompass {
         }
         void OpenProductTarget(int item){
             StartWorkspace();
-            workspace.Add(item,StackFor(item));ShowTarget();
+            workspace.FocusOrAdd(item,StackFor(item));ShowTarget();
         }
         void ReturnToTarget(Page prior){
             if(prior==Page.Choose&&choosingShelves){choosingShelves=false;SyncShelves();}

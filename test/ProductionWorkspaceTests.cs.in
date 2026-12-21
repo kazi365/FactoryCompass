@@ -114,6 +114,7 @@ namespace FactoryCompass {
         /*Gear*/
         /*Ports*/
         /*Pins*/
+        /*Pitch*/
         /*Feeder*/
         /*Nav*/
         /*Entry*/
@@ -168,9 +169,68 @@ namespace FactoryCompass {
             while(Target!=null)RemoveTarget(Target);
             Back();
         }
+        void CheckPairs(int a,int b,int part){
+            OpenProductTarget(a);
+            var line=Target;
+            rateField.text="75";Schedule();
+            lineUi.Ports[part]=2;lineUi.FormMode=5;planner.Choices[b]=1;
+            var ticket=lineTicket;
+            World.Locked.Add(a);JoinShop(line);
+            Check(Target==line&&workspace.Targets.Count==1&&notice.Contains("解锁"),"locked shelf cannot join");
+            World.Locked.Clear();JoinShop(line);var shelf=Target;
+            Check(shelf!=line&&shelf.Item==a&&shelf.Inventory&&!line.Inventory&&line.Key!=shelf.Key&&
+                workspace.Targets.Count==2&&mallUi.Basket.Count==1&&notice.Contains("两套"),"join makes two independent rows");
+            Check(!workspace.Accepts(ticket)&&workspace.Accepts(shopTicket),"joining invalidates line result");
+            mallUi.ShelfTargets[a]=111;ComputePlan();buy.Add(b);shopRecipes[part]=8;
+            Check(shelf.Shelf==150&&line.Rate=="75"&&line.Shelf==50,"shelf rounds without changing line");
+            JoinShop(line);Check(Target==shelf&&shelf.Shelf==150&&workspace.Targets.Count==2,"join is idempotent");
+            Go(Page.Products);OpenProductTarget(a);
+            Check(Target==shelf&&trail.Count==1,"repeat add on inventory");
+            ChangeKind(shelf,false);
+            Check(Target==line&&rateField.text=="75"&&lineUi.Ports[part]==2&&lineUi.FormMode==5&&
+                planner.Choices[b]==1&&planner.External.Count==0,"switch to existing line keeps independent route");
+            Go(Page.Products);OpenProductTarget(a);Check(Target==line&&workspace.Targets.Count==2,"repeat add on rate");
+            rateField.text="33";Schedule();planner.External.Add(part);
+            ChooseTarget(shelf);
+            Check(shelf.Shelf==150&&buy.SetEquals(new[]{b})&&shopRecipes[part]==8,"line changes do not affect shop");
+            SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==2,"FCW version two");
+            RemoveTarget(line);Check(Target==shelf&&shelf.Shelf==150&&mallUi.Basket.ContainsKey(a),"delete rate only");
+            ReadWorkspace();
+            line=workspace.Find(a,false);shelf=workspace.Find(a,true);
+            Check(Target==shelf&&shelf.Shelf==150&&line.Rate=="33"&&line!=shelf,"restore FCW pair and selected kind");
+            ChooseTarget(line);RemoveTarget(shelf);
+            Check(Target==line&&rateField.text=="33"&&mallUi.Basket.Count==0,"delete shelf only");
+            OpenShelfPicker();mallUi.Basket[a]=1;ConfirmShelfPicker();
+            Check(Target.Inventory&&workspace.Targets.Count==2&&workspace.Find(a,false)==line,"bulk add preserves rate");
+            OpenShelfPicker();mallUi.Basket.Clear();ConfirmShelfPicker();
+            Check(Target==line&&!Target.Inventory&&line.Rate=="33","bulk removal preserves rate");
+            OpenProductTarget(part);var unsupported=Target;JoinShop(unsupported);
+            Check(Target==unsupported&&workspace.Find(part,true)==null&&notice.Contains("不支持"),"unsupported join explains why");
+            // The frozen FCW v1 wire format, written independently of the new writer.
+            using(var w=new BinaryWriter(File.Create(WorkspacePath))){
+                w.Write(0x574346);w.Write(1);w.Write(0);w.Write(false);w.Write(2);w.Write(1);
+                w.Write(1);w.Write(2);w.Write(false);w.Write(0);w.Write(2);w.Write(1);
+                w.Write(a);w.Write(false);w.Write(50);w.Write(true);w.Write("1+2");
+                w.Write(b);w.Write(true);w.Write(200);w.Write(false);w.Write("50");
+            }
+            ReadWorkspace();
+            Check(workspace.Targets.Count==2&&Target.Inventory&&Target.Item==b&&Target.Shelf==200&&
+                workspace.Targets[0].Seconds&&workspace.Targets[0].Rate=="1+2"&&workspace.Belt==2,"read genuine v1 layout");
+            var known=planner.Recipes[a];planner.Recipes.Remove(a);ReadWorkspace();
+            Check(workspace.Targets.Count==1&&Target.Item==b&&notice.Contains("跳过")&&!notice.Contains("损坏"),"v1 skips unknown before selection");
+            planner.Recipes[a]=known;
+            OpenProductTarget(a);JoinShop(Target);SaveWorkspace();planner.Recipes.Remove(a);
+            ReadWorkspace();
+            Check(workspace.Targets.Count==1&&Target.Item==b&&workspace.MissingRecipes.Count==1&&
+                notice.Contains(a.ToString()),"v2 skips both missing rows and falls back to a valid selection");
+            var valid=workspace;var bytes=File.ReadAllBytes(WorkspacePath);
+            File.WriteAllBytes(WorkspacePath,bytes.Take(bytes.Length-1).ToArray());ReadWorkspace();
+            Check(workspace==valid&&notice.Contains("无法恢复"),"truncated missing row is still rejected atomically");
+            planner.Recipes[a]=known;
+        }
         void Run(){
             int a=GameIds.AssemblerI,b=GameIds.BeltI,c=GameIds.SorterI,part=GameIds.Gear;
-            foreach(int item in new[]{a,b,c,part})planner.Recipes.Add(item,new List<Formula>());
+            foreach(int item in new[]{a,b,c,part})planner.Recipes.Add(item,new List<Formula>{new Formula{Id=item}});
             OpenProduction();
             Check(page==Page.Calc&&trail.Single()==Page.Home&&Target.Item==a,"home");
             var first=Target;
@@ -287,6 +347,7 @@ namespace FactoryCompass {
             Check(Target==null&&page==Page.Calc&&mallUi.Basket.Count==0,"empty workspace");
             Back();OpenProduction();Check(Target==null,"empty workspace stays empty");Back();
             CheckTravel(a,b,part);
+            CheckPairs(a,b,part);
             Console.WriteLine("Production workspace OK, "+tests+" assertions. Real session, Back and feeder callbacks. Offline UI and solver stubs.");
         }
         public static int Main(){

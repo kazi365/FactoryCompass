@@ -173,8 +173,9 @@ namespace FactoryCompass {
     ProductionTarget Target {get{return workspace.Selected;}}
     void OpenProducts(){}void OpenShelfPicker(){}void SaveWorkspace(){}void ReadWorkspace(){}
     string WorkspacePath="unavailable",WeightTitle="均衡";
-    string ShelfRestriction(int item){return "";}
+    string ShelfRestriction(int item){return item==GameIds.Gear?"超市暂不支持此成品":"";}
     void ChooseTarget(ProductionTarget t){workspace.Select(t);}
+    void JoinShop(ProductionTarget t){workspace.Add(t.Item,StackFor(t.Item),true);}
     void RemoveTarget(ProductionTarget t){workspace.Remove(t);}
     void ChangeKind(ProductionTarget t,bool inventory){workspace.SetKind(t,inventory,true);}
     bool showWeights=false,editingWeights=false;
@@ -295,7 +296,13 @@ string rates="0";
         results++;
         if(mask==0||mask==15)Console.WriteLine("{0}x{1} -> {2}x{3}, scale {4:F4}, columns {5}/{6}/{7}, gaps {8}/{9}, dropdowns {10}, shelf viewport {11} ({12} full rows)",sw,sh,WorkWidth,CalcH,factor,a.w,b.w,c3.w,b.x-a.x2,c3.x-b.x2,selectors.Length,rows.h,rows.h/34);
       }
-      Console.WriteLine("PASS geometry and callbacks: "+results+" family masks including pending fallback");
+      workspace.Add(ids[0],100,false);workspace.Add(GameIds.Gear,100,false);
+      var mixed=new RectTransform{label="mixed",w=314,h=595};
+      TargetRows(mixed);mixed.Separate();
+      var cells=mixed.Find("production-targets").Find("Viewport").children.Select(c=>c.Find("Round")).ToList();
+      Test(cells.Count(c=>c.children.Any(t=>t.label.Contains("独立生产")))==2,"both pair rows show independent production");
+      Test(cells.Last().children.Any(t=>t.label.Contains("超市不支持")),"unsupported shelf explains reason");
+      Console.WriteLine("PASS geometry and callbacks: "+results+" family masks including pending fallback and dual rows");
     }
     void RoundTrips(){
       int combinations=Stock.Pools.Take(WorkTypes.Length).Aggregate(1,(n,p)=>n*(p.Length+1));

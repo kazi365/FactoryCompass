@@ -176,7 +176,7 @@ namespace FactoryCompass {
             var orders=new Dictionary<int,int>(mallUi.Basket);
             s.RecipeIds=new Dictionary<int,int>(shopRecipes);
             var outside=new HashSet<int>(buy);
-            var inside=new HashSet<int>(shopSelf);
+            var inside=AtWorkspace?workspace.IndependentInputs(true,shopSelf,outside):new HashSet<int>(shopSelf);
             var localFeeds=shopFeeds;
             bool automatic=shopMode==0;
             int[] modes=ShopModes(s).ToArray();

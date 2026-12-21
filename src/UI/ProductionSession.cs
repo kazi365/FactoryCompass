@@ -217,7 +217,7 @@ namespace FactoryCompass {
             ResetPlanTabs();savedRevision="";notice="";
             var row=Target;
             if(row==null){page=Page.Calc;Dirty();return;}
-            if(reveal)offsets["production-targets"]=Math.Max(0,workspace.Targets.IndexOf(row)-1)*34;
+            EnsureVisible(row,reveal);
             page=row.Inventory?Page.Goals:Page.Calc;
             bindingTarget=true;
             try{
@@ -240,12 +240,33 @@ namespace FactoryCompass {
             }finally{bindingTarget=false;}
             RecomputeTarget();
         }
+        void EnsureVisible(ProductionTarget row,bool reveal){
+            int pitch=TargetPitch,top=workspace.Targets.IndexOf(row)*pitch;
+            float offset;
+            if(reveal||!offsets.TryGetValue("production-targets",out offset)||top<offset||top+pitch>offset+136)
+                offsets["production-targets"]=Math.Max(0,top-pitch);
+        }
         void ChooseTarget(ProductionTarget row){
             if(row==Target)return;
             if(MallGoals&&row.Inventory&&shopResult!=null&&shopResult.Layout==sheets&&shopSearch==null){
-                workspace.Select(row);shopFocus=0;Dirty();return;
+                workspace.Select(row);EnsureVisible(row,false);shopFocus=0;Dirty();return;
             }
             RememberTarget();workspace.Select(row);ShowTarget(false);
+        }
+        void JoinShop(ProductionTarget row){
+            if(row==null||row.Inventory||!workspace.Targets.Contains(row))return;
+            string reason=ShelfRestriction(row.Item);
+            if(reason!=""){Alert(reason);return;}
+            RememberTarget();
+            var shelf=workspace.Find(row.Item,true);
+            if(shelf==null){
+                shelf=workspace.Add(row.Item,StackFor(row.Item),true);
+                shelf.Shelf=row.Shelf;
+                workspace.Targets.Remove(shelf);
+                workspace.Targets.Insert(workspace.Targets.IndexOf(row)+1,shelf);
+            }else workspace.Select(shelf);
+            ShowTarget();
+            Alert(World.Name(row.Item)+" 将建两套设施，产线与超市独立生产。");
         }
         void ChangeKind(ProductionTarget row,bool inventory){
             RememberTarget();
@@ -262,9 +283,11 @@ namespace FactoryCompass {
             if(!choosingShelves){OpenPlanning();return;}
             int[] selected=mallUi.Basket.Keys.OrderBy(i=>i).ToArray();
             choosingShelves=false;StartWorkspace();
-            workspace.ReplaceShelves(selected,StackFor);ShowTarget();
+            workspace.ReplaceShelves(selected,StackFor);
+            foreach(int key in lineRoutes.Keys.Where(k=>!workspace.Targets.Any(t=>t.Key==k)).ToArray())lineRoutes.Remove(key);
+            ShowTarget();
             if(selected.Any(i=>workspace.Targets.Any(t=>t.Item==i&&!t.Inventory)))
-                Alert("已有产量目标的物品保留原行，可在清单切换类型。");
+                Alert("同名目标将建两套设施，产线与超市独立生产。");
         }
         void SaveWorkspace(){
             try{SyncLineSettings();workspace.Save(WorkspacePath);Alert("已保存目标清单和公共设置。");}
@@ -272,9 +295,13 @@ namespace FactoryCompass {
         }
         void ReadWorkspace(){
             try{
-                var state=ProductionWorkspace.Load(WorkspacePath,id=>planner.Recipes.ContainsKey(id)?StackFor(id):0);
+                var state=ProductionWorkspace.Load(WorkspacePath,id=>planner.Recipes.ContainsKey(id)&&planner.Recipes[id].Count>0?StackFor(id):0);
                 if(state.Machines.Any(p=>!Stock.Pools[p.Key].Contains(p.Value)))throw new InvalidDataException("设备等级不可用");
                 InstallWorkspace(state);ShowTarget();
+                if(state.MissingRecipes.Count>0){
+                    string ids=string.Join("、",state.MissingRecipes.OrderBy(i=>i).Take(3).Select(i=>i.ToString()).ToArray());
+                    Alert("已跳过 "+state.MissingRecipes.Count+" 种缺少配方的物品（"+ids+(state.MissingRecipes.Count>3?" 等":"")+"），请检查模组。");
+                }
             }catch(Exception e){Alert("无法恢复清单 · "+e.Message);}
         }
         void InstallWorkspace(ProductionWorkspace state){

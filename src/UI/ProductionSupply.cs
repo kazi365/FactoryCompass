@@ -57,8 +57,9 @@ namespace FactoryCompass {
             desk.TimeLabel=DateTime.Now.ToString("HH:mm:ss");
         }
         HashSet<int> LineInputs(double rate){
-            if(!AtWorkspace||workspace.Feed!=SupplyPreset.Raw)return desk.Inside;
-            var inside=new HashSet<int>(desk.Inside);
+            if(!AtWorkspace)return desk.Inside;
+            var inside=workspace.IndependentInputs(false,desk.Inside,planner.External);
+            if(workspace.Feed!=SupplyPreset.Raw)return inside;
             foreach(int item in planner.Calculate(lineUi.Product,rate).Steps.Keys)
                 if(item!=lineUi.Product&&!planner.External.Contains(item))inside.Add(item);
             return inside;
