@@ -7,8 +7,8 @@ param(
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'ResolveSources.ps1')
 $sources=Get-FactorySources
-$units=@($sources.Units)+@($sources.ByName.PlanSpec,$sources.ByName.ProductionWorkspace)
-$tests='MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark','DualTargetTests' |
+$units=@($sources.Units)+@($sources.ByName.PlanSpec,$sources.ByName.ProductionWorkspace,$sources.ByName.IndependentSupply)
+$tests='MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark','DualTargetTests','IndependentSupplyHost' |
     ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
 $managed=Join-Path $GameRoot 'DSPGAME_Data\Managed'
 $refs='mscorlib','System','System.Core','netstandard','UnityEngine.CoreModule','Assembly-CSharp' |

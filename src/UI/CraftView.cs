@@ -429,7 +429,14 @@ namespace FactoryCompass {
             int y=InletSummary(tree,width-2,craft,plan,lines);
             CraftSettings(tree,y,width-2,craft,plan);
             y+=58;
-            Rows(tree,"route",9,y,width-20,552-y,lines.Count,CraftPitch,(host,i)=>DrawMaterial(host,lines[i],craft,plan));
+            int bottom=552;
+            if(plan.FromLayout&&HasLayout&&!FixedChain(plan))
+                bottom=IndependentNotice(tree,width,bottom,lineUi.PreviewModel.Chain,desk.Local,
+                    desk.Inside.Concat(planner.Choices.Keys),planner.External,
+                    id=>plan.Steps.ContainsKey(id)&&craft.Items.ContainsKey(id)&&Changeable(craft.Items[id],plan)&&
+                        !planner.ByProduct.ContainsKey(id)&&!planner.ByType.ContainsKey(plan.Steps[id].Formula.Type),
+                    id=>ToggleFeed(id,false));
+            Rows(tree,"route",9,y,width-20,bottom-y,lines.Count,CraftPitch,(host,i)=>DrawMaterial(host,lines[i],craft,plan));
             Tile(tree,10,555,width-22,1,LineC);
             if(lineUi.FocusItem!=0)
                 ButtonAt(tree,"取消定位",10,561,82,27,()=>FocusRoute(0),1,12);

@@ -171,7 +171,9 @@ namespace FactoryCompass {
                 lines=lines.OrderByDescending(r=>r.Level).ThenBy(r=>r.Node.Id).ToList();
             }
             y+=37;
-            Rows(tree,totals?"shop-feed":shopTab==1?"shop-tree":"shop-level",9,y,w-20,494-y,lines.Count,33,
+            int bottom=IndependentNotice(tree,w,494,chain,shopFeeds,shopSelf.Concat(shopRecipes.Keys),buy,
+                ShopPlanner.Component,id=>SetShopFeed(id,true));
+            Rows(tree,totals?"shop-feed":shopTab==1?"shop-tree":"shop-level",9,y,w-20,bottom-y,lines.Count,33,
                 (host,i)=>DrawShopLine(host,lines[i],counts,totals),false);
             Tile(tree,11,501,w-24,1,LineC);
             string note=sheets.TowerIn?"物流塔 × "+sheets.Docks+"，每种材料一个需求槽":

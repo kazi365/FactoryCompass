@@ -35,6 +35,7 @@ public static partial class ChainTests {
         A(result!=null&&result.Pick!=null,result==null?"missing line":result.Problem);
         A(search.CacheHit==warm,"wrong cached boundary");
         var q=result.Pick;var chain=model.Chain;var final=chain.Nodes[target.Item];
+        new Assistant(ws).CheckNotice(chain,component,!import);
         Eq(goal,final.Final);
         A(chain.Steps.Count(n=>n.IsFinal)==1&&q.Shelf.Count==0,"shelf goal leaked into line");
         var child=chain.Nodes[component];
@@ -71,6 +72,7 @@ public static partial class ChainTests {
         var q=plan.Layout;
         var demand=new ShopDemand(plan.Chain,q.Shelf);
         var final=plan.Chain.Nodes[target.Item];
+        new Assistant(ws).CheckNotice(plan.Chain,component,!import&&!ownShelf);
         double needed=DualConsumption(final,component,target.Shelf,true);
         Eq(needed+(ownShelf?s.Limits[component]:0),demand.Total[component]);
         Eq(import?needed:0,PlantBalance.At(demand.Incoming,component));
@@ -122,6 +124,6 @@ public static partial class ChainTests {
         stock.Limit=45000;stock.InGame=true;
         DualPair(planner,stock,GameIds.BeltII,GameIds.BeltI);
         DualPair(planner,stock,GameIds.SorterII,GameIds.SorterI);
-        Console.WriteLine("Dual-target checks passed. 6 line simulations at 21600 s, 8 shops to full shelves.");
+        Console.WriteLine("Dual-target notices and callbacks passed. 6 line simulations at 21600 s, 8 shops to full shelves.");
     }
 }
