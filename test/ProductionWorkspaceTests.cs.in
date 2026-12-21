@@ -115,6 +115,9 @@ namespace FactoryCompass {
         /*Ports*/
         /*Pins*/
         /*Pitch*/
+        /*FeedMenu*/
+        /*Presets*/
+        /*MenuEntry*/
         /*Feeder*/
         /*Nav*/
         /*Entry*/
@@ -169,6 +172,28 @@ namespace FactoryCompass {
             while(Target!=null)RemoveTarget(Target);
             Back();
         }
+        void CheckAccess(ProductionTarget line,ProductionTarget shelf){
+            Check(Target==shelf&&workspace.HasPair,"paired shop");
+            var old=workspace.Feed;
+            World.Locked.Add(GameIds.PLS);World.Locked.Add(GameIds.Dispenser);
+            var menu=FeedMenu(true);
+            Check(menu[4].Select==null&&menu[5].Select==null&&menu[5].Note=="未解锁","locked boxes and tower");
+            Check(menu[7].Select==null&&menu[7].Note=="仅按产量","unsupported forced belt");
+            World.Locked.Clear();
+            var previous=shopTicket;
+            FeedMenu(true).Single(m=>m.Label=="行星物流塔").Select();
+            Check(!workspace.Accepts(previous)&&workspace.Accepts(shopTicket)&&shopMode==4&&
+                workspace.Feed==SupplyPreset.Planet&&FeedMenu(false).Single(m=>m.Label=="行星物流塔").Chosen,
+                "right selector refreshes shop and shared preset");
+            ChooseTarget(line);
+            Check(workspace.HasPair&&lineUi.StationMode==1&&!lineUi.BeltOnly&&FeedMenu(false).Single(m=>m.Label=="行星物流塔").Chosen,
+                "station visible on paired line");
+            Check(FeedMenu(false).Single(m=>m.Label=="零件总线").Select==null,"line rejects bus");
+            FeedMenu(false).Single(m=>m.Label=="星际物流塔").Select();
+            ChooseTarget(shelf);
+            Check(shopMode==5&&FeedMenu(true).Single(m=>m.Label=="星际物流塔").Chosen,"line preset visible on shop");
+            workspace.Feed=old;SettingsChanged();
+        }
         void CheckPairs(int a,int b,int part){
             OpenProductTarget(a);
             var line=Target;
@@ -198,6 +223,7 @@ namespace FactoryCompass {
             ReadWorkspace();
             line=workspace.Find(a,false);shelf=workspace.Find(a,true);
             Check(Target==shelf&&shelf.Shelf==150&&line.Rate=="33"&&line!=shelf,"restore FCW pair and selected kind");
+            CheckAccess(line,shelf);
             ChooseTarget(line);RemoveTarget(shelf);
             Check(Target==line&&rateField.text=="33"&&mallUi.Basket.Count==0,"delete shelf only");
             OpenShelfPicker();mallUi.Basket[a]=1;ConfirmShelfPicker();

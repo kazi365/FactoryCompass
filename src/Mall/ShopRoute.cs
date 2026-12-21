@@ -121,6 +121,7 @@ namespace FactoryCompass {
             TabStrip(tree,6,4,w-14,33,new[]{"合成路线","本星产能"},shopView,k=>{shopView=k;Dirty();});
             if(shopView==1&&surveySnapshot!=null&&DrawResourceSurvey(tree))return;
             if(shopResult==null||sheets==null||chain==null){
+                if(shopView==0)InletHeader(tree,w-2,-1,true);
                 Center(tree,shopSearch!=null?"正在核对供料和产量…":"调整目标后重新计算用量",13,184,w-26,38,15,Mute);
                 if(shopSearch==null&&ShopEdited)
                     ButtonAt(tree,"恢复自动",(w-110)/2,238,110,32,()=>SetShopFeed(0,false),1,13);
@@ -129,8 +130,7 @@ namespace FactoryCompass {
             var counts=new ShopDemand(chain,sheets.Shelf);
             if(shopView==1){ShopLocal(tree,w,counts);return;}
             var inlets=counts.Incoming.OrderByDescending(x=>x.Value).ThenBy(x=>x.Key).ToArray();
-            Label(tree,"外部入口  ·  "+inlets.Length,12,41,w-155,26,13,Ice,TextAnchor.MiddleLeft,true);
-            Right(tree,counts.Batch?"本批用量 / 件":"需求量 / 分",w-139,41,125,26,12,Blue);
+            InletHeader(tree,w-2,inlets.Length,true,counts.Batch);
             int height=Math.Min(3,(inlets.Length+1)/2)*28;
             Grid(tree,"shop-chips",10,71,w-22,height,inlets.Length,2,28,(host,i,width)=>{
                 int id=inlets[i].Key;double value=inlets[i].Value;

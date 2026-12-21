@@ -29,7 +29,7 @@ namespace FactoryCompass {
     static class Input{public static bool GetKeyDown(KeyCode k){return k==KeyCode.Return;}}
     class MenuEntry{
       public string title;public Action click;
-      public MenuEntry(string t,Action fn,bool selected,int id=0,string status=""){title=t;click=fn;}
+      public MenuEntry(string t,Action fn,bool selected=false,int id=0,string status=""){title=t;click=fn;}
     }
     class Line {public bool FactoryMode=false;public int DockSide;}
     class Request {public Action<string> Rejected;}

@@ -9,7 +9,7 @@ namespace FactoryCompass {
   /*Source13*/
   class Stock {
             /*Source9*/
-        public int Limit=3600;
+        public int Limit=3600,Dock=1;
   }
   class OfflineShop {
     static void Test(bool ok,string reason) { if(!ok)throw new Exception(reason); }
@@ -52,7 +52,15 @@ namespace FactoryCompass {
     enum Page{Calc,Enlarge,Ports,Facilities,SuiteBill,Goals}
     Page page=Page.Goals;
     bool MallGoals=true,Broad=true;
-    class LineUi{public bool Seconds=false,HideRoute=false;public int RouteTab=0;}
+    class LineUi{
+      public bool Seconds=false,HideRoute=false,WideRoute=false,BeltOnly=false,SenderDispatch=false;
+      public int RouteTab=0,StationMode=0,DockSide=0,DeliveryMetres=30;
+      public Dictionary<int,int> Ports=new Dictionary<int,int>();
+      public Dictionary<int,double> InletRates=new Dictionary<int,double>();
+      public Action UndoPorts=null;
+    }
+    class Desk{public Action Return=null;}
+    Desk desk=new Desk();
     class Canvas{public float scaleFactor;}
     Canvas canvas=new Canvas();LineUi lineUi=new LineUi();int resX,resY;
     int C(int color){return color;}
@@ -78,17 +86,25 @@ namespace FactoryCompass {
         return Box(p,caption,x,y,w,h);
     }
     class MenuEntry {
-      public Action apply;
-      public MenuEntry(string s,Action action,bool selected=false,int id=0,string desc=""){apply=action;}
+      public Action apply;public string title,note;
+      public MenuEntry(string s,Action action,bool selected=false,int id=0,string desc=""){apply=action;title=s;note=desc;}
     }
     Dictionary<int,List<MenuEntry>> menus=new Dictionary<int,List<MenuEntry>>();
-    void Selector(Transform host,float x,float y,float w,float h,string caption,Func<List<MenuEntry>> items,int icon=0,float menuWidth=208){
+    RectTransform access;
+    List<MenuEntry> accessItems;
+    string accessLabel;
+    RectTransform Selector(Transform host,float x,float y,float w,float h,string caption,Func<List<MenuEntry>> items,int icon=0,float menuWidth=208){
       var r=Box(host,"Selector",x,y,w,h);
       if(caption=="按库存"||caption=="按产量"){
         Test(w-10-26>=caption.Length*14,"Target type would wrap");
         Test(h-2>=17,"Target type has too little height inside selector");
       }
       if(items!=null&&host==body)menus.Add(r.y,items());
+      if(y==42&&host!=body){
+        access=r;accessItems=items();accessLabel=caption;
+        Test(accessItems[0].title.Length*14<=menuWidth-39,"access instructions wrap");
+      }
+      return r;
     }
     void Rows(Transform parent,string key,int x,int y,int w,int h,int count,int pitch,Action<RectTransform,int> draw,bool keyboard=true){
       var area=Box(parent,key,x,y,w,h);
@@ -135,7 +151,7 @@ namespace FactoryCompass {
     class Sheets {
       public Dictionary<int,int> Shelf=ids.ToDictionary(x=>x,x=>100);
       public Layouts Layouts=new Layouts(); public bool TowerIn=true,Bots=false;
-      public int Area=8400,Parts=2400,Missing=2400;
+      public int Area=8400,Parts=2400,Missing=2400,Docks=12;
       public List<string> Constraints=new List<string>();public Trial Trial=new Trial();
     }
     class Result {
@@ -187,7 +203,12 @@ namespace FactoryCompass {
     bool showWeights=false,editingWeights=false;
     void WeightControls(){Test(showWeights||!editingWeights,"weights");}
     void ToggleUnit(){}void Schedule(){}void SprayControls(){}
-    void SharedFeed(){Label(body,"供料预设",36,301,72,28,13,Ice);Selector(body,110,301,210,28,"自动",null);}
+    /*Source14*/
+    /*Source15*/
+    bool AtWorkspace=true;
+    void ResetInlets(){lineUi.Ports.Clear();}
+    void EditPorts(Action edit){edit();}void ApplySharedSettings(){}
+    bool CanUseBoxes(){return true;}void AssignInlets(bool suggest){}
     void SettingsChanged(){
       shopGear=new ShopGear{Belt=workspace.Belt,Arm=workspace.Arm};
       foreach(var pair in workspace.Machines)shopGear.Machines[pair.Key]=pair.Value;
@@ -212,8 +233,8 @@ namespace FactoryCompass {
                   int w=ShopRightWidth;
             var tree=Border(body,WorkWidth-w-20,66,w,597,Panel,LineC,6);
             TabStrip(tree,6,4,w-14,33,new[]{"合成路线","本星产能"},shopView,k=>{shopView=k;Dirty();});
-            Label(tree,"外部入口  ·  "+inlets.Length,12,41,w-155,26,13,Ice,TextAnchor.MiddleLeft,true);
-            Right(tree,true?"本批用量 / 件":"需求量 / 分",w-139,41,125,26,12,Blue);
+            var counts=new {Batch=true};
+            InletHeader(tree,w-2,inlets.Length,true,counts.Batch);
             int height=Math.Min(3,(inlets.Length+1)/2)*28;
             Grid(tree,"shop-chips",10,71,w-22,height,inlets.Length,2,28,(host,i,width)=>{
 int id=inlets[i];double value=100;
@@ -324,6 +345,35 @@ string rates="0";
       }
       Console.WriteLine("PASS geometry and callbacks: "+results+" family masks, 4 full target rows with and without scrollbar");
     }
+    void CheckTransport(){
+      workspace=new ProductionWorkspace();
+      var rate=workspace.Add(ids[0],100);
+      var shelf=workspace.Add(ids[0],100,true);
+      Test(workspace.HasPair,"paired workbench title");
+      var shop=new RectTransform{w=ShopRightWidth-2,h=595};
+      InletHeader(shop,shop.w,16,true,true);shop.Separate();
+      int right=shop.w-access.x;
+      Test(accessLabel=="行星塔 × 12"&&access.y==42&&access.w>=116&&access.h==26,"actual tower count");
+      Test(accessItems[0].title.StartsWith("与左侧供料预设同步")&&accessItems[0].apply==null,"shop menu help");
+      Test(accessItems.Skip(1).Select(t=>t.title).SequenceEqual(FeedMenu(false).Select(t=>t.title)),"same preset menus");
+      Test(accessItems[7].apply==null&&accessItems[7].note=="仅按产量","no belt override in shops");
+      int before=updates;accessItems[5].apply();
+      Test(updates==before+1&&workspace.Feed==SupplyPreset.Planet,"shop preset callback");
+      shopResult.Stock.Dock=2;
+      foreach(string caption in new[]{"星际塔 × 12","配送箱","带头","接入方式"}){
+        shop.children.Clear();InletHeader(shop,shop.w,caption=="接入方式"?-1:4,true);
+        Test(accessLabel==caption,"actual transport "+caption);
+        sheets.Bots=sheets.TowerIn;sheets.TowerIn=false;
+      }
+      sheets.TowerIn=true;shopResult.Stock.Dock=1;
+      workspace.Select(rate);
+      var line=new RectTransform{w=WorkWidth-1108-22,h=595};
+      InletHeader(line,line.w,16,false);line.Separate();
+      Test(line.w-access.x==right&&access.y==42&&access.w==AccessWidth&&access.h==26,"shared selector position");
+      Test(accessItems[0].title.StartsWith("整体方式在左侧供料预设")&&accessItems[0].apply==null,"line menu help");
+      workspace.Remove(shelf);Test(!workspace.HasPair,"single target title");
+      Console.WriteLine("PASS line and shop inlet headers and actual transport at "+Screen.width);
+    }
     void RoundTrips(){
       int combinations=Stock.Pools.Take(WorkTypes.Length).Aggregate(1,(n,p)=>n*(p.Length+1));
       int total=0;
@@ -356,7 +406,7 @@ string rates="0";
     }
     public static int Main(){try{
       var probe=new OfflineShop();
-      probe.CheckScreen(1280,720);probe.CheckScreen(1920,1080);probe.RoundTrips();
+      probe.CheckScreen(1280,720);probe.CheckTransport();probe.CheckScreen(1920,1080);probe.CheckTransport();probe.RoundTrips();
       Console.WriteLine("Offline rectangles and callbacks only. No Unity rendering, native input, gameplay or screenshots.");return 0;}catch(Exception ex){Console.WriteLine(ex.ToString());return 1;}
     }
             /*Source2*/

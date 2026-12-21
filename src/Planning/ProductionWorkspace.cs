@@ -39,6 +39,7 @@ namespace FactoryCompass {
         internal readonly List<ProductionTarget> Targets=new List<ProductionTarget>();
         internal readonly Dictionary<int,int> Machines=new Dictionary<int,int>();
         internal ProductionTarget Selected {get;private set;}
+        internal bool HasPair {get{return Selected!=null&&Find(Selected.Item,!Selected.Inventory)!=null;}}
         internal IEnumerable<ProductionTarget> Shelves {get{return Targets.Where(t=>t.Inventory);}}
         internal SupplyPreset Feed;
         internal int Arm,Belt,Spray,Grade=3;

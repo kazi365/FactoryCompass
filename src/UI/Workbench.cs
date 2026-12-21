@@ -195,6 +195,7 @@ namespace FactoryCompass {
             if(!HasLayout||!plan.Steps.TryGetValue(lineUi.Product,out stage))return;
             int local=plan.Supply.Count(p=>Local(p.Key).Covers(p.Value));
             string name=lineUi.Fractionate?"分馏":World.RecipeName(stage.Formula.Id);
+            if(AtWorkspace&&workspace.HasPair&&lineUi.WideRoute&&lineUi.RouteTab==0)name="产线 · "+name;
             string note=plan.Seed.Count>0?"首次投入"+string.Join("、",plan.Seed.Keys.Select(World.Name).ToArray())+"启动回流":
                 local>0?"本星供料 "+local+" 种，需接入物流":"需接入 "+plan.Supply.Count+" 种原料";
             if(WorkWidth>BenchW)Label(body,name+"  ·  "+note,722,10,WorkWidth-1080,39,13,Blue);
@@ -277,7 +278,8 @@ namespace FactoryCompass {
             if(desk.Return==null)ProductionControls(theoretical);else BenchControls(theoretical);
             RecipeTree(theoretical);
             if(!lineUi.HideRoute&&lineUi.WideRoute&&lineUi.RouteTab==0)return;
-            TabStrip(body,354,65,737,37,new[]{"图纸预览","物流与布局"},(int)lineUi.Tab,k=>{
+            var tabs=AtWorkspace&&workspace.HasPair?new[]{"产线 · 图纸预览","物流与布局"}:new[]{"图纸预览","物流与布局"};
+            TabStrip(body,354,65,737,37,tabs,(int)lineUi.Tab,k=>{
                 lineUi.Tab=(PlanTab)k;lineUi.Detail=LogisticsDetail.None;
                 Dirty();
             });

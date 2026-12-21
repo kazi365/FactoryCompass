@@ -1,6 +1,27 @@
 # FactoryCompass 0.4.1 · 统一生产规划验收
 
-## P4 第二步 · 基于 8da5cae
+## 站点记录及工作台复核 · 基于 793687c
+
+以下为本轮四段改动和对应测试。各测试均使用 PowerShell 7，运行命令见 [README](../README.md#测试与打包)。下面的 P4 第二步及第一步章节记录当时版本的结果，站点格式和缺档行为以[当前规则](FactoryLocator.md)为准。
+
+| 改动 | 文件 | 自动检查 |
+| --- | --- | --- |
+| 清理开发期站点兼容逻辑 | `src/Monitor/ShopSites.cs`、`ShopSaveSession.cs`、`ShopSiteRuntime.cs`，`test/DiagnosticClosedLoopTests.cs`、`FactoryLocatorTests.cs`、`ShopSaveHookTests.cs`、`FactoryLocator.md` | `DiagnosticClosedLoopChecks.ps1` 143 项及 `ShopSaveHookChecks.ps1` 11 项通过。精确空快照、跨世界轮换、另存、覆盖、读档、写入失败后缺档回退、坐标校验和退出保存均有覆盖 |
+| 独立生产提示与外供按钮 | `src/UI/IndependentSupply.cs`、`CraftView.cs`、`src/Mall/ShopRoute.cs`，`test/IndependentSupplyHost.cs`、`DualTargetTests.cs`、`DualTargetChecks.ps1`、`docs/UnifiedProductionPlan.md` | `DualTargetChecks.ps1` 核对已生成的配方图与供料快照，验证实际余量、库存、外供、自制、原矿优先以及旧按钮失效。高速传送带与高速分拣器共 6 次产线净供仿真各 6 小时，均达到 6 件/分。8 次超市仿真均备齐货架 |
+| 四行清单与滚动 | `src/UI/ProductionControls.cs`、`ProductionSession.cs`，`test/ProductionWorkspaceChecks.ps1`、`ProductionWorkspaceTests.cs.in`、`ShopWorkbench/Geometry.cs.in` | 工作区 119 项断言通过，包括选中第 4、5 行后切回首行。两档屏幕均验证带滚动条和不带滚动条时的四行布局，数值编辑区和公共设置位置不变 |
+| 统一接入方式与双目标标题 | `src/Planning/ProductionWorkspace.cs`、`src/Mall/ShopRoute.cs`、`src/UI/CraftView.cs`、`ProductionControls.cs`、`ShopWorkbench.cs`、`Workbench.cs`，`test/ProductionWorkspaceChecks.ps1`、`ProductionWorkspaceTests.cs.in`、`ShopWorkbenchChecks.ps1`、`ShopWorkbench/Geometry.cs.in`、`ShopWorkbench/Interactions.cs.in`、`UiChecks.ps1`、本文、`README.md`、`docs/UnifiedProductionPlan.md` | 集成后工作区共 126 项通过，含右栏改动后的重新计算、跨页面同步和禁用项。工作台检查覆盖 16 种设备族组合、两栏按钮位置、塔数、配送箱、带头、待计算状态及回调。UI 规则补充配对标题检查后通过 23 页、4,857 个几何参数 |
+
+另执行 25 个离线回归任务，退出码全部为 0。固定带爪 144 组与布局 8 组实供仿真均为 21,600 秒，全部达标，主产物和副产物堵塞计数均为 0。还覆盖 336 组早期线、22 组分拣器、20 组超市设备。检查前后 222 个源文件和测试文件哈希一致。公开版构建和程序集检查通过，测试插件与构建产物哈希一致。
+
+### 游戏内验证范围
+
+隔离沙盒共启动 7 次，驱动 53 项检查通过。旧自动档回读 1 座，主档与大小写覆盖档各回读 2 座，拆除后退出保存回读 0 座。用独占锁模拟一次临时快照写入失败后再正常保存。回读 `_autosave_2` 精确恢复 2 座。回读缺文件的 `_autosave_1` 时日志为 `source=fallback sites=0`，同世界最新记录是拆除后的空快照。非空回退和过期坐标剔除由离线测试覆盖。五次无保存退出前后游戏存档和快照哈希不变。产线与超市分别通过游戏粘贴检查，建成 20 和 107 个实体，只有超市新增站点。
+
+在独立沙盒通过 Unity 控件回调打开两套菜单。1280×720 下两个选择器的矩形完全一致。超市「纯传送带」不可点，在右栏选「原矿优先」后，左侧和产线同步更新。1280×720 与 1920×1080 的两种页面均在 148 像素视窗内完整显示四个 37 像素行，按目标行矩形与裁剪边界实测。
+
+在隔离驱动中模拟本星有 300 件传送带可取、每分钟净余 3,600 件，分别生成高速传送带产线与超市。两次都在结果中显示提示，点击「设为外供」后对应来源改变、图纸重新计算、提示消失。模拟数据只存在于测试进程内。仍需玩家核对真实产耗波动、实体货物流转、科技解锁后的箱塔切换、手动键鼠及模组分辨率。
+
+## P4 第二步历史记录 · 基于 8da5cae
 
 改动分两次提交。两套规划器、配产和布局逻辑沿用原实现。界面仍使用工作台现有控件。没有增加组件池扫描。
 

@@ -101,6 +101,7 @@ namespace FactoryCompass {
             if(mixed)label=(detail?"逐项指定 ":"混接 ")+lineUi.Ports.Count;
             var selector=Selector(host,x,y,width,height,label,delegate{
                 var menu=new List<MenuEntry>();
+                if(AtWorkspace)menu.Add(new MenuEntry("整体方式在左侧供料预设，这里可逐项指定",null));
                 if(desk.Return==null){
                     menu.Add(new MenuEntry("清除逐项指定",()=>EditPorts(delegate{
                         lineUi.Ports.Clear();ApplySharedSettings();
@@ -251,11 +252,7 @@ namespace FactoryCompass {
             var inputs=craft.Inputs.OrderBy(r=>r.Item).ToList();
             lineUi.InletRates=inputs.ToDictionary(row=>row.Item,row=>row.InletRate);
             bool narrow=width<440;
-            Label(tree,"最终入口 · "+inputs.Count,11,42,width-160,26,13,Ice,TextAnchor.MiddleLeft,true);
-            TransportSelector(tree,width-148,42,88,26,false);
-            ButtonAt(tree,lineUi.WideRoute?"缩小":"放大",width-56,42,46,26,delegate{
-                lineUi.WideRoute=!lineUi.WideRoute;Top("entries");Dirty();
-            },0,12);
+            InletHeader(tree,width,inputs.Count,false);
             int limit=width-28;
             var bands=new List<List<Action<RectTransform>>>();
             foreach(bool direct in new[]{false,true}){

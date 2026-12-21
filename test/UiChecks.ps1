@@ -55,6 +55,7 @@ foreach ($ref in [regex]::Matches($text,'\bPage\.(\w+)')) {
 }
 if ($text -match 'LineDrawer|\bTuning\s*\(|计算设置') { $issues.Add('Retired settings or drawer found') }
 if (!$text.Contains('new[]{"合成路线","本星产能"}') -or !$text.Contains('new[]{"图纸预览","物流与布局"}')) { $issues.Add('Unexpected planning tabs') }
+if (!$text.Contains('workspace.HasPair?new[]{"产线 · 图纸预览","物流与布局"}') -or !$text.Contains('workspace.HasPair?"超市 · 一体图"')) { $issues.Add('Missing paired workbench titles') }
 if ($text -notmatch 'KeyCode\.Escape\)\)\s*\{\s*VFInput\.UseEscape\(\);\s*Back\(\)') { $issues.Add('Escape no longer uses Back') }
 foreach ($tab in '图纸预览','物流与布局','工厂诊断','星球供需','施工验收','科技建议') {
     if (!$text.Contains('"' + $tab + '"')) { $issues.Add("Missing panel $tab") }

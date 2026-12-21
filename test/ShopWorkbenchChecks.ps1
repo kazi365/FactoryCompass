@@ -32,7 +32,7 @@ $tests=@(
     @('UI\ShopWorkbench.cs','sealed class ShopGear {','ShopGear shopGear=new ShopGear()'),
     @('UI\ShopWorkbench.cs','HashSet<int> shopKinds=','void UpdateShelf('),
     @('UI\ShopWorkbench.cs','void UpdateShelf(','void EditShelf('),
-    @('UI\ProductionControls.cs','void ProductionControls(','void SharedFeed('),
+    @('UI\ProductionControls.cs','void ProductionControls(',"}#END"),
     @('UI\ShopWorkbench.cs','void ShopPreview()',"}#END"),
     @('UI\Workbench.cs','static readonly string[] WorkFamilies','static readonly string[] PowerModes'),
     @('Planning\LivePlanner.cs','const int BenchW=','// Keep only'),
@@ -42,7 +42,9 @@ $tests=@(
     @('Planning\Goals.cs','void GoalMetric(','static string ShopDuration('),
     @('UI\ProductionTabs.cs','void ShopNavigation(',"}#END"),
     @('UI\ShopWorkbench.cs','void ShopShelves(','void SaveShop('),
-    @('Planning\Planner.cs','public sealed class Expression','public sealed class Machine')
+    @('Planning\Planner.cs','public sealed class Expression','public sealed class Machine'),
+    @('Mall\ShopRoute.cs','static readonly string[] ShopLabels','IEnumerable<int> ShopModes('),
+    @('UI\CraftView.cs','void TransportSelector(','bool CanSelectSource(')
 )
 function Get-ShopSourceFragment([string]$text) { return ($text -replace '\s','') }
 $index=0
@@ -57,7 +59,7 @@ foreach ($test in $tests) {
 }
 $short=Get-ShopSourceFragment $code
 $route=Get-Content -LiteralPath (Join-Path $src 'Mall\ShopRoute.cs') -Encoding utf8
-$routeStarts=@('var tree=Border(body,', 'TabStrip(tree,', 'Label(tree,"外部入口', 'int height=Math.Min(3,', 'Grid(tree,"shop-chips"', 'Options(tree,', 'Tile(tree,11,501', 'Label(tree,note,', 'Label(tree,"本星近', 'ButtonAt(tree,"刷新"', 'Label(strip,rates,', 'Label(tree,"按每分钟')
+$routeStarts=@('var tree=Border(body,', 'TabStrip(tree,', 'InletHeader(tree,w-2,inlets.', 'int height=Math.Min(3,', 'Grid(tree,"shop-chips"', 'Options(tree,', 'Tile(tree,11,501', 'Label(tree,note,', 'Label(tree,"本星近', 'ButtonAt(tree,"刷新"', 'Label(strip,rates,', 'Label(tree,"按每分钟')
 foreach ($prefix in $routeStarts) {
     $line=@($route | Where-Object {$_.TrimStart().StartsWith($prefix,[StringComparison]::Ordinal)})
     if ($line.Count -ne 1 -or !$short.Contains((Get-ShopSourceFragment $line[0]))) {throw "Route projection changed at $prefix"}
@@ -90,7 +92,6 @@ $parts.Focus=Get-ShopInteractionFragment 'Mall\ShopRoute' 'void FocusShopInlet('
 $parts.Temp=Get-ShopInteractionFragment 'UI\Generator' 'void StartTemporary()' 'BlueprintData pendingLayout'
 $parts.Clear=Get-ShopInteractionFragment 'UI\Generator' 'void Replan()' 'void PickSet('
 $parts.Open=Get-ShopInteractionFragment 'UI\PlanningView' 'void OpenPlanning()' 'void ComputePlan('
-$shared=Get-Content -LiteralPath (Join-Path $src 'UI\ProductionControls.cs') -Raw -Encoding utf8
-$parts.Shared=$shared.Substring($shared.IndexOf('void SharedFeed()'),$shared.LastIndexOf("`n    }")-$shared.IndexOf('void SharedFeed()'))
+$parts.Shared=Get-ShopInteractionFragment 'UI\ProductionControls' 'void SharedFeed()' 'const int AccessWidth='
 foreach ($key in $parts.Keys) { $code=$code.Replace("/*$key*/",$parts[$key]) }
 Invoke-ShopFixture 'Interactions' $code

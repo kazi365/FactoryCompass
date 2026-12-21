@@ -36,7 +36,7 @@ namespace FactoryCompass {
 
         void ShopWorkbench(){
             Header("建筑超市");
-            Label(body,"一体图预览",354,10,125,39,16,Ice,TextAnchor.MiddleLeft,true);
+            Label(body,workspace.HasPair?"超市 · 一体图":"一体图预览",354,10,125,39,16,Ice,TextAnchor.MiddleLeft,true);
             ShopSelection();
             int right=354+ShopCenterWidth;
             ButtonAt(body,"刷新",right-73,13,73,33,RefreshProduction,0,13);
