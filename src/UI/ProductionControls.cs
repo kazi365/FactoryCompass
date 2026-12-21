@@ -147,7 +147,7 @@ namespace FactoryCompass {
         }
         List<MenuEntry> FeedMenu(bool fromShop){
             var entries=new List<MenuEntry>();
-            if(fromShop)entries.Add(new MenuEntry("与左侧供料预设同步，超市不能逐项指定入口",null));
+            if(fromShop)entries.Add(new MenuEntry("与左侧供料预设同步，点物品旁的「自」可单选",null));
             for(int i=0;i<=(int)SupplyPreset.Belt;i++){
                 var option=(SupplyPreset)i;
                 bool known=i<3||i>5||(i==3?CanUseBoxes():World.Item(ShopDevice(i)));
@@ -158,6 +158,7 @@ namespace FactoryCompass {
                     workspace.Feed=option;SettingsChanged();
                 },workspace.Feed==option,i>=3&&i<=5?ShopDevice(i):0,reason));
             }
+            if(Target.Inventory&&shopPorts.Count>0)entries.Add(new MenuEntry("清除逐项接入（"+shopPorts.Count+"）",()=>SetShopPort(0,0)));
             if(Target.Inventory)entries.Add(new MenuEntry("保守塔距（18 / 28 格）",delegate{
                 workspace.Wide=!workspace.Wide;SettingsChanged();
             },workspace.Wide));
@@ -177,11 +178,11 @@ namespace FactoryCompass {
                 return;
             }
             // Automatic planning may choose a different inlet than the preset name.
-            string kind=count<0?"接入方式":sheets.TowerIn?(shopResult.Stock.Dock==1?"行星塔":"星际塔")+" × "+sheets.Docks:
+            string kind=count<0?"接入方式":ShopMixed?"混接 "+shopPorts.Count:sheets.TowerIn?ShopTower()+" × "+sheets.Docks:
                 sheets.Bots?"配送箱":"带头";
             if(AtWorkspace&&Target!=null){
                 var access=Selector(tree,x,42,AccessWidth,26,kind,()=>FeedMenu(true),0,350);
-                HintOn(access,"接入方式 · 与左侧供料预设同步，超市不能逐项指定入口");
+                HintOn(access,(count>=0&&ShopMixed?ShopPortSummary():"接入方式")+" · 点物品旁的按钮可逐项指定");
             }else Right(tree,kind,x,42,AccessWidth,26,13,Ice);
             ButtonAt(tree,shopWideRoute?"缩小":"放大",width-56,42,46,26,delegate{
                 shopWideRoute=!shopWideRoute;Top("shop-chips");Dirty();

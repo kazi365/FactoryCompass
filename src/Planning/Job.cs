@@ -57,6 +57,7 @@ namespace FactoryCompass {
         }
         PlanSpec CurrentSpec(){
             var extra=(sheets.Single||sheets.Modular)&&!sheets.IntegratedMall?lineUi.LineSpec:new PlanSpec();
+            if(sheets.IntegratedMall)extra.Ports=new Dictionary<int,int>(shopPorts);
             var selected=new Dictionary<int,int>(lineUi.LockedRecipes);
             // Legacy shop Recipes records explicit self-supply. Keep it
             // separate from exact recipe selections, including paused ones.

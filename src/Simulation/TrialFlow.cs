@@ -609,7 +609,7 @@ namespace FactoryCompass
                     lines[piece.index] = box;
                     // Never short-circuit a physical flight via the virtual
                     // cross-page inventory or an unlimited external source.
-                    if (Single && !IntegratedMall && enabled){
+                    if (enabled && (Single && !IntegratedMall || IntegratedMall && HasMixedPorts)){
                     if(HasMixedPorts){
                         BoxSupply flight;
                         if(!demand || !BoxSupplies.TryGetValue(id,out flight))
@@ -796,6 +796,9 @@ namespace FactoryCompass
                 result.Seconds = Math.Min(1800, Math.Max(360, 150 * plan.Stages));
             if(refining!=null)result.Seconds=720;
             if(IntegratedMall)result.Seconds=Math.Min(7200,Math.Max(1800,600000/Math.Max(1,plants.Count)));
+            // Finite bins stop as soon as the last order is filled. A long
+            // verification run may need more time than the preview budget.
+            if(refill&&duration>result.Seconds)result.Seconds=Math.Min(duration,21600);
             if(duration>result.Seconds&&!refill&&(refining==null||supplyPerMinute!=null))result.Seconds=Math.Min(duration,supplyPerMinute==null?3600:86400);
             int window = supplyPerMinute!=null && result.Seconds>3600 ? 600 : result.Seconds > 360 ? 180 : 60;
             if(supplyPerMinute!=null && sampleSeconds>0){

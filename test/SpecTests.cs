@@ -32,6 +32,20 @@ class SpecTests {
         foreach(string bad in new[]{shop.Encode().Replace("1124=35","1124=0"),shop.Encode().Replace("JB8","SB1")}){
             try{PlanSpec.Parse(bad);}catch(InvalidDataException){continue;}throw new Exception("bad shop recipe accepted");
         }
+        shop.Ports[1101]=1;shop.Ports[1102]=2;shop.Ports[1103]=3;
+        foreach(string key in new[]{"JB8","JD8","PB8","PD9","SB9","SD9"}){
+            shop.Choice=key;
+            string mixed=shop.Encode();
+            var loaded=PlanSpec.Parse(mixed);
+            if(!mixed.StartsWith("FC13|")||loaded.Encode()!=mixed||loaded.Ports.Count!=3||loaded.Ports[1103]!=3||
+                loaded.ShopRecipes.Count!=shop.ShopRecipes.Count)throw new Exception("mixed shop configuration");
+            foreach(string invalid in new[]{mixed.Replace("1101=1","1101=0"),mixed.Replace("1101=1","2305=1"),
+                mixed.Replace("1102=2","1102=4"),mixed.Replace(key,"JB7"),mixed.Substring(0,mixed.LastIndexOf('|')+1)}){
+                try{PlanSpec.Parse(invalid);}catch(InvalidDataException){continue;}
+                throw new Exception("invalid shop inlet accepted");
+            }
+            shop.ShopRecipes.Clear();
+        }
         string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".fcplan");
         try{
             PlanSpec.Save(path,raw);PlanSpec.Save(path,raw);

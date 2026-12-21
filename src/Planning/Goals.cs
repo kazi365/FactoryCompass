@@ -124,7 +124,7 @@ namespace FactoryCompass {
             if(inputs.Length>5)raw+=" 等 "+inputs.Length+" 种";
             string summary=raw==""?"":"进料    "+raw;
             if(MallGoals&&shopResult!=null){
-                string kind=sheets.TowerIn?"物流塔 × "+sheets.Docks:sheets.Bots?"配送箱 × "+inputs.Length:
+                string kind=ShopMixed?ShopPortSummary():sheets.TowerIn?"物流塔 × "+sheets.Docks:sheets.Bots?"配送箱 × "+inputs.Length:
                     ShopPlanner.FeedName(inputs)+" · "+inputs.Length+" 个带头";
                 summary=kind+"    "+raw;
             }

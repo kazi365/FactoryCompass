@@ -117,7 +117,8 @@ namespace FactoryCompass {
             ButtonAt(details,"材料明细",w-99,7,85,31,()=>{Top("bill");Go(Page.SuiteBill);},0,13);
             PaintPlan(details,bp,9,45,w-20,273,false);
             Tile(details,12,326,w-26,1,LineC);
-            string channel=sheets.TowerIn?"物流塔需求槽":sheets.Bots?"配送箱":"带头";
+            bool mixed=ShopMixed;
+            string channel=mixed?"混合":sheets.TowerIn?"物流塔需求槽":sheets.Bots?"配送箱":"带头";
             Label(details,channel+"进料   ·   "+row.Feeds.Length+" 种",13,329,w-221,26,13,Blue);
             Right(details,row.Form==8?"本批用量 / 件":"需求量 / 分",w-193,329,178,26,12,Mute);
             Grid(details,"shop-inlets",11,357,w-24,64,row.Feeds.Length,w>=720?4:3,31,(host,i,width)=>{
@@ -125,10 +126,11 @@ namespace FactoryCompass {
                 double amount=row.InletQuantities.Count==row.Feeds.Length?row.InletQuantities[i]:PlantBalance.At(row.InputRates,id);
                 var chip=Round(host,0,0,width,28,Strip,5);
                 Icon(chip,id,4,4,20);
-                Label(chip,World.Name(id),29,0,width-89,28,12,Ice);
+                if(mixed)Label(chip,PortShort(sheets.ShopPorts[id]),26,0,16,28,12,Blue);
+                Label(chip,World.Name(id),mixed?43:29,0,width-(mixed?103:89),28,12,Ice);
                 Right(chip,CompactRate(amount),width-58,0,52,28,12,Teal);
                 ActionOn(chip,()=>FocusShopInlet(id));
-                HintOn(chip,channel+" "+(i+1)+" · "+World.Name(id)+"  "+Num(amount)+(row.Form==8?" 件":" / 分")+" · 点击定位");
+                HintOn(chip,(mixed?ShopChannel(id):channel+" "+(i+1))+" · "+World.Name(id)+"  "+Num(amount)+(row.Form==8?" 件":" / 分")+" · 点击定位");
             },false);
 
             var bar=Round(body,x,508,w,59,Selected,6);

@@ -137,6 +137,19 @@ namespace FactoryCompass {
            "preset rejection lost prior route or undo");
       ChangeShopRoute(shopUndo,true);
       Need(refreshes==7&&buy.SetEquals(metals)&&shopSelf.Count==0,"previous group undo lost after rejection");
+      SetShopPort(iron,1);SetShopPort(copper,3);
+      SetShopPort(other,2);
+      Need(shopPorts.Count==3&&buy.SetEquals(metals),"port edits should not overwrite manual purchases");
+      SetShopFeed(copper,false);
+      Need(shopSelf.Contains(copper)&&!shopPorts.ContainsKey(copper)&&!buy.Contains(copper),"self supply retains a port");
+      ChangeShopRoute(shopUndo,true);
+      Need(shopPorts[copper]==3&&buy.Contains(copper)&&!shopSelf.Contains(copper),"port and source undo");
+      deferred=true;SetShopPort(other,1);shopSearch.Rejected("模拟混接失败");
+      Need(shopPorts[other]==2&&shopPorts[copper]==3,"rejected mix changed the shop");
+      SetShopPort(copper,0);Need(buy.Contains(copper)&&!shopPorts.ContainsKey(copper),"auto loses prior purchase");
+      SetShopPort(0,0);Need(shopPorts.Count==0&&buy.SetEquals(metals),"bulk clear removes purchases");
+      SetShopPort(iron,3);SetShopFeed(0,false);Need(!ShopEdited,"reset route retained ports");
+      Console.WriteLine("PASS mixed port overrides, clear, auto, self supply, undo and rejection rollback");
       Console.WriteLine("PASS group sourcing, single refresh, expanded view and order undo, rejected preset rollback");
     }
     void Test(){

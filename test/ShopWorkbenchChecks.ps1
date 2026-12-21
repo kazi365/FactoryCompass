@@ -49,7 +49,10 @@ $tests=@(
     @('Mall\ShopRoute.cs','sealed class ShopLine','void ShopSource('),
     @('Mall\ShopRoute.cs','List<RouteChip> ShopChips(','bool ShopHasRecipes('),
     @('Mall\ShopRoute.cs','void DrawShopLine(','            DataHint(cell,delegate{'),
-    @('Planning\AutoPlan.cs','internal sealed class LocalFeed','// The key describes')
+    @('Planning\AutoPlan.cs','internal sealed class LocalFeed','// The key describes'),
+    @('Layout\InletPorts.cs','internal enum InletKind','// Map contains'),
+    @('UI\CraftView.cs','static string PortShort(','InletKind RequestedPort('),
+    @('UI\ShopTransport.cs','bool ShopMixed {',"}#END")
 )
 $index=0
 foreach ($test in $tests) {

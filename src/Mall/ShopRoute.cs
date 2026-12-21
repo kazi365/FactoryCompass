@@ -10,8 +10,9 @@ namespace FactoryCompass {
         readonly HashSet<int> shopSelf=new HashSet<int>(),shopFolded=new HashSet<int>();
         // Exact recipe IDs are shared by the shelves, independent of the line calculator.
         readonly Dictionary<int,int> shopRecipes=new Dictionary<int,int>();
+        readonly Dictionary<int,int> shopPorts=new Dictionary<int,int>();
         Action shopUndo;
-        bool ShopEdited {get{return buy.Count+shopSelf.Count+shopRecipes.Count>0;}}
+        bool ShopEdited {get{return buy.Count+shopSelf.Count+shopRecipes.Count+shopPorts.Count>0;}}
         int ShopRecipe(int id){int recipe;return shopRecipes.TryGetValue(id,out recipe)?recipe:0;}
         int shopTab,shopView,shopFocus;
         bool shopWideRoute,shopHighFirst=true;
@@ -36,20 +37,31 @@ namespace FactoryCompass {
         void ResetShopRoute(){
             shopMode=0;wideShopTowers=false;
             shopWideRoute=false;shopHighFirst=true;
-            shopTab=shopView=shopFocus=0;shopSelf.Clear();shopFolded.Clear();shopRecipes.Clear();shopUndo=null;shopResult=null;
+            shopTab=shopView=shopFocus=0;shopSelf.Clear();shopFolded.Clear();shopRecipes.Clear();shopPorts.Clear();shopUndo=null;shopResult=null;
             shopKinds.Clear();
             Top("shop-tree");Top("shop-feed");Top("shop-level");Top("shop-chips");Top("shop-local");Top("shop-inlets");
         }
         void SetShopFeed(int id,bool external){
             ChangeShopRoute(delegate{
-                if(id==0){buy.Clear();shopSelf.Clear();shopFolded.Clear();shopRecipes.Clear();return;}
+                if(id==0){buy.Clear();shopSelf.Clear();shopFolded.Clear();shopRecipes.Clear();shopPorts.Clear();return;}
                 SetShopSource(id,external);
             });
         }
         void SetShopSource(int id,bool external){
             if(external){shopSelf.Remove(id);buy.Add(id);}
-            else{buy.Remove(id);shopSelf.Add(id);}
+            else{buy.Remove(id);shopSelf.Add(id);shopPorts.Remove(id);}
             shopFolded.Remove(id);
+        }
+        // A port override only pins a material as external while the override exists.
+        // Preserve a separate explicit purchase if the player already requested one.
+        void SetShopPort(int id,int kind){
+            int old;
+            if(id==0?shopPorts.Count==0:(shopPorts.TryGetValue(id,out old)?old:0)==kind)return;
+            ChangeShopRoute(delegate{
+                if(id==0)shopPorts.Clear();
+                else if(kind==0)shopPorts.Remove(id);
+                else{shopSelf.Remove(id);shopPorts[id]=kind;}
+            });
         }
         // Apply a whole level as one route edit, including undo and rejection.
         void SetShopGroup(int[] ids,Func<int,bool> supply,bool preset){
@@ -60,14 +72,14 @@ namespace FactoryCompass {
             });
         }
         void ChooseShopRecipe(int id,int recipe){
-            if(ShopRecipe(id)==recipe&&(recipe==0||!buy.Contains(id)))return;
+            if(ShopRecipe(id)==recipe&&(recipe==0||!buy.Contains(id)&&!shopPorts.ContainsKey(id)))return;
             if(recipe!=0){
                 var f=planner.Recipes[id].FirstOrDefault(r=>r.Id==recipe);
                 if(f==null||IngredientRestriction(id,f,true)!=""){Alert("该配方当前无法在超市使用");return;}
             }
             ChangeShopRoute(delegate{
                 if(recipe==0)shopRecipes.Remove(id);
-                else{shopRecipes[id]=recipe;buy.Remove(id);}
+                else{shopRecipes[id]=recipe;buy.Remove(id);shopPorts.Remove(id);}
                 shopFolded.Remove(id);
             });
         }
@@ -76,6 +88,7 @@ namespace FactoryCompass {
             var prior=new HashSet<int>(shopSelf);
             var folded=new HashSet<int>(shopFolded);
             var recipes=new Dictionary<int,int>(shopRecipes);
+            var ports=new Dictionary<int,int>(shopPorts);
             int mode=shopMode,tab=shopTab,view=shopView,focus=shopFocus;
             bool wide=wideShopTowers,expanded=shopWideRoute,descending=shopHighFirst;
             return delegate{
@@ -83,6 +96,7 @@ namespace FactoryCompass {
                 shopWideRoute=expanded;shopHighFirst=descending;
                 buy.Clear();buy.UnionWith(before);shopSelf.Clear();shopSelf.UnionWith(prior);
                 shopFolded.Clear();shopFolded.UnionWith(folded);
+                shopPorts.Clear();foreach(var pair in ports)shopPorts.Add(pair.Key,pair.Value);
                 shopRecipes.Clear();foreach(var pair in recipes)shopRecipes.Add(pair.Key,pair.Value);
             };
         }
@@ -216,6 +230,7 @@ namespace FactoryCompass {
                     Quantity=CompactRate(pair.Value)+(counts.Batch?"件/批":"/m"),
                     Tip=World.Name(id)+" · L"+levels.Level(id)+" · "+Num(pair.Value)+(counts.Batch?" 件/批":" / 分")+" · 点击定位消耗方",
                     Focus=()=>FocusShopMaterial(lines,id)};
+                chip.Transport=(host,x)=>ShopTransport(host,x,id,levels.Editable(id));
                 if(levels.Editable(id))chip.Cancel=()=>SetShopFeed(id,false);
                 else if(ShopHasRecipes(n))chip.Source=b=>ShopSource(b,n);
                 chips.Add(chip);
@@ -228,6 +243,7 @@ namespace FactoryCompass {
                 ShopPlanner.FeedName(counts.Incoming.Keys)+" · 每种材料一个带头";
             if(sheets.TowerIn&&sheets.Docks>1)
                 note="物流塔 × "+sheets.Docks+" · "+(Layout.CompactTowers(sheets.Layouts.Pages[0])?Layout.EquatorAdvice:"已用保守塔距");
+            if(ShopMixed)note=ShopPortSummary()+(sheets.Docks>1&&Layout.CompactTowers(sheets.Layouts.Pages[0])?" · 建议赤道铺设":"");
             if(shopResult.OrePreviewParts>0)
                 note="外接 "+shopResult.External.Count+" 种零件 · 纯原矿图 "+shopResult.OrePreviewParts+" 件超限";
             int bottom=552;
@@ -245,7 +261,7 @@ namespace FactoryCompass {
                 bottom-=22;
                 Label(tree,"需确认 "+shopResult.Required+" 种外供 · 子配方全店共用",12,bottom,w-25,22,12,Gold);
             }
-            if(shopTab==2||shopResult.OrePreviewParts>0||sheets.TowerIn&&sheets.Docks>1){
+            if(shopTab==2||ShopMixed||shopResult.OrePreviewParts>0||sheets.TowerIn&&sheets.Docks>1){
                 bottom-=22;
                 Label(tree,note,12,bottom,w-25,22,12,Blue);
             }
@@ -326,7 +342,7 @@ namespace FactoryCompass {
                 if(n.IsFinal)info.Add(counts.Batch?"成品入箱":"成品目标",Num(counts.Goals[id])+unit);
                 info.Add("全部工序合计",Num(counts.Total[id])+unit);
                 if(external){
-                    info.Add("图外接入",Num(PlantBalance.At(counts.Incoming,id))+unit);
+                    info.Add("图外接入 · "+ShopChannel(id),Num(PlantBalance.At(counts.Incoming,id))+unit);
                     if(feed.Measured)info.Add("本星可供",Num(feed.Available)+" / 分");
                     var parts=sheets.Layouts.Pages[0].buildings;
                     double belt=ChainSheets.ShopLaneRate(parts,id);

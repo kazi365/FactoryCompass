@@ -1,0 +1,155 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using FactoryCompass;
+
+public static partial class ChainTests {
+    // The TSV already uses production kinds. In game the UI translates the raw enum.
+    static int ProductionKind(int kind){return kind;}
+    static int ShopDevice(int mode){return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;}
+    /*BuildShop*/
+
+#if SHOP_MIXED
+    static void MixedShopBus(ShopPlan plan, BlueprintData bp){
+        var q=plan.Layout;
+        var strip=q.Layouts.Strips.Single();
+        var ports=InletPolicy.Ports(bp);
+        var incoming=new ShopDemand(plan.Chain,q.Shelf).Incoming;
+        A(ports.Count==strip.Feeds.Length&&new HashSet<int>(strip.Feeds).SetEquals(ports.Keys),"mixed feed list");
+        A(ports.Count==incoming.Count&&ports.Values.Distinct().Count()==3&&q.Bots&&q.TowerIn,"mixed demand");
+        foreach(var entry in plan.Stock.Inlets.Choices)
+            A(ports.ContainsKey(entry.Key)&&(int)ports[entry.Key]==entry.Value,"lost explicit port "+entry.Key);
+        for(int i=0;i<strip.Feeds.Length;i++){
+            int id=strip.Feeds[i];
+            A(ports[id]==q.ShopPorts[id]&&ports[id]==InletPolicy.Kind(plan.Stock,id),"wrong port "+id);
+            Eq(incoming[id],strip.InletQuantities[i]);
+            if(ports[id]==InletKind.Box)A(q.BoxSupplies[id].Count>0,"missing couriers");
+        }
+        InletPolicy.CheckStationAisles(bp);
+        GridCheck(bp);
+        TransportGraph(bp,q);
+    }
+#endif
+    static void ShopSample(StreamWriter report, Planner p, Stock basic, string name, int[] ids, int mode, bool limited, bool sixHours,
+        Dictionary<int,int> overrides=null){
+        var s=basic.Fresh();
+        s.InGame=s.IntegratedMall=true;
+        s.Limit=45000;
+        s.PreferShopTech=s.Bidirectional=s.CanDeliver=!limited;
+        s.StackInput=s.StackOutput=limited?1:4;
+        s.Limits=ids.ToDictionary(id=>id,s.Stack);
+        if(overrides!=null){
+            s.Inlets=new InletPolicy(overrides,30);
+            s.CourierMaxAngle=180;
+            s.CourierSpeed=s.Carry=20;
+        }
+        if(limited){
+            var locked=new HashSet<int>(Stock.Pools.Concat(new[]{Stock.Arms,Stock.Belts}).SelectMany(x=>x.Skip(1)));
+            s.Unlocked=id=>basic.Unlocked(id)&&!locked.Contains(id)&&id!=GameIds.SatelliteSubstation;
+            s.Grid=1;
+        }
+        s.Prep=new Dictionary<int,Request>();
+        foreach(var f in p.Recipes.Values.SelectMany(x=>x).Where(f=>f.Id>=1&&f.Id<=6||f.Id==50))
+            s.Prep[f.Id]=new Request(f.Out[0],f.Id,f.Type,f.In,f.Qty);
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        string stage="plan",status="ok",note="",shortages="",noFirst="";
+        int plannerFirst=0,plannerSeconds=0,plannerStops=0,replaySeconds=0;
+        int machines=0,parts=0,inlets=0,towers=0,seconds=0,first=0,stops=0;
+        double fill=0;
+        try {
+            var plan=BuildShop(p,s,Basket(ids),new[]{1.0,.5,.25},new[]{mode},mode==0,
+                new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>(),()=>false);
+            var q=plan.Layout;
+            stage="ports";
+            parts=q.Parts;
+            machines=plan.Chain.Steps.Sum(x=>x.Machines.Count);
+            inlets=q.Layouts.Strips.Single().Feeds.Length;
+            towers=q.Docks;
+            if(overrides==null)A((mode==3)==q.Bots&&(mode>=4)==q.TowerIn,"unexpected inlet type");
+            stage="geometry";
+            var bp=RoundTrip(q.Layouts.Pages.Single());
+            Layout.Validate(bp);
+            Layout.ValidatePowerClearance(bp);
+            if(limited)A(bp.buildings.All(b=>s.Unlocked(b.itemId)),"locked equipment");
+            stage="transport";
+#if SHOP_MIXED
+            if(overrides!=null)MixedShopBus(plan,bp);
+            else
+#endif
+                CheckBus(plan,true);
+            stage="refill";
+            plannerFirst=q.Trial.First.Count;
+            plannerSeconds=q.Trial.Seconds;
+            plannerStops=q.Trial.FatalBlocked;
+            q.Layouts.Pages[0]=bp;
+            // Replay the decoded blueprint independently of the planner's cached trial.
+            // A shop stops as soon as all bins are full.
+            var result=q.Forecast(plan.Chain,plan.Stock);
+            replaySeconds=result.Seconds;
+            // Even the short check must replay at least as long as the selected preview.
+            int duration=sixHours?21600:plannerSeconds;
+            if(duration>result.Seconds&&(result.First.Count<ids.Length||result.Fulfilment<.999999||result.HasFatalStop))
+                result=q.Forecast(plan.Chain,plan.Stock,null,false,duration);
+            first=result.First.Count;
+            seconds=result.Seconds;
+            stops=result.FatalBlocked;
+            fill=result.Fulfilment;
+            shortages=String.Join(" ",ids.Where(i=>!result.Made.ContainsKey(i)||result.Made[i]+1e-6<s.Limits[i]));
+            noFirst=String.Join(" ",ids.Where(i=>!result.First.ContainsKey(i)));
+            if(sixHours&&(fill<.999999||first!=ids.Length))A(seconds==21600,"truncated six-hour refill observation");
+            A(first==ids.Length&&fill>=.999999&&shortages==""&&stops==0,"incomplete refill");
+            A(ids.All(i=>q.Shelf[i]==s.Limits[i]),"changed shelf limits");
+            if(q.Trial.Fulfilment>=.999999&&!q.Trial.HasFatalStop)
+                A(plannerFirst==first&&plannerSeconds==seconds,"planner and serialized replay disagree");
+        } catch(Exception e) {
+            note=(e.GetType().Name+": "+e.Message).Replace('\t',' ').Replace('\r',' ').Replace('\n',' ');
+            status=note.Contains("净空")?"clearance":note.Contains("建筑位置冲突")?"collision":
+                stage=="plan"&&(note.Contains("三塔最多接入")||note.Contains("超过三塔货槽"))?"limit":stage;
+        }
+        report.WriteLine(String.Join("\t",name,mode,limited?"tier1":"full",ids.Length,status,
+            machines,parts,inlets,towers,first,seconds,fill.ToString("R",CultureInfo.InvariantCulture),
+            stops,shortages,timer.ElapsedMilliseconds,String.Join(" ",ids),note,noFirst,plannerFirst,plannerSeconds,plannerStops,
+            overrides==null?"":String.Join(" ",overrides.Select(x=>x.Key+"="+x.Value)),replaySeconds));
+    }
+    public static void ShopCombinations(string file,string path,int samples,bool sixHours){
+        Stock basic;
+        var p=Vanilla(file,out basic);
+        var random=new Random(41013);
+        var buildings=p.Recipes.Keys.Where(i=>i>=GameIds.FirstBuilding&&i<GameIds.EndFactoryBuildings&&
+            p.Recipes[i].Any(f=>f.Type==0&&f.Out.Length==1&&f.In.Length<=6&&f.Out[0]==i)).OrderBy(i=>i).ToArray();
+        var early=new[]{2001,2011,2020,2030,2101,2102,2106,2201,2202,2203,2204,2205,2301,2302,
+            2303,2306,2307,2308,2309,2313,2314,2901};
+        var high=new[]{2105,2104,2103,2040,2206,2208,2209,2212,2201,2202,2203,2204,2205};
+        using(var report=new StreamWriter(path,false,new System.Text.UTF8Encoding(true))){
+            report.AutoFlush=true;
+            report.WriteLine("name\tmode\ttech\tcount\tstatus\tmachines\tparts\tinlets\ttowers\tfirst\tseconds\tfill\tstops\tshortages\tms\tids\tnote\tnoFirst\tplannerFirst\tplannerSeconds\tplannerStops\toverrides\treplaySeconds");
+            ShopSample(report,p,basic,"probe-13",high,5,false,sixHours);
+            ShopSample(report,p,basic,"probe-10",high.Take(10).ToArray(),5,false,sixHours);
+            foreach(int removed in high)
+                ShopSample(report,p,basic,"minus-"+removed,high.Where(x=>x!=removed).ToArray(),5,false,sixHours);
+            for(int size=8;size<=16;size++){
+                for(int n=0;n<samples;n++){
+                    var ids=buildings.OrderBy(i=>random.Next()).Take(size).ToArray();
+                    for(int mode=0;mode<=5;mode++)ShopSample(report,p,basic,"random-"+size+"-"+n,ids,mode,false,sixHours);
+                }
+                var tier1=early.OrderBy(i=>random.Next()).Take(size).ToArray();
+                for(int mode=0;mode<=2;mode++)ShopSample(report,p,basic,"tier1-"+size,tier1,mode,true,sixHours);
+            }
+#if SHOP_MIXED
+            var mix=new Random(41014);
+            for(int size=4;size<=7;size++){
+                for(int n=0;n<3;n++){
+                    var ids=early.OrderBy(i=>mix.Next()).Take(size).ToArray();
+                    var feeds=ids.SelectMany(i=>p.Get(i).In).Except(ids).OrderBy(i=>mix.Next()).Take(3).ToArray();
+                    A(feeds.Length==3,"need three distinct material choices");
+                    var overrides=new Dictionary<int,int>{{feeds[0],1},{feeds[1],2},{feeds[2],3}};
+                    foreach(int mode in new[]{2,4,5})
+                        ShopSample(report,p,basic,"mixed-"+size+"-"+n,ids,mode,false,sixHours,overrides);
+                }
+            }
+#endif
+        }
+    }
+}

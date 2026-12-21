@@ -140,7 +140,7 @@ namespace FactoryCompass {
                     next.Rate/(next.Machines.Count*next.Gain*next.Recipe.Amount(next.Id)):0;
                 foreach(var job in next.Machines){
                     side=cells.Count%2;
-                    var cell=new ShopCell{Item=next,Job=job,Side=side,X=cells.Count/2*5};
+                    var cell=new ShopCell{Item=next,Job=job};
                     for(int i=0;i<job.Input.Length;i++)
                         cell.Ports.Add(new ShopTap{Cell=cell,Id=job.Input[i],Weight=cycles*job.Qty[i]>twoTiles+1e-7?2:1});
                     if(next.Input>1e-7)cell.Ports.Add(new ShopTap{Cell=cell,Id=next.Id,Supply=true});
@@ -154,10 +154,6 @@ namespace FactoryCompass {
         // Prefer adjacent consumers and short runs on the same side. Swaps
         // never move a producer behind a dependent workshop.
         int ShopCost(List<ShopCell> cells){
-            for(int i=0;i<cells.Count;i++){
-                cells[i].Side=i%2;
-                cells[i].X=i/2*5;
-            }
             var lanes=ShopLanes(cells);
             int cost=shopTop*4;
             foreach(var l in lanes.Values){
@@ -190,12 +186,18 @@ namespace FactoryCompass {
                 }
                 if(!improved)break;
             }
-            ShopCost(cells);
         }
         int shopTop;
         int DistanceToLane(ShopTap p,int y){return p.Cell.Side==0?y:shopTop-y;}
         // Reuse a corridor once the previous material's last tap has passed.
         Dictionary<int,ShopLane> ShopLanes(List<ShopCell> cells){
+            // The west pair can move ahead of earlier workshops even when a
+            // large shop skips ClusterShop. Always colour the current order.
+            // Otherwise a trunk may share a row with an inlet it crosses.
+            for(int i=0;i<cells.Count;i++){
+                cells[i].Side=i%2;
+                cells[i].X=i/2*5;
+            }
             var lanes=cells.SelectMany(c=>c.Ports).GroupBy(t=>t.Id)
                 .Select(g=>new ShopLane{Id=g.Key,Ports=g.ToList()}).ToList();
             // A material consumed only by the first workshop can terminate
@@ -619,6 +621,37 @@ namespace FactoryCompass {
             cells.AddRange(sources);cells.AddRange(sinks);
             cells.AddRange(end.Skip(split));return true;
         }
+        // A stocked building may itself feed an upgrade. Long relay belts
+        // can hoard hundreds of such buildings before the next consumer
+        // gets any parts. Move complete, single-consumer chains to the tail,
+        // one per side, so adjacent workshops can use direct sorters.
+        static bool PairShopShelves(List<ShopCell> cells){
+            var singles=cells.Where(c=>c.Item.Machines.Count==1).ToDictionary(c=>c.Item.Id);
+            var uses=cells.SelectMany(c=>c.Job.Input).ToLookup(id=>id);
+            var tails=new List<List<ShopCell>>();
+            foreach(var sink in cells.Where(c=>c.Item.Input<=1e-7)){
+                var path=new List<ShopCell>{sink};
+                while(true){
+                    var prior=path[0].Job.Input.Where(id=>singles.ContainsKey(id)&&uses[id].Count()==1)
+                        .Select(id=>singles[id]).OrderByDescending(c=>c.Item.IsFinal)
+                        .ThenByDescending(c=>c.Job.Qty.Sum()).FirstOrDefault();
+                    if(prior==null)break;
+                    path.Insert(0,prior);
+                }
+                tails.Add(path);
+            }
+            var rows=tails.OrderByDescending(p=>p.Count).ThenByDescending(p=>p.Sum(c=>c.Job.Qty.Sum())).ToList();
+            if(rows.Count<2||rows[0].Count<2)return false;
+            var left=rows[0];var right=rows[1];
+            right.AddRange(rows.Skip(2).Select(p=>p.Last()).Take(left.Count-right.Count));
+            if(right.Count<left.Count-1)return false;
+            cells.RemoveAll(c=>left.Contains(c)||right.Contains(c));
+            for(int i=0;i<left.Count;i++){
+                cells.Add(left[i]);
+                if(i<right.Count)cells.Add(right[i]);
+            }
+            return true;
+        }
         // Split a two-stage branch at its consumers. Keep the other lanes
         // ordered, since a shared belt must reach both groups downstream.
         static void DivideBranches(List<ShopCell> cells,Need stage){
@@ -650,7 +683,7 @@ namespace FactoryCompass {
         internal Draft ShopBus(SupplyChain plan,ChainSheets sheets,int limit,Func<bool> stop){
             if(s.Spray!=0||plan.Steps.Any(n=>!ShopPlanner.OnBus(n)))
                 throw new InvalidOperationException("超市仅支持单产物制造、熔炼和化工中间品");
-            var starter=s.FitShop?null:ShelfRows(plan,sheets,limit,stop)??FastStarter(plan,sheets);
+            var starter=s.FitShop||s.Inlets!=null?null:ShelfRows(plan,sheets,limit,stop)??FastStarter(plan,sheets);
             if(starter!=null)return starter;
             var cells=ShopCells(plan);
             chemicalShop=cells.Any(c=>c.Chemical);
@@ -667,9 +700,9 @@ namespace FactoryCompass {
                     cells=first.Concat(cells.Except(first)).ToList();
                 else westShop=false;
             }
-            bool paired=!chemicalShop&&s.ShopPattern>0&&PairEnds(cells,s.ShopPattern);
+            bool paired=!chemicalShop&&(s.ShopPattern==Stock.PairShelves?
+                PairShopShelves(cells):s.ShopPattern>0&&PairEnds(cells,s.ShopPattern));
             if(!paired&&!divided)ClusterShop(cells);
-            else for(int i=0;i<cells.Count;i++){cells[i].Side=i%2;cells[i].X=i/2*5;}
             var lanes=ShopLanes(cells);
             // Adjacent workshops with one producer and one consumer can
             // share a direct sorter. Keep every multi-consumer trunk intact.
@@ -725,7 +758,7 @@ namespace FactoryCompass {
                     throw new InvalidOperationException("总线的供料端必须先于取料端");
             }
             foreach(var l in routed.OrderByDescending(l=>l.Y).ThenBy(l=>l.First)){
-                int start=l.Import?(s.FitShop&&s.Mode!=2&&s.Dock==0&&l.Ports.Max(t=>t.X)>-2?-2:-3):l.Ports.Min(t=>t.X),end=l.Ports.Max(t=>t.X);
+                int start=l.Import?(s.FitShop&&s.Inlets==null&&s.Mode!=2&&s.Dock==0&&l.Ports.Max(t=>t.X)>-2?-2:-3):l.Ports.Min(t=>t.X),end=l.Ports.Max(t=>t.X);
                 var byX=l.Ports.ToLookup(t=>t.X);
                 BlueprintBuilding last=null;
                 for(int x=start;x<=end;x++){
@@ -748,15 +781,17 @@ namespace FactoryCompass {
             record.Feeds=heads.Select(b=>b.parameters[0]).ToArray();
             if(!new HashSet<int>(record.Feeds).SetEquals(demand.Incoming.Keys))
                 throw new InvalidOperationException("超市总线与需求不一致");
-            if(s.Dock>0)ShopStations(heads,sheets);
+            if(s.Inlets!=null)ShopInlets(heads,plan,sheets);
+            else if(s.Dock>0)ShopStations(heads,sheets);
             else if(s.Mode==2)ShopDepots(heads,lanes);
             else shortShop=true;
             if(parts.Count>LayoutLimits.PageParts||cells.Max(c=>c.X)>950)
                 throw new InvalidOperationException("一体超市过大，请减少建筑种类或调低目标。");
-            GridPower(compactEnds:s.FitShop);
-            var bp=Finish(orders,s.Mode==2);
+            record.Delivery=sheets.Bots;
+            GridPower(compactEnds:s.FitShop&&s.Inlets==null);
+            var bp=Finish(orders,sheets.Bots);
             var draft=new Draft{Bill=s.Used,Short=s.Miss};
-            draft.Pages.Add(bp);draft.Strips.Add(record);draft.Delivery.Add(s.Mode==2);
+            draft.Pages.Add(bp);draft.Strips.Add(record);draft.Delivery.Add(sheets.Bots);
             return draft;
         }
         void ShopStations(List<BlueprintBuilding> heads,ChainSheets sheets){

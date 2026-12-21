@@ -7,6 +7,7 @@ using System.Globalization;
 
 namespace FactoryCompass {
   /*Source13*/
+  /*Source21*/
   class Stock {
             /*Source9*/
         public int Limit=3600,Dock=1;
@@ -150,6 +151,8 @@ namespace FactoryCompass {
     }
     class Sheets {
       public Dictionary<int,int> Shelf=ids.ToDictionary(x=>x,x=>100);
+      public Dictionary<int,InletKind> ShopPorts=new Dictionary<int,InletKind>();
+      public int ShopDock=0;
       public Layouts Layouts=new Layouts(); public bool TowerIn=true,Bots=false;
       public Dictionary<int,List<int>> Units=ids.Take(5).ToDictionary(i=>i,i=>new List<int>{i});
       public int Area=8400,Parts=2400,Missing=2400,Docks=12;
@@ -209,7 +212,7 @@ namespace FactoryCompass {
     bool AtWorkspace=true;
     void ResetInlets(){lineUi.Ports.Clear();}
     void EditPorts(Action edit){edit();}void ApplySharedSettings(){}
-    bool CanUseBoxes(){return true;}void AssignInlets(bool suggest){}
+    bool boxesAllowed=true;bool CanUseBoxes(){return boxesAllowed;}void AssignInlets(bool suggest){}
     void SettingsChanged(){
       shopGear=new ShopGear{Belt=workspace.Belt,Arm=workspace.Arm};
       foreach(var pair in workspace.Machines)shopGear.Machines[pair.Key]=pair.Value;
@@ -279,6 +282,15 @@ namespace FactoryCompass {
       public static string FeedName(IEnumerable<int> keys){return "原矿";}
     }
     /*Source20*/
+    /*Source22*/
+    /*Source23*/
+    Dictionary<int,int> shopPorts=new Dictionary<int,int>();
+    List<MenuEntry> portItems;
+    int shopMode=0;
+    void OpenFlyout(RectTransform anchor,List<MenuEntry> items,float width){portItems=items;}
+    void SetShopPort(int id,int kind){
+      if(id==0)shopPorts.Clear();else if(kind==0)shopPorts.Remove(id);else shopPorts[id]=kind;
+    }
     Dictionary<int,LocalFeed> shopFeeds=new Dictionary<int,LocalFeed>();
     Dictionary<int,int> shopRecipes=new Dictionary<int,int>();
     Dictionary<string,float> offsets=new Dictionary<string,float>();
@@ -413,6 +425,19 @@ namespace FactoryCompass {
       workspace.Add(ids[1],100,true);workspace.Add(ids[2],100,true);
       workspace.Select(shelf);
       CheckRoutes();
+      foreach(int item in ids)sheets.ShopPorts[item]=InletKind.Station;
+      sheets.ShopDock=2;sheets.ShopPorts[ids[5]]=InletKind.Box;sheets.ShopPorts[ids[6]]=InletKind.Belt;
+      shopPorts[ids[5]]=2;shopPorts[ids[6]]=1;
+      Test(ShopChannel(ids[5])=="配送箱"&&ShopChannel(ids[6])=="传送带"&&ShopChannel(ids[7])=="星际塔","individual real ports");
+      Test(ShopPortSummary()=="带 1 · 箱 1 · 塔 14","physical inlet totals");
+      window=body=new RectTransform{label="mixed",w=WorkWidth,h=CalcH};menus.Clear();ShopWorkbench();
+      var mixed=body.children.Single(b=>b.label=="Border"&&b.x==1108&&b.y==66).Find("inside");mixed.Separate();
+      var cells=mixed.Find("shop-chips").Find("Viewport").children.SelectMany(g=>g.children)
+        .Where(c=>c.label=="Border").Select(c=>c.Find("inside")).ToList();
+      Func<int,RectTransform> inlet=id=>cells.Single(t=>t.children.Any(c=>c.label==World.Name(id)));
+      Test(inlet(ids[5]).Find("箱").click!=null&&inlet(ids[6]).Find("带").click!=null&&accessLabel=="混接 2","mixed inlet buttons and summary");
+      accessItems.Single(m=>m.title.StartsWith("清除逐项")).apply();
+      Test(shopPorts.Count==0,"bulk reset");sheets.ShopPorts.Clear();sheets.ShopDock=0;
       workspace.Remove(shelf);Test(!workspace.HasPair,"single target title");
       Console.WriteLine("PASS line and shop inlet headers and actual transport at "+Screen.width);
     }
@@ -440,6 +465,16 @@ namespace FactoryCompass {
             var amount=cell.children.Single(t=>t.label.EndsWith("件/批"));
             Test(amount.w>=amount.label.Sum(c=>c>127?12:7),"batch unit wraps");
           }
+          var first=cells.First();
+          first.Find("自").click();
+          Test(portItems[0].title.Contains("行星塔")&&portItems.Count==6,"current physical inlet and choices");
+          var item=ids[5];
+          foreach(int k in new[]{1,2,3}){portItems[k+1].apply();Test(shopPorts[item]==k,"per-item channel callback");}
+          portItems[1].apply();Test(shopPorts.Count==0,"restore automatic channel");
+          portItems.Last().apply();Test(!isOutside&&changed==item,"self-supply from port menu");
+          boxesAllowed=false;cells.Last().Find("自").click();
+          Test(portItems[3].apply==null&&portItems.Last().apply==null,"delivery and self-supply restrictions");
+          boxesAllowed=true;
           var list=rows.Find("Viewport").children;
           Test(list.All(o=>o.h==44),"two-line material pitch");
           var buttons=list.SelectMany(c=>c.children).ToList();
