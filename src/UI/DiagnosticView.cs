@@ -6,6 +6,7 @@ namespace FactoryCompass {
     public sealed partial class Assistant {
 
         void OpenScan(){
+            scanDetails=false;selectedIssue=null;diagnosticStock=false;diagnosticIndex=0;
             diagnosticsUi.Scan=new FactoryScan();diagnosticsUi.DiagnosticTab=0;Top("scan");
             ReadScan();ShowMonitor(MonitorTab.Diagnostics);
         }
@@ -71,6 +72,8 @@ namespace FactoryCompass {
                 case Fault.GeneratorFuel:return c.Count+" 台发电机缺燃料   "+item;
                 case Fault.Vessel:return "本星 "+c.Count+" 座塔等 "+item+"，两端未见运输船";
                 case Fault.Drone:return "本星 "+c.Count+" 座塔等 "+item+"，两端未见运输机";
+                case Fault.Range:return "本星 "+c.Count+" 座塔等 "+item+"，本地运输范围不足";
+                case Fault.Delivery:return "本星 "+c.Count+" 个配送箱等 "+item+"，请核对配送设置";
                 case Fault.Warper:return c.Count+" 座星际塔缺翘曲器";
                 case Fault.Matrix:return c.Count+" 台研究站缺 "+item+rate;
                 case Fault.Blocked:return c.Count+" 台设备堵在 "+item+" 出口，检查下游和仓储";
@@ -104,6 +107,7 @@ namespace FactoryCompass {
                 Center(body,"连续观察供电、等料、积货和配送。选择缺少的零件可直接规划产线。",42,309,820,49,16,Mute);
                 return;
             }
+            if(!scanDetails){PriorityView();return;}
             Options(body,32,75,840,33,new[]{"全部","供电","等料","积货","物流"},diagnosticsUi.DiagnosticTab,
                 delegate(int k){diagnosticsUi.DiagnosticTab=k;Top("scan");Dirty();},16);
             var rows=diagnosticsUi.Scan.Rows.Where(q=>diagnosticsUi.DiagnosticTab==0||q.Group==diagnosticsUi.DiagnosticTab).ToList();
@@ -133,6 +137,7 @@ namespace FactoryCompass {
             Label(body,"加工 "+diagnosticsUi.Scan.Workshops+"    研究站 "+diagnosticsUi.Scan.Labs+"    物流塔 "+diagnosticsUi.Scan.Stations+"    需求箱 "+diagnosticsUi.Scan.Boxes+"    "+(diagnosticsUi.Scan.Partial?"轮查":"带路 ")+diagnosticsUi.Scan.Paths+" 条    ·    高密度不一定堵塞",36,449,835,40,14,Mute);
             Rule();ButtonAt(body,"重新采样",32,519,151,46,OpenScan,0,16);
             Center(body,"共 "+rows.Count+" 项",301,517,295,49,13,Mute);
+            ButtonAt(body,"返回重点",703,519,170,46,()=>{scanDetails=false;Dirty();},1,15);
         }
     }
 }

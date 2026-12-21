@@ -45,7 +45,7 @@ $all = foreach ($file in $files) {
 $text = $all -join [Environment]::NewLine
 $members = [regex]::Match($text,'enum Page\s*\{([^}]+)\}').Groups[1].Value
 $pages = @(($members -split ',') | ForEach-Object { $_.Trim() })
-if ($pages.Count -ne 22) { $issues.Add("Unexpected page count $($pages.Count)") }
+if ($pages.Count -ne 23) { $issues.Add("Unexpected page count $($pages.Count)") }
 foreach ($page in $pages) {
     if ($page -ne 'Home' -and $text -notmatch "\b(?:Go|OpenTask)\(Page\.$page\b") { $issues.Add("Missing entry $page") }
 }
@@ -69,5 +69,10 @@ foreach ($required in 'ShopShelves();','ShopPreview();','ShopRoute();','更换 /
     if (!$shop.Contains($required)) { $issues.Add("Missing shop workbench control $required") }
 }
 if ($text.Contains('看一体图  →')) { $issues.Add('Shop preview requires an extra step') }
+foreach ($entry in 'DashboardCard(0,"生产规划"','DashboardCard(1,"工厂诊断"','DashboardCard(2,"查找物品"',
+        'new[]{"单品产线","建筑超市"}','"定位超市"','"找空地"','"返回重点"','"查看全部  ›"',
+        'Go(Page.Locate)','FactoryLocations.Current(site)','LocationTick();','PlanetFactory.onFactoryBuildEntity-=SiteComplete;') {
+    if (!$text.Contains($entry)) { $issues.Add("Missing workspace or location action $entry") }
+}
 if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
 "UI checks OK. $($files.Count) source files, $coordinates geometry arguments, $($pages.Count) pages."

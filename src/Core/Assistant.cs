@@ -8,12 +8,12 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
-[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.4.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.4.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.4.1")]
 
 namespace FactoryCompass {
-    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.4.0")]
+    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.4.1")]
     [BepInProcess("DSPGAME.exe")]
     public sealed partial class Assistant:BaseUnityPlugin {
         ConfigEntry<KeyCode> toggle;
@@ -55,6 +55,7 @@ namespace FactoryCompass {
                     return;
                 }
                 CheckPlanSession();
+                LocationTick();
                 PollLine();
                 if(historyPending&&lineUi.LikeHistory&&visible&&page==Page.Calc&&Time.frameCount%2==0)ReadHistory();
                 if(!visible) { if(diagnosticsUi.Scan!=null)diagnosticsUi.Scan=null;return; }
@@ -65,7 +66,7 @@ namespace FactoryCompass {
                 if(resX!=Screen.width || resY!=Screen.height) Resize();
                 if(notice!="" && Time.unscaledTime>noticeEnd) { notice=""; Footer(); }
                 LiveTick();AssistTick();
-                if(ViewingMonitor(MonitorTab.Diagnostics) && Time.unscaledTime>=diagnosticsUi.ScanTime)ReadScan();
+                if(ViewingMonitor(MonitorTab.Diagnostics)&&!diagnosticCamera.Dragging&&Time.unscaledTime>=diagnosticsUi.ScanTime)ReadScan();
                 if(dirty) Redraw();
                 if(Time.unscaledTime-openAt>0.35f && EventSystem.current!=null && (EventSystem.current.currentSelectedGameObject==null||EventSystem.current.currentSelectedGameObject.GetComponent<InputField>()==null) &&
                    (Input.GetKeyDown(KeyCode.PageDown) || Input.GetKeyDown(KeyCode.PageUp))) {
@@ -123,6 +124,7 @@ namespace FactoryCompass {
             root.gameObject.SetActive(false);
         }
         void OnDestroy() {
+            StopWatchingBuild();
             FlushPendingUpdate();
             DropPreview();CancelGoalSearch();
             if(root!=null) Destroy(root.gameObject);

@@ -23,6 +23,7 @@ namespace FactoryCompass {
             MarkPoint(f.entityPool[id].pos,World.Name(f.entityPool[id].protoId)+" #"+id,id);Hide();
         }
         void MarkPoint(Vector3 pos,string name,int entity=0){
+            StopTravel();
             pin=pos;pinPlanet=new WeakReference(GameMain.localPlanet);pinName=name;pinEntity=entity;pinEnd=Time.unscaledTime+90;
         }
         void OnGUI(){

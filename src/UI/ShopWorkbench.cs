@@ -40,7 +40,7 @@ namespace FactoryCompass {
             ShopSelector();
             int right=354+ShopCenterWidth;
             ButtonAt(body,"刷新",right-73,13,73,33,()=>ComputePlan(true),0,13);
-            Right(body,World.Playing?"按当前存档科技与背包规划":"主菜单试算",right+15,10,WorkWidth-right-141,39,13,Mute);
+            ShopNavigation(right+15,WorkWidth-right-141);
             ShopShelves();
             ShopPreview();
             ShopRoute();

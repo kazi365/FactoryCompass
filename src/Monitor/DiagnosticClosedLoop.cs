@@ -7,7 +7,7 @@ namespace FactoryCompass {
     // when the upstream facility is stalled by a full by-product buffer.
     internal enum Fault {
         Grid, Unpowered, GeneratorFuel, Vessel, Drone, Warper, Matrix,
-        Blocked, Input, Delivery, Other
+        Blocked, Input, Delivery, Other, Range
     }
     internal enum Remedy { Inspect, AddPower, MakeItem }
 

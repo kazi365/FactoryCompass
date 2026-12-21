@@ -6,9 +6,27 @@ using System.Collections.Generic;
 namespace FactoryCompass {
     // Offline facades for the catalog, global transport and blueprint list.
     // Components, inventories, counters and station settings use game types.
-    static class GameMain { public static GameData data {get{return null;}} }
+    static class GameMain {
+        public static GameData data;
+        public static PlanetData localPlanet;
+        public static readonly PlayerStub mainPlayer=new PlayerStub();
+        internal sealed class PlayerStub {
+            public PlayerStub controller {get{return this;}}
+            public PlayerStub actionBuild {get{return this;}}
+            public PlayerStub blueprintPasteTool {get{return this;}}
+            public EBlueprintMode blueprintMode=EBlueprintMode.Paste;
+            public BlueprintData blueprint;
+        }
+    }
+    static class World { public static bool Playing {get{return GameMain.data!=null;}} }
     static class LDB {
         public static readonly FixtureRecipes recipes=new FixtureRecipes();
+        public static readonly FixtureItem items=new FixtureItem();
+        internal sealed class FixtureItem {
+            public FixtureItem Select(int id){return this;}
+            public FixtureItem prefabDesc {get{return this;}}
+            public bool isStorage=true,isStation=false,isTank=false,isFractionator=false;
+        }
         internal sealed class FixtureRecipes {
             public RecipeProto Select(int id){
                 var r=(RecipeProto)FormatterServices.GetUninitializedObject(typeof(RecipeProto));
@@ -21,6 +39,45 @@ namespace FactoryCompass {
     class ChainSheets {
         internal ChainSheets Layouts {get{return this;}}
         internal BlueprintData[] Pages;
+    }
+    // Exercise the actual game events, without starting a scene or player.
+    public sealed partial class Assistant {
+        static WeakReference SessionRef(){return new WeakReference(GameMain.data);}
+        static bool Here(WeakReference reference){return reference!=null&&reference.Target==GameMain.data;}
+        internal void PlacementChecks(PlanetFactory f,Action<bool,string> check){
+            GameMain.localPlanet=f.planet;f.planet.factory=f;
+            GameMain.mainPlayer.blueprint=(BlueprintData)FormatterServices.GetUninitializedObject(typeof(BlueprintData));
+            pendingShop=true;
+            Func<FactoryPlace> result=()=>{
+                var site=FactoryPlace.At(f,3,9,PlaceKind.Box,3);
+                NoteSource(site);return site;
+            };
+            f.prebuildPool=new PrebuildData[3];f.prebuildCursor=3;
+            f.prebuildPool[1]=new PrebuildData{id=1,protoId=f.entityPool[3].protoId,pos=f.entityPool[3].pos};
+            try{
+                WatchPlacement(pendingShop);
+                check(!result().Placed,"preview has no world marker");
+                f.NotifyPrebuildChange(1,1);
+                check(!result().Placed,"construction is still pending");
+                f.OnDismantleObject(-1);f.OnBuildEntity(3,1);
+                check(!result().Placed,"cancelled prebuild id may be reused");
+                f.NotifyPrebuildChange(1,1);StopWatchingPaste();
+                f.OnBuildEntity(3,1);
+                check(result().Placed&&result().Shop,"actual construction after exiting paste mode");
+                f.OnDismantleObject(3);
+                check(!result().Placed,"dismantled shop");
+                WatchPlacement(false);f.NotifyPrebuildChange(1,1);
+                f.OnBuildEntity(3,1);
+                check(result().Placed&&!result().Shop,"single line tag");
+                f.OnKillObject(0,3);
+                check(!result().Placed,"destroyed station");
+                StopWatchingBuild();
+                check(watching==null&&siteSession==null&&builtSites.Count==0&&queuedSites.Count==0,"release subscriptions and records");
+            }finally{
+                StopWatchingBuild();
+                GameMain.localPlanet=null;
+            }
+        }
     }
     public static class DiagnosticClosedLoopTests {
         static int checks;
@@ -130,8 +187,92 @@ namespace FactoryCompass {
             a.Sample(9000);Check(a.Seconds==0&&!a.Rates.Any(),"stale window discarded");
             Check(sys.assemblerPool[1].cycleCount==60&&sys.labPool[1].matrixServed[1]==0&&tr.stationPool[1].storage[0].count==0,"read-only sampling");
         }
+        static void Priority(){
+            var generator=new PowerGeneratorComponent{fuelMask=1};
+            int[][] needs={null,new[]{12},new[]{15,16}};
+            Check(FactoryScan.FuelTarget(generator,needs)==12,"locate the sole compatible fuel even after the last rod is gone");
+            generator.fuelMask=2;
+            Check(FactoryScan.FuelTarget(generator,needs)==0,"ambiguous fuel has no invented target");
+            generator.curFuelId=16;
+            Check(FactoryScan.FuelTarget(generator,needs)==16,"prefer observed fuel");
+            var rows=new[]{
+                new Observation{Kind=Fault.GeneratorFuel,Hits=3,Entity=2,Item=1,Product=21},
+                new Observation{Kind=Fault.GeneratorFuel,Hits=4,Entity=3,Item=1,Product=21},
+                new Observation{Kind=Fault.Matrix,Hits=3,Entity=4,Item=8},
+                new Observation{Kind=Fault.Input,Hits=3,Entity=5,Product=8,Item=9},
+                new Observation{Kind=Fault.Input,Hits=3,Entity=6,Product=8,Item=9},
+                new Observation{Kind=Fault.Blocked,Hits=8,Entity=7,Product=10,Item=10},
+                new Observation{Kind=Fault.Unpowered,Hits=2,Entity=8},
+                new Observation{Kind=Fault.Other,Hits=8,Entity=9},
+                new Observation{Kind=Fault.Drone,Hits=3,Entity=11,Item=11}};
+            var producers=new Dictionary<int,int>{{8,2}};
+            var cards=DiagnosticPriority.Rank(rows,producers,false,id=>false);
+            Check(cards.Count==3&&cards[0].Entities.SequenceEqual(new[]{2,3}),"group fuel and suppress normal storage or transient signals");
+            Check(cards[1].Kind==Fault.Drone&&cards[2].Item==9&&cards[2].Downstream==8,"actionable upstream shortage");
+            producers[8]=3;
+            Check(DiagnosticPriority.Rank(rows,producers,false,id=>false).Count==4,"do not infer a shared cause from partial production");
+            rows[4].Item=8;rows[4].Product=9;producers[8]=producers[9]=1;
+            Check(DiagnosticPriority.Rank(rows,producers,true,id=>true).Count==6,"cycles neither hang nor hide alerts");
+            rows[6].Hits=3;
+            var grid=DiagnosticPriority.Rank(rows,producers,true,id=>true);
+            Check(grid.Single(i=>i.Kind==Fault.Grid).Entities.SequenceEqual(new[]{8})&&!grid.Any(i=>i.Kind==Fault.Unpowered),"one card per grid issue");
+        }
+        static void Flights(){
+            var target=Station();var source=Station();
+            source.entityId=91;source.storage[0].localLogic=ELogisticStorage.Supply;
+            source.storage[0].count=800;target.storage[0].max=300;
+            var flights=new LocalFlights();flights.Include(source);
+            target.droneDock=new UnityEngine.Vector3(0,200,0);
+            source.droneDock=new UnityEngine.Vector3(200,0,0);
+            target.tripRangeDrones=.5;target.idleDroneCount=2;
+            int a,r,s;
+            Check(flights.OutOfRange(target,target.storage[0],out a,out r,out s)&&a==90&&r==60&&s==91,"degrees from cosine");
+            source.workDroneCount=1;source.tripRangeDrones=-1;
+            Check(!flights.OutOfRange(target,target.storage[0],out a,out r,out s),"supplier can dispatch instead");
+            source.workDroneCount=0;target.storage[0].localOrder=2;
+            Check(!flights.OutOfRange(target,target.storage[0],out a,out r,out s),"ignore in-flight supplies");
+            target.storage[0].localOrder=0;
+            var close=Station();close.storage=source.storage;close.droneDock=new UnityEngine.Vector3(40,190,0);
+            flights.Include(close);
+            Check(!flights.OutOfRange(target,target.storage[0],out a,out r,out s),"second reachable source");
+        }
+        static void Locations(){
+            var f=Empty<PlanetFactory>();var planet=Empty<PlanetData>();planet.id=17;planet.name="Local";
+            typeof(PlanetFactory).GetProperty("planet").SetValue(f,planet,null);
+            GameMain.data=Empty<GameData>();GameMain.data.factories=new[]{f};GameMain.data.factoryCount=1;
+            f.entityPool=new EntityData[6];f.entityCursor=6;
+            for(int i=1;i<=5;i++){f.entityPool[i].id=i;f.entityPool[i].protoId=12;f.entityPool[i].pos=new UnityEngine.Vector3(i,200,1);}
+            var s=f.factorySystem=Empty<FactorySystem>();
+            s.assemblerCursor=2;s.assemblerPool=new AssemblerComponent[2];
+            s.assemblerPool[1]=new AssemblerComponent{id=1,entityId=1,recipeId=1};
+            s.labCursor=2;s.labPool=new LabComponent[2];
+            s.labPool[1]=new LabComponent{id=1,entityId=2,recipeId=1,researchMode=true};
+            var fs=f.factoryStorage=Empty<FactoryStorage>();
+            var b=Empty<StorageComponent>();b.id=1;b.entityId=3;b.size=3;b.grids=new StorageComponent.GRID[3];
+            int item=GameIds.Hydrogen;
+            b.grids[0].itemId=b.grids[1].itemId=item;b.grids[0].count=1;b.grids[1].count=5;
+            b.grids[2].filter=item;
+            f.entityPool[3].storageId=1;fs.storageCursor=2;fs.storagePool=new[]{null,b};
+            var tower=Station();tower.entityId=4;tower.storage[0].itemId=item;tower.storage[0].count=200;
+            var tr=f.transport=Empty<PlanetTransport>();tr.stationCursor=2;tr.stationPool=new[]{null,tower};
+            var hits=new List<FactoryPlace>();FactoryLocations.Read(f,item,hits);
+            Check(hits.Count==3&&hits.Single(h=>!h.Stock).Entity==1,"co-product production and no research labs");
+            var box=hits.Single(h=>h.Kind==PlaceKind.Box);
+            Check(box.Amount==6&&FactoryLocations.Current(box),"sum real grids only");
+            var remote=FactoryPlace.At(f,5,item,PlaceKind.Box,400);remote.Planet=18;remote.Shop=true;remote.Placed=true;
+            var sorted=FactoryPlace.Ranked(hits.Where(h=>h.Stock).Concat(new[]{remote}),17,new UnityEngine.Vector3(),true).ToArray();
+            Check(sorted[0]==box&&sorted[1].Kind==PlaceKind.Demand&&sorted[2]==remote,"prefer a local box, separate demand stock");
+            b.grids[0].count=b.grids[1].count=0;
+            Check(!FactoryLocations.Current(box),"empty storage must not remain a pickup point");
+            f.entityPool[1].pos=new UnityEngine.Vector3(2,190,1);
+            Check(!FactoryLocations.Current(hits[0]),"do not mark recycled entity id");
+            new Assistant().PlacementChecks(f,Check);
+            GameMain.data=null;
+            Check(!FactoryLocations.Current(hits[0]),"clear locations across sessions");
+        }
         public static void Run(){
             checks=0;Power();Shortage();Logistics();ScanAndLine();
+            Priority();Flights();Locations();
             Console.WriteLine("Diagnostic closed loop OK, {0} assertions",checks);
         }
     }

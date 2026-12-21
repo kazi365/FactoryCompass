@@ -116,7 +116,7 @@ namespace FactoryCompass {
     }
     class Layouts {
       public Dictionary<int,int> Bill=new Dictionary<int,int>();
-      public Blueprint[] Pages={new Blueprint()};
+      public List<Blueprint> Pages=new List<Blueprint>{new Blueprint()};
       public StripData[] Strips={new StripData()};
     }
     class Trial {
@@ -164,10 +164,13 @@ namespace FactoryCompass {
             /*Source3*/
             /*Source4*/
             /*Source10*/
+    void LocateShelves(int[] items){}
+    void OpenTerrain(Blueprint bp){}
+    /*Source11*/
     void Header(string title){
       int width=WorkWidth;
                   Round(body,20,13,78,33,Strip,6);
-            Title(body,title,115,8,MallGoals?220:412,42,23);
+            TabStrip(body,112,8,224,43,new[]{"单品产线","建筑超市"},1,null);
             Tile(body,20,57,width-40,1,LineC);
     }
     void ShopSelector(){

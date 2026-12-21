@@ -30,7 +30,8 @@ $assembly = Join-Path $folder "$name.dll"
 try {
     Set-Content -LiteralPath $slice -Value ($source.Substring(0,$end)+'}') -Encoding utf8
     $files = @("$root\src\Core\GameIds.cs", "$root\src\Monitor\DiagnosticClosedLoop.cs",
-        "$root\src\Monitor\Diagnostics.cs", $slice, "$PSScriptRoot\LineMeterTests.cs")
+        "$root\src\Monitor\Diagnostics.cs", "$root\src\Monitor\DiagnosticPriority.cs",
+        $slice, "$PSScriptRoot\LineMeterTests.cs")
     & $csc /nologo /codepage:65001 /warnaserror+ /noconfig /nostdlib+ /target:library "/out:$assembly" @refs @files
     if ($LASTEXITCODE) { throw "Line meter compilation failed ($LASTEXITCODE)" }
     $test = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($assembly))

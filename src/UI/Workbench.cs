@@ -34,8 +34,9 @@ namespace FactoryCompass {
             var choose=Border(card,14,13,286,50,C(0x142a42),CyanLine,5);
             ActionOn(choose,delegate{OpenProducts();});
             Icon(choose,lineUi.Product,7,4,40);
-            Title(choose,World.Name(lineUi.Product),55,0,159,48,16);
-            Right(choose,"更换  ›",209,0,63,48,13,Teal);
+            Title(choose,World.Name(lineUi.Product),52,0,120,48,16);
+            Right(choose,"更换",174,0,40,48,13,Teal);
+            ButtonAt(choose,"定位",222,8,54,32,()=>FindItem(lineUi.Product),1,13);
             Label(body,"目标产量",36,137,130,29,13,Mute);
             Right(body,World.Playing?"科技与背包":"主菜单试算",169,137,151,29,12,Ghost);
             Options(body,196,170,124,39,new[]{"每分","每秒"},lineUi.Seconds?1:0,delegate(int i){if(lineUi.Seconds!=(i==1)){ToggleUnit();Schedule();}},13);
@@ -237,12 +238,14 @@ namespace FactoryCompass {
                 var entries=new List<MenuEntry>();
                 if(HasLayout&&lineUi.Displayed.Complete){
                     entries.Add(new MenuEntry("保存蓝图",SaveLive));
+                    if(World.Playing)entries.Add(new MenuEntry("找空地",()=>OpenTerrain(lineUi.Displayed.Pick.Layouts.Pages[Math.Min(modulePage,lineUi.Displayed.Pick.Layouts.Pages.Count-1)])));
                     if(World.Playing)entries.Add(new MenuEntry("查看布局",()=>UseLive(false)));
                 }
+                entries.Add(new MenuEntry("发电阵列",()=>OpenPower(200)));
                 entries.Add(new MenuEntry("恢复默认",ResetControls));
                 return entries;
             },0,164);
-            if(desk.Return==null)Title(body,"产线规划",116,9,168,41,21);
+            if(desk.Return==null)PlanningTabs(0);
             else{
                 Title(body,"补产",114,9,68,41,21);
                 bool canConnect=FeederReady();

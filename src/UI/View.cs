@@ -20,7 +20,7 @@ namespace FactoryCompass {
         Text foot;
         Action<int> flip;
         enum Page { Home, Choose, LayoutMap, Equipment, Bill, Feed, SuiteBill, Goals, EditTarget, Terrain, Ports, Stages, Monitor, Enlarge, Salvage,
-            Calc, Products, Library, Details, Facilities, Power, Upgrade }
+            Calc, Products, Library, Details, Facilities, Power, Upgrade, Locate }
         enum MonitorTab { Diagnostics, Supply, Acceptance, Tech }
         enum PlanTab { Preview, Logistics }
         enum LogisticsDetail { None, Ports, Width, Height, Facilities }
@@ -57,6 +57,7 @@ namespace FactoryCompass {
             if(page==Page.Home)compactPageProduct=0;
             if(page==Page.Calc&&(prior!=Page.Enlarge||!HasLayout))Schedule();
             if(prior==Page.Equipment && page==Page.Goals)ComputePlan(true);
+            if(prior==Page.Locate&&MallGoals&&shopSearch==null&&shopResult==null)ComputePlan(true);
             RestoreIfLeavingWorkshop();
             notice="";Dirty();
         }
@@ -216,6 +217,7 @@ namespace FactoryCompass {
             window.anchorMin=window.anchorMax=window.pivot=new Vector2(.5f,.5f);
             worldFilter=InputBox(32,76,390,34,"搜索物品、编号或星球","",50,delegate(string text){Top("worlds");Dirty();});
             quickFind=InputBox(20,67,777,35,"搜产品或蓝图，例如  涡轮  /  黄糖  /  建筑超市","",60,delegate(string text){Top("home-products");Top("home-books");Dirty();});
+            locationQuery=InputBox(22,72,329,35,"输入物品名、编号或别名","",60,delegate(string value){Top("location-items");Dirty();});
             bookSearch=InputBox(194,69,457,33,"搜索所有蓝图，试试「黄糖」或「大塔」","",60,delegate(string t){Top("books");pick=null;Dirty();});
             productSearch=InputBox(20,68,342,33,"搜产品名称、简称或编号","",60,delegate(string t){Top("products");Dirty();});
             mallSearch=InputBox(20,68,279,33,"搜建筑名称、简称或编号","",55,delegate(string t){Top("choose");Dirty();});
@@ -261,6 +263,7 @@ namespace FactoryCompass {
             else if(page==Page.Enlarge)LargeView();
             else if(page==Page.Salvage)SalvageView();
             else if(page==Page.Monitor)MonitorCenter();
+            else if(page==Page.Locate)LocationView();
             else if(page==Page.Terrain)TerrainPage();
             else if(page==Page.Ports)PortsPage();
             else if(page==Page.Facilities){
@@ -275,6 +278,10 @@ namespace FactoryCompass {
             ButtonAt(body,"关闭   "+toggle.Value,w-110,13,90,33,Hide,0,13);
             Field(worldFilter,ViewingMonitor(MonitorTab.Supply));
             Field(quickFind,page==Page.Home);
+            Field(locationQuery,page==Page.Locate);
+            if(page==Page.Locate&&focusLocationSearch){
+                focusLocationSearch=false;locationQuery.Select();locationQuery.ActivateInputField();
+            }
             Field(mallSearch,page==Page.Choose);
             Field(bookSearch,page==Page.Library);
             Field(productSearch,page==Page.Products);

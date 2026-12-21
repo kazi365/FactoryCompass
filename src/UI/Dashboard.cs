@@ -49,8 +49,9 @@ namespace FactoryCompass {
                 Rows(body,"home-products",20,151,345,363,products.Count,33,(row,i)=>{
                     int id=products[i],w=(int)row.sizeDelta.x;
                     var r=Round(row,0,0,w,31,RowTone(i),5);
-                    ActionOn(r,()=>ToProduct(id));Icon(r,id,6,4,23);Label(r,World.Name(id),37,0,w-123,31,13,Ice);
-                    Right(r,World.Item(id)?"规划  ›":"未解锁",w-84,0,73,31,12,World.Item(id)?Teal:Gold);
+                    ActionOn(r,()=>ToProduct(id));Icon(r,id,6,4,23);Label(r,World.Name(id),37,0,w-158,31,13,Ice);
+                    Right(r,World.Item(id)?"规划  ›":"未解锁",w-119,0,56,31,12,World.Item(id)?Teal:Gold);
+                    ButtonAt(r,"定位",w-55,2,52,27,()=>FindItem(id),1,12);
                 });
                 Rows(body,"home-books",383,151,501,363,books.Count,33,(row,i)=>{
                     var e=books[i];int w=(int)row.sizeDelta.x;
@@ -60,16 +61,18 @@ namespace FactoryCompass {
                 if(products.Count==0)Center(body,"没有匹配产品",20,242,345,88,14,Mute);
                 if(books.Count==0)Center(body,"没有匹配蓝图",383,242,501,88,14,Mute);
                 ButtonAt(body,"打开产品列表",20,531,193,35,()=>OpenProducts(query),0,13);
+                ButtonAt(body,"查生产 / 库存",227,531,138,35,()=>OpenLocator(query),1,13);
                 ButtonAt(body,"打开蓝图库",694,531,190,35,delegate{SelectGroup(0);bookSearch.text=query;Go(Page.Library);},0,13);
                 return;
             }
-            DashboardCard(0,"产线规划",World.Name(lineUi.Product),lineUi.Product,Teal,delegate{ResetPlanTabs();Go(Page.Calc);});
-            DashboardCard(1,"建筑超市","一张图生产多种建筑",GameIds.AssemblerI,Blue,delegate{OpenTask(Page.Choose);});
-            DashboardCard(2,"黑雾回收","筛选并导出掉落物",GameIds.AnalysisBase,Gold,delegate{Go(Page.Salvage);});
+            DashboardCard(0,"生产规划","单品产线  /  建筑超市",lineUi.Product,Teal,OpenProduction);
+            DashboardCard(1,"工厂诊断","优先处理的三件事",GameIds.Dispenser,Gold,OpenFactoryMonitor);
+            DashboardCard(2,"查找物品","查产线、找库存   [ / ]",GameIds.SmallStorage,Blue,()=>OpenLocator(""));
             DashboardCard(3,"本地蓝图库","共 "+catalog.All.Count+" 张蓝图",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});
 
             var recent=RecentProducts().Distinct().Take(6).ToArray();
             Title(body,recent.Length>0?"最近使用":"开局常用",21,218,220,31,18);
+            ButtonAt(body,"黑雾回收  ›",490,218,130,30,()=>Go(Page.Salvage),0,13);
             ButtonAt(body,"发电阵列  ›",632,218,130,30,()=>OpenPower(200),1,13);
             ButtonAt(body,"全部产品  ›",772,218,112,30,delegate{OpenProducts();},5,13);
             if(recent.Length==0)recent=new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI,GameIds.ArcSmelter,GameIds.Dispenser,GameIds.TeslaTower};
@@ -80,14 +83,17 @@ namespace FactoryCompass {
             QuickRow(common,357,78);
 
             Tile(body,20,462,864,1,LineC);
-            int width=864-(hasJob?206:0)-(pinPlanet!=null?122:0);
+            bool markedSite=pinPlanet!=null||travelTarget!=null;
+            int width=864-(hasJob?206:0)-(markedSite?122:0);
             var monitor=Round(body,20,488,width,70,Panel,8);
-            ActionOn(monitor,OpenFactoryMonitor);
-            Title(monitor,"工厂监测",19,0,99,70,19);
-            Tile(monitor,119,23,1,24,LineC);
-            Label(monitor,"工厂诊断    ·    星球供需    ·    施工验收    ·    科技建议",141,0,width-185,70,13,Mute);
-            Arrow(monitor,width-23,34,Blue);
-            if(pinPlanet!=null)ButtonAt(body,"清除标记",32+width,501,110,44,delegate{pinPlanet=null;Dirty();},0,13);
+            Title(monitor,"更多工具",19,0,99,70,17);
+            int unit=(width-134)/3;
+            string[] tools={"星球供需","施工验收","科技建议"};
+            for(int i=0;i<tools.Length;i++){
+                int index=i+1;
+                ButtonAt(monitor,tools[i],115+i*unit,16,unit-6,38,()=>SwitchMonitor(index),0,14);
+            }
+            if(markedSite)ButtonAt(body,"清除标记",32+width,501,110,44,ClearLocation,0,13);
             if(hasJob)ButtonAt(body,job.Pages.IntegratedMall?"继续建造超市":"继续建造    "+(job.Page+1)+" / "+job.Pages.Layouts.Pages.Count,690,501,194,44,ResumeJob,1,13);
         }
         void TechPage(){

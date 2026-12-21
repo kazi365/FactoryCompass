@@ -5,13 +5,27 @@ namespace FactoryCompass {
     // Live, read-only observations. Only consecutive observations of the same
     // equipment, item and symptom are displayed. Dense belts may still flow.
     internal sealed class Observation {
-        public int Group,Entity,Item,Product,Value,Hits,Count,Sample;
+        public int Group,Entity,Item,Product,Value,Hits,Count,Sample,Related;
         public Fault Kind;
         public string Note,Tip;
     }
     internal sealed class FactoryScan {
         readonly Dictionary<Tuple<int,int,string>,Observation> history=new Dictionary<Tuple<int,int,string>,Observation>();
         public Diagnosis PowerIssue;
+        internal int GridSamples;
+        internal readonly Dictionary<int,int> ProducerCounts=new Dictionary<int,int>();
+        internal IEnumerable<Observation> Sustained {get{return history.Values.Where(r=>r.Hits>=3);}}
+        void CountProducer(int product){
+            int n;ProducerCounts.TryGetValue(product,out n);ProducerCounts[product]=n+1;
+        }
+        internal static int FuelTarget(PowerGeneratorComponent generator,int[][] needs){
+            if(generator.curFuelId>0)return generator.curFuelId;
+            if(generator.fuelId>0)return generator.fuelId;
+            int mask=generator.fuelMask;
+            if(needs==null||mask<=0||mask>=needs.Length)return 0;
+            var compatible=needs[mask];
+            return compatible!=null&&compatible.Length==1?compatible[0]:0;
+        }
         public List<Observation> Rows=new List<Observation>();
         public int Samples,Workshops,Labs,Stations,Boxes,Paths;
         public bool Partial;
@@ -34,17 +48,17 @@ namespace FactoryCompass {
             if(key<=0||key>=s.netCursor||key>=s.netPool.Length||s.netPool[key]==null||s.netPool[key].id!=key)return null;
             return s.netPool[key];
         }
-        void Flag(int k,int entity,int item,int product,string msg,string fix,int value=0,Fault kind=Fault.Other){
+        void Flag(int k,int entity,int item,int product,string msg,string fix,int value=0,Fault kind=Fault.Other,int related=0){
             if(entity<=0||entity>=Factory.entityCursor||Factory.entityPool[entity].id!=entity)return;
             // One lab can lack several matrices, and a station can lack both
             // drones and vessels. Count each facility once per symptom.
             var key=Tuple.Create(entity,item,msg);
             Observation prior;
             int count=1;
-            if(history.TryGetValue(key,out prior)&&prior.Product==product)
+            if(history.TryGetValue(key,out prior)&&prior.Product==product&&prior.Related==related)
                 count=prior.Hits+(prior.Sample==Samples?0:1);
             history[key]=new Observation{Entity=entity,Group=k,Item=item,Product=product,Note=msg,
-                Tip=fix,Hits=count,Value=value,Sample=Samples,Kind=kind};
+                Tip=fix,Hits=count,Value=value,Sample=Samples,Kind=kind,Related=related};
         }
         bool Brownout(int entity,int pc,int product){
             double power=Power(Factory,pc);
@@ -76,10 +90,13 @@ namespace FactoryCompass {
             tick=now;Samples++;Workshops=Labs=Stations=Boxes=Paths=0;Partial=false;
             var sys=f.factorySystem;
             PowerIssue=DiagnosticClosedLoop.Grid(f.powerSystem);
+            GridSamples=PowerIssue==null?0:Samples==1?1:GridSamples+1;
+            ProducerCounts.Clear();
             for(int i=1;i<sys.assemblerCursor;i++) {
                 var a=sys.assemblerPool[i];if(a.id!=i||a.recipeId<=0)continue;
                 var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                 Workshops++;int product=r.Results[0];
+                foreach(var output in r.Results)CountProducer(output);
                 if(Brownout(a.entityId,a.pcId,product))continue;
                 if(a.replicating)continue;
                 int blocked=DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,a.recipeType);
@@ -96,6 +113,7 @@ namespace FactoryCompass {
                 if(!a.researchMode&&a.recipeId>0){
                     var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                     Labs++;int product=r.Results[0];
+                    foreach(var output in r.Results)CountProducer(output);
                     if(Brownout(a.entityId,a.pcId,product))continue;
                     if(a.replicating)continue;
                     int blocked=DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,ERecipeType.Research,a.speedOverride);
@@ -117,6 +135,7 @@ namespace FactoryCompass {
             if(sys.fractionatorPool!=null)for(int i=1;i<sys.fractionatorCursor;i++){
                 var fr=sys.fractionatorPool[i];if(fr.id!=i)continue;
                 Workshops++;
+                CountProducer(GameIds.Deuterium);
                 if(Brownout(fr.entityId,fr.pcId,GameIds.Deuterium))continue;
                 if(fr.isWorking)continue;
                 if(fr.productOutputCount>=fr.productOutputMax){
@@ -129,18 +148,24 @@ namespace FactoryCompass {
             if(ps!=null&&ps.genPool!=null)for(int i=1;i<ps.genCursor;i++){
                 var g=ps.genPool[i];
                 if(g.id!=i||g.photovoltaic||g.gamma||g.fuelMask==0||g.useFuelPerTick<=0)continue;
-                if(g.fuelCount==0&&g.fuelHeat<=0){
+                // On the last charge the stack and fuelHeat are cleared,
+                // but fuelEnergy still powers the generator until exhausted.
+                if(g.fuelCount==0&&g.fuelEnergy<=0){
                     int proto=g.entityId>0&&g.entityId<f.entityCursor?f.entityPool[g.entityId].protoId:GameIds.ThermalPlant;
-                    int fuel=g.curFuelId>0?g.curFuelId:proto;
+                    int fuel=FuelTarget(g,ItemProto.fuelNeeds);
+                    if(fuel<=0)fuel=proto;
                     Flag(1,g.entityId,fuel,proto,"发电机缺燃料","检查燃料进料带、分拣器或上游燃料供应",kind:Fault.GeneratorFuel);
                 }
             }
             var tr=f.transport;
+            var flights=new LocalFlights();
             var localDroneSenders=new HashSet<int>();
             var remoteShipSenders=new HashSet<int>();
             if(tr!=null&&tr.stationPool!=null)for(int i=1;i<tr.stationCursor;i++){
                 var s=tr.stationPool[i];
-                if(s==null||s.id!=i||s.isCollector||s.storage==null||s.idleDroneCount+s.workDroneCount<=0||Power(f,s.pcId)<DiagnosticClosedLoop.GridThreshold)continue;
+                if(s==null||s.id!=i||s.isCollector||s.storage==null)continue;
+                flights.Include(s);
+                if(s.idleDroneCount+s.workDroneCount<=0||Power(f,s.pcId)<DiagnosticClosedLoop.GridThreshold)continue;
                 for(int j=0;j<s.storage.Length;j++)if(s.storage[j].itemId>0&&s.storage[j].localLogic==ELogisticStorage.Supply)localDroneSenders.Add(s.storage[j].itemId);
             }
             var gt=GameMain.data!=null?GameMain.data.galacticTransport:null;
@@ -154,6 +179,11 @@ namespace FactoryCompass {
                 Stations++;
                 int proto=s.isVeinCollector?GameIds.MiningMachine:s.isStellar?GameIds.ILS:GameIds.PLS;
                 if(Brownout(s.entityId,s.pcId,proto))continue;
+                if(!s.isVeinCollector&&s.storage!=null)foreach(var bin in s.storage){
+                    int angle,range,supplier;
+                    if(flights.OutOfRange(s,bin,out angle,out range,out supplier))
+                        Flag(4,s.entityId,bin.itemId,proto,"本地航程不足","有货供需塔相距 "+angle+"°，有机端上限 "+range+"°",angle,Fault.Range,supplier);
+                }
                 foreach(var missing in DiagnosticClosedLoop.Station(s,localDroneSenders,remoteShipSenders)){
                     if(missing.Kind==Fault.Warper)
                         Flag(4,s.entityId,missing.Item,proto,"星际塔缺翘曲器","补充空间翘曲器或设本地翘曲器需求槽",kind:missing.Kind);
@@ -172,9 +202,9 @@ namespace FactoryCompass {
                 Boxes++;
                 if(!Brownout(d.entityId,d.pcId,d.filter)){
                     if(d.storage.GetItemCount(d.filter)>0)continue;
-                    if(d.pairCount==0)Flag(4,d.entityId,d.filter,d.filter,"没有配对","核对供货模式、物品和配送距离");
+                    if(d.pairCount==0)Flag(4,d.entityId,d.filter,d.filter,"没有配对","核对供货模式、物品和配送距离",kind:Fault.Delivery);
                     else if(d.workCourierCount+d.idleCourierCount==0&&!senders.Contains(d.filter))
-                        Flag(4,d.entityId,d.filter,d.filter,"两端未见运输机","选一端放入运输机");
+                        Flag(4,d.entityId,d.filter,d.filter,"两端未见运输机","选一端放入运输机",kind:Fault.Delivery);
                     else Flag(4,d.entityId,d.filter,d.filter,"需求箱常空","核对在途和上游库存，也可能到货即取",d.workCourierCount);
                 }
             }

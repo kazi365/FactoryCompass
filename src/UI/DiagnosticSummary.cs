@@ -1,0 +1,120 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FactoryCompass {
+    public sealed partial class Assistant {
+        bool scanDetails,diagnosticStock;
+        int diagnosticIndex;
+        FocusIssue selectedIssue;
+        static int Subject(FocusIssue issue){
+            return issue.Kind==Fault.GeneratorFuel&&issue.Product==issue.Item?0:issue.Item;
+        }
+        string IssueTitle(FocusIssue issue){
+            string name=issue.Item>0?World.Name(issue.Item):"";
+            int count=issue.Entities.Count;
+            switch(issue.Kind){
+                case Fault.GeneratorFuel:return count+" 座"+World.Name(issue.Product)+"缺燃料";
+                case Fault.Grid:return "电网缺口  "+Num(diagnosticsUi.Scan.PowerIssue.Amount)+" MW";
+                case Fault.Unpowered:return count+" 台设备供电异常";
+                case Fault.Range:return name+"   ·   本地航程不足";
+                case Fault.Vessel:return name+"   ·   缺运输船";
+                case Fault.Drone:return name+"   ·   缺运输机";
+                case Fault.Delivery:return name+"   ·   配送箱缺货";
+                case Fault.Warper:return count+" 座星际塔缺翘曲器";
+                case Fault.Matrix:return count+" 台研究站缺"+name;
+                default:return count+" 台设备等"+name;
+            }
+        }
+        string IssueReason(FocusIssue issue){
+            switch(issue.Kind){
+                case Fault.GeneratorFuel:return Subject(issue)>0?"检查"+World.Name(issue.Item)+"供料和分拣器":"未检测到燃料，检查燃料入口";
+                case Fault.Grid:return diagnosticsUi.Scan.PowerIssue.Basis+"   ·   "+diagnosticsUi.Scan.PowerIssue.Count+" 个电网";
+                case Fault.Input:
+                    if(issue.Downstream>0)return World.Name(issue.Downstream)+"也在等料，先查上游";
+                    double gap=Shortage(issue.Item);
+                    return gap>0?"本星名义缺口 "+Num(gap)+" / 分，先核对实际供料":"检查进料带、分拣器和上游库存";
+                case Fault.Unpowered:return "检查电塔覆盖及设备所在电网";
+                default:return issue.Tip;
+            }
+        }
+        void SelectIssue(FocusIssue issue){
+            selectedIssue=issue;diagnosticStock=false;diagnosticIndex=0;
+            diagnosticCamera.Entity=0;diagnosticCamera.Zoom=1;
+        }
+        void PriorityView(){
+            var scan=diagnosticsUi.Scan;
+            var ranked=DiagnosticPriority.Rank(scan.Sustained,scan.ProducerCounts,scan.GridSamples>=3,
+                id=>FactoryScan.HasDeficit(scan.Factory,id));
+            var focus=ranked.Take(3).ToList();
+            var current=focus.FirstOrDefault(f=>f.Same(selectedIssue));
+            if(current==null)SelectIssue(focus.FirstOrDefault());else selectedIssue=current;
+            Title(body,"优先处理",24,68,155,36,19);
+            Right(body,ranked.Count>3?"另有 "+(ranked.Count-3)+" 项   ·   查看全部":"本星  ·  连续三次采样",201,70,264,32,13,Mute);
+            ButtonAt(body,"查看全部  ›",23,516,147,45,()=>{scanDetails=true;Top("scan");Dirty();},0,15);
+            ButtonAt(body,"重新采样",180,516,121,45,OpenScan,0,14);
+            if(focus.Count==0){
+                var empty=Border(body,23,124,858,348,Ink,LineC,8);
+                Icon(empty,GameIds.TeslaTower,397,77,63);
+                Center(empty,scan.Samples<3?"正在确认持续异常…":"暂时没有优先处理项",30,151,798,47,21,Teal,true);
+                Center(empty,"供电、供料与配送会持续采样，积货与带路密度保留在全部详情。",23,209,812,36,14,Mute);
+                ButtonAt(body,"查产线 / 库存",690,516,191,45,()=>OpenLocator(""),1,15);
+                return;
+            }
+            for(int i=0;i<focus.Count;i++){
+                var issue=focus[i];
+                bool active=issue==selectedIssue;
+                var row=Border(body,23,113+i*81,442,74,active?Selected:Panel,active?CyanLine:LineC,7);
+                int icon=issue.Kind==Fault.GeneratorFuel?issue.Product:issue.Item>0?issue.Item:GameIds.TeslaTower;
+                Icon(row,icon,13,17,38);
+                Title(row,IssueTitle(issue),64,6,344,32,17);
+                Label(row,IssueReason(issue),64,37,360,28,13,active?Ice:Mute);
+                if(active)Tile(row,1,12,3,50,Teal);
+                ActionOn(row,()=>{SelectIssue(issue);Dirty();});
+            }
+            var choice=selectedIssue;
+            int item=Subject(choice);
+            var devices=choice.Entities.Select(id=>FactoryPlace.At(scan.Factory,id,item,PlaceKind.Fault)).Where(p=>p!=null).ToList();
+            var stock=new List<FactoryPlace>();
+            if(item>0)FactoryLocations.Read(scan.Factory,item,stock,true);
+            stock=FactoryPlace.Ranked(stock,LocalId,GameMain.mainPlayer.position,false)
+                .OrderByDescending(p=>p.Entity==choice.Supplier).ToList();
+            if(stock.Count==0)diagnosticStock=false;
+            var advice=Border(body,23,365,442,130,Ink,LineC,7);
+            Label(advice,"下一步",14,7,163,27,13,Blue,TextAnchor.MiddleLeft,true);
+            string action=choice.Kind==Fault.Range?"核对最近的有货供货塔，在有运输机的一端提高运输范围。":
+                choice.Kind==Fault.Grid?"定位缺电设备，确认电网互联后再补充发电。":
+                choice.Kind==Fault.Unpowered?"从标记设备开始，检查它是否接入供电网络。":
+                choice.Kind==Fault.GeneratorFuel&&item==0?"未识别上次使用的燃料，请在发电机处检查供料。":
+                stock.Count>0&&(choice.Kind==Fault.Input||choice.Kind==Fault.Matrix||choice.Kind==Fault.GeneratorFuel)?
+                    "本星"+World.Name(stock[0].Proto)+"有"+World.Name(item)+" "+stock[0].Amount+" 件，先检查到设备的供料路径。":
+                choice.Tip;
+            Label(advice,action,14,36,413,42,14,Ice,TextAnchor.UpperLeft,false,true);
+            if(item>0){
+                ButtonAt(advice,"查找"+World.Name(item),13,84,209,34,()=>FindItem(item),1,13);
+                if(planner.Recipes.ContainsKey(item))
+                    ButtonAt(advice,"规划产线",233,84,193,34,()=>ToProduct(item),0,13);
+            }else if(choice.Kind==Fault.Grid)
+                ButtonAt(advice,"规划补电",13,84,210,34,()=>OpenPower(scan.PowerIssue.Amount),1,13);
+            var map=Border(body,482,73,399,422,Ink,LineC,8);
+            var points=diagnosticStock?stock:devices;
+            if(stock.Count>0)TabStrip(map,10,7,379,38,new[]{"异常设备  "+devices.Count,"有货库存  "+stock.Count},
+                diagnosticStock?1:0,k=>{diagnosticStock=k==1;diagnosticIndex=0;Dirty();});
+            else Center(map,scan.Factory.planet.displayName+"  ·  异常设备",12,7,375,38,15,Ice,true);
+            if(points.Count==0){
+                Center(map,"暂无可标记的设备",10,162,379,53,16,Mute);return;
+            }
+            diagnosticIndex=Math.Min(diagnosticIndex,points.Count-1);
+            var point=points[diagnosticIndex];
+            Globe(map,399,50,249,point,points,diagnosticCamera);
+            Center(map,diagnosticStock?PlaceLabel(point):World.Name(point.Proto)+"  #"+point.Entity,8,300,383,28,14,Ice,true);
+            Center(map,Coordinates(point.Position)+"    "+Vector3.Distance(point.Position,GameMain.mainPlayer.position).ToString("0")+" 米",8,330,383,27,13,Blue);
+            if(points.Count>1)Pager(map,diagnosticIndex,points.Count,87,369,225,i=>{diagnosticIndex=i;Dirty();});
+            else Center(map,"拖动旋转   ·   滚轮缩放",8,367,383,37,12,Mute);
+            ButtonAt(body,diagnosticStock?"定位库存":"定位设备",482,516,stock.Count>0?190:399,45,()=>NavigateTo(point),2,16);
+            if(stock.Count>0)ButtonAt(body,diagnosticStock?"返回设备":"定位"+World.Name(item)+"库存",682,516,199,45,
+                ()=>{if(diagnosticStock){diagnosticStock=false;diagnosticIndex=0;Dirty();}else NavigateTo(stock[0]);},1,14);
+        }
+    }
+}

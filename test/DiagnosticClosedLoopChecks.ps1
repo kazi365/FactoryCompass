@@ -17,6 +17,7 @@ $end=$accept.IndexOf('public sealed partial class Assistant',[StringComparison]:
 if ($end -le 0){throw 'Cannot find the Acceptance sampler'}
 Set-Content -LiteralPath "$Output\Acceptance.cs" -Value ($accept.Substring(0,$end)+'}') -Encoding utf8
 $files=@("$root\src\Core\GameIds.cs","$root\src\Monitor\DiagnosticClosedLoop.cs","$root\src\Monitor\Diagnostics.cs",
+    "$root\src\Monitor\DiagnosticPriority.cs","$root\src\Monitor\FactoryLocations.cs","$root\src\Monitor\PlacedSites.cs",
     "$Output\Acceptance.cs","$PSScriptRoot\DiagnosticClosedLoopTests.cs")
 & $csc /nologo /codepage:65001 /warnaserror+ /noconfig /nostdlib+ /target:library "/out:$Output\Diagnostics.dll" @refs @files
 if ($LASTEXITCODE){throw 'Could not compile the diagnosis fixture'}

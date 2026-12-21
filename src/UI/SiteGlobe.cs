@@ -1,0 +1,182 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEngine.EventSystems;
+
+namespace FactoryCompass {
+    // A shared camera survives diagnostic redraws. Geometry belongs to the
+    // canvas. No per-pixel texture, extra scene camera or world objects.
+    internal sealed class GlobeView {
+        internal float Longitude,Latitude,Zoom=1;
+        internal int Planet,Entity;
+        internal bool Dragging;
+        struct Landmark {
+            internal Vector3 Start,End;
+            internal bool Machine;
+            internal Landmark(Vector3 start,Vector3 end,bool machine){Start=start;End=end;Machine=machine;}
+        }
+        readonly List<Landmark> context=new List<Landmark>();
+        WeakReference factory;
+        long sampled;
+        int cursor;
+        internal void ReadContext(PlanetFactory f,long tick){
+            if(f==null||f.entityPool==null){context.Clear();factory=null;return;}
+            if(factory!=null&&factory.Target==f&&tick>=sampled&&tick-sampled<300&&cursor==f.entityCursor)return;
+            sampled=tick;factory=new WeakReference(f);cursor=f.entityCursor;
+            context.Clear();
+            int end=Math.Min(cursor,f.entityPool.Length);
+            var traffic=f.cargoTraffic;
+            // Bound both traversal and generated UI vertices on industrial planets.
+            int step=Math.Max(1,(end+5999)/6000);
+            for(int i=1;i<end&&context.Count<3200;i+=step){
+                var e=f.entityPool[i];
+                if(e.id!=i||e.pos.sqrMagnitude<1)continue;
+                if(e.assemblerId>0||e.labId>0||e.storageId>0||e.stationId>0||e.powerGenId>0||e.minerId>0){
+                    context.Add(new Landmark(e.pos.normalized,Vector3.zero,true));continue;
+                }
+                int belt=e.beltId;
+                if(traffic==null||traffic.beltPool==null||belt<=0||belt>=Math.Min(traffic.beltCursor,traffic.beltPool.Length))continue;
+                var b=traffic.beltPool[belt];int next=b.outputId;
+                if(b.id!=belt||next<=0||next>=Math.Min(traffic.beltCursor,traffic.beltPool.Length))continue;
+                int target=traffic.beltPool[next].entityId;
+                if(traffic.beltPool[next].id!=next||target<=0||target>=end||f.entityPool[target].id!=target)continue;
+                context.Add(new Landmark(e.pos.normalized,f.entityPool[target].pos.normalized,false));
+            }
+        }
+        internal void Draw(SiteGlobe globe,VertexHelper mesh){
+            var belt=new Color(.42f,.70f,.90f,.34f);
+            var building=new Color(.35f,.8f,.94f,.58f);
+            foreach(var point in context){
+                Vector2 start,finish;
+                if(!globe.Project(point.Start,out start))continue;
+                if(point.Machine){
+                    float half=Mathf.Min(3f,.85f*Zoom);
+                    SiteGlobe.Stroke(mesh,start-Vector2.right*half,start+Vector2.right*half,2*half,building);
+                }else if(globe.Project(point.End,out finish))
+                    SiteGlobe.Stroke(mesh,start,finish,.85f,belt);
+            }
+        }
+        internal void Focus(FactoryPlace point){
+            Planet=point.Planet;Entity=point.Entity;
+            var n=point.Position.normalized;
+            Longitude=Mathf.Atan2(n.x,-n.z);
+            Latitude=Mathf.Asin(Mathf.Clamp(n.y,-1f,1f));
+        }
+    }
+    public sealed class SiteGlobe : MaskableGraphic,IBeginDragHandler,IDragHandler,IEndDragHandler,IScrollHandler {
+        internal GlobeView View;
+        internal Vector3 Target,Player;
+        internal Vector3[] Others;
+        Vector3 axis,horizontal,vertical;
+        float radius;
+        Vector2 middle;
+        static readonly Color Wire=new Color(.22f,.69f,.88f,.32f),Cyan=new Color(.20f,.92f,.95f,.92f),
+            Amber=new Color(1f,.72f,.29f),Pearl=new Color(.89f,1f,1f);
+        static Vector3 Normal(float lon,float lat){
+            float ring=Mathf.Cos(lat);
+            return new Vector3(ring*Mathf.Sin(lon),Mathf.Sin(lat),-ring*Mathf.Cos(lon));
+        }
+        public void OnBeginDrag(PointerEventData e){View.Dragging=true;}
+        public void OnEndDrag(PointerEventData e){View.Dragging=false;}
+        protected override void OnDisable(){
+            if(View!=null)View.Dragging=false;
+            base.OnDisable();
+        }
+        public void OnDrag(PointerEventData e){
+            float k=Mathf.Max(1f,radius*canvas.scaleFactor*View.Zoom);
+            View.Longitude-=e.delta.x/k;
+            View.Latitude=Mathf.Clamp(View.Latitude-e.delta.y/k,-Mathf.PI*.5f,Mathf.PI*.5f);
+            SetVerticesDirty();
+        }
+        public void OnScroll(PointerEventData e){Scale(e.scrollDelta.y>0?1.25f:.8f);}
+        internal void Scale(float factor){View.Zoom=Mathf.Clamp(View.Zoom*factor,1,8);SetVerticesDirty();}
+        internal static void Stroke(VertexHelper mesh,Vector2 from,Vector2 to,float width,Color tone){
+            var d=to-from;
+            var edge=new Vector2(-d.y,d.x).normalized*(width*.5f);
+            int n=mesh.currentVertCount;
+            mesh.AddVert(from-edge,tone,Vector2.zero);mesh.AddVert(from+edge,tone,Vector2.zero);
+            mesh.AddVert(to+edge,tone,Vector2.zero);mesh.AddVert(to-edge,tone,Vector2.zero);
+            mesh.AddTriangle(n,n+1,n+2);mesh.AddTriangle(n,n+2,n+3);
+        }
+        static void Disk(VertexHelper mesh,Vector2 center,float size,Color inner,Color outer,int steps){
+            int n=mesh.currentVertCount;
+            mesh.AddVert(center,inner,Vector2.zero);
+            for(int i=0;i<=steps;i++){
+                float a=i*(2*Mathf.PI/steps);
+                mesh.AddVert(center+new Vector2(Mathf.Sin(a),Mathf.Cos(a))*size,outer,Vector2.zero);
+                if(i!=0)mesh.AddTriangle(n,n+i,n+i+1);
+            }
+        }
+        internal bool Project(Vector3 n,out Vector2 point){
+            var offset=new Vector2(Vector3.Dot(horizontal,n),Vector3.Dot(vertical,n))*View.Zoom;
+            point=middle+offset*radius;
+            return Vector3.Dot(axis,n)>=0&&offset.sqrMagnitude<=1.0001f;
+        }
+        void Arc(VertexHelper mesh,bool meridian,int deg){
+            Vector2 last=Vector2.zero;
+            bool previous=false;
+            int step=View.Zoom>3?1:3;
+            for(int i=meridian?-90:-180;i<=(meridian?90:180);i+=step){
+                Vector2 next;
+                bool show=Project(Normal((meridian?deg:i)*Mathf.Deg2Rad,(meridian?i:deg)*Mathf.Deg2Rad),out next);
+                if(previous&&show)Stroke(mesh,last,next,deg==0?1.35f:.85f,deg==0?new Color(.25f,.74f,.96f,.55f):Wire);
+                last=next;previous=show;
+            }
+        }
+        protected override void OnPopulateMesh(VertexHelper mesh){
+            mesh.Clear();
+            if(View==null)return;
+            var r=rectTransform.rect;
+            middle=r.center;radius=Mathf.Min(r.width,r.height)*.5f-12;
+            if(radius<=0)return;
+            axis=Normal(View.Longitude,View.Latitude);
+            horizontal=new Vector3(Mathf.Cos(View.Longitude),0,Mathf.Sin(View.Longitude));
+            vertical=Vector3.Cross(horizontal,axis);
+            Disk(mesh,middle,radius+11,new Color(.1f,.73f,.9f,.42f),Color.clear,96);
+            Disk(mesh,middle,radius+1.3f,Cyan,Cyan,96);
+            Disk(mesh,middle,radius,new Color(.026f,.08f,.154f),new Color(.04f,.20f,.31f),96);
+            int delta=View.Zoom>2?10:20;
+            for(int k=-180;k<180;k+=delta)Arc(mesh,true,k);
+            for(int k=-80;k<=80;k+=delta)Arc(mesh,false,k);
+            View.Draw(this,mesh);
+            Vector2 p;
+            if(Others!=null)foreach(var n in Others)if(Project(n,out p))Disk(mesh,p,2.5f,Cyan,Cyan,6);
+            if(Player.sqrMagnitude>.5f&&Project(Player,out p)){
+                Disk(mesh,p,6,Pearl,new Color(.79f,.94f,1,.1f),16);Disk(mesh,p,2.8f,Pearl,Pearl,10);
+            }
+            if(Project(Target,out p)){
+                Disk(mesh,p,12,new Color(1,.66f,.15f,.65f),Color.clear,24);
+                Disk(mesh,p,4,Amber,Amber,16);
+                for(int i=0;i<4;i++){
+                    Vector2 v=i==0?Vector2.up:i==1?Vector2.down:i==2?Vector2.left:Vector2.right;
+                    Stroke(mesh,p+v*6,p+v*11,1.7f,Amber);
+                }
+            }
+        }
+    }
+    public sealed partial class Assistant {
+        readonly GlobeView locationCamera=new GlobeView(),diagnosticCamera=new GlobeView();
+        static string Coordinates(Vector3 pos){
+            int a,b,c,d;bool n,s,w,e;
+            Maths.GetLatitudeLongitude(pos,out a,out b,out c,out d,out n,out s,out w,out e);
+            return (n?"北纬":s?"南纬":"纬度")+a+"°"+b.ToString("00")+"′    "+(e?"东经":w?"西经":"经度")+c+"°"+d.ToString("00")+"′";
+        }
+        void Globe(RectTransform panel,int w,int y,int h,FactoryPlace site,IEnumerable<FactoryPlace> places,GlobeView view){
+            if(view.Planet!=site.Planet||view.Entity!=site.Entity)view.Focus(site);
+            view.ReadContext(FactoryLocations.Planet(site.Planet),GameMain.gameTick);
+            var surface=Box(panel,"Globe",4,y,w-8,h).gameObject.AddComponent<SiteGlobe>();
+            surface.View=view;surface.Target=site.Position.normalized;
+            if(GameMain.localPlanet!=null&&site.Planet==GameMain.localPlanet.id)
+                surface.Player=GameMain.mainPlayer.position.normalized;
+            surface.Others=places.Where(p=>p.Planet==site.Planet&&p.Entity!=site.Entity)
+                .Take(384).Select(p=>p.Position.normalized).ToArray();
+            ButtonAt(panel,"+",w-46,y+5,33,32,()=>surface.Scale(1.4f),0,17);
+            ButtonAt(panel,"−",w-46,y+42,33,32,()=>surface.Scale(1/1.4f),0,17);
+            ButtonAt(panel,"回中",w-61,y+h-33,49,29,()=>{
+                view.Focus(site);view.Zoom=1;surface.SetVerticesDirty();
+            },0,12);
+        }
+    }
+}

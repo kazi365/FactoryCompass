@@ -7,7 +7,7 @@ namespace FactoryCompass {
   class Stock { /*Pools*/ public int Dock=1; }
   class Interactions {
     const int Ice=1,Gold=2,Blue=3,Mute=4;
-    enum TextAnchor{MiddleLeft} enum KeyCode{Return,KeypadEnter} enum Page{Choose,Goals}
+    enum TextAnchor{MiddleLeft} enum KeyCode{Return,KeypadEnter} enum Page{Choose,Goals,Home,Calc,Products}
     class Text{public int color;public string text="";}
     class RectTransform {
       public RectTransform parent;
@@ -67,6 +67,12 @@ namespace FactoryCompass {
     string IngredientRestriction(int id,Design f,bool shop){return "";}
     int StorageDepth(){return 2;}
     Page page=Page.Choose;
+    Stack<Page> trail=new Stack<Page>();
+    Action<int> tabSwitch;
+    void TabStrip(RectTransform host,int x,int y,int w,int h,string[] labels,int active,Action<int> action){tabSwitch=action;}
+    void OpenTask(Page next){Go(next);}
+    void DropPreview(){}void CancelGoalSearch(){}
+    /*Tabs*/
     string notice="",savedRevision="",planIssue="拒绝";
     int goalIndex,refreshes,redraws;bool borrowLocal;
     bool deferred;
@@ -76,7 +82,7 @@ namespace FactoryCompass {
     Catalog planner=new Catalog();
     Line lineUi=new Line();
     MallState mallUi=new MallState();
-    void CheckPlace(){}void Top(string name){}void Go(Page p){page=p;}void ResetFactory(){lineUi.FactoryMode=false;}
+    void CheckPlace(){}void Top(string name){}void Go(Page p){if(page!=p)trail.Push(page);page=p;}void ResetFactory(){lineUi.FactoryMode=false;}
     void Dirty(){redraws++;}void Alert(string s){notice=s;}
     string Location(){return "test";}WeakReference SessionRef(){return null;}bool Here(WeakReference w){return true;}
     void ComputePlan(bool refresh=false){
@@ -148,6 +154,15 @@ namespace FactoryCompass {
       OpenOrder(PlanSpec.Parse(spec.Encode()));
       Need(shopMode==5&&wideShopTowers&&shopGear.Belt==1&&shopGear.Arm==2&&shopGear.Machines[0]==GameIds.AssemblerII&&shopRecipes[source]==recipe,"restore saved shop");
       Console.WriteLine("PASS persistence: 3 picker returns, isolated temporary order and restore, saved FC10 intent");
+      trail.Clear();trail.Push(Page.Home);trail.Push(Page.Choose);
+      for(int n=0;n<4;n++){
+        PlanningTabs(1);tabSwitch(0);
+        Need(page==Page.Calc&&trail.Count==1&&trail.Peek()==Page.Home,"back stack after switching to line");
+        PlanningTabs(0);tabSwitch(1);
+        Need(page==Page.Goals&&trail.Count==1&&trail.Peek()==Page.Home&&shopGear.Belt==1&&shopGear.Arm==2&&
+          TargetFor(product,true)==6000&&shopMode==5&&shopRecipes[source]==recipe,"switching tabs changed the shop draft");
+      }
+      Console.WriteLine("PASS 4 mode round trips with shelf, recipe, equipment, feed and Back state preserved");
       Console.WriteLine("Offline state transitions. Pointer dispatch, text rendering and planner jobs simulated.");
     }
     public static int Main(){try{new Interactions().Test();return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}

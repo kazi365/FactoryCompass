@@ -38,7 +38,8 @@ $tests=@(
     @('UI\View.cs','void Resize()','void Footer()'),
     @('UI\Dense.cs','void Grid(Transform parent',"}#END"),
     @('Mall\MallPlan.cs','public static readonly int[][] Pools=','internal static bool IsBelt('),
-    @('Planning\Goals.cs','void GoalMetric(','static string ShopDuration(')
+    @('Planning\Goals.cs','void GoalMetric(','static string ShopDuration('),
+    @('UI\ProductionTabs.cs','void ShopNavigation(',"}#END")
 )
 function Get-ShopSourceFragment([string]$text) { return ($text -replace '\s','') }
 $index=0
@@ -86,5 +87,6 @@ $parts.Focus=Get-ShopInteractionFragment 'Mall\ShopRoute' 'void FocusShopInlet('
 $parts.Temp=Get-ShopInteractionFragment 'UI\Generator' 'void StartTemporary()' 'BlueprintData pendingLayout'
 $parts.Clear=Get-ShopInteractionFragment 'UI\Generator' 'void Replan()' 'void PickSet('
 $parts.Open=Get-ShopInteractionFragment 'UI\PlanningView' 'void OpenPlanning()' 'void ComputePlan('
+$parts.Tabs=Get-ShopInteractionFragment 'UI\ProductionTabs' 'bool lastShop;' 'void ShopNavigation('
 foreach ($key in $parts.Keys) { $code=$code.Replace("/*$key*/",$parts[$key]) }
 Invoke-ShopFixture 'Interactions' $code
