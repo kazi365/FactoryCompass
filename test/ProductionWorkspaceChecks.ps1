@@ -24,7 +24,7 @@ $extract=@{
     Feeder=Get-WorkspaceCode 'UI\SupplyDesk' 'void StartFeeder(' '#end'
     Ports=Get-WorkspaceCode 'UI\CraftView' 'void ResetInlets()' 'void EditPorts('
     Pins=Get-WorkspaceCode 'UI\ProductionControls' 'void ClearFamilyPins(' 'void SharedFeed('
-    Pitch=Get-WorkspaceCode 'UI\ProductionControls' 'int TargetPitch' 'void TargetRows('
+    Pitch=Get-WorkspaceCode 'UI\ProductionControls' 'const int TargetPitch' 'void TargetRows('
 }
 foreach($key in $extract.Keys){$body=$body.Replace("/*$key*/",$extract[$key])}
 $sourceFiles=@('Core\GameIds.cs','Core\PlanSpec.cs','Planning\ProductionWorkspace.cs','UI\ProductionSession.cs') |

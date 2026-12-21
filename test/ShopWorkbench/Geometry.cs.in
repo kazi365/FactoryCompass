@@ -84,14 +84,20 @@ namespace FactoryCompass {
     Dictionary<int,List<MenuEntry>> menus=new Dictionary<int,List<MenuEntry>>();
     void Selector(Transform host,float x,float y,float w,float h,string caption,Func<List<MenuEntry>> items,int icon=0,float menuWidth=208){
       var r=Box(host,"Selector",x,y,w,h);
-      if(caption=="按库存"||caption=="按产量")Test(w-10-26>=caption.Length*14,"Target type would wrap");
+      if(caption=="按库存"||caption=="按产量"){
+        Test(w-10-26>=caption.Length*14,"Target type would wrap");
+        Test(h-2>=17,"Target type has too little height inside selector");
+      }
       if(items!=null&&host==body)menus.Add(r.y,items());
     }
     void Rows(Transform parent,string key,int x,int y,int w,int h,int count,int pitch,Action<RectTransform,int> draw,bool keyboard=true){
       var area=Box(parent,key,x,y,w,h);
                   int length=count*pitch;
             var viewport=Box(area,"Viewport",0,0,w-9,h);
-      Test(length>h||key!="production-targets","Expected 16-row scroll surface");
+      if(key=="production-targets"){
+        Test(count>=4&&4*pitch<=h,"Four complete target rows must fit");
+        Test((count==4)==(length<=h),"Scroll only beyond the fourth target");
+      }
       // Verify every row width and its controls, including off-screen rows.
       viewport.h=length;
       if(length<=h)viewport.w=w;
@@ -271,7 +277,7 @@ string rates="0";
         var rows=inset.Find("production-targets");
         int[] kinds=shopKinds.Count==0?new[]{0}:shopKinds.OrderBy(x=>x).ToArray();
         Test(selectors.Length==kinds.Length+2,"dynamic family count");
-        Test(rows.h>=4*34&&rows.y2+a.y+inset.y+4<=body.Find("箱上限").y,"shelf details vs choices");
+        Test(rows.y2+a.y+inset.y+4<=body.Find("箱上限").y,"shelf details vs choices");
         int prev=body.Find("全部自动").y2;
         for(int j=0;j<selectors.Length;j++){
           var sel=selectors[j];
@@ -294,15 +300,29 @@ string rates="0";
         mallUi.ShelfTargets.Clear();reset();Test(!shopGear.Manual,"reset");
         body=new RectTransform{label="local",w=WorkWidth,h=CalcH};Local();
         results++;
-        if(mask==0||mask==15)Console.WriteLine("{0}x{1} -> {2}x{3}, scale {4:F4}, columns {5}/{6}/{7}, gaps {8}/{9}, dropdowns {10}, shelf viewport {11} ({12} full rows)",sw,sh,WorkWidth,CalcH,factor,a.w,b.w,c3.w,b.x-a.x2,c3.x-b.x2,selectors.Length,rows.h,rows.h/34);
+        if(mask==0||mask==15)Console.WriteLine("{0}x{1} -> {2}x{3}, scale {4:F4}, columns {5}/{6}/{7}, gaps {8}/{9}, dropdowns {10}, shelf viewport {11} ({12} full rows)",sw,sh,WorkWidth,CalcH,factor,a.w,b.w,c3.w,b.x-a.x2,c3.x-b.x2,selectors.Length,rows.h,rows.h/TargetPitch);
       }
-      workspace.Add(ids[0],100,false);workspace.Add(GameIds.Gear,100,false);
-      var mixed=new RectTransform{label="mixed",w=314,h=595};
-      TargetRows(mixed);mixed.Separate();
-      var cells=mixed.Find("production-targets").Find("Viewport").children.Select(c=>c.Find("Round")).ToList();
-      Test(cells.Count(c=>c.children.Any(t=>t.label.Contains("独立生产")))==2,"both pair rows show independent production");
-      Test(cells.Last().children.Any(t=>t.label.Contains("超市不支持")),"unsupported shelf explains reason");
-      Console.WriteLine("PASS geometry and callbacks: "+results+" family masks including pending fallback and dual rows");
+      foreach(int count in new[]{4,18}){
+        workspace=new ProductionWorkspace();
+        foreach(int id in ids.Take(count-2))workspace.Add(id,100,true);
+        workspace.Add(ids[0],100,false);workspace.Add(GameIds.Gear,100,false);
+        foreach(bool inventory in new[]{true,false}){
+          workspace.Select(workspace.Find(ids[0],inventory));
+          menus.Clear();body=new RectTransform{label="mixed",w=WorkWidth,h=CalcH};
+          ProductionControls(inventory?null:new Plan());
+          var panel=body.Find("Border");panel.Separate();
+          var inset=panel.Find("inside");
+          var rows=inset.Find("production-targets");
+          var cells=rows.Find("Viewport").children.Select(c=>c.Find("Round")).ToList();
+          Test(cells.Count(c=>c.children.Any(t=>t.label.Contains("独立生产")))==2,"both pair rows show independent production");
+          Test(cells.Last().children.Any(t=>t.label.Contains("超市不支持")),"unsupported shelf explains reason");
+          Test(rows.y2+panel.y+inset.y+4<=256,"fourth row overlaps rate field or inventory controls");
+          var editor=body.Find(inventory?"箱上限":"options");
+          Test(editor.y==257&&editor.h==39&&body.Find("供料预设").y==301&&body.Find("设备等级").y==333,
+            "target editor and shared settings must retain their space");
+        }
+      }
+      Console.WriteLine("PASS geometry and callbacks: "+results+" family masks, 4 full target rows with and without scrollbar");
     }
     void RoundTrips(){
       int combinations=Stock.Pools.Take(WorkTypes.Length).Aggregate(1,(n,p)=>n*(p.Length+1));

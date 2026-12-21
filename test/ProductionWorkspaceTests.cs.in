@@ -228,8 +228,25 @@ namespace FactoryCompass {
             Check(workspace==valid&&notice.Contains("无法恢复"),"truncated missing row is still rejected atomically");
             planner.Recipes[a]=known;
         }
+        void CheckViewport(int a,int b,int c){
+            var saved=workspace;
+            workspace=new ProductionWorkspace();
+            var first=workspace.Add(a,1);
+            workspace.Add(a,1,true);workspace.Add(b,1);
+            var fourth=workspace.Add(b,1,true);
+            var fifth=workspace.Add(c,1);
+            EnsureVisible(first,true);EnsureVisible(fourth,false);
+            Check(offsets["production-targets"]==0&&TargetViewportHeight==4*TargetPitch,"fourth target fits without scrolling");
+            EnsureVisible(fifth,false);
+            float offset=offsets["production-targets"];
+            Check(offset>0&&offset%TargetPitch==0&&offset+TargetViewportHeight>=5*TargetPitch,"scroll reveals full fifth row");
+            EnsureVisible(first,false);
+            Check(offsets["production-targets"]==0,"first target restored after scrolling");
+            workspace=saved;Top("production-targets");
+        }
         void Run(){
             int a=GameIds.AssemblerI,b=GameIds.BeltI,c=GameIds.SorterI,part=GameIds.Gear;
+            CheckViewport(a,b,c);
             foreach(int item in new[]{a,b,c,part})planner.Recipes.Add(item,new List<Formula>{new Formula{Id=item}});
             OpenProduction();
             Check(page==Page.Calc&&trail.Single()==Page.Home&&Target.Item==a,"home");

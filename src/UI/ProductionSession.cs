@@ -243,7 +243,7 @@ namespace FactoryCompass {
         void EnsureVisible(ProductionTarget row,bool reveal){
             int pitch=TargetPitch,top=workspace.Targets.IndexOf(row)*pitch;
             float offset;
-            if(reveal||!offsets.TryGetValue("production-targets",out offset)||top<offset||top+pitch>offset+136)
+            if(reveal||!offsets.TryGetValue("production-targets",out offset)||top<offset||top+pitch>offset+TargetViewportHeight)
                 offsets["production-targets"]=Math.Max(0,top-pitch);
         }
         void ChooseTarget(ProductionTarget row){
