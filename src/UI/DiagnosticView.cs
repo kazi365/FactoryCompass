@@ -204,9 +204,8 @@ namespace FactoryCompass {
             });
             if(rows.Count==0)Center(body,diagnosticsUi.Scan.Settled?"本次未发现持续异常":WatchTime(diagnosticsUi.Scan)+"…",32,237,840,83,18,Teal);
             Label(body,"加工 "+diagnosticsUi.Scan.Workshops+"    研究站 "+diagnosticsUi.Scan.Labs+"    物流塔 "+diagnosticsUi.Scan.Stations+"    需求箱 "+diagnosticsUi.Scan.Boxes+"    "+(diagnosticsUi.Scan.Partial?"轮查":"带路 ")+diagnosticsUi.Scan.Paths+" 条    ·    高密度不一定堵塞",36,449,835,40,14,Mute);
-            Rule();ButtonAt(body,"重新采样",32,519,151,46,OpenScan,0,16);
-            Center(body,"共 "+rows.Count+" 项",301,517,295,49,13,Mute);
-            ButtonAt(body,"返回重点",703,519,170,46,()=>{scanDetails=false;Dirty();},1,15);
+            Rule();DiagnosticActions("返回重点",false);
+            Center(body,"共 "+rows.Count+" 项",312,516,280,45,13,Mute);
         }
     }
 }

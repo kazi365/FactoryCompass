@@ -21,6 +21,7 @@ namespace FactoryCompass {
         CircleGizmo pinRing;
         GUIStyle pinStyle;
         readonly Rect[] pinBars=new Rect[9];
+        Vector3[] pinTower,pinShip;
 
         void MarkEntity(PlanetFactory f,int id){
             if(!World.Playing||GameMain.localPlanet==null||GameMain.localPlanet.factory!=f||id<=0||id>=f.entityCursor||f.entityPool[id].id!=id){Alert("设备已变化，刷新诊断再定位。");return;}
@@ -31,6 +32,8 @@ namespace FactoryCompass {
             StopTravel();CloseMarker();
             pin=pos;pinPlanet=new WeakReference(GameMain.localPlanet);pinName=name;pinEntity=entity;
             pinStays=stays;pinNear=false;pinEnd=Time.unscaledTime+(stays?300:600);
+            pinShip=null;
+            pinTower=entity>0&&PinValid()?TowerPoints(GameMain.localPlanet.factory.entityPool[entity]):null;
         }
         bool PinValid(){
             if(pinPlanet==null)return false;
@@ -142,28 +145,66 @@ namespace FactoryCompass {
         // the player opens. The beam and the ring stay.
         bool WindowOpen(){
             var ui=UIRoot.instance==null?null:UIRoot.instance.uiGame;
-            return ui!=null&&(ui.isAnyFunctionWindowActive||ui.escMenu!=null&&ui.escMenu.active);
+            return ui!=null&&(ui.isAnyFunctionWindowActive||ui.inventoryWindow!=null&&ui.inventoryWindow.active||
+                ui.escMenu!=null&&ui.escMenu.active);
         }
-        // The game's own selection size covers the whole building, so the marked
-        // one stands out from a packed row and through whatever hides it.
+        // The tower selection box covers only the shaft. Project a small set of
+        // world-space points from its actual model, including the upper deck.
+        Vector3[] TowerPoints(EntityData e){
+            if(e.stationId<=0)return null;
+            var model=LDB.models.Select(e.modelIndex);
+            var d=model==null?null:model.prefabDesc;
+            if(d==null||!d.isStation||d.isCollectStation||d.isVeinCollector)return null;
+            var mesh=d.lodMeshes!=null&&d.lodMeshes.Length>0?d.lodMeshes[0]:null;
+            var points=mesh!=null&&mesh.isReadable?MarkerView.TowerOutline(mesh.vertices):null;
+            if(points==null)points=MarkerView.BoxCorners(model.meshBounds);
+            if(points==null)return null;
+            if(d.isStellarStation){
+                // The game draws idle vessels separately, outside the tower mesh.
+                var ship=LDB.items.Select(ItemProto.kShipId);
+                var meshes=ship==null||ship.prefabDesc==null?null:ship.prefabDesc.lodMeshes;
+                if(meshes!=null&&meshes.Length>0&&meshes[0]!=null)pinShip=MarkerView.BoxCorners(meshes[0].bounds);
+            }
+            for(int i=0;i<points.Length;i++)points[i]=e.pos+e.rot*points[i];
+            return points;
+        }
+        static void IncludePoint(Camera cam,Vector3 point,ref Vector2 low,ref Vector2 high){
+            var p=cam.WorldToScreenPoint(point);
+            if(p.z<=0)return;
+            var q=new Vector2(p.x,Screen.height-p.y);
+            low=Vector2.Min(low,q);high=Vector2.Max(high,q);
+        }
+        // Only this station's berths. A departing ship must never pull the frame
+        // across the sky, and an empty berth adds no width.
+        void IncludeDocked(Camera cam,PlanetFactory f,int id,ref Vector2 low,ref Vector2 high){
+            var pool=f.transport==null?null:f.transport.stationPool;
+            if(pool==null||id<=0||id>=pool.Length)return;
+            var s=pool[id];
+            if(s==null||s.entityId!=pinEntity||s.shipDiskPos==null||s.shipDiskRot==null)return;
+            int count=Math.Min(s.shipDiskPos.Length,s.shipDiskRot.Length);
+            for(int i=0;i<count;i++){
+                if(!s.HasIdleShipIndex(i))continue;
+                foreach(var corner in pinShip)
+                    IncludePoint(cam,s.shipDiskPos[i]+s.shipDiskRot[i]*corner,ref low,ref high);
+            }
+        }
         Rect PinFrame(Camera cam,float scale,out Vector3 core){
             var turn=Quaternion.identity;var half=Vector3.zero;core=pin;
+            var low=new Vector2(float.MaxValue,float.MaxValue);var high=-low;
             if(pinEntity>0){
-                var e=GameMain.localPlanet.factory.entityPool[pinEntity];
+                var f=GameMain.localPlanet.factory;
+                var e=f.entityPool[pinEntity];
+                if(pinShip!=null)IncludeDocked(cam,f,e.stationId,ref low,ref high);
                 var item=LDB.items.Select(e.protoId);
                 if(item!=null&&item.prefabDesc!=null){
                     turn=e.rot;half=item.prefabDesc.selectSize*.5f;
                     core=e.pos+turn*item.prefabDesc.selectCenter;
                 }
             }
-            var low=new Vector2(float.MaxValue,float.MaxValue);var high=-low;
-            for(int i=0;i<8;i++){
-                var corner=new Vector3((i&1)==0?-half.x:half.x,(i&2)==0?-half.y:half.y,(i&4)==0?-half.z:half.z);
-                var p=cam.WorldToScreenPoint(core+turn*corner);
-                if(p.z<=0)continue;
-                var q=new Vector2(p.x,Screen.height-p.y);
-                low=Vector2.Min(low,q);high=Vector2.Max(high,q);
-            }
+            if(pinTower!=null){
+                foreach(var point in pinTower)IncludePoint(cam,point,ref low,ref high);
+            }else for(int i=0;i<8;i++)
+                IncludePoint(cam,core+turn*MarkerView.Corner(half,i),ref low,ref high);
             return MarkerView.Outline(low,high,6*scale,48*scale,new Vector2(Screen.width,Screen.height));
         }
         // Four corners round the target, and a stem that ties the label to it

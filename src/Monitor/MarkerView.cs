@@ -1,9 +1,52 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace FactoryCompass {
     // Where a local target goes on screen, in GUI coordinates that run
     // downwards. Free of game state so that the offline checks can use it.
     internal static class MarkerView {
+        internal static Vector3 Corner(Vector3 half,int i){
+            return new Vector3((i&1)==0?-half.x:half.x,(i&2)==0?-half.y:half.y,(i&4)==0?-half.z:half.z);
+        }
+        internal static Vector3[] BoxCorners(Bounds box){
+            if(box.size.sqrMagnitude==0)return null;
+            var points=new Vector3[8];
+            for(int i=0;i<8;i++)points[i]=box.center+Corner(box.extents,i);
+            return points;
+        }
+        // A logistics tower is a narrow stem with a wide, round deck. Keep the
+        // outer convex profile in (height, radius), then circumscribe each ring.
+        // Called once when selecting a tower, never from the repaint path.
+        internal static Vector3[] TowerOutline(Vector3[] vertices){
+            var radii=new Dictionary<float,float>();
+            foreach(var v in vertices){
+                float y=Mathf.Max(0,v.y),r2=v.x*v.x+v.z*v.z,old;
+                if(!radii.TryGetValue(y,out old)||r2>old)radii[y]=r2;
+            }
+            if(radii.Count<2)return null;
+            var heights=new List<float>(radii.Keys);
+            heights.Sort();
+            var profile=new List<Vector2>();
+            foreach(float y in heights){
+                var next=new Vector2(y,Mathf.Sqrt(radii[y]));
+                while(profile.Count>=2){
+                    int last=profile.Count-1;
+                    var a=profile[last]-profile[last-1];var b=next-profile[last];
+                    if(a.x*b.y<a.y*b.x)break;
+                    profile.RemoveAt(last);
+                }
+                profile.Add(next);
+            }
+            const int sides=20;
+            var points=new Vector3[profile.Count*sides];
+            for(int i=0;i<sides;i++){
+                float angle=(2*i+1)*Mathf.PI/sides;
+                var radial=new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle))/Mathf.Cos(Mathf.PI/sides);
+                for(int j=0;j<profile.Count;j++)
+                    points[j*sides+i]=Vector3.up*profile[j].x+radial*profile[j].y;
+            }
+            return points;
+        }
         // The planet hides a far target. Past the horizon, give the point on
         // the horizon in its direction.
         internal static bool Beyond(Vector3 eye,Vector3 at,float ground,out Vector3 edge){

@@ -376,6 +376,25 @@ namespace FactoryCompass {
         }
         // A machine that the planet hides must not be outlined on empty ground.
         static void MarkerPlacement(){
+            // A wide deck above a narrow shaft. The deck must be inside the
+            // silhouette from every azimuth without widening the base.
+            var tower=MarkerView.TowerOutline(new[]{
+                new UnityEngine.Vector3(4,-1,0),new UnityEngine.Vector3(3,18,0),
+                new UnityEngine.Vector3(2,27,0),new UnityEngine.Vector3(0,27,14),
+                new UnityEngine.Vector3(0,30,14),new UnityEngine.Vector3(2,34,0)});
+            Check(tower!=null&&tower.Length<120&&tower.All(v=>v.y>=0&&v.y!=18),"keep only the exposed tower profile");
+            for(int i=0;i<360;i++){
+                double angle=i*Math.PI/180;
+                Func<UnityEngine.Vector3,double> reach=v=>v.x*Math.Cos(angle)+v.z*Math.Sin(angle);
+                double deck=tower.Max(reach),foot=tower.Where(v=>v.y==0).Max(reach);
+                Check(deck>=13.999&&deck<14.3&&foot>=3.999&&foot<4.1,"tower deck and foot fit from every side");
+            }
+            Check(MarkerView.TowerOutline(new UnityEngine.Vector3[0])==null,"empty mesh needs fallback bounds");
+            var ship=new UnityEngine.Bounds(new UnityEngine.Vector3(0,1,2),new UnityEngine.Vector3(4,2,6));
+            var corners=MarkerView.BoxCorners(ship);
+            Check(corners.Length==8&&corners.Distinct().Count()==8&&corners.Contains(ship.min)&&corners.Contains(ship.max),
+                "docked hull includes the offset from its pivot");
+            Check(MarkerView.BoxCorners(new UnityEngine.Bounds())==null,"missing model falls back to selection bounds");
             const float ground=199.5f;
             var random=new System.Random(41);int hidden=0;
             for(int i=0;i<600;i++){

@@ -98,12 +98,17 @@ namespace FactoryCompass {
         static string WatchTime(FactoryScan scan){
             return scan.Settled?"已观察 "+scan.Seconds+" 秒":"正在观察  "+scan.Seconds+" / "+FactoryScan.LastingTicks/60+" 秒";
         }
+        // Keep resampling away from the second click of a fast double click
+        // on the page switch, in either direction.
+        void DiagnosticActions(string caption,bool details){
+            ButtonAt(body,caption,23,516,147,45,()=>{scanDetails=details;if(details)Top("scan");Dirty();},0,15);
+            ButtonAt(body,"重新采样",180,516,121,45,OpenScan,0,14);
+        }
         void PriorityView(){
             var scan=diagnosticsUi.Scan;
             Title(body,"优先处理",24,68,155,36,19);
             Right(body,(rankedCount>3?"另有 "+(rankedCount-3)+" 项   ·   ":"")+WatchTime(scan),201,70,264,32,13,Mute);
-            ButtonAt(body,"查看全部  ›",23,516,147,45,()=>{scanDetails=true;Top("scan");Dirty();},0,15);
-            ButtonAt(body,"重新采样",180,516,121,45,OpenScan,0,14);
+            DiagnosticActions("查看全部  ›",true);
             if(focus.Count==0){
                 var empty=Border(body,23,124,858,348,Ink,LineC,8);
                 Icon(empty,GameIds.TeslaTower,397,77,63);
