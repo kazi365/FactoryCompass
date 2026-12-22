@@ -9,6 +9,7 @@ namespace FactoryCompass {
         int diagnosticIndex;
         FocusIssue selectedIssue;
         readonly List<FocusIssue> focus=new List<FocusIssue>();
+        List<FocusIssue> surplus=new List<FocusIssue>();
         int rankedCount;
         List<FactoryPlace> devices=new List<FactoryPlace>(),stock=new List<FactoryPlace>();
         IEnumerator<int> inventoryRead;
@@ -51,7 +52,8 @@ namespace FactoryCompass {
                     // Research use is not a recipe, so a matrix has no nominal gap.
                     int makers;diagnosticsUi.Scan.ProducerCounts.TryGetValue(issue.Item,out makers);
                     double gap=issue.Kind==Fault.Input?Shortage(issue.Item):0;
-                    if(gap>0)return "本星名义缺口 "+Num(gap)+" / 分";
+                    // Nothing is short now, so do not let it read as a loss.
+                    if(gap>0)return issue.Spare?"全部满负荷时才缺 "+Num(gap)+" / 分":"本星名义缺口 "+Num(gap)+" / 分";
                     if(makers>0)return "本星有 "+makers+" 台设备生产它"+(issue.Kind==Fault.Input?"，名义产能够用":"");
                     return planner.Recipes.ContainsKey(issue.Item)?"本星没有设备生产它":issue.Note;
                 case Fault.Range:return issue.Tip;
@@ -89,6 +91,7 @@ namespace FactoryCompass {
             var ranked=DiagnosticPriority.Rank(scan.Observations,scan.ProducerCounts,scan.GridSamples>=3,
                 id=>FactoryScan.HasDeficit(scan.Factory,id),scan.Used,scan.Exports);
             rankedCount=ranked.Count;focus.Clear();focus.AddRange(ranked.Take(3));
+            surplus=ranked.Where(f=>f.Spare).ToList();
             var current=focus.FirstOrDefault(f=>f.Same(selectedIssue));
             SelectIssue(current??focus.FirstOrDefault(),true);
         }

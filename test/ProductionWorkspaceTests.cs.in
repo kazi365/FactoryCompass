@@ -52,6 +52,10 @@ namespace FactoryCompass {
         }
         class LocalFeed {internal double Available;internal double Gap(double need){return need-Available;}}
         class Response {internal object Layout;}
+        class Drawings {
+            internal List<string> Pages=new List<string>{"first","second","third"};
+            internal Drawings Layouts {get{return this;}}
+        }
         class Tech {
             internal int inserterStackInput=1,inserterStackOutput=1;
             internal bool dispenserUnlocked=true;
@@ -76,7 +80,8 @@ namespace FactoryCompass {
         Stack<Page> trail=new Stack<Page>();
         Page page;
         bool MallGoals {get{return page==Page.Goals;}}
-        object save=new object(),sheets,chain,shopSearch,weightDrawing,local,workspaceBalance=new object();
+        object save=new object(),chain,shopSearch,weightDrawing,local,workspaceBalance=new object();
+        Drawings sheets;
         Response shopResult;
         ShopGear shopGear;
         int shopMode,manualLoop,shopFocus,compactPageProduct,tests;
@@ -104,13 +109,31 @@ namespace FactoryCompass {
         void RestoreBasket(){mallUi.Transient=false;}
         void CancelGoalSearch(){pendingShop=false;shopSearch=null;}
         void Schedule(){SyncLineSettings();lineTicket=AtWorkspace?workspace.Begin():null;}
-        void ComputePlan(bool refresh=false){CancelGoalSearch();if(PrepareShop())shopResult=new Response{Layout=sheets=new object()};}
+        void ComputePlan(bool refresh=false){CancelGoalSearch();if(PrepareShop())shopResult=new Response{Layout=sheets=new Drawings()};}
         void DropPreview(){lineTicket=null;}
         void Dirty(){}void ClearSupplyContext(){desk.Before=null;lineUi.RouteTab=0;}void CheckPlace(){}void Top(string key){offsets.Remove(key);}
         void ResetLists(){}void RememberProduct(int item){}void ResetFactory(){}void Hide(){}void Footer(){}
         void OpenPlanning(){throw new Exception("unexpected legacy path");}
         void InvalidateWorkspaceSupply(){}bool SupplyReady(){return true;}
         string CompactRate(double n){return n.ToString();}
+        const int Mute=0;
+        object body=null;
+        int modulePage,stagePage;
+        bool hasJob,refused;
+        string site;
+        Dictionary<string,Action> buttons=new Dictionary<string,Action>();
+        void ButtonAt(object host,string s,int x,int y,int w,int h,Action click,int kind,int size){buttons[s]=click;}
+        void Right(object host,string s,int x,int y,int w,int h,int size,int tone){}
+        void LocateShelves(int[] items){}
+        void SetPage(int n){stagePage=n;}
+        bool TryBeginJob(bool show=true){
+            if(refused){Alert("blocked");return false;}
+            hasJob=true;if(show)Go(Page.Stages);return true;
+        }
+        void UseLive(bool plan){if(!HasLayout)return;sheets=new Drawings();TryBeginJob();}
+        void OpenTerrain(string drawing){site=hasJob?drawing:"no job";Go(Page.Terrain);}
+        /*ShopBar*/
+        /*Site*/
         /*Gear*/
         /*Ports*/
         /*Pins*/
@@ -128,6 +151,30 @@ namespace FactoryCompass {
             if(!ok)throw new Exception("#"+tests+" "+test+" page="+page+" depth="+trail.Count+
                 " item="+(Target==null?0:Target.Item)+" rows="+workspace.Targets.Count+
                 " rate="+rateField.text+" issue="+planIssue+" notice="+notice);
+        }
+        // Previewing at a site needs a build job. Both entries used to open the
+        // search without one, and the preview then claimed the wrong planet.
+        void CheckSites(int a,int part){
+            OpenProductTarget(part);var line=Target;
+            HasLayout=true;modulePage=1;hasJob=false;site=null;FindSite();
+            Check(hasJob&&site=="second"&&page==Page.Terrain&&stagePage==1,"line search starts the job for the page on screen");
+            Back();Check(page==Page.Stages,"back to building");
+            Back();Check(page==Page.Calc&&Target==line,"then back to the plan");
+            modulePage=7;stagePage=0;FindSite();Check(site=="third"&&stagePage==2,"page index within the plan");Back();Back();
+            hasJob=false;refused=true;site=null;FindSite();
+            Check(site==null&&page==Page.Calc&&notice=="blocked","a refused plan stays on the workbench");
+            refused=false;HasLayout=false;FindSite();Check(site==null&&page==Page.Calc,"no plan to place");
+            JoinShop(line);OpenProductTarget(a);ChangeKind(Target,true);ComputePlan();
+            Check(page==Page.Goals,"on the shop page");
+            hasJob=false;site=null;ShopNavigation(0,300);buttons["找空地"]();
+            Check(hasJob&&site=="first"&&page==Page.Terrain,"shop search starts the job");
+            Back();Check(page==Page.Goals,"back to the shop");
+            hasJob=false;refused=true;site=null;buttons["找空地"]();
+            Check(site==null&&page==Page.Goals,"a refused shop stays on its page");
+            refused=false;World.Playing=false;ShopNavigation(0,300);
+            Check(buttons["找空地"]==null,"no search from the main menu");World.Playing=true;
+            while(Target!=null)RemoveTarget(Target);
+            Back();
         }
         void CheckTravel(int a,int b,int part){
             OpenProductTarget(a);var one=Target;
@@ -391,6 +438,7 @@ namespace FactoryCompass {
             Back();OpenProduction();Check(Target==null,"empty workspace stays empty");Back();
             CheckTravel(a,b,part);
             CheckPairs(a,b,part);
+            CheckSites(a,part);
             Console.WriteLine("Production workspace OK, "+tests+" assertions. Real session, Back and feeder callbacks. Offline UI and solver stubs.");
         }
         public static int Main(){

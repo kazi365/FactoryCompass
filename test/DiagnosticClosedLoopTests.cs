@@ -370,9 +370,61 @@ namespace FactoryCompass {
             GameMain.data=null;
             Check(!FactoryLocations.Current(hits[0]),"clear locations across sessions");
         }
+        static UnityEngine.Vector3 OnPlanet(double degrees,double turn,double height){
+            double a=degrees*Math.PI/180,b=turn*Math.PI/180;
+            return new UnityEngine.Vector3((float)(Math.Sin(a)*Math.Cos(b)*height),(float)(Math.Cos(a)*height),(float)(Math.Sin(a)*Math.Sin(b)*height));
+        }
+        // A machine that the planet hides must not be outlined on empty ground.
+        static void MarkerPlacement(){
+            const float ground=199.5f;
+            var random=new System.Random(41);int hidden=0;
+            for(int i=0;i<600;i++){
+                var eye=OnPlanet(random.NextDouble()*180,random.NextDouble()*360,201+random.NextDouble()*90);
+                var at=OnPlanet(random.NextDouble()*180,random.NextDouble()*360,200+random.NextDouble()*35);
+                // Walk the line of sight instead of trusting the same formula.
+                double lowest=double.MaxValue;
+                for(int k=0;k<=4000;k++)lowest=Math.Min(lowest,(eye+(at-eye)*(k/4000f)).magnitude);
+                if(Math.Abs(lowest-ground)<.05)continue;
+                UnityEngine.Vector3 edge;bool beyond=MarkerView.Beyond(eye,at,ground,out edge);
+                Check(beyond==lowest<ground,"horizon test disagrees with the line of sight");
+                if(!beyond){Check(edge==at,"a target in sight keeps its own place");continue;}
+                hidden++;
+                Check(Math.Abs(edge.magnitude-ground)<.01&&Math.Abs(UnityEngine.Vector3.Dot((edge-eye).normalized,edge.normalized))<.002,"point where the view touches the ground");
+                Check(Math.Abs(UnityEngine.Vector3.Dot(UnityEngine.Vector3.Cross(eye,at).normalized,edge))<.05&&
+                    UnityEngine.Vector3.Angle(edge,at)<UnityEngine.Vector3.Angle(eye,at),"horizon point lies on the way to the target");
+            }
+            Check(hidden>200&&hidden<560,"both cases were covered");
+            UnityEngine.Vector3 far;
+            Check(MarkerView.Beyond(OnPlanet(0,0,214),OnPlanet(180,0,202),ground,out far)&&Math.Abs(far.magnitude-ground)<.01,"exactly on the far side");
+            Check(!MarkerView.Beyond(OnPlanet(0,0,199),OnPlanet(20,0,202),ground,out far),"a camera below ground level hides nothing");
+            // Reported in game: 111 m is past the horizon and 43 m is not.
+            Check(MarkerView.Beyond(OnPlanet(-9,0,214.2),OnPlanet(32.2,0,202.5),ground,out far)&&
+                !MarkerView.Beyond(OnPlanet(-9,0,214.2),OnPlanet(12.3,0,202.5),ground,out far),"distances from the test report");
+            var screen=new UnityEngine.Vector2(1920,1080);
+            var small=MarkerView.Outline(new UnityEngine.Vector2(958,300),new UnityEngine.Vector2(962,304),6,48,screen);
+            Check(small.width==48&&small.height==48&&small.center==new UnityEngine.Vector2(960,302),"distant machine keeps a visible outline");
+            var large=MarkerView.Outline(new UnityEngine.Vector2(-500,-900),new UnityEngine.Vector2(2600,1900),6,48,screen);
+            Check(large.xMin==6&&large.yMin==6&&large.xMax==1914&&large.yMax==1074,"corners of a near tower stay on screen");
+            for(int y=0;y<1080;y+=7)for(int size=48;size<1100;size+=60)for(int lift=0;lift<240;lift+=40){
+                var frame=MarkerView.Outline(new UnityEngine.Vector2(900,y),new UnityEngine.Vector2(1000,y+size),6,48,screen);
+                float top=MarkerView.LabelTop(frame,frame.yMin-lift,62,22,screen.y);
+                Check(top>=0&&top+62<=screen.y,"label stays on screen");
+                bool room=frame.yMin>=95||screen.y-frame.yMax>=106;
+                Check(!room||top+62<=frame.yMin||top>=frame.yMax,"label leaves the machine free when there is room");
+            }
+            Check(MarkerView.LabelTop(new UnityEngine.Rect(900,500,60,60),400,38,22,1080)==362,"label sits on the lifted anchor");
+            // The edge arrow used to disappear under the label at either side.
+            for(int i=0;i<360;i+=3)foreach(float width in new[]{180f,290f,430f}){
+                double a=i*Math.PI/180;var aim=new UnityEngine.Vector2((float)Math.Cos(a),(float)Math.Sin(a));
+                aim*=Math.Min(770/Math.Max(.01f,Math.Abs(aim.x)),430/Math.Max(.01f,Math.Abs(aim.y)));
+                var way=(-aim).normalized;var center=aim+way*MarkerView.Clearance(way,width,62,28);
+                Check(Math.Abs(center.x-aim.x)>=width/2+27.9f||Math.Abs(center.y-aim.y)>=31+27.9f,"label covers the edge arrow");
+                Check(Math.Abs(center.x)+width/2<960&&Math.Abs(center.y)+31<540,"label next to the arrow stays on screen");
+            }
+        }
         public static void Run(){
             checks=0;Power();Shortage();Logistics();ScanAndLine();
-            Priority();Surplus();Flights();Locations();Clustering();Impact();
+            Priority();Surplus();Flights();Locations();Clustering();Impact();MarkerPlacement();
             Console.WriteLine("Diagnostic closed loop OK, {0} assertions",checks);
         }
     }

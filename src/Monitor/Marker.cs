@@ -7,6 +7,10 @@ namespace FactoryCompass {
     // shared pool and are never saved.
     public sealed partial class Assistant {
         const float ArriveRange=15,BeamHeight=40;
+        // Orange is the target's colour on the globe as well. It stands out from
+        // the cyan grid lines, the sky and the sand. The game's shader brightens
+        // a tint, so its lines start from a deeper shade.
+        static readonly Color PinTone=C(0xff8a1f),PinShade=C(0x050a12,.85f),PinTint=new Color(1f,.4f,.06f);
         Vector3 pin;
         int pinEntity;
         float pinEnd;
@@ -16,6 +20,7 @@ namespace FactoryCompass {
         LineGizmo pinGuide,pinBeam;
         CircleGizmo pinRing;
         GUIStyle pinStyle;
+        readonly Rect[] pinBars=new Rect[9];
 
         void MarkEntity(PlanetFactory f,int id){
             if(!World.Playing||GameMain.localPlanet==null||GameMain.localPlanet.factory!=f||id<=0||id>=f.entityCursor||f.entityPool[id].id!=id){Alert("设备已变化，刷新诊断再定位。");return;}
@@ -54,17 +59,17 @@ namespace FactoryCompass {
         LineGizmo PinLine(Vector3 from,Vector3 to,float width,float alpha,bool curved){
             var line=LineGizmo.Create(1,from,to);
             line.relateObject=this;line.autoRefresh=true;line.multiplier=1.5f;line.alphaMultiplier=alpha;
-            line.width=width;line.color=Configs.builtin.gizmoColors[4];line.spherical=curved;line.Open();
+            line.width=width;line.color=PinTint;line.spherical=curved;line.Open();
             return line;
         }
         void DrawMarker(){
             var player=GameMain.mainPlayer;
             if(player.controller==null||!player.controller.modelVisible){CloseMarker();return;}
             var up=pin.normalized;
-            if(!Mine(pinBeam))pinBeam=PinLine(pin,pin+up*BeamHeight,1.2f,.6f,false);
+            if(!Mine(pinBeam))pinBeam=PinLine(pin,pin+up*BeamHeight,1.2f,.85f,false);
             if(!Mine(pinRing)){
                 pinRing=CircleGizmo.Create(4,pin+up*.4f,pinEntity>0?4:7);
-                pinRing.relateObject=this;pinRing.color=Configs.builtin.gizmoColors[4];pinRing.multiplier=2;
+                pinRing.relateObject=this;pinRing.color=PinTint;pinRing.multiplier=1.5f;
                 pinRing.fadeInScale=1.8f;pinRing.fadeInTime=.3f;pinRing.rotateSpeed=-60;pinRing.Open();
             }
             if(pinNear){
@@ -74,21 +79,26 @@ namespace FactoryCompass {
             // Follow the ground, a straight line would run through the planet.
             // Meet the beam above the roofs so that buildings do not hide it.
             var from=player.position;var to=pin+up*8;
-            if(!Mine(pinGuide))pinGuide=PinLine(from,to,.6f,.45f,true);
+            if(!Mine(pinGuide))pinGuide=PinLine(from,to,.8f,.8f,true);
             pinGuide.startPoint=from;pinGuide.endPoint=to;
         }
         void OnGUI(){
-            if(pinPlanet==null||visible||!ready||Event.current.type!=EventType.Repaint||VFInput.inFullscreenGUI||!PinValid())return;
+            if(pinPlanet==null||visible||!ready||Event.current.type!=EventType.Repaint||VFInput.inFullscreenGUI||!PinValid()||WindowOpen())return;
             var cam=GameCamera.main;if(cam==null)return;
             float scale=Mathf.Max(.8f,Screen.height/1080f);
             var middle=new Vector2(Screen.width*.5f,Screen.height*.5f);
-            Vector3 seen=cam.WorldToScreenPoint(pin+pin.normalized*8);
-            // GUI coordinates run downwards. Points behind are mirrored.
+            Vector3 core,edge;var frame=PinFrame(cam,scale,out core);
+            // An outline of something past the horizon would lie on empty
+            // ground. Point at the horizon on the way there instead.
+            float ground=Mathf.Min(GameMain.localPlanet.realRadius,Mathf.Min(pin.magnitude,GameMain.mainPlayer.position.magnitude))-.5f;
+            bool beyond=MarkerView.Beyond(cam.transform.position,core,ground,out edge);
+            Vector3 seen=cam.WorldToScreenPoint(beyond?edge:core);
+            // Points behind the camera are mirrored.
             var aim=new Vector2(seen.x-middle.x,middle.y-seen.y);
             if(seen.z<0)aim=-aim;
-            float w=middle.x-190*scale,h=middle.y-110*scale;
-            bool away=seen.z<0||Mathf.Abs(aim.x)>w||Mathf.Abs(aim.y)>h;
+            bool away=seen.z<0||Mathf.Abs(aim.x)>middle.x-60*scale||Mathf.Abs(aim.y)>middle.y-60*scale;
             if(away){
+                float w=middle.x-190*scale,h=middle.y-110*scale;
                 if(aim.sqrMagnitude<1)aim=Vector2.up;
                 aim*=Mathf.Min(w/Mathf.Max(.01f,Mathf.Abs(aim.x)),h/Mathf.Max(.01f,Mathf.Abs(aim.y)));
             }
@@ -97,32 +107,97 @@ namespace FactoryCompass {
             if(pinStyle==null)pinStyle=new GUIStyle{alignment=TextAnchor.MiddleCenter,font=font};
             pinStyle.normal.textColor=Color.white;
             try{
-                if(away){
-                    GUI.color=Teal;pinStyle.fontSize=Mathf.RoundToInt(34*scale);
-                    GUIUtility.RotateAroundPivot(Mathf.Atan2(aim.x,-aim.y)*Mathf.Rad2Deg,at);
-                    GUI.Label(new Rect(at.x-30*scale,at.y-30*scale,60*scale,60*scale),"▲",pinStyle);
-                    GUI.matrix=matrix;
-                    // Keep the label between the arrow and the middle.
-                    at+=(middle-at).normalized*70*scale;
-                }else if(pinFailed){
-                    GUI.color=Teal;
-                    GUI.DrawTexture(new Rect(at.x-18*scale,at.y-2*scale,36*scale,4*scale),Texture2D.whiteTexture);
-                    GUI.DrawTexture(new Rect(at.x-2*scale,at.y-18*scale,4*scale,36*scale),Texture2D.whiteTexture);
-                }
                 string text=pinName+"    "+(pinNear?"就在附近":Vector3.Distance(GameMain.mainPlayer.position,pin).ToString("0")+" 米");
                 pinStyle.fontSize=Mathf.RoundToInt(19*scale);
-                float width=pinStyle.CalcSize(new GUIContent(text)).x+40*scale,height=38*scale;
-                var box=new Rect(at.x-width/2,at.y-(away?height/2:height+16*scale),width,height);
+                float width=pinStyle.CalcSize(new GUIContent(text)).x+40*scale,height=38*scale,tall=resumeScan?height+24*scale:height,top;
+                if(away){
+                    PinArrow(at,Mathf.Atan2(aim.x,-aim.y)*Mathf.Rad2Deg,scale);
+                    // Keep the label between the arrow and the middle.
+                    var way=(middle-at).normalized;
+                    at+=way*MarkerView.Clearance(way,width,tall,28*scale);top=at.y-tall/2;
+                }else if(beyond){
+                    PinArrow(at-new Vector2(0,19*scale),180,scale);
+                    top=MarkerView.LabelTop(new Rect(at.x-19*scale,at.y-38*scale,38*scale,38*scale),at.y,tall,6*scale,Screen.height);
+                }else{
+                    at.x=frame.center.x;
+                    var roof=cam.WorldToScreenPoint(pin+pin.normalized*8);
+                    top=MarkerView.LabelTop(frame,roof.z>0?Screen.height-roof.y:frame.yMin,tall,22*scale,Screen.height);
+                    PinOutline(frame,at.x,top+tall<=frame.yMin?top+tall:top>=frame.yMax?top:-1,scale);
+                }
+                float side=12*scale;
+                var box=new Rect(Mathf.Clamp(at.x-width/2,side,Mathf.Max(side,Screen.width-width-side)),top,width,height);
                 GUI.color=new Color(.03f,.07f,.12f,.88f);GUI.DrawTexture(box,Texture2D.whiteTexture);
-                GUI.color=Teal;GUI.DrawTexture(new Rect(box.x,box.y,4*scale,height),Texture2D.whiteTexture);
+                GUI.color=PinTone;GUI.DrawTexture(new Rect(box.x,box.y,4*scale,height),Texture2D.whiteTexture);
+                pinStyle.fontSize=Mathf.RoundToInt(19*scale);
                 GUI.color=Color.white;GUI.Label(box,text,pinStyle);
                 if(resumeScan){
                     pinStyle.fontSize=Mathf.RoundToInt(14*scale);
                     var hint=new Rect(box.x,box.yMax+2*scale,width,22*scale);
-                    GUI.color=new Color(.03f,.07f,.12f,.7f);GUI.DrawTexture(hint,Texture2D.whiteTexture);
+                    GUI.color=new Color(.03f,.07f,.12f,.88f);GUI.DrawTexture(hint,Texture2D.whiteTexture);
                     GUI.color=Color.white;GUI.Label(hint,toggle.Value+" 返回诊断",pinStyle);
                 }
             }finally{GUI.color=old;GUI.matrix=matrix;}
+        }
+        // This is drawn above the game's own windows, so make way for one that
+        // the player opens. The beam and the ring stay.
+        bool WindowOpen(){
+            var ui=UIRoot.instance==null?null:UIRoot.instance.uiGame;
+            return ui!=null&&(ui.isAnyFunctionWindowActive||ui.escMenu!=null&&ui.escMenu.active);
+        }
+        // The game's own selection size covers the whole building, so the marked
+        // one stands out from a packed row and through whatever hides it.
+        Rect PinFrame(Camera cam,float scale,out Vector3 core){
+            var turn=Quaternion.identity;var half=Vector3.zero;core=pin;
+            if(pinEntity>0){
+                var e=GameMain.localPlanet.factory.entityPool[pinEntity];
+                var item=LDB.items.Select(e.protoId);
+                if(item!=null&&item.prefabDesc!=null){
+                    turn=e.rot;half=item.prefabDesc.selectSize*.5f;
+                    core=e.pos+turn*item.prefabDesc.selectCenter;
+                }
+            }
+            var low=new Vector2(float.MaxValue,float.MaxValue);var high=-low;
+            for(int i=0;i<8;i++){
+                var corner=new Vector3((i&1)==0?-half.x:half.x,(i&2)==0?-half.y:half.y,(i&4)==0?-half.z:half.z);
+                var p=cam.WorldToScreenPoint(core+turn*corner);
+                if(p.z<=0)continue;
+                var q=new Vector2(p.x,Screen.height-p.y);
+                low=Vector2.Min(low,q);high=Vector2.Max(high,q);
+            }
+            return MarkerView.Outline(low,high,6*scale,48*scale,new Vector2(Screen.width,Screen.height));
+        }
+        // Four corners round the target, and a stem that ties the label to it
+        // unless the label is inside.
+        void PinOutline(Rect r,float x,float stem,float scale){
+            float t=Mathf.Round(4*scale),n=Mathf.Round(Mathf.Clamp(Mathf.Min(r.width,r.height)*.3f,12*scale,30*scale));
+            for(int i=0;i<4;i++){
+                bool right=(i&1)!=0,low=(i&2)!=0;
+                pinBars[i*2]=new Rect(right?r.xMax-n:r.x,low?r.yMax-t:r.y,n,t);
+                pinBars[i*2+1]=new Rect(right?r.xMax-t:r.x,low?r.yMax-n:r.y,t,n);
+            }
+            x=Mathf.Round(x-t/2);
+            pinBars[8]=stem<=r.y?Rect.MinMaxRect(x,stem,x+t,r.y):Rect.MinMaxRect(x,r.yMax,x+t,stem);
+            int count=stem<0?8:9;
+            // All dark edges first, or one bar's edge would cut into the next.
+            float edge=Mathf.Round(2*scale);
+            GUI.color=PinShade;
+            for(int i=0;i<count;i++){
+                var b=pinBars[i];
+                GUI.DrawTexture(new Rect(b.x-edge,b.y-edge,b.width+2*edge,b.height+2*edge),Texture2D.whiteTexture);
+            }
+            GUI.color=PinTone;
+            for(int i=0;i<count;i++)GUI.DrawTexture(pinBars[i],Texture2D.whiteTexture);
+        }
+        void PinArrow(Vector2 at,float angle,float scale){
+            var matrix=GUI.matrix;
+            GUIUtility.RotateAroundPivot(angle,at);
+            pinStyle.fontSize=Mathf.RoundToInt(42*scale);
+            for(int i=0;i<5;i++){
+                float x=i==4?0:(i&1)==0?-2*scale:2*scale,y=i==4?0:(i&2)==0?-2*scale:2*scale;
+                GUI.color=i==4?PinTone:PinShade;
+                GUI.Label(new Rect(at.x-30*scale+x,at.y-30*scale+y,60*scale,60*scale),"▲",pinStyle);
+            }
+            GUI.matrix=matrix;
         }
         void CloseMarker(){
             if(Mine(pinGuide))pinGuide.Close();

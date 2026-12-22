@@ -14,6 +14,17 @@ namespace FactoryCompass {
         readonly List<Site> sites=new List<Site>();
         int rotating;
         BlueprintData sitePlan;
+        // Previewing at a site needs a build job, and leaving the workbench
+        // drops its plan, so start the job before the search. Keep the page that
+        // is on screen.
+        void FindSite(){
+            int n=modulePage;
+            UseLive(false);
+            if(page!=Page.Stages)return;
+            n=Math.Min(n,sheets.Layouts.Pages.Count-1);
+            if(n!=stagePage)SetPage(n);
+            OpenTerrain(sheets.Layouts.Pages[n]);
+        }
         void OpenTerrain(BlueprintData bp){
             sites.Clear();sitePlan=bp;
             var planet=World.Playing?GameMain.localPlanet:null;

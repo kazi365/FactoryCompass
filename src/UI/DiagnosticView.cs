@@ -22,7 +22,7 @@ namespace FactoryCompass {
             if(diagnosticSample!=null)diagnosticSample.Dispose();
             diagnosticSample=null;samplingFactory=null;
             diagnosticsUi.Scan=new FactoryScan();diagnosticsUi.DiagnosticBalance=null;
-            focus.Clear();rankedCount=0;SelectIssue(null,true);
+            focus.Clear();surplus.Clear();rankedCount=0;SelectIssue(null,true);
         }
         void OpenScan(){
             scanDetails=false;ResetDiagnosticSample();
@@ -81,7 +81,9 @@ namespace FactoryCompass {
         double Shortage(int id){
             return diagnosticsUi.DiagnosticBalance==null?0:Math.Max(0,PlantBalance.At(diagnosticsUi.DiagnosticBalance.Use,id)-PlantBalance.At(diagnosticsUi.DiagnosticBalance.Make,id));
         }
+        bool IsSurplus(Observation r){return surplus.Any(f=>f.Kind==r.Kind&&f.Item==r.Item&&f.Entities.Contains(r.Entity));}
         string UpgradeTip(Observation r){
+            if(IsSurplus(r))return "富余设备在等，本星下游不缺";
             double rate=Shortage(r.Item);
             if(r.Group!=2||rate<.01||!planner.Recipes.ContainsKey(r.Item))return r.Tip;
             var recipe=planner.Recipes[r.Item].FirstOrDefault(q=>World.Known(q.Id)&&q.Out.Length==1&&Family(q.Type)>=0);
@@ -176,7 +178,8 @@ namespace FactoryCompass {
             if(!scanDetails){PriorityView();return;}
             Options(body,32,75,840,33,new[]{"全部","供电","等料","积货","物流"},diagnosticsUi.DiagnosticTab,
                 delegate(int k){diagnosticsUi.DiagnosticTab=k;Top("scan");Dirty();},16);
-            var rows=diagnosticsUi.Scan.Rows.Where(q=>diagnosticsUi.DiagnosticTab==0||q.Group==diagnosticsUi.DiagnosticTab).ToList();
+            // Surplus machines come last here as well.
+            var rows=diagnosticsUi.Scan.Rows.Where(q=>diagnosticsUi.DiagnosticTab==0||q.Group==diagnosticsUi.DiagnosticTab).OrderBy(IsSurplus).ToList();
             DiagnosisBar(PlanetCause(),114,NoCause("本星暂无持续异常。电网缺口按各电网当前缺额求和。"));
             Rows(body,"scan",32,155,840,290,rows.Count,46,(host,i)=>{
                 var r=rows[i];
@@ -186,7 +189,7 @@ namespace FactoryCompass {
                 string detail=r.Note+(r.Item==0||r.Group==1&&r.Note=="供电不足"?" "+r.Value+"%":"")+"    × "+r.Count;
                 if(r.Group==2)detail=(r.Kind==Fault.Matrix?"科研缺矩阵":World.Name(r.Product)+" 等料")+"    × "+r.Count;
                 Title(row,item,45,0,225,22,15);
-                Label(row,detail,278,0,333,22,13,r.Group<=2?Gold:Blue);
+                Label(row,detail,278,0,333,22,13,IsSurplus(r)?Mute:r.Group<=2?Gold:Blue);
                 string dist="";
                 var f=diagnosticsUi.Scan.Factory;
                 if(r.Entity>0&&r.Entity<f.entityCursor&&f.entityPool[r.Entity].id==r.Entity){

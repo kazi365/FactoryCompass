@@ -30,7 +30,7 @@ namespace FactoryCompass {
         void ShopNavigation(int x,int w){
             ButtonAt(body,"定位超市",x,13,98,33,()=>LocateShelves(mallUi.Basket.Keys.OrderBy(i=>i).ToArray()),1,13);
             bool ready=World.Playing&&shopResult!=null&&sheets!=null&&shopResult.Layout==sheets&&sheets.Layouts.Pages.Count>0;
-            ButtonAt(body,"找空地",x+105,13,82,33,ready?(Action)(()=>OpenTerrain(sheets.Layouts.Pages[0])):null,ready?0:4,13);
+            ButtonAt(body,"找空地",x+105,13,82,33,ready?(Action)(()=>{if(TryBeginJob(false))OpenTerrain(sheets.Layouts.Pages[0]);}):null,ready?0:4,13);
             if(w>280)Right(body,World.Playing?"按存档规划":"主菜单试算",x+193,10,w-193,39,12,Mute);
         }
     }

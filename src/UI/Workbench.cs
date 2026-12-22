@@ -249,7 +249,7 @@ namespace FactoryCompass {
                 var entries=new List<MenuEntry>();
                 if(HasLayout&&lineUi.Displayed.Complete){
                     entries.Add(new MenuEntry("保存蓝图",SaveLive));
-                    if(World.Playing)entries.Add(new MenuEntry("找空地",()=>OpenTerrain(lineUi.Displayed.Pick.Layouts.Pages[Math.Min(modulePage,lineUi.Displayed.Pick.Layouts.Pages.Count-1)])));
+                    if(World.Playing)entries.Add(new MenuEntry("找空地",FindSite));
                     if(World.Playing)entries.Add(new MenuEntry("查看布局",()=>UseLive(false)));
                 }
                 entries.Add(new MenuEntry("发电阵列",()=>OpenPower(200)));
