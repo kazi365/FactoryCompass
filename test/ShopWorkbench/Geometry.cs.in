@@ -175,7 +175,8 @@ namespace FactoryCompass {
     void PreviewPage(Blueprint bp){}void OpenLarge(Blueprint bp){}
     void PaintPlan(Transform host,Blueprint bp,int x,int y,int w,int h,bool b){Box(host,"map",x,y,w,h);}
     void Go(Page p){}void Top(string s){}
-    void Dirty(){} void Alert(string s){throw new Exception(s);}
+    bool needsRedraw;
+    void Dirty(){needsRedraw=true;} void Alert(string s){throw new Exception(s);}
     int updates;
     void ComputePlan(bool refresh=false){updates++;}
     RectTransform body,window;
@@ -327,6 +328,21 @@ namespace FactoryCompass {
       cards.First(c=>c.children.Any(t=>t.label=="改自制")).Find("改自制").click();
       Test(changed!=ids.Last()&&!isOutside,"shop local menu chooses internal");
       shopView=0;
+    }
+    void CheckResize(){
+      foreach(bool inventory in new[]{false,true}){
+        MallGoals=inventory;page=inventory?Page.Goals:Page.Calc;
+        Screen.width=1920;Screen.height=1080;
+        window=new RectTransform{w=WorkWidth,h=CalcH};
+        foreach(int width in new[]{1280,1920}){
+          Screen.width=width;Screen.height=width==1280?720:1080;
+          needsRedraw=false;Resize();
+          Test(needsRedraw,"Crossing the workbench breakpoint must invalidate both modes");
+          window.w=WorkWidth;needsRedraw=false;Resize();
+          Test(!needsRedraw&&window.w*canvas.scaleFactor<=width,"Resized workbench must fit without another redraw");
+        }
+      }
+      Console.WriteLine("PASS live resize in both directions for line and shop");
     }
     void CheckScreen(int sw,int sh){
       Screen.width=sw;Screen.height=sh;
@@ -534,6 +550,7 @@ namespace FactoryCompass {
     }
     public static int Main(){try{
       var probe=new OfflineShop();
+      probe.CheckResize();
       probe.CheckScreen(1280,720);probe.CheckTransport();probe.CheckScreen(1920,1080);probe.CheckTransport();probe.RoundTrips();
       Console.WriteLine("Offline rectangles and callbacks only. No Unity rendering, native input, gameplay or screenshots.");return 0;}catch(Exception ex){Console.WriteLine(ex.ToString());return 1;}
     }

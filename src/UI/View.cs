@@ -239,7 +239,7 @@ namespace FactoryCompass {
         void Resize() {
             resX=Screen.width;resY=Screen.height;
             float fit=Mathf.Min(resX/(Broad?WorkWidth+36f:946f),resY/(page==Page.Calc||MallGoals?CalcH+109f:Broad?749f:697f));
-            if(MallGoals&&window!=null&&window.sizeDelta.x!=WorkWidth)Dirty();
+            if((page==Page.Calc||MallGoals)&&window!=null&&window.sizeDelta.x!=WorkWidth)Dirty();
             float target=Mathf.Max(1,Mathf.Min(resX/1410f,resY/910f));
             canvas.scaleFactor=Mathf.Clamp(page==Page.Enlarge?Mathf.Min(resX/1150f,resY/696f):Mathf.Min(fit,target),.40f,2.7f);
         }
@@ -258,8 +258,8 @@ namespace FactoryCompass {
             if(body!=null) { body.gameObject.SetActive(false);Destroy(body.gameObject); }
             bool wide=Broad;
             int w=wide?WorkWidth:W,h=page==Page.Calc||MallGoals?CalcH:wide?BenchH:H;
-            Resize();
             window.sizeDelta=new Vector2(w,h);
+            Resize();
             body=Box(window,"Panel",0,0,w,h);
             Round(body,-8,4,w+16,h+12,C(0x010712,.52f),12);
             Round(body,-1,-1,w+2,h+2,C(0x36648c,.95f),9);
