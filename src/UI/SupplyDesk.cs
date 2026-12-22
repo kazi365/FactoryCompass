@@ -168,10 +168,7 @@ namespace FactoryCompass {
             lineUi.Folded.Clear();Top("route");Schedule();
         }
         void SupplyFooter(RectTransform tree,string message){
-            int wide=(int)tree.sizeDelta.x-276;
-            Tile(tree,12,555,252+wide,1,LineC);
-            if(desk.Before!=null)ButtonAt(tree,"撤销调整",177+wide,562,86,26,UndoFeeds,1,12);
-            Label(tree,desk.Before==null?message:"已调整合成路线",13,560,desk.Before==null?251+wide:158,30,12,Mute);
+            CapacityFooter(tree,message,desk.Before==null?null:(Action)UndoFeeds);
         }
         // Work from the rounded blueprint target, even when the rate field
         // contains a fractional value or an expression in items/second.
@@ -182,39 +179,22 @@ namespace FactoryCompass {
         void LocalSupplies(RectTransform tree){
             if(CheckingSupply()){SupplyCheckPanel(tree);return;}
             if(surveySnapshot!=null&&DrawResourceSurvey(tree))return;
-            // Laid out for 276. The frame is wider on most screens.
             int wide=(int)tree.sizeDelta.x-276;
-            if(World.Playing){
-                ButtonAt(tree,"资源盘点",118+wide,48,83,28,OpenResourceSurvey,0,12);
-                ButtonAt(tree,"刷新",207+wide,48,57,28,RefreshProduction,1,12);
-            }
-            Label(tree,desk.Online?"近1分 "+desk.TimeLabel:"本星生产统计",13,47,102,30,12,Blue);
-            if(!desk.Online){
-                Center(tree,"进入存档后读取本星产能",10,187,256+wide,40,15,Ice,true);
-                Center(tree,"记录实际产耗、可接余量与缺口",9,228,258+wide,31,12,Mute);
-                Center(tree,"主菜单预览不计入本星供料",9,253,258+wide,30,12,Mute);
+            if(!CapacityHeader(tree,desk.Online?"近1分 "+desk.TimeLabel:"本星生产统计",desk.Online)){
                 SupplyFooter(tree,"只读取当前星球的数据");return;
             }
             var plan=FeedPlan();
             if(plan==null){Center(tree,"请先检查目标产量",10,193,256+wide,36,14,Mute);return;}
             var craft=new CraftPlan(planner,plan,lineUi.Product,lineUi.LastSources);
             var items=craft.Items.Values.Where(q=>!q.Final&&(q.Made||q.IsInput)).OrderBy(q=>q.Item).ToList();
-            Label(tree,"需求 / 可接 / 缺口    ·    每分钟",12,79,250,25,12,Ice);
-            Label(tree,"供应点有货时，按实产减实耗估算",12,103,254,23,12,Mute);
             Rows(tree,"supply",10,132,257+wide,366,items.Count,73,(row,i)=>{
                 var item=items[i];int id=item.Item;var f=Local(id);
                 double need=plan.Required(id),gap=f.Gap(need);
-                float w=row.sizeDelta.x;var r=Round(row,0,0,w,68,i%2==0?Strip:Side,6);
-                r.GetComponent<Image>().raycastTarget=true;
-                Icon(r,id,5,5,18);
-                Label(r,World.Name(id),27,1,w-112,25,13,Ice);
                 string status=item.Source.IsMining?"直采":item.IsInput?(f.Covers(need)?"本星":"外供"):
                     f.Covers(need)?"可外供":f.Available>0?"部分可接":"自制";
-                Right(r,status,w-88,1,78,23,12,f.Covers(need)?Teal:Blue);
-                Label(r,CompactRate(need)+"  /  "+CompactRate(f.Available)+"  /  "+CompactRate(gap),9,22,w-12,23,12,gap>.000001?Gold:Teal);
-                string actual=f.Measured?"产 "+CompactRate(f.Made)+"   耗 "+CompactRate(f.Used):"暂无产耗记录";
-                if(f.Net>0&&f.Stock==0)actual+="   无货源";
-                Label(r,actual,9,43,w-86,22,11,Mute);
+                var r=CapacityRow(row,i,id,f,need,status);
+                r.GetComponent<Image>().raycastTarget=true;
+                float w=row.sizeDelta.x;
                 if(Changeable(item,plan)&&desk.Return==null&&gap>1e-7&&planner.Get(id)!=null)
                     ButtonAt(r,f.Available>0?"补差额":"补产",w-70,41,63,23,()=>StartFeeder(id,need,f),1,12);
                 DataHint(r,delegate{
@@ -228,7 +208,7 @@ namespace FactoryCompass {
             },false);
             if(items.Count==0)Center(tree,"当前没有需要接入的材料",12,204,252+wide,36,13,Mute);
             int count=plan.Supply.Count(p=>Local(p.Key).Covers(p.Value));
-            Label(tree,count>0?"本星可供 "+count+" 种，需接入物流":"未找到余量充足的供料点",12,509,252,34,12,count>0?Teal:Mute);
+            Label(tree,count>0?"本星可供 "+count+" 种，需接入物流":"未找到余量充足的供料点",12,509,252+wide,34,12,count>0?Teal:Mute);
             SupplyFooter(tree,"悬停查看名义产能与库存，需核对物流");
         }
 

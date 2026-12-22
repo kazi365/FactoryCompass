@@ -103,7 +103,9 @@ namespace FactoryCompass
             Arm(new End(box, 1, 0), new End(p.Stub, x), p.Item);
             if (ArmTransport.Rate(s, parts.Last()) + 1e-6 < p.Rate)
                 throw new InvalidOperationException(s.Name(p.Item) + " 需求箱出料不足，请升级分拣器或改用带或塔");
-            if (!s.ExternalSender)
+            // Shops add the fleet once in ChainSheets.Audit, alongside the
+            // advice for that demand box. Lines add it during construction.
+            if (!s.ExternalSender && !s.IntegratedMall)
             {
                 s.Take(new[] { GameIds.LogisticsBot }, fleet.Count);
                 one.Couriers += fleet.Count;
@@ -166,17 +168,24 @@ namespace FactoryCompass
         void MatrixBank(MatrixPort[] stations, int edge)
         {
             int dock = s.Dock;
-            bool west = s.WestBank;
+            bool west = s.WestBank, narrow = s.Narrow;
             try
             {
                 if (s.Dock == 0) s.Dock = s.Unlocked(GameIds.PLS) ? 1 : 2;
+                if (s.IntegratedMall && dock == 0 && stations.Length > ShopPlanner.FeedLimit(s)
+                    && s.Unlocked(GameIds.ILS)) s.Dock = 2;
                 int tower = s.Dock == 1 ? GameIds.PLS : GameIds.ILS;
                 if (!s.Unlocked(tower)) throw new InvalidOperationException("未解锁所需物流塔");
                 s.WestBank = true;
+                // The shop's switch requests conservative spacing. West
+                // banks take the inverse flag (opt in to compact pitch).
+                if (s.IntegratedMall) s.Narrow = !narrow;
                 var lanes = stations.Select(p => new TowerLane { End = p.Stub, Target = p.Row,
                     Material = p.Item, Return = p.Return }).ToArray();
                 bool reserve = s.Dock == 2 && s.DockWarper;
                 var packs = SharedBank(lanes, s.Dock == 1 || reserve ? 4 : 5, reserve);
+                if (s.IntegratedMall && packs.Count > ShopPlanner.TowerLimit)
+                    throw new InvalidOperationException("进料超过三塔货槽上限。"+ShopPlanner.GroupAdvice);
                 if (s.InGame && s.Left(tower) < packs.Count)
                     one.NoteTowerStock(s.Name(tower) + " 需 " + packs.Count + " 座，库存不足");
                 Mount(lanes, packs, edge, -1);
@@ -185,6 +194,7 @@ namespace FactoryCompass
             {
                 s.WestBank = west;
                 s.Dock = dock;
+                s.Narrow = narrow;
             }
         }
 
@@ -208,6 +218,28 @@ namespace FactoryCompass
                     Rate = Math.Max(1, b.parameters[1]), Row = (int)b.localOffset_y, Return = exit,
                     Box = kind == InletKind.Box, Station = kind == InletKind.Station });
             }
+            ConnectWestBank(ports);
+        }
+
+        // Shop belt markers carry the whole refill batch. Size a box from
+        // the recipe's import rate, preserving the label on exposed heads.
+        void ShopInlets(List<BlueprintBuilding> heads, SupplyChain plan, ChainSheets sheets)
+        {
+            one = sheets;
+            var ports = heads.Select(b => {
+                int id = b.parameters[0];
+                var kind = InletPolicy.Kind(s, id);
+                return new MatrixPort { Head = b, Item = id, Row = (int)b.localOffset_y,
+                    Rate = Math.Max(1, (int)Math.Ceiling(plan.Nodes[id].Import - 1e-7)),
+                    Box = kind == InletKind.Box, Station = kind == InletKind.Station };
+            }).ToList();
+            one.Bots = ports.Any(p => p.Box);
+            shortShop = ports.Any(p => !p.Box && !p.Station);
+            ConnectWestBank(ports);
+        }
+
+        void ConnectWestBank(List<MatrixPort> ports)
+        {
             var stations = ports.Where(p => p.Station).OrderBy(p => p.Row).ToArray();
             var free = ports.Where(p => !p.Station).OrderBy(p => p.Row).ToArray();
             one.TowerIn = stations.Any(p => !p.Return);

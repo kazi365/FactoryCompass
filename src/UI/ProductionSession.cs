@@ -51,6 +51,8 @@ namespace FactoryCompass {
                 int stamp=(h.recipeUnlocked.Count*31+World.Limit)*31+StorageDepth();
                 stamp=((stamp*31+LabDepth())*31+MaxStationStack())*31+(h.dispenserUnlocked?1:0);
                 stamp=((stamp*31+h.inserterStackInput)*31+h.inserterStackOutput);
+                stamp=(stamp*31+h.logisticCourierCarries)*31+h.logisticCourierSpeedModified.GetHashCode();
+                stamp=stamp*31+h.dispenserDeliveryMaxAngle.GetHashCode();
                 foreach(int id in WorkspaceDevices)stamp=stamp*31+(World.Item(id)?1:0);
                 return stamp;
             }
@@ -225,7 +227,7 @@ namespace FactoryCompass {
                     mallUi.Refill=true;mallUi.MallMode=1;mallUi.MallShape=mallUi.MallFeed=0;
                     mallUi.ExternalSender=false;borrowLocal=false;mallUi.Confirmed.Clear();
                     buy.ExceptWith(mallUi.Basket.Keys);shopSelf.ExceptWith(mallUi.Basket.Keys);
-                    foreach(int product in mallUi.Basket.Keys)shopRecipes.Remove(product);
+                    foreach(int product in mallUi.Basket.Keys){shopRecipes.Remove(product);shopPorts.Remove(product);}
                     shopFocus=0;
                 }else{
                     ClearSupplyContext();ResetLineChoices();
@@ -317,6 +319,7 @@ namespace FactoryCompass {
                 state.Arm=gear.Arm;state.Belt=gear.Belt;
                 foreach(var p in gear.Machines)state.Machines.Add(p.Key,p.Value);
                 buy.UnionWith(spec.Buy);shopSelf.UnionWith(spec.Recipes.Keys.Except(buy));
+                foreach(var p in spec.Ports)shopPorts[p.Key]=p.Value;
                 foreach(var p in spec.ShopRecipes)if(ShopPlanner.CanSelectRecipe(p.Key)&&planner.HasIngredientChoices(p.Key)&&
                     planner.Recipes[p.Key].Any(f=>f.Id==p.Value&&IngredientRestriction(p.Key,f,true)==""))shopRecipes.Add(p.Key,p.Value);
             }else{

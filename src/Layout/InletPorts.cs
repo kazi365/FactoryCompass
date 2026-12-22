@@ -23,7 +23,10 @@ namespace FactoryCompass {
         internal static InletKind Kind(Stock s,int item){
             if(s.TransferGoods!=null && s.TransferGoods.Contains(item))return InletKind.Station;
             InletKind k=s.Inlets==null?InletKind.Auto:s.Inlets.Get(item);
-            if(k==InletKind.Auto)return s.Dock!=0&&s.DockSide!=2?InletKind.Station:InletKind.Belt;
+            if(k==InletKind.Auto){
+                if(s.Dock!=0&&s.DockSide!=2)return InletKind.Station;
+                return s.IntegratedMall&&s.Mode==2?InletKind.Box:InletKind.Belt;
+            }
             return k;
         }
         internal static bool TowerFeed(Stock s,int item){

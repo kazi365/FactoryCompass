@@ -59,6 +59,8 @@ namespace FactoryCompass {
         class Tech {
             internal int inserterStackInput=1,inserterStackOutput=1;
             internal bool dispenserUnlocked=true;
+            internal int logisticCourierCarries=8;
+            internal float logisticCourierSpeedModified=6,dispenserDeliveryMaxAngle=20;
             internal HashSet<int> recipeUnlocked=new HashSet<int>();
         }
         static class GameMain {internal static Tech history=new Tech();}
@@ -75,6 +77,8 @@ namespace FactoryCompass {
         int[] targets={2,6,12};
         static readonly int[] WorkTypes={0,1,2,3};
         HashSet<int> buy=new HashSet<int>(),shopSelf=new HashSet<int>();
+        Dictionary<int,int> shopPorts=new Dictionary<int,int>();
+        void SetShopPort(int id,int kind){shopPorts.Clear();}
         Dictionary<int,int> shopRecipes=new Dictionary<int,int>();
         Dictionary<string,float> offsets=new Dictionary<string,float>();
         Stack<Page> trail=new Stack<Page>();
@@ -89,7 +93,7 @@ namespace FactoryCompass {
         int planet=1;
         bool wideShopTowers,borrowLocal,pendingShop,editingWeights,HasLayout,popup,detail;
         string planIssue,notice,savedRevision;
-        void ResetShopRoute(){shopSelf.Clear();shopRecipes.Clear();}
+        void ResetShopRoute(){shopPorts.Clear();shopSelf.Clear();shopRecipes.Clear();}
         int StackFor(int id){return id==GameIds.AssemblerI?50:100;}
         bool IsBuilding(int id){return id>=GameIds.FirstBuilding;}
         bool Available(int id){return World.Item(id);}
@@ -212,8 +216,8 @@ namespace FactoryCompass {
             Check(Target.Item==a&&lineUi.Trades.Count==0&&lineUi.SiteW==0&&lineUi.FormMode==0&&lineUi.DockStack==0,
                 "clean workspace does not inherit layout");
             one=Target;planner.Choices[a]=1;OpenProductTarget(b);planner.Choices[b]=2;lineUi.Ports[part]=3;
-            buy.Add(part);shopRecipes[a]=3;shopSelf.Add(b);save=new object();WorkspaceTick();
-            Check(planner.Choices.Count==0&&lineUi.Ports.Count==0&&buy.Count==0&&shopRecipes.Count==0&&shopSelf.Count==0,
+            buy.Add(part);shopRecipes[a]=3;shopPorts[part]=2;shopSelf.Add(b);save=new object();WorkspaceTick();
+            Check(planner.Choices.Count==0&&lineUi.Ports.Count==0&&buy.Count==0&&shopRecipes.Count==0&&shopSelf.Count==0&&shopPorts.Count==0,
                 "new save resets active line and shop route");
             ChooseTarget(one);Check(planner.Choices.Count==0,"new save resets inactive line");
             while(Target!=null)RemoveTarget(Target);
@@ -367,6 +371,12 @@ namespace FactoryCompass {
             World.Locked.Add(GameIds.PLS);WorkspaceTick();
             Check(!workspace.Accepts(before)&&planIssue!=""&&workspace.Feed==SupplyPreset.Planet,"unlock removed");
             World.Locked.Clear();WorkspaceTick();Check(planIssue==""&&shopMode==4,"unlock restored");
+            before=shopTicket;GameMain.history.logisticCourierCarries++;WorkspaceTick();
+            Check(!workspace.Accepts(before)&&workspace.Accepts(shopTicket),"courier load changes invalidate old plans");
+            before=shopTicket;GameMain.history.logisticCourierSpeedModified++;WorkspaceTick();
+            Check(!workspace.Accepts(before),"courier speed changes invalidate old plans");
+            before=shopTicket;GameMain.history.dispenserDeliveryMaxAngle++;WorkspaceTick();
+            Check(!workspace.Accepts(before),"courier range changes invalidate old plans");
             World.Locked.Add(a);GameMain.history.recipeUnlocked.Add(10);WorkspaceTick();
             Check(planIssue!=""&&Target.Inventory&&Target.Shelf==100,"shelf stays on technology change");
             World.Locked.Clear();GameMain.history.recipeUnlocked.Add(20);WorkspaceTick();
@@ -433,6 +443,9 @@ namespace FactoryCompass {
                 workspace.Shelves.Single(t=>t.Item==b).Shelf==100&&mallUi.ShelfTargets[b]==100,"legacy shelf limits by product");
             Check(Target.Item==Math.Min(a,b),"legacy import selects first serialized item");
             Check(shopGear.Arm==2&&shopMode==4&&workspace.Feed==SupplyPreset.Planet,"legacy shop settings");
+            spec.Ports[part]=3;spec.Ports[c]=1;
+            Check(ImportWorkspace(PlanSpec.Parse(spec.Encode()))&&shopPorts[part]==3&&shopPorts[c]==1&&lineUi.Ports.Count==0,
+                "shop port import independent of line overrides");
             RemoveTarget(Target);RemoveTarget(Target);
             Check(Target==null&&page==Page.Calc&&mallUi.Basket.Count==0,"empty workspace");
             Back();OpenProduction();Check(Target==null,"empty workspace stays empty");Back();

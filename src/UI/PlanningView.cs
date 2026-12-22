@@ -64,13 +64,14 @@ namespace FactoryCompass {
                 }else{
                     // An ingredient that has become a shelf product cannot stay an inlet.
                     buy.ExceptWith(mallUi.Basket.Keys);shopSelf.ExceptWith(mallUi.Basket.Keys);
-                    foreach(int target in mallUi.Basket.Keys)shopRecipes.Remove(target);
+                    foreach(int target in mallUi.Basket.Keys){shopRecipes.Remove(target);shopPorts.Remove(target);}
                     shopUndo=null;shopFocus=0;
                 }
                 if(restored!=null&&restored.Choice.Length==3&&"89".Contains(restored.Choice[2])){
                     wideShopTowers=restored.Narrow;
                     shopMode=restored.Dock>0?restored.Dock+3:restored.Mode==2?3:restored.Feed;
                     buy.UnionWith(restored.Buy);
+                    foreach(var p in restored.Ports)shopPorts[p.Key]=p.Value;
                     shopSelf.UnionWith(restored.Recipes.Keys.Except(buy));
                     foreach(var pair in restored.ShopRecipes){
                         if(ShopPlanner.CanSelectRecipe(pair.Key)&&!mallUi.Basket.ContainsKey(pair.Key)&&
@@ -176,7 +177,11 @@ namespace FactoryCompass {
             var orders=new Dictionary<int,int>(mallUi.Basket);
             s.RecipeIds=new Dictionary<int,int>(shopRecipes);
             var outside=new HashSet<int>(buy);
-            var inside=AtWorkspace?workspace.IndependentInputs(true,shopSelf,outside):new HashSet<int>(shopSelf);
+            if(shopPorts.Count>0){
+                s.Inlets=new InletPolicy(shopPorts,30);
+                s.CourierMaxAngle=World.Playing?GameMain.history.dispenserDeliveryMaxAngle:180;
+            }
+            var inside=AtWorkspace?workspace.IndependentInputs(true,shopSelf,new HashSet<int>(outside.Concat(shopPorts.Keys))):new HashSet<int>(shopSelf);
             var localFeeds=shopFeeds;
             bool automatic=shopMode==0;
             int[] modes=ShopModes(s).ToArray();
@@ -199,7 +204,12 @@ namespace FactoryCompass {
                 for(int i=0;i<speeds.Length;i++){
                     try{
                         var candidate=new ShopPlanner(planner,candidateStock,ProductionKind,orders,speeds[i],outside,inside,local).ChooseBus(stop);
-                        if(automatic&&mode>=3&&s.Bag(ShopDevice(mode))<(mode==3?candidate.Layout.Layouts.Strips[0].Feeds.Length:candidate.Layout.Docks))break;
+                        if(automatic&&mode>=3){
+                            var layout=candidate.Layout;
+                            int needed=mode!=3?layout.Docks:layout.ShopPorts.Count==0?
+                                layout.Layouts.Strips[0].Feeds.Length:layout.ShopPorts.Values.Count(k=>k==InletKind.Box);
+                            if(s.Bag(ShopDevice(mode))<needed)break;
+                        }
                         bool fits=s.Limit<=0||candidate.Layout.Parts<=s.Limit;
                         bool previous=chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit);
                         if(chosen==null||fits&&!previous||fits&&previous&&ShopPlanner.CompareService(candidate,chosen)<0||
@@ -235,14 +245,14 @@ namespace FactoryCompass {
             var heads=bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId)&&
                 b.parameters!=null&&b.parameters.Length>1&&b.parameters[0]>0)
                 .OrderByDescending(b=>b.localOffset_y).ToArray();
-            bool old=!sheets.TowerIn&&!sheets.Bots&&heads.Length>row.Feeds.Length;
+            bool old=sheets.ShopPorts.Count==0&&!sheets.TowerIn&&!sheets.Bots&&heads.Length>row.Feeds.Length;
             int count=old?heads.Length:row.Feeds.Length;
             bool exact=count==row.InletQuantities.Count;
             string channel=sheets.TowerIn?"需求槽":sheets.Bots?"需求箱":"入口";
             string unit=batch?" 件":" / 分";
             bool rawBatch=batch&&!old&&shopResult!=null&&shopResult.Layout==sheets&&row.Feeds.Any(ShopPlanner.Raw);
             Section("进料明细",batch?"按本批备货量":"按每分钟目标");
-            string note=old?"旧图保留原有带头，重新规划可合并入口":sheets.TowerIn?
+            string note=ShopMixed?ShopPortSummary()+"    按各行标注接料，配送箱需同星供货，物流塔需配置运输。":old?"旧图保留原有带头，重新规划可合并入口":sheets.TowerIn?
                 "物流塔已设为需求，在供货端设置供应并配备运输机":sheets.Bots?
                 "每种材料一个配送箱，需同星供货并配备配送运输机":"按带头图标接入，每种原料只有一个入口";
             Label(body,note,33,70,805,34,14,Blue);
@@ -251,7 +261,7 @@ namespace FactoryCompass {
                 var port=old?heads[i]:heads.FirstOrDefault(h=>h.parameters[0]==id);
                 double qty=exact?row.InletQuantities[i]:batch&&port!=null?port.parameters[1]:PlantBalance.At(row.InputRates,id);
                 var line=Round(host,0,0,host.sizeDelta.x,30,RowTone(i),6);
-                Label(line,channel+" "+(i+1),12,0,90,30,13,Mute);
+                Label(line,ShopMixed?ShopChannel(id):channel+" "+(i+1),12,0,90,30,13,Mute);
                 Icon(line,id,106,4,22);Label(line,World.Name(id),137,0,221,30,14,Ice);
                 if(rawBatch&&port!=null){
                     string side="";
@@ -336,7 +346,7 @@ namespace FactoryCompass {
             else Pager(body,stagePage,d.Pages.Count,678,98,194,delegate(int k){SetPage(k);});
             if(sheets.OnePlacement||sheets.Modular)PaintPlan(body,bp,42,153,820,237,false);else DrawMap(bp,sheets.Bots,true);
             bool whole=sheets.Grouped&&d.Pages.Count==1;
-            Label(body,sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标 ×0 的箱子由上游送货，这里不用放运输机。":"接好电网，供货箱需同星、同物品，并在配送范围内。"):(whole?"外部进料    ":sheets.OnePlacement||sheets.Modular?(sheets.TowerIn?"物流塔需求    ":"按带头图标进料    "):"从上到下    ")+string.Join("、",(whole?sheets.NetInlets.Keys.AsEnumerable():row.Feeds).Select(World.Name).ToArray()),34,399,836,39,16,Ice);
+            Label(body,mall&&ShopMixed?ShopPortSummary()+"    请按进料明细逐项接入":sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标 ×0 的箱子由上游送货，这里不用放运输机。":"接好电网，供货箱需同星、同物品，并在配送范围内。"):(whole?"外部进料    ":sheets.OnePlacement||sheets.Modular?(sheets.TowerIn?"物流塔需求    ":"按带头图标进料    "):"从上到下    ")+string.Join("、",(whole?sheets.NetInlets.Keys.AsEnumerable():row.Feeds).Select(World.Name).ToArray()),34,399,836,39,16,Ice);
             string status=mall?(sheets.TowerIn?"对端物流塔设为供应并配好运输机。通电后从两侧成品箱取货。":
                 sheets.Bots?"给需求箱配好配送运输机。通电后从两侧成品箱取货。":
                 (row.Form==5?"左上接铁矿，左下接铜矿。":sheets.StonePorts>1?"旧图石矿需接 "+sheets.StonePorts+" 处。":"")+"接通电网后从成品箱取货。"):sheets.Bots?"运输机建议    "+sheets.Flights[stagePage]:

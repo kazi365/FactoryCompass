@@ -36,7 +36,11 @@
 
 [统一生产规划](docs/UnifiedProductionPlan.md)支持同一物品同时按产量和库存生产。在产量行点「加入超市」，保留原产线并增加一行库存目标。两行独立算料，需要建两套设施。再次添加时优先选中当前类型的行。要把一边的成品供给另一边，请在用料方手动选「外供」并接入物料。设备等级和供料预设共用，增产剂只影响产量目标。选中库存行时，蓝图会高亮该成品的设备和箱子。
 
-左栏可完整显示四行。超市右栏的接入菜单显示实际使用的带头、配送箱或物流塔，与左侧供料预设同步。产线可以逐项指定入口。如果独立生产使图纸放弃了足以满足需求的本星供应，合成路线会给出「设为外供」按钮。
+左栏可完整显示四行。超市右栏的接入菜单显示实际使用的带头、配送箱或物流塔，与左侧供料预设同步。产线和超市都可以逐项指定入口。如果独立生产使图纸放弃了足以满足需求的本星供应，合成路线会给出「设为外供」按钮。
+
+开发分支的超市右栏已与产线共用「按等级」「配方树」和「本星产能」面板。点材料定位，点右侧「自制 / 外供」调整来源，点 ⇄ 更换配方。按等级批量操作只作用于可调整的中间品。点「合计」查看全店进料，成品箱补货按件/批显示，本星产能按每分钟比较。
+
+在超市右栏点原料旁的「自」可选择自动、传送带、配送箱或物流塔。「自」表示跟随预设。需要店内生产时，选「自制」或点「×」。直采原料和需要专用产线的材料会提示限制。逐项指定的入口优先于整体预设，可从预设菜单清除。混接的配送箱按同星 30 米估算运力。物流塔每店最多三座。逐项指定的超市配置使用 FC13，旧版插件无法打开，原生蓝图格式不变。
 
 用左侧「清单」保存或读取目标和公共设置，路径为 `BepInEx/config/FactoryCompass/Production.fcw`。保存会更新这一份本机清单，读取会替换当前工作区。新版清单可以读取第一步的旧文件，缺少配方的物品会跳过并提示。逐项进料和配方请随实际图纸保存。
 
@@ -220,9 +224,13 @@ pwsh -NoProfile -File .\test\ShopSaveHookChecks.ps1 -GameRoot $game
 pwsh -NoProfile -File .\test\LineMeterChecks.ps1 -GameRoot $game
 pwsh -NoProfile -File .\test\UiChecks.ps1
 pwsh -NoProfile -File .\test\ShopWorkbenchChecks.ps1
+pwsh -NoProfile -File .\test\ShopRouteLevelChecks.ps1 -GameRoot $game
 pwsh -NoProfile -File .\test\ProductionWorkspaceChecks.ps1
 # $fixture 为本机原版配方 TSV 快照的路径，与 Benchmark.ps1 的参数相同
 pwsh -NoProfile -File .\test\DualTargetChecks.ps1 -GameRoot $game -Fixture $fixture
+pwsh -NoProfile -File .\test\ShopEquipmentChecks.ps1 -GameRoot $game -Fixture $fixture
+pwsh -NoProfile -File .\test\ShopPortChecks.ps1 -GameRoot $game -Fixture $fixture
+pwsh -NoProfile -File .\test\ShopCombinationChecks.ps1 -GameRoot $game -Fixture $fixture -Mixed -SixHourProbe -Report "$env:TEMP\shop-combinations.tsv"
 ```
 
 [定位与诊断验收记录](test/FactoryLocator.md)列出分项结果和实机场景。诊断测试用游戏组件、事件与临时站点文件验证建造生命周期、跨存档、分群、周期采样、缺货和堵塞条件。UI 规则检查验证入口和重绘边界。以上命令不会启动游戏或安装插件。实际蓝图拖放、多座超市切换、存读档、抵达异星后的标记、界面排版与超大存档的帧耗需在游戏中复核。

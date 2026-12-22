@@ -49,10 +49,12 @@ namespace FactoryCompass {
             return string.Join(",",items.OrderBy(p=>p).Select(p=>p.ToString()).ToArray());
         }
         public string Encode(){
-            bool v11=Ports.Count>0||Matrix;
+            bool v13=!Factory&&Ports.Count>0;
+            if(v13)CheckShopPorts();
+            bool v11=Factory&&Ports.Count>0||Matrix;
             if(Matrix&&(!Factory||Refill||Choice!="JB7"||Orders.Count!=1))throw new InvalidDataException("矩阵配置需要单页产线");
-            if(v11&&(!Factory||ShopRecipes.Count>0))throw new InvalidDataException("逐项进料只能用于产线");
-            bool v10=v11||ShopRecipes.Count>0;
+            if(v11&&(!Factory||ShopRecipes.Count>0))throw new InvalidDataException("产线接入与超市配方不能混用");
+            bool v10=v13||v11||ShopRecipes.Count>0;
             bool v9=v10||AirBridge||SprayRecipes!=null||KeepOrder||KeepLanes||MixedBelts||Rates.Values.Any(v=>v!=Math.Truncate(v));
             bool v8=v9||DockStack>1||DockWarper||Fractionate||LoopRecipe>0;
             bool advanced=v8||Narrow||SelfSpray;
@@ -61,11 +63,18 @@ namespace FactoryCompass {
             bool ports=network||Outlet!=0;
             bool live=ports||BeltTier>0||ArmTier>0;
             bool extra=live||Factory||Variant!=0||Height!=0||Spray!=0||Recipes.Count>0||Machines.Count>0;
-            string raw=string.Join("|",new[]{Matrix?"FC12":v11?"FC11":v10?"FC10":v9?"FC9":v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
+            string raw=string.Join("|",new[]{v13?"FC13":Matrix?"FC12":v11?"FC11":v10?"FC10":v9?"FC9":v8?"FC8":advanced?"FC7":layout?"FC6":network?"FC5":ports?"FC4":live?"FC3":extra?"FC2":"FC1",Tier.ToString(),Mode.ToString(),Shape.ToString(),Feed.ToString(),Goal.ToString(),
                 External?"1":"0",UsePlanet?"1":"0",Refill?"1":"0",Choice,Show(Orders),Show(Limits),Show(Rates),Show(Buy),Show(Confirmed)});
             string encoded=!extra?raw:raw+"|"+(Factory?1:0)+"|"+Spray+"|"+Grade+"|"+Variant+"|"+Height+"|"+Show(Machines)+"|"+Show(Recipes)+(live?"|"+BeltTier+"|"+ArmTier:"")+(ports?"|"+Outlet:"")+(network?"|"+Routing+"|"+Grid:"")+(layout?"|"+Dock+"|"+RowSpan+"|"+SiteWidth+"|"+SiteHeight+"|"+(Cluster?1:0)+"|"+(Reverse?1:0)+"|"+Show(Trade.Where(k=>k.Value>0).ToDictionary(k=>k.Key,k=>k.Value))+"|"+DockSide:"")+(advanced?"|"+(Narrow?1:0)+"|"+(SelfSpray?1:0):"")+(v8?"|"+DockStack+"|"+(DockWarper?1:0)+"|"+(Fractionate?1:0)+"|"+LoopRecipe:"")+(v9?"|"+(SprayRecipes==null?"*":Show(SprayRecipes))+"|"+(KeepOrder?1:0)+"|"+(KeepLanes?1:0)+"|"+(MixedBelts?1:0)+"|"+(AirBridge?1:0):"");
+            if(v13)return encoded+"|"+Show(ShopRecipes)+"|"+Show(Ports);
             if(v11)return encoded+"|"+Show(Ports)+"|"+DeliveryMetres+"|"+(SenderDispatch?1:0)+(Matrix?"|5":"");
             return v10?encoded+"|"+Show(ShopRecipes):encoded;
+        }
+        void CheckShopPorts(){
+            if(Factory||Choice.Length!=3||!"PJS".Contains(Choice[0])||!"BD".Contains(Choice[1])||
+                !"89".Contains(Choice[2])||Ports.Count==0||
+                Ports.Any(p=>p.Key<1||p.Key>65535||Orders.ContainsKey(p.Key)||p.Value<1||p.Value>3))
+                throw new InvalidDataException("超市逐项接入配置有误");
         }
         static int Number(string raw,int low,int high){
             int n;
@@ -87,9 +96,10 @@ namespace FactoryCompass {
         public static PlanSpec Parse(string raw){
             if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
             var t=raw.Split('|');
+            bool v13=t.Length==48&&t[0]=="FC13";
             bool v12=t.Length==50&&t[0]=="FC12"&&t[49]=="5";
             bool v11=v12||t.Length==49&&t[0]=="FC11";
-            bool v10=v11||t.Length==47&&t[0]=="FC10";
+            bool v10=v13||v11||t.Length==47&&t[0]=="FC10";
             bool v9=v10||t.Length==46&&t[0]=="FC9";
             bool v8=v9||(t.Length==40||t.Length==41)&&t[0]=="FC8";
             bool advanced=v8||t.Length==37&&t[0]=="FC7";
@@ -129,9 +139,10 @@ namespace FactoryCompass {
                     p.DeliveryMetres=Number(t[47],1,650);
                     p.SenderDispatch=Number(t[48],0,1)==1;
                 }else if(v10){
-                    if(p.Factory||p.Choice.Length!=3||!"89".Contains(p.Choice[2])||t[46].Length==0)
+                    if(p.Factory||p.Choice.Length!=3||!"89".Contains(p.Choice[2])||!v13&&t[46].Length==0)
                         throw new InvalidDataException("超市配方配置有误");
                     p.ShopRecipes=Pairs(t[46],65535);
+                    if(v13){p.Ports=Pairs(t[47],3);p.CheckShopPorts();}
                 }
                 if(live){p.BeltTier=Number(t[22],0,3);p.ArmTier=Number(t[23],0,4);}
             }

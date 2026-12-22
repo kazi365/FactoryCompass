@@ -102,6 +102,56 @@ namespace FactoryCompass {
     /*Clear*/
     /*Open*/
     static void Need(bool ok,string reason){if(!ok)throw new Exception(reason);}
+    void TestShopGroups(){
+      int iron=GameIds.IronIngot,copper=GameIds.CopperIngot,other=GameIds.Gear;
+      var metals=new[]{iron,copper};
+      Need(!shopWideRoute&&shopHighFirst,"default route size and order");
+      shopWideRoute=true;shopHighFirst=false;shopTab=1;shopFocus=iron;
+      shopRecipes[GameIds.SiliconOre]=RecipeIds.SiliconFromStone;
+      shopSelf.UnionWith(metals);
+      shopFolded.UnionWith(new[]{iron,copper,other});
+      SetShopGroup(new int[0],id=>true,true);
+      Need(refreshes==0&&shopUndo==null&&shopFocus==iron&&shopFolded.Count==3,"empty group changed the route");
+      SetShopGroup(metals,id=>true,false);
+      Need(refreshes==1&&buy.SetEquals(metals)&&shopSelf.Count==0&&shopFocus==0,"group import must replan once");
+      Need(shopFolded.SetEquals(new[]{other})&&shopUndo!=null,"group edit changed unrelated branches");
+      shopWideRoute=false;shopHighFirst=true;shopTab=0;
+      ChangeShopRoute(shopUndo,true);
+      Need(refreshes==2&&shopUndo==null&&buy.Count==0&&shopSelf.SetEquals(metals),"undo did not restore both metals");
+      Need(shopWideRoute&&!shopHighFirst&&shopTab==1&&shopFocus==0&&shopFolded.SetEquals(new[]{iron,copper,other}),
+           "undo lost size, order, tab or folds, or kept a stale focus");
+
+      SetShopGroup(metals,id=>true,false);
+      SetShopGroup(metals,id=>false,false);
+      Need(refreshes==4&&shopSelf.SetEquals(metals)&&buy.Count==0,"group make must replan once");
+      var previous=shopUndo;
+      deferred=true;
+      SetShopGroup(new[]{iron,copper,other},id=>id!=copper,true);
+      Need(refreshes==5&&shopSearch!=null&&shopFolded.Count==0&&buy.SetEquals(new[]{iron,other})&&
+           shopSelf.SetEquals(new[]{copper}),"mixed preset must update all levels in one request");
+      shopWideRoute=false;shopHighFirst=true;
+      shopSearch.Rejected("模拟批量调整失败");
+      Need(refreshes==6&&shopSearch==null&&shopResult!=null&&notice.Contains("已保留原路线"),"rejection did not restore preview once");
+      Need(shopUndo==previous&&shopWideRoute&&!shopHighFirst&&shopFolded.SetEquals(new[]{other})&&
+           shopSelf.SetEquals(metals)&&buy.Count==0&&ShopRecipe(GameIds.SiliconOre)==RecipeIds.SiliconFromStone,
+           "preset rejection lost prior route or undo");
+      ChangeShopRoute(shopUndo,true);
+      Need(refreshes==7&&buy.SetEquals(metals)&&shopSelf.Count==0,"previous group undo lost after rejection");
+      SetShopPort(iron,1);SetShopPort(copper,3);
+      SetShopPort(other,2);
+      Need(shopPorts.Count==3&&buy.SetEquals(metals),"port edits should not overwrite manual purchases");
+      SetShopFeed(copper,false);
+      Need(shopSelf.Contains(copper)&&!shopPorts.ContainsKey(copper)&&!buy.Contains(copper),"self supply retains a port");
+      ChangeShopRoute(shopUndo,true);
+      Need(shopPorts[copper]==3&&buy.Contains(copper)&&!shopSelf.Contains(copper),"port and source undo");
+      deferred=true;SetShopPort(other,1);shopSearch.Rejected("模拟混接失败");
+      Need(shopPorts[other]==2&&shopPorts[copper]==3,"rejected mix changed the shop");
+      SetShopPort(copper,0);Need(buy.Contains(copper)&&!shopPorts.ContainsKey(copper),"auto loses prior purchase");
+      SetShopPort(0,0);Need(shopPorts.Count==0&&buy.SetEquals(metals),"bulk clear removes purchases");
+      SetShopPort(iron,3);SetShopFeed(0,false);Need(!ShopEdited,"reset route retained ports");
+      Console.WriteLine("PASS mixed port overrides, clear, auto, self supply, undo and rejection rollback");
+      Console.WriteLine("PASS group sourcing, single refresh, expanded view and order undo, rejected preset rollback");
+    }
     void Test(){
       int product=GameIds.BeltI,source=GameIds.SiliconOre,recipe=RecipeIds.SiliconFromStone;
       mallUi.Basket.Add(product,1);
@@ -144,12 +194,14 @@ namespace FactoryCompass {
       Need(!ShopEdited&&shopGear==original&&wideShopTowers,"reset routing affected equipment");
       Console.WriteLine("PASS route callbacks: 6 routes, tower spacing, focus, sourcing, recipe, undo, async rejection rollback, restore automatic");
       SetShopFeed(source,false);ChooseShopRecipe(source,recipe);shopMode=4;shopView=1;shopTab=1;
+      shopWideRoute=true;shopHighFirst=false;
       for(int i=0;i<3;i++){page=Page.Choose;OpenPlanning();}
       Need(shopGear==original&&shopGear.Belt==2&&shopGear.Arm==4&&shopGear.Machines[0]==GameIds.AssemblerIII&&TargetFor(product,true)==6000&&shopView==1&&shopTab==1,"picker return");
       StartTemporary();
-      Need(!shopGear.Manual&&mallUi.Basket.Count==0&&shopRecipes.Count==0&&shopMode==0,"temporary isolation");
+      Need(!shopGear.Manual&&mallUi.Basket.Count==0&&shopRecipes.Count==0&&shopMode==0&&!shopWideRoute&&shopHighFirst,"temporary isolation");
       shopGear.Belt=3;mallUi.Basket[GameIds.WindTurbine]=1;
       RestoreBasket();
+      Need(shopWideRoute&&!shopHighFirst,"temporary order lost route size or sorting");
       Need(shopGear==original&&shopGear.Belt==2&&shopMode==4&&shopRecipes[source]==recipe&&shopSelf.Contains(source)&&shopView==1&&TargetFor(product,true)==6000&&mallUi.Basket.Count==1&&mallUi.Basket.ContainsKey(product),"temporary recovery");
       var spec=new PlanSpec{Choice="JB8",Refill=true,Orders=mallUi.Basket,BeltTier=1,ArmTier=2,Dock=2,Narrow=true};
       spec.Machines[GameIds.AssemblerI]=GameIds.AssemblerII;spec.ShopRecipes[source]=recipe;
@@ -158,6 +210,6 @@ namespace FactoryCompass {
       Console.WriteLine("PASS persistence: 3 picker returns, isolated temporary order and restore, saved FC10 intent");
       Console.WriteLine("Offline state transitions. Pointer dispatch, text rendering and planner jobs simulated.");
     }
-    public static int Main(){try{new Interactions().Test();return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}
+    public static int Main(){try{new Interactions().Test();new Interactions().TestShopGroups();return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}
   }
 }

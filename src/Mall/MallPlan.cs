@@ -73,7 +73,7 @@ namespace FactoryCompass {
             set {shopMachines=value==null?null:new Dictionary<int,int>(value);}
         }
         internal bool PreferShopTech=false;
-        internal const int ParallelDepot=-1,StraightShop=-2,SplitBranches=-3;
+        internal const int ParallelDepot=-1,StraightShop=-2,SplitBranches=-3,PairShelves=-4;
         internal const int SplitSilicon=SplitBranches; // previous diagnostic name
         internal int ShopPairedStage,ShopPairedCount;
         internal int ShopPattern; // 0 clustered, 1..4 facing pairs
