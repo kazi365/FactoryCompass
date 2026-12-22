@@ -303,7 +303,7 @@ namespace FactoryCompass {
             ButtonAt(body,"就近选取",32,519,134,44,()=>{a.Nearby(GameMain.mainPlayer.position);RefreshMonitor();},0,13);
             ButtonAt(body,"重新采样",175,519,127,44,()=>{a.Reset();RefreshMonitor();},0,13);
             ButtonAt(body,"工厂诊断",310,519,125,44,OpenScan,0,13);
-            ButtonAt(body,"补差额",445,519,135,44,gap?(Action)(()=>Gap(id,target-actual)):null,gap?1:4,14);
+            ButtonAt(body,"规划补产",445,519,135,44,gap?(Action)(()=>Gap(id,target-actual)):null,gap?1:4,14);
             ButtonAt(body,"返回建造",675,516,196,49,ResumeJob,2,15);
         }
     }

@@ -35,29 +35,29 @@ namespace FactoryCompass {
         static string GroupName(int g){
             return g==-3?"各阶段精选":g==-1?"当前阶段":Catalog.Group(g);
         }
-        void GroupButton(RectTransform host,int y,string label,int count,bool on,Action select){
-            var cell=Round(host,0,y,host.sizeDelta.x,32,on?Selected:Panel,5);
-            if(on)Tile(cell,0,4,3,24,Teal);
+        void GroupButton(RectTransform host,int y,string label,int count,bool on,Action select,int tall=32){
+            var cell=Round(host,0,y,host.sizeDelta.x,tall,on?Selected:Panel,5);
+            if(on)Tile(cell,0,4,3,tall-8,Teal);
             string shortName=label.Length<=7?label:label.Substring(0,6)+"…";
-            Label(cell,shortName,10,0,host.sizeDelta.x-56,32,13,on?Teal:Ice);
-            Right(cell,count.ToString(),host.sizeDelta.x-44,0,38,32,12,on?Teal:Mute);
+            Label(cell,shortName,10,0,host.sizeDelta.x-56,tall,13,on?Teal:Ice);
+            Right(cell,count.ToString(),host.sizeDelta.x-44,0,38,tall,12,on?Teal:Mute);
             if(shortName!=label)HintOn(cell,label);
             ActionOn(cell,select);
         }
         void LibraryFilters(int stage,bool searching){
             int[] shown=catalog.HasStages?GroupsShown:LocalGroups;
-            var side=Box(body,"Categories",20,117,151,507);
+            var side=Box(body,"Categories",20,115,151,458);
             for(int j=0;j<shown.Length;j++){
                 int g=shown[j],id=g==-1?stage:g;
                 int count=catalog.All.Count(e=>g==-2?stars.Contains(e.Key):g==-3?!e.Custom&&Basic.Contains(e.Id):g==0||e.Group==id);
-                int y=j*36+(j>=3?6:0)+(j>=12?6:0);
-                GroupButton(side,y,GroupName(g),count,!searching&&bookFolder==""&&g==group,()=>SelectGroup(g));
+                int y=j*32+(j>=3?6:0)+(j>=12?6:0);
+                GroupButton(side,y,GroupName(g),count,!searching&&bookFolder==""&&g==group,()=>SelectGroup(g),29);
             }
             if(catalog.HasStages||catalog.Folders.Count==0)return;
             var folders=catalog.Folders.ToArray();
-            Tile(side,0,119,151,1,LineC);
-            Label(side,"本地文件夹",6,128,142,28,12,Mute);
-            Rows(side,"book-folders",0,161,151,346,folders.Length,36,(row,i)=>{
+            Tile(side,0,108,151,1,LineC);
+            Label(side,"本地文件夹",6,115,142,28,12,Mute);
+            Rows(side,"book-folders",0,146,151,312,folders.Length,36,(row,i)=>{
                 string folder=folders[i].Key;
                 GroupButton(row,0,folder,folders[i].Value,!searching&&bookFolder==folder,()=>SelectGroup(0,folder));
             },false);
@@ -79,18 +79,18 @@ namespace FactoryCompass {
             else if(stageList)found=found.OrderByDescending(e=>Basic.Contains(e.Id)).ToList();
             Header("蓝图库",found.Count+" / "+catalog.All.Count+" 张");
             ButtonAt(body,"刷新",20,69,151,33,Refresh,0,13);
-            CompactSearch(bookSearch,661,69,68,33);
+            CompactSearch(bookSearch,502,69,62,33);
             if(stageList){
-                Options(body,885,69,207,33,new[]{"精选","本阶段全部"},slim?0:1,k=>{slim=k==0;Top("books");Dirty();},13);
-            }else Right(body,searching?"全部分类中搜索":bookFolder!=""?bookFolder:GroupName(group),760,69,329,33,13,Blue);
-            Tile(body,182,68,1,553,LineC);
+                Options(body,677,69,207,33,new[]{"精选","本阶段全部"},slim?0:1,k=>{slim=k==0;Top("books");Dirty();},13);
+            }else Right(body,searching?"全部分类中搜索":bookFolder!=""?bookFolder:GroupName(group),576,69,308,33,13,Blue);
+            Tile(body,182,68,1,505,LineC);
             LibraryFilters(stage,searching);
             bool intro=stageList&&found.Count<=9;
             if(intro){
-                Label(body,Catalog.Group(current)+"   ·   "+Catalog.Tips[current],196,111,884,38,13,Blue);
+                Label(body,Catalog.Group(current)+"   ·   "+Catalog.Tips[current],196,111,688,38,13,Blue);
             }
             int columns=intro?1:2,pitch=intro?51:34;
-            Grid(body,"books",194,intro?156:115,898,intro?460:510,found.Count,columns,pitch,(slot,i,w)=>{
+            Grid(body,"books",194,intro?156:115,690,intro?417:458,found.Count,columns,pitch,(slot,i,w)=>{
                 Entry e=found[i];int h=pitch-3;
                 var r=Round(slot,0,0,w,h,e==pick?Selected:RowTone(i/columns),5);
                 ActionOn(r,()=>GoToBook(e));
@@ -101,20 +101,20 @@ namespace FactoryCompass {
                 if(intro){
                     Title(r,e.Title,43,2,w-203,23,15);
                     Label(r,string.IsNullOrWhiteSpace(e.Hint)?e.Role:e.Hint,43,24,w-203,21,12,Mute);
-                }else Label(r,e.Title,35,0,w-136,h,13,stars.Contains(e.Key)?Teal:Ice);
-                Right(r,status,w-(intro?164:99),0,intro?123:91,h,12,!World.Playing?Mute:status=="建筑已齐"?Teal:Gold);
+                }else Label(r,e.Title,35,0,w-124,h,13,stars.Contains(e.Key)?Teal:Ice);
+                Right(r,status,w-(intro?164:87),0,intro?123:81,h,12,!World.Playing?Mute:status=="建筑已齐"?Teal:Gold);
                 if(intro)Arrow(r,w-17,h*.5f,Blue);
             });
             if(found.Count==0){
                 if(!searching&&group==0&&catalog.All.Count==0){
-                    Center(body,"还没有本地蓝图",211,235,850,45,18,Ice,true);
-                    Center(body,"可在产线规划中保存蓝图，或把蓝图文本放入游戏的蓝图目录后点击刷新。",211,287,850,43,14,Mute);
+                    Center(body,"还没有本地蓝图",194,215,690,45,18,Ice,true);
+                    Center(body,"可在产线规划中保存蓝图，或把蓝图文本放入游戏的蓝图目录后点击刷新。",194,267,690,43,14,Mute);
                     return;
                 }
                 string hint=group==-2&&!searching?"在蓝图详情中点「收藏」就能在这里看到。":group==99&&!searching?
                     "在产线规划或建筑超市里保存蓝图后，就能在这里找到。":"没有匹配的蓝图";
-                Center(body,hint,210,247,850,69,15,Mute);
-                ButtonAt(body,intro&&slim?"查看本阶段全部":"浏览全部",555,325,177,35,delegate{if(intro&&slim){slim=false;Top("books");Dirty();}else SelectGroup(0);},1,13);
+                Center(body,hint,194,227,690,69,15,Mute);
+                ButtonAt(body,intro&&slim?"查看本阶段全部":"浏览全部",450,305,177,35,delegate{if(intro&&slim){slim=false;Top("books");Dirty();}else SelectGroup(0);},1,13);
             }
         }
         int ProductOf(Entry e) {

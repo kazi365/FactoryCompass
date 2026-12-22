@@ -31,7 +31,7 @@ namespace FactoryCompass {
         }
         static Color RowTone(int index){return index%2==0?Panel:C(0x102036);}
         bool MallGoals {get{return page==Page.Goals&&!lineUi.FactoryMode;}}
-        bool Broad {get{return MallGoals||page==Page.Calc||page==Page.Products||page==Page.Choose||page==Page.Library||page==Page.Enlarge;}}
+        bool Broad {get{return MallGoals||page==Page.Calc||page==Page.Enlarge;}}
         readonly Dictionary<string,float> offsets=new Dictionary<string,float>();
         void Top(string key){offsets.Remove(key);}
         void Header(string title,string detail=""){
@@ -44,6 +44,12 @@ namespace FactoryCompass {
                 Title(body,"工厂监测",114,5,208,25,19);
                 Label(body,detail,114,29,211,23,12,Mute);
                 TabStrip(body,331,8,445,47,new[]{"工厂诊断","星球供需","施工验收","科技建议"},(int)diagnosticsUi.Tab,SwitchMonitor);
+                return;
+            }
+            if(page==Page.Locate){
+                Title(body,"查找",114,detail==""?16:5,208,25,19);
+                Label(body,detail,114,29,211,23,12,Mute);
+                TabStrip(body,331,8,223,47,new[]{"查找物品","定位超市"},locatingShops?1:0,SwitchLocator);
                 return;
             }
             Title(body,MallGoals?"生产规划":title,115,8,MallGoals?220:412,42,23);

@@ -179,22 +179,41 @@ namespace FactoryCompass {
             var scan=new FactoryScan();scan.Read(f,0);scan.Read(f,60);
             Check(!scan.Rows.Any(),"transient samples suppressed");
             scan.Read(f,120);scan.Read(f,120);
-            Check(scan.Rows.Count(x=>x.Kind==Fault.Matrix&&x.Count==2&&x.Item==6002)==1,"two labs missing red matrix");
             Check(scan.Rows.Count(x=>x.Group==4)==3&&scan.Samples==3,"independent tower symptoms, paused ticks");
+            Check(!scan.Settled&&!scan.Rows.Any(x=>x.Kind==Fault.Matrix||x.Kind==Fault.Blocked),
+                "a pause between two batches is not a fault");
+            for(int t=180;t<600;t+=60)scan.Read(f,t);
+            Check(!scan.Settled&&!scan.Rows.Any(x=>x.Kind==Fault.Matrix||x.Kind==Fault.Blocked),"flow signals must last ten seconds");
+            scan.Read(f,600);
+            Check(scan.Settled&&scan.Seconds==10&&scan.Samples==11,"ten seconds observed");
+            Check(scan.Used.SetEquals(new[]{GameIds.IronIngot,6001,6002}),"recipe inputs and researched matrices are in use");
+            Check(scan.Rows.Count(x=>x.Kind==Fault.Matrix&&x.Count==2&&x.Item==6002)==1,"two labs missing red matrix");
             Check(scan.Rows.Single(x=>x.Kind==Fault.Blocked).Item==GameIds.Hydrogen,"blocked co-product, not first output");
-            Check(!scan.Due(f,120)&&scan.Due(f,180),"paused frames do not schedule a new diagnostic sample");
+            Check(!scan.Due(f,600)&&scan.Due(f,660),"paused frames do not schedule a new diagnostic sample");
             var next=new FactoryScan();
             sys.assemblerPool[1].speed=2;
             int work=0;
-            foreach(var step in next.Sample(f,180,scan))work++;
+            foreach(var step in next.Sample(f,660,scan))work++;
             var trouble=DiagnosticPriority.Rank(next.Observations,next.ProducerCounts,false,id=>false);
-            Check(work>2&&scan.Samples==3&&next.Samples==4&&trouble.Single(x=>x.Kind==Fault.Blocked).Lost==144,
+            Check(work>2&&scan.Samples==11&&next.Samples==12&&trouble.Single(x=>x.Kind==Fault.Blocked).Lost==144,
                 "time-sliced snapshot, actual speed and co-product loss");
             Check(scan.MissingWarper(GameIds.IronIngot).Entity==2&&scan.MissingWarper(GameIds.Gear)==null,"warper must match input");
             tr.stationPool[1].storage[0].count=20;
             Check(scan.MissingWarper(GameIds.IronIngot)==null,"do not blame a stocked station");
             tr.stationPool[1].storage[0].count=0;
-            scan.Read(f,5000);Check(scan.Samples==1&&!scan.Rows.Any(),"do not reuse stale observations");
+            // Walk to the marked machine, repair one of the labs, come back.
+            sys.labPool[1].matrixServed[1]=2;
+            Check(scan.Recent(f,5000)&&!scan.Recent(f,599)&&!scan.Recent(Empty<PlanetFactory>(),5000),"findings belong to one factory and moment");
+            scan.Read(f,5000);
+            Check(scan.Samples==12&&scan.Seconds==15&&scan.Rows.Single(x=>x.Kind==Fault.Matrix).Count==1&&
+                scan.Rows.Any(x=>x.Kind==Fault.Blocked),"keep what still holds, drop what was repaired, count no absence");
+            sys.labPool[1].matrixServed[1]=0;
+            scan.Read(f,50000);Check(scan.Samples==1&&!scan.Settled&&!scan.Rows.Any(),"do not reuse stale observations");
+            Check(!scan.Exports.Any(),"a demand slot sends nothing out");
+            var bins=tr.stationPool[1].storage;bins[0].localLogic=ELogisticStorage.Supply;bins[0].max=100;bins[0].count=99;
+            scan.Read(f,50060);Check(scan.Exports.SetEquals(new[]{GameIds.IronIngot}),"a tower with room for more to send out");
+            bins[0].count=100;scan.Read(f,50120);Check(!scan.Exports.Any(),"a full tower wants no more");
+            bins[0].localLogic=ELogisticStorage.Demand;bins[0].max=bins[0].count=0;
             Check(DiagnosticClosedLoop.BlockedProduct(recipe,new[]{0,38},100,ERecipeType.Refine)==0&&
                   DiagnosticClosedLoop.BlockedProduct(recipe,new[]{0,39},99,ERecipeType.Refine)==0,"not blocked before completion or limit");
             Check(DiagnosticClosedLoop.BlockedProduct(recipe,new[]{99,99},100,ERecipeType.Smelt)==GameIds.Hydrogen,"smelting stock plus batch limit");
@@ -244,6 +263,49 @@ namespace FactoryCompass {
             rows[6].Hits=3;
             var grid=DiagnosticPriority.Rank(rows,producers,true,id=>true);
             Check(grid.Single(i=>i.Kind==Fault.Grid).Entities.SequenceEqual(new[]{8})&&!grid.Any(i=>i.Kind==Fault.Unpowered),"one card per grid issue");
+        }
+        // Eight of ten machines run. The last two on the belt wait for item 2.
+        static void Surplus(){
+            var rows=new List<Observation>{
+                new Observation{Kind=Fault.Input,Group=2,Hits=3,Entity=9,Product=5,Item=2,Lost=60,Outputs=new[]{5,6}},
+                new Observation{Kind=Fault.Input,Group=2,Hits=3,Entity=10,Product=5,Item=2,Lost=60,Outputs=new[]{5,6}},
+                new Observation{Kind=Fault.Warper,Group=4,Hits=3,Entity=20,Product=30,Item=31}};
+            var made=new Dictionary<int,int>{{5,10},{6,10}};
+            var used=new HashSet<int>{5};var exports=new HashSet<int>{7};
+            Func<List<FocusIssue>> rank=()=>DiagnosticPriority.Rank(rows,made,false,id=>false,used,exports);
+            Func<FocusIssue> iron=()=>rank().Single(i=>i.Item==2);
+            Check(iron().Spare&&iron().Total==10&&iron().Entities.Count==2&&iron().Lost==0&&rank().Last().Item==2,
+                "surplus machines claim no lost output and rank last");
+            used.Remove(5);
+            Check(!iron().Spare&&iron().Total==10&&iron().Lost==120,"rockets and sails have no visible consumer, so do not call them surplus");
+            used.Add(6);
+            Check(iron().Spare,"a co-product can be the one in use");
+            used.Add(5);
+            foreach(int wanted in new[]{5,6}){
+                rows.Add(new Observation{Kind=Fault.Input,Group=2,Hits=2,Entity=40,Product=50,Item=wanted});
+                Check(!iron().Spare&&iron().Lost==120&&rank()[0].Item==2,"a waiting consumer of either product makes it a bottleneck");
+                rows[3].Hits=1;
+                Check(iron().Spare,"a consumer pausing in one sample does not");
+                rows.RemoveAt(3);
+                exports.Add(wanted);
+                Check(!iron().Spare&&iron().Lost==120,"a tower with room for more to send out does");
+                exports.Remove(wanted);
+            }
+            for(int id=1;id<=8;id++)rows.Add(new Observation{Kind=Fault.Input,Group=2,Hits=1,Entity=id,Product=5,Item=2});
+            Check(iron().Spare,"running machines that pause in one sample still run");
+            foreach(var row in rows)row.Hits=Math.Max(row.Hits,2);
+            Check(!iron().Spare,"machines that stop are counted before they are confirmed");
+            rows.RemoveRange(3,8);
+            rows.Add(new Observation{Kind=Fault.Other,Group=4,Hits=1,Entity=41,Product=5,Item=5});
+            Check(!iron().Spare,"an empty delivery box also needs the product");
+            rows[3]=new Observation{Kind=Fault.GeneratorFuel,Group=1,Hits=1,Entity=42,Product=60,Item=5};
+            Check(!iron().Spare,"so does a generator without fuel");
+            rows.RemoveAt(3);
+            for(int id=1;id<=8;id++)rows.Add(new Observation{Kind=Fault.Unpowered,Group=1,Hits=1,Entity=id,Product=5,Item=5});
+            Check(!iron().Spare,"machines without power are not running");
+            rows.RemoveRange(3,8);
+            for(int id=1;id<=8;id++)rows.Add(new Observation{Kind=Fault.Input,Group=2,Hits=3,Entity=id,Product=5,Item=2,Lost=60});
+            Check(!iron().Spare&&iron().Total==10&&iron().Entities.Count==10&&iron().Lost==600,"a stopped line is never surplus");
         }
         static void Flights(){
             var target=Station();var source=Station();
@@ -310,7 +372,7 @@ namespace FactoryCompass {
         }
         public static void Run(){
             checks=0;Power();Shortage();Logistics();ScanAndLine();
-            Priority();Flights();Locations();Clustering();Impact();
+            Priority();Surplus();Flights();Locations();Clustering();Impact();
             Console.WriteLine("Diagnostic closed loop OK, {0} assertions",checks);
         }
     }

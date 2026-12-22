@@ -82,7 +82,9 @@ namespace FactoryCompass {
                 string help=r.Use>r.Make&&donor!=null?"可查 "+donor.Name+" 供应库存 "+donor.Supply:"星际供应库存 "+r.Supply+"    需求站现货 "+r.Request;
                 Label(row,"产 "+r.Make+"     耗 "+r.Use+"     净 "+(r.Make-r.Use),265,0,342,22,13,r.Use>r.Make?Gold:Teal);
                 Label(row,help,265,21,343,21,12,Mute);
-                if(planner.Recipes.ContainsKey(r.Item))ButtonAt(row,"试算",616,6,94,31,delegate{Gap(r.Item,Math.Max(1,Math.Abs(r.Use-r.Make)));},0,15);
+                if(planner.Recipes.ContainsKey(r.Item))ButtonAt(row,r.Use>r.Make?"规划补产":"规划产线",616,6,94,31,delegate{
+                    if(r.Use>r.Make)Gap(r.Item,r.Use-r.Make);else ToProduct(r.Item);
+                },0,14);
                 ButtonAt(row,"指路",717,6,100,31,delegate{if(World.Playing){GameMain.mainPlayer.navigation.indicatorAstroId=r.Planet;Hide();}},1,15);
             });
             if(rows.Count==0)Center(body,World.Playing?"暂无匹配记录，请更换筛选条件。":"进入存档后可查看各个已建厂星球的产销。",40,203,824,145,18,Mute);
@@ -114,7 +116,7 @@ namespace FactoryCompass {
             var intent=PlanSpec.Parse(job.Spec);
             if((job.Pages.Single||job.Pages.Modular)&&!job.Pages.IntegratedMall&&!intent.Refill){PlantMonitor(intent);return;}
             Label(body,(job.Pages.IntegratedMall?"一体超市":"已标记 "+job.Done.Count+" / "+job.Pages.Level.Count+" 张")+"    ·    "+(intent.Refill?"看全星库存":"看本星相对建造前的产量变化"),34,69,811,36,14,Blue);
-            DiagnosisBar(PlanetCause(),106,"暂无本星持续异常。");
+            DiagnosisBar(PlanetCause(),106,NoCause("暂无本星持续异常。"));
             Rows(body,"watch",32,148,840,285,diagnosticsUi.WatchList.Count,40,(host,i)=>{
                 var r=diagnosticsUi.WatchList[i];int id=r.Item;
                 long prior=0;diagnosticsUi.Baseline.TryGetValue(id,out prior);long now=intent.Refill?r.Inventory:r.Make-prior;
@@ -126,7 +128,7 @@ namespace FactoryCompass {
                 string deviation=goal>0?DiagnosticClosedLoop.Deviation(now,goal).ToString("+0.0%;-0.0%;0.0%"):"—";
                 Label(row,"目标 "+Num(goal)+(intent.Refill?"    库存 ":"    增量 ")+now+"   "+deviation,194,0,248,37,13,now>=goal?Teal:Gold);
                 Label(row,"本星产 / 耗  "+r.Make+" / "+r.Use,445,0,159,37,12,Mute);
-                if(now<goal&&!intent.Refill)ButtonAt(row,"补差额",608,4,97,29,()=>Gap(id,goal-Math.Max(0,now)),0,15);
+                if(now<goal&&!intent.Refill)ButtonAt(row,"规划补产",608,4,97,29,()=>Gap(id,goal-Math.Max(0,now)),0,15);
                 ButtonAt(row,"查原因",713,4,100,29,OpenScan,1,15);
             });
             Label(body,"基准为首次打开这套蓝图时的全星产量。旧厂波动、进出口、库存和统计延迟都会影响结果。",35,437,829,49,15,Mute);

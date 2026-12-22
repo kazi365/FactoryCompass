@@ -29,7 +29,7 @@ namespace FactoryCompass {
             Header("批量选择建筑","已选 "+mallUi.Basket.Count+" 种建筑");
             bool query=mallSearch.text.Trim().Length!=0;
             CompactSearch(mallSearch,307,68,60,33);
-            Options(body,382,68,710,33,new[]{"常用","物流","生产","供电","全部","已选 "+mallUi.Basket.Count},query?-1:mallUi.MallGroup,
+            Options(body,382,68,502,33,new[]{"常用","物流","生产","供电","全部","已选 "+mallUi.Basket.Count},query?-1:mallUi.MallGroup,
                 delegate(int k){mallSearch.text="";mallUi.MallGroup=k;Top("choose");Dirty();},13);
             string[] titles={"开局四件","共线七件","基础工厂","物流升级","黄带与分拣器","开局三件"};
             Label(body,"快捷组合",21,111,113,25,14,Ice,UnityEngine.TextAnchor.MiddleLeft,true);
@@ -38,9 +38,10 @@ namespace FactoryCompass {
             foreach(int ix in new[]{4,5,0,1,2,3}){
                 int k=ix;int[] set=PresetItems[k];
                 bool possible=set.Any(id=>IsBuilding(id)&&Available(id));
-                var cell=Round(body,126+162*at++,111,156,51,possible?Strip:Ink,6);
-                Label(cell,titles[k],9,1,137,24,13,possible?Ice:Ghost);
-                for(int j=0;j<set.Length;j++)Icon(cell,set[j],7+j*20,25,20);
+                var cell=Round(body,126+127*at++,111,123,51,possible?Strip:Ink,6);
+                Label(cell,titles[k],9,1,110,24,13,possible?Ice:Ghost);
+                int step=Math.Min(20,111/set.Length);
+                for(int j=0;j<set.Length;j++)Icon(cell,set[j],6+j*step,25+(20-step)/2,step);
                 HintOn(cell,string.Join("、",set.Select(id=>World.Name(id)).ToArray()));
                 if(possible)ActionOn(cell,delegate{
                     PickSet(k);mallSearch.text="";mallUi.MallGroup=4;Top("choose");Dirty();
@@ -48,8 +49,8 @@ namespace FactoryCompass {
             }
             var all=Common.Concat(planner.Recipes.Keys.OrderBy(x=>x)).Distinct()
                 .Where(x=>IsBuilding(x)&&Category(x)).OrderByDescending(x=>Available(x)).ToList();
-            int cols=all.Count>60?6:5;
-            Grid(body,"choose",20,174,1072,396,all.Count,cols,33,(slot,i,w)=>{
+            const int cols=5;
+            Grid(body,"choose",20,174,864,345,all.Count,cols,33,(slot,i,w)=>{
                 int id=all[i];bool on=mallUi.Basket.ContainsKey(id),can=Available(id);
                 var card=Round(slot,0,0,w,31,on?Selected:can?RowTone(i/cols):Ink,5);
                 ActionOn(card,delegate{ToggleBuilding(id);});
@@ -62,14 +63,14 @@ namespace FactoryCompass {
                 string name=World.Name(id);
                 Label(card,name,30,0,w-(on||can?60:78),31,name.Length>=10?12:13,on?Teal:can?Ice:Ghost);
             });
-            if(all.Count==0)Center(body,mallUi.MallGroup==5&&!query?"暂未勾选建筑，可切换到「全部」选择":"没找到建筑，换个名字试试",30,279,1052,89,16,Mute);
-            Tile(body,20,578,1072,1,LineC);
-            ButtonAt(body,"清空勾选",20,591,94,34,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();},0,13);
-            Label(body,"每种建筑勾选一次，生产设备按目标自动安排",136,591,491,34,13,Mute);
+            if(all.Count==0)Center(body,mallUi.MallGroup==5&&!query?"暂未勾选建筑，可切换到「全部」选择":"没找到建筑，换个名字试试",30,279,844,89,16,Mute);
+            Tile(body,20,526,864,1,LineC);
+            ButtonAt(body,"清空勾选",20,538,94,34,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();},0,13);
+            Label(body,"每种建筑勾选一次，生产设备按目标自动安排",130,538,310,34,13,Mute);
             if(choosingShelves||mallUi.Basket.Count>0){
-                Right(body,"一张图，自动接好内部传送带",651,590,241,36,13,Teal);
-                ButtonAt(body,"确认库存清单",905,590,187,36,ConfirmShelfPicker,2,14);
-            }else Right(body,"请至少勾选一种建筑",757,591,329,34,13,Mute);
+                Right(body,"一张图，自动接好内部传送带",445,537,240,36,13,Teal);
+                ButtonAt(body,"确认库存清单",697,537,187,36,ConfirmShelfPicker,2,14);
+            }else Right(body,"请至少勾选一种建筑",555,538,329,34,13,Mute);
         }
         void Setup() {
             Section("调整设备与供料");

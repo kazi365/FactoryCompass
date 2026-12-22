@@ -413,7 +413,6 @@ namespace FactoryCompass {
         }
 
         void RecipeTree(Plan plan){
-            if(lineUi.HideRoute)return;
             int x=lineUi.WideRoute&&lineUi.RouteTab==0?354:1108;
             int width=WorkWidth-x-20;
             var tree=Border(body,x,66,width,597,Panel,LineC,6);

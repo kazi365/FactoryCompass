@@ -99,7 +99,7 @@ namespace FactoryCompass {
 
         bool CheckingSupply(){
             return supplyTrial!=null&&SupplyPreview()&&supplyTrial.Pick==lineUi.Displayed.Pick&&
-                lineUi.RouteTab==1&&!lineUi.HideRoute;
+                lineUi.RouteTab==1;
         }
 
         void ClearSupplyTrial(){
@@ -118,7 +118,7 @@ namespace FactoryCompass {
                 Top("deliveries");
             }
             surveySnapshot=null;
-            lineUi.RouteTab=1;lineUi.HideRoute=false;
+            lineUi.RouteTab=1;
             SelectDelivery(supplyPort);
         }
 
@@ -208,13 +208,14 @@ namespace FactoryCompass {
 
         void SupplyCheckPanel(RectTransform tree){
             var selected=supplyPort;
+            int wide=(int)tree.sizeDelta.x-276;
             var trial=supplyTrial;
             Label(tree,"到带量 / 分",12,46,96,30,14,Ice);
-            ButtonAt(tree,"刷新",103,47,49,28,OpenSupplyCheck,1,12);
-            ButtonAt(tree,"清空",158,47,49,28,()=>{supplyFields.Clear();Dirty();},0,12);
-            ButtonAt(tree,"返回",213,47,50,28,()=>SupplyTab(1),0,12);
+            ButtonAt(tree,"刷新",103+wide,47,49,28,OpenSupplyCheck,1,12);
+            ButtonAt(tree,"清空",158+wide,47,49,28,()=>{supplyFields.Clear();Dirty();},0,12);
+            ButtonAt(tree,"返回",213+wide,47,50,28,()=>SupplyTab(1),0,12);
             var labels=new Dictionary<SupplyTrial.Port,Text>();
-            Rows(tree,"deliveries",11,83,254,116,trial.Ports.Count,29,(row,i)=>{
+            Rows(tree,"deliveries",11,83,254+wide,116,trial.Ports.Count,29,(row,i)=>{
                 var port=trial.Ports[i];float w=row.sizeDelta.x;
                 var r=Round(row,0,0,w,27,port==selected?Selected:RowTone(i),4);
                 Icon(r,port.Item,4,3,20);
@@ -225,35 +226,35 @@ namespace FactoryCompass {
             },false);
             string demand=selected.IsLane?"带口标注 ":"目标需求 ";
             Label(tree,demand+CompactRate(selected.Demand)+"/分"+(selected.Limit>0?
-                "   ·   带宽 "+CompactRate(selected.Limit)+"/分":""),13,202,251,24,12,Blue);
+                "   ·   带宽 "+CompactRate(selected.Limit)+"/分":""),13,202,251+wide,24,12,Blue);
             string hint=selected.Count<=1?"本星产耗只作参考，请填写本线实收量。":
                 selected.IsLane?"黄圈为所选带口，按分路填会清除合计。":"按合计填会清除该原料的分路限量。";
-            Label(tree,hint,13,226,251,23,12,Mute);
-            Tile(tree,13,253,251,1,LineC);
+            Label(tree,hint,13,226,251+wide,23,12,Mute);
+            Tile(tree,13,253,251+wide,1,LineC);
             if(oreSource!=null){
                 var a=oreSource;
                 double per=CurrentPointRate();
                 Label(tree,"普通矿机满电 "+CompactRate(per)+"/分/点，需 "+
-                    OreSource.Points(selected.Demand,per)+" 点",13,258,251,22,12,Ice);
+                    OreSource.Points(selected.Demand,per)+" 点",13,258,251+wide,22,12,Ice);
                 Label(tree,"小矿机 "+a.Miners+" 台，大矿机 "+a.Advanced+" 台，估采 "+CompactRate(a.Extraction)+"/分",
-                    13,280,251,22,12,Ice);
+                    13,280,251+wide,22,12,Ice);
                 Label(tree,"小矿机直出约 "+CompactRate(a.DirectRate)+"/分"+
-                    (a.Limited>0?"，"+a.Limited+" 台带速不足":"，仅计首段"),13,302,251,22,12,a.Limited>0?Gold:Mute);
+                    (a.Limited>0?"，"+a.Limited+" 台带速不足":"，仅计首段"),13,302,251+wide,22,12,a.Limited>0?Gold:Mute);
             }else{
                 Label(tree,"填每分钟送至带头的数量，可用算式。\n合流或分流后请分别核对实际带速。\n本星总量未扣其他线路分走的份额。",
-                    13,255,251,69,12,Mute);
+                    13,255,251+wide,69,12,Mute);
             }
             if(oreHistory!=null)
                 Label(tree,"本星近 1 分钟  产 "+CompactRate(oreHistory.Make)+"  耗 "+CompactRate(oreHistory.Use)+
-                    "   "+oreTime,13,323,251,23,12,Blue);
-            else Label(tree,"暂无本星产耗记录，可直接输入。",13,323,251,23,12,Mute);
-            Tile(tree,13,350,251,1,LineC);
+                    "   "+oreTime,13,323,251+wide,23,12,Blue);
+            else Label(tree,"暂无本星产耗记录，可直接输入。",13,323,251+wide,23,12,Mute);
+            Tile(tree,13,350,251+wide,1,LineC);
             string title=World.Name(selected.Item)+(selected.IsLane?" 第 "+selected.Number+" 路":selected.Count>1?" 合计":"");
-            Label(tree,title+" 实收 / 分",13,353,251,24,13,Ice);
-            var result=Label(tree,"",14,440,248,86,13,Blue);
+            Label(tree,title+" 实收 / 分",13,353,251+wide,24,13,Ice);
+            var result=Label(tree,"",14,440,248+wide,86,13,Blue);
             string initial;
             supplyFields.TryGetValue(selected,out initial);
-            var input=InputBox(14,382,177,33,"如 180 或 6 × 30",initial??"",36,t=>{
+            var input=InputBox(14,382,177+wide,33,"如 180 或 6 × 30",initial??"",36,t=>{
                 if(!CheckingSupply()||trial!=supplyTrial||supplyPort!=selected)return;
                 if(String.IsNullOrWhiteSpace(t))supplyFields.Remove(selected);
                 else{
@@ -266,10 +267,10 @@ namespace FactoryCompass {
             var frame=(RectTransform)input.transform.parent;
             frame.SetParent(tree,false);
             frame.anchoredPosition=new Vector2(13,-381);
-            ButtonAt(tree,"清除",199,382,64,33,()=>{input.text="";},0,13);
-            Label(tree,"自动试算，未填原料及喷涂用药按足量。",13,418,251,23,12,Mute);
-            ButtonAt(tree,"按实供重算",14,531,248,32,()=>ApplySupplyTarget(supplyRun,result),1,13);
-            Label(tree,"仅下调目标，保留单位与设备设置。",13,565,251,26,12,Mute);
+            ButtonAt(tree,"清除",199+wide,382,64,33,()=>{input.text="";},0,13);
+            Label(tree,"自动试算，未填原料及喷涂用药按足量。",13,418,251+wide,23,12,Mute);
+            ButtonAt(tree,"按实供重算",14,531,248+wide,32,()=>ApplySupplyTarget(supplyRun,result),1,13);
+            Label(tree,"仅下调目标，保留单位与设备设置。",13,565,251+wide,26,12,Mute);
             UpdateDelivery(result,labels);
         }
 
@@ -287,7 +288,7 @@ namespace FactoryCompass {
             if(surveySnapshot==null)return;
             surveyFocus=item;
             if(MallGoals){shopView=1;Dirty();return;}
-            ResetPlanTabs();lineUi.RouteTab=1;lineUi.HideRoute=false;
+            ResetPlanTabs();lineUi.RouteTab=1;
             Dirty();
         }
 
@@ -341,12 +342,13 @@ namespace FactoryCompass {
 
         bool DrawResourceSurvey(RectTransform tree){
             var snapshot=surveySnapshot;
+            int wide=(int)tree.sizeDelta.x-276;
             if(!SurveyCurrent()){
                 surveySnapshot=null;return false;
             }
             var scope=snapshot.Planets.FirstOrDefault(p=>p.Planet==surveyPlanet)??snapshot.SystemTotal;
             bool local=scope.Planet!=0&&scope.Planet==snapshot.Local;
-            Selector(tree,11,47,134,29,local?"本星资源":scope.Name,()=>{
+            Selector(tree,11,47,134+wide,29,local?"本星资源":scope.Name,()=>{
                 var list=new List<MenuEntry>{new MenuEntry("本星系合计",()=>ChooseSurveyPlanet(0),scope.Planet==0)};
                 foreach(var p in snapshot.Planets){
                     int id=p.Planet;
@@ -354,8 +356,8 @@ namespace FactoryCompass {
                 }
                 return list;
             },0,255);
-            ButtonAt(tree,"刷新",151,47,53,29,OpenResourceSurvey,1,12);
-            ButtonAt(tree,"返回",210,47,54,29,()=>{surveySnapshot=null;Dirty();},0,12);
+            ButtonAt(tree,"刷新",151+wide,47,53,29,OpenResourceSurvey,1,12);
+            ButtonAt(tree,"返回",210+wide,47,54,29,()=>{surveySnapshot=null;Dirty();},0,12);
             Label(tree,"已读 "+snapshot.Planets.Count+" / "+snapshot.PlanetCount+" 颗星球    ·    "+snapshot.TimeLabel,12,79,254,24,12,Blue);
             bool actual=HasLayout;
             var plan=actual||MallGoals?null:FeedPlan();
@@ -370,7 +372,7 @@ namespace FactoryCompass {
             rows=rows.OrderByDescending(a=>a.Item==surveyFocus).ThenByDescending(a=>demand.ContainsKey(a.Item))
                 .ThenBy(a=>a.Balance(PlantBalance.At(demand,a.Item))).ThenBy(a=>a.Item).ToList();
             Label(tree,(actual?"蓝图净需求":MallGoals?"超市进料":plan==null?"目标无效":"配方需求")+" · "+(local?"本星":"所选范围")+"在采估算 / 分",12,102,254,24,12,Ice);
-            Rows(tree,"resources",10,131,257,365,rows.Count,90,(row,i)=>{
+            Rows(tree,"resources",10,131,257+wide,365,rows.Count,90,(row,i)=>{
                 var a=rows[i];double need=PlantBalance.At(demand,a.Item),balance=a.Balance(need);
                 float w=row.sizeDelta.x;
                 var r=Round(row,0,0,w,85,RowTone(i),6);
@@ -387,9 +389,9 @@ namespace FactoryCompass {
                 DataHint(r,()=>ResourceHint(a,need));
             },false);
             if(snapshot.Planets.Count==0||rows.Count==0)
-                Center(tree,"暂无可读资源\n请先解锁宇宙探索并在星图探测",10,224,256,48,13,Mute);
+                Center(tree,"暂无可读资源\n请先解锁宇宙探索并在星图探测",10,224,256+wide,48,13,Mute);
             Label(tree,"按供电、采速和库存快照估算\n余量未扣其他产线用量或运输损耗",12,501,253,48,12,Mute);
-            Tile(tree,12,555,252,1,LineC);
+            Tile(tree,12,555,252+wide,1,LineC);
             Label(tree,"仅统计已探测星球，悬停查看设备明细",12,560,253,30,12,Blue);
             return true;
         }

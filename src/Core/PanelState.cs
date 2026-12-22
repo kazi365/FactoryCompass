@@ -15,7 +15,7 @@ namespace FactoryCompass {
             internal int DeliveryMetres=30;
             internal bool SenderDispatch;
             internal Action UndoPorts;
-            internal bool HideRoute,RecipeTreeMode,HighFirst,WideRoute,BeltOnly;
+            internal bool RecipeTreeMode,HighFirst,WideRoute,BeltOnly;
             internal readonly Dictionary<int,Formula> LastSources=new Dictionary<int,Formula>();
             internal int RouteTab,RouteScale=1,FocusItem;
             internal readonly HashSet<int> Folded=new HashSet<int>();

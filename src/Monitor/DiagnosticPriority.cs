@@ -48,9 +48,14 @@ namespace FactoryCompass {
     internal sealed class FocusIssue {
         internal Fault Kind;
         internal int Item,Priority,Product,Downstream;
-        internal string Tip;
+        internal string Note,Tip;
         internal readonly List<int> Entities=new List<int>();
         internal int Supplier;
+        // Machines making the affected products, or 0 if that is unknown.
+        internal int Total;
+        // Some of them still run, the output is used on this planet and no
+        // consumer waits for it. The idle ones are surplus, nothing is lost.
+        internal bool Spare;
         readonly Dictionary<int,double> losses=new Dictionary<int,double>();
         internal int Affected {get{return losses.Count;}}
         internal double Lost {get;private set;}
@@ -64,7 +69,7 @@ namespace FactoryCompass {
         // A significant production loss can move an issue up two urgency
         // levels. Preserve the safety of the power-first ordering.
         internal double Urgency {
-            get{return Priority<3?Priority:Math.Max(2.5,Priority-Math.Min(2,Math.Log10(1+Lost/30.0+Affected/10.0)));}
+            get{return Spare?9:Priority<3?Priority:Math.Max(2.5,Priority-Math.Min(2,Math.Log10(1+Lost/30.0+Affected/10.0)));}
         }
         internal bool Same(FocusIssue other){
             return other!=null&&other.Kind==Kind&&other.Item==Item&&other.Product==Product;
@@ -91,7 +96,7 @@ namespace FactoryCompass {
         // missing material have one common, sustained missing ingredient.
         // This is a lead to check, not proof of belt connectivity.
         internal static List<FocusIssue> Rank(IEnumerable<Observation> samples,
-            IDictionary<int,int> producers,bool grid,Func<int,bool> inGrid){
+            IDictionary<int,int> producers,bool grid,Func<int,bool> inGrid,HashSet<int> used=null,HashSet<int> exports=null){
             var all=samples.ToList();
             var waiting=new HashSet<int>(all.Where(o=>o.Kind==Fault.Input||o.Kind==Fault.Matrix).Select(o=>o.Item));
             var blocked=new HashSet<int>();
@@ -109,6 +114,21 @@ namespace FactoryCompass {
                 var common=set.GroupBy(o=>o.Item).Where(g=>g.Select(o=>o.Entity).Distinct().Count()==n).ToList();
                 if(common.Count==1)upstream[set.Key]=common[0].Key;
             }
+            // One sample can catch the pause between two batches. Two in a row
+            // keep a card from switching back and forth.
+            var idle=all.Where(o=>(o.Kind==Fault.Input||o.Kind==Fault.Blocked)&&o.Hits>1||o.Kind==Fault.Unpowered)
+                .GroupBy(o=>o.Product).ToDictionary(g=>g.Key,g=>g.Select(o=>o.Entity).Distinct().Count());
+            // An empty delivery box, a cold generator or a tower with room for
+            // more to send out also needs the item.
+            var wanted=new HashSet<int>(all.Where(o=>(o.Kind==Fault.Input||o.Kind==Fault.Matrix)&&o.Hits>1||
+                o.Group==4||o.Kind==Fault.GeneratorFuel).Select(o=>o.Item));
+            if(exports!=null)wanted.UnionWith(exports);
+            Func<Observation,bool> spare=o=>{
+                int count;
+                if(used==null||o.Kind!=Fault.Input||!producers.TryGetValue(o.Product,out count)||idle[o.Product]>=count)return false;
+                var outputs=o.Outputs??new[]{o.Product};
+                return outputs.Any(used.Contains)&&!outputs.Any(wanted.Contains);
+            };
             var issues=new List<FocusIssue>();
             if(grid)issues.Add(new FocusIssue{Kind=Fault.Grid,Priority=Priority(Fault.Grid)});
             foreach(var group in rows.GroupBy(o=>new{Kind=grid&&o.Kind==Fault.Unpowered&&inGrid(o.Entity)?Fault.Grid:o.Kind,
@@ -116,9 +136,16 @@ namespace FactoryCompass {
                 var first=group.First();
                 var issue=group.Key.Kind==Fault.Grid?issues[0]:new FocusIssue{
                     Kind=group.Key.Kind,Item=group.Key.Item,Product=group.Key.Product,
-                    Priority=Priority(group.Key.Kind),Tip=first.Tip,Supplier=first.Related};
+                    Priority=Priority(group.Key.Kind),Note=first.Note,Tip=first.Tip,Supplier=first.Related};
                 issue.Entities.AddRange(group.Select(o=>o.Entity).Distinct());
-                foreach(var signal in group)issue.Include(signal.Entity,signal.Lost);
+                foreach(var signal in group)issue.Include(signal.Entity,spare(signal)?0:signal.Lost);
+                if(issue.Kind==Fault.Input){
+                    issue.Spare=group.All(spare);
+                    foreach(int product in group.Select(o=>o.Product).Distinct()){
+                        int count;
+                        if(producers.TryGetValue(product,out count))issue.Total+=count;
+                    }
+                }
                 if(issue.Kind!=Fault.Grid)issues.Add(issue);
             }
             var roots=issues.Where(i=>i.Kind==Fault.Input).ToDictionary(i=>i.Item);

@@ -23,7 +23,7 @@ namespace FactoryCompass {
                 GameMain.mainPlayer.navigation.indicatorAstroId=0;
             travelTarget=null;travelSession=null;
         }
-        void ClearLocation(){StopTravel();pinPlanet=null;Dirty();}
+        void ClearLocation(){StopTravel();pinPlanet=null;CloseMarker();Dirty();}
         void MarkLocation(FactoryPlace site){
             if(site.Kind==PlaceKind.Center)MarkPoint(site.Position,site.Caption);
             else MarkPoint(site.Position,World.Name(site.Proto)+" #"+site.Entity,site.Entity);
@@ -35,7 +35,7 @@ namespace FactoryCompass {
                 else SearchLocations(locatorItem,locatorTab);
                 Alert("目标已变化，正在重新检查。");return;
             }
-            if(LocalId==site.Planet){MarkLocation(site);Hide();return;}
+            if(LocalId==site.Planet){MarkLocation(site);HideForMarker();return;}
             var nav=GameMain.mainPlayer.navigation;
             if(nav==null){Alert("暂时不能使用星际导航。");return;}
             ClearLocation();
@@ -46,6 +46,7 @@ namespace FactoryCompass {
             long deadline=ScanBudget.Deadline();
             SiteTick(deadline);
             SupplyTick(deadline);
+            MarkerTick();
             if(travelTarget!=null){
                 var destination=travelTarget;
                 if(!Here(travelSession))StopTravel();
@@ -85,6 +86,11 @@ namespace FactoryCompass {
             if(shopRead!=null){shopRead.Dispose();shopRead=null;}
             Top("location-items");SearchLocations(0,-1);
             Go(Page.Locate);focusLocationSearch=query.Length==0;
+        }
+        void SwitchLocator(int index){
+            if((index==1)==locatingShops)return;
+            if(index==1)LocateShelves(mallUi.Basket.Keys.ToArray());
+            else OpenLocator("");
         }
         void FindItem(int item,int tab=-1){
             OpenLocator("");focusLocationSearch=false;SearchLocations(item,tab);
@@ -215,7 +221,7 @@ namespace FactoryCompass {
         }
         void LocationView(){
             if(locatingShops){ShopLocationView();return;}
-            Section("查找物品",!World.Playing?"进入存档后可定位":locating==null?"当前存档  ·  已建成设施":"正在分帧查找…");
+            Section("查找物品",!World.Playing?"进入存档后可定位":locating==null?"":"正在查找…");
             CompactSearch(locationQuery,359,72,76,35);
             string q=locationQuery.text.Trim();
             bool listing=q.Length>0||locatorItem==0;
@@ -240,14 +246,12 @@ namespace FactoryCompass {
             }
             else LocationRows();
             var panel=Border(body,454,72,428,490,Ink,LineC,8);
-            ButtonAt(panel,"定位超市",14,11,106,32,()=>LocateShelves(mallUi.Basket.Keys.ToArray()),1,13);
             if(locatorItem==0){
-                Icon(panel,GameIds.SmallStorage,188,142,52);
-                Center(panel,"选择物品，查看产线与库存",8,204,412,44,19,Ice,true);
-                Center(panel,"或打开定位超市，直接查看各站点的成品箱",16,252,396,34,13,Mute);
+                Icon(panel,GameIds.SmallStorage,188,162,52);
+                Center(panel,"选择物品，查看产线与库存",8,224,412,44,19,Ice,true);
                 return;
             }
-            if(planner.Recipes.ContainsKey(locatorItem))ButtonAt(panel,"规划",250,11,74,32,()=>ToProduct(locatorItem),0,13);
+            if(planner.Recipes.ContainsKey(locatorItem))ButtonAt(panel,"规划产线",14,11,106,32,()=>ToProduct(locatorItem),0,13);
             ButtonAt(panel,"刷新",333,11,81,32,()=>SearchLocations(locatorItem,locatorTab),1,13);
             var group=SelectedLocation();
             if(group==null){

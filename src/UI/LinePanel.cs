@@ -105,9 +105,9 @@ namespace FactoryCompass {
             bool tune=ready&&!lineUi.Displayed.Pick.IsFractionator&&lineUi.Displayed.Pick.LoopRecipe==0;
             if(tune)ButtonAt(host,"高级调整  ›",577,434,130,32,()=>UseLive(true),0,13);
         }
-        static string FacilityPower(ChainSheets q){
+        static string FacilityPower(ChainSheets q,bool total=true){
             if(q.Power<=0)return "辅助/物流 "+Num(q.AuxiliaryMW)+" MW（未记录设备功率）";
-            return "设备 "+Num(q.Power)+" MW + 辅助/物流 "+Num(q.AuxiliaryMW)+" MW（估算总计 "+Num(q.TotalMW)+" MW）";
+            return "设备 "+Num(q.Power)+" MW + 辅助/物流 "+Num(q.AuxiliaryMW)+" MW"+(total?"（估算总计 "+Num(q.TotalMW)+" MW）":"");
         }
         void FacilityPanel(RectTransform host,int h,ChainSheets set,Action close){
             var f=set.Facilities;var p=f.Profile;

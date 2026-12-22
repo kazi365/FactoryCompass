@@ -49,8 +49,8 @@ namespace FactoryCompass {
                 Rows(body,"home-products",20,151,345,363,products.Count,33,(row,i)=>{
                     int id=products[i],w=(int)row.sizeDelta.x;
                     var r=Round(row,0,0,w,31,RowTone(i),5);
-                    ActionOn(r,()=>ToProduct(id));Icon(r,id,6,4,23);Label(r,World.Name(id),37,0,w-158,31,13,Ice);
-                    Right(r,World.Item(id)?"规划  ›":"未解锁",w-119,0,56,31,12,World.Item(id)?Teal:Gold);
+                    ActionOn(r,()=>ToProduct(id));Icon(r,id,6,4,23);Label(r,World.Name(id),37,0,w-172,31,13,Ice);
+                    Right(r,World.Item(id)?"规划产线 ›":"未解锁",w-133,0,70,31,12,World.Item(id)?Teal:Gold);
                     ButtonAt(r,"定位",w-55,2,52,27,()=>FindItem(id),1,12);
                 });
                 Rows(body,"home-books",383,151,501,363,books.Count,33,(row,i)=>{
@@ -66,14 +66,12 @@ namespace FactoryCompass {
                 return;
             }
             DashboardCard(0,"生产规划","按产量  /  按库存",Target==null?lineUi.Product:Target.Item,Teal,OpenProduction);
-            DashboardCard(1,"工厂诊断","优先处理的三件事",GameIds.Dispenser,Gold,OpenFactoryMonitor);
+            DashboardCard(1,"工厂诊断","诊断 · 供需 · 验收 · 科技",GameIds.Dispenser,Gold,OpenFactoryMonitor);
             DashboardCard(2,"查找物品","查产线、找库存   [ / ]",GameIds.SmallStorage,Blue,()=>OpenLocator(""));
             DashboardCard(3,"本地蓝图库","共 "+catalog.All.Count+" 张蓝图",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});
 
             var recent=RecentProducts().Distinct().Take(6).ToArray();
             Title(body,recent.Length>0?"最近使用":"开局常用",21,218,220,31,18);
-            ButtonAt(body,"黑雾回收  ›",490,218,130,30,()=>Go(Page.Salvage),0,13);
-            ButtonAt(body,"发电阵列  ›",632,218,130,30,()=>OpenPower(200),1,13);
             ButtonAt(body,"全部产品  ›",772,218,112,30,delegate{OpenProducts();},5,13);
             if(recent.Length==0)recent=new[]{GameIds.BeltI,GameIds.SorterI,GameIds.AssemblerI,GameIds.ArcSmelter,GameIds.Dispenser,GameIds.TeslaTower};
             QuickRow(recent,258,39);
@@ -87,12 +85,8 @@ namespace FactoryCompass {
             int width=864-(hasJob?206:0)-(markedSite?122:0);
             var monitor=Round(body,20,488,width,70,Panel,8);
             Title(monitor,"更多工具",19,0,99,70,17);
-            int unit=(width-134)/3;
-            string[] tools={"星球供需","施工验收","科技建议"};
-            for(int i=0;i<tools.Length;i++){
-                int index=i+1;
-                ButtonAt(monitor,tools[i],115+i*unit,16,unit-6,38,()=>SwitchMonitor(index),0,14);
-            }
+            ButtonAt(monitor,"发电阵列",115,16,170,38,()=>OpenPower(200),0,14);
+            ButtonAt(monitor,"黑雾回收",295,16,170,38,()=>Go(Page.Salvage),0,14);
             if(markedSite)ButtonAt(body,"清除标记",32+width,501,110,44,ClearLocation,0,13);
             if(hasJob)ButtonAt(body,job.Pages.IntegratedMall?"继续建造超市":"继续建造    "+(job.Page+1)+" / "+job.Pages.Layouts.Pages.Count,690,501,194,44,ResumeJob,1,13);
         }

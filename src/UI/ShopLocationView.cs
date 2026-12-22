@@ -60,10 +60,7 @@ namespace FactoryCompass {
         }
         void SelectShelf(int item){selectedShelf=item;boxIndex=0;locationCamera.Entity=0;Dirty();}
         void ShopLocationView(){
-            Section("定位超市","当前存档  ·  仅统计本站成品箱");
-            ButtonAt(body,"查找物品",22,72,112,36,()=>OpenLocator(""),0,14);
-            if(shopList.Length>1)Pager(body,shopIndex,shopList.Length,176,72,259,ChooseShop);
-            else Right(body,shopList.Length+" 座超市",163,72,270,36,14,Mute);
+            Section("定位超市");
             if(shopCard==null){
                 bool scanning=validatingSites!=null||shopList.Length>0||shopVersion!=siteRevision;
                 Center(body,scanning?"正在核对站点…":"尚无已建成的超市",24,193,856,54,20,Ice,true);
@@ -76,14 +73,18 @@ namespace FactoryCompass {
             }
             var card=shopCard;
             var center=card.Center;
-            var row=Border(body,22,121,413,124,Ink,LineC,7);
-            Title(row,center.WorldName+"  ·  超市 #"+selectedShop,13,6,294,32,16);
-            Right(row,DistanceLabel(center),308,6,91,32,14,Teal);
-            Label(row,card.Facilities.Count+" 处设施    "+card.Shelves.Count+" 种成品    半径 "+card.Radius.ToString("0")+" 米",13,39,389,26,14,Mute);
-            ButtonAt(row,"查看中心",12,76,121,36,()=>SelectShelf(0),0,14);
-            ButtonAt(row,center.Planet==LocalId?"标记超市中心":"跨星导航至超市",143,76,258,36,()=>NavigateTo(center),1,14);
-            Label(body,"成品库存  ·  选择物品定位到箱",24,250,409,31,13,Mute);
-            Rows(body,"site-stock",22,284,413,278,card.Shelves.Count,43,(host,i)=>{
+            bool local=center.Planet==LocalId;
+            int kinds=card.Shelves.Count,empty=card.Shelves.Count(s=>s.Amount==0);
+            var row=Border(body,22,72,413,100,Ink,LineC,7);
+            Title(row,"超市 #"+selectedShop,13,6,222,34,17);
+            Pager(row,shopIndex,shopList.Length,236,6,165,ChooseShop);
+            Label(row,center.WorldName+"   ·   "+DistanceLabel(center),13,39,389,26,14,Mute);
+            Label(row,kinds==0?"还没有成品箱":empty==0?kinds+" 种成品都有货":kinds+" 种成品，"+(empty==kinds?"全部缺货":empty+" 种缺货"),
+                13,65,240,28,14,empty>0||kinds==0?Gold:Teal);
+            // The diagnosis only reads the planet the player stands on.
+            if(empty>0&&local)ButtonAt(row,"查缺货原因",270,62,131,31,OpenScan,0,14);
+            Label(body,"点物品，看它的成品箱在哪",24,178,409,28,13,Mute);
+            Rows(body,"site-stock",22,210,413,352,card.Shelves.Count,43,(host,i)=>{
                 var stock=card.Shelves[i];float width=host.sizeDelta.x;
                 var bar=Round(host,0,0,width,39,selectedShelf==stock.Item?Selected:RowTone(i),4);
                 Icon(bar,stock.Item,7,5,29);Label(bar,World.Name(stock.Item),45,0,width-185,39,14,Ice);
@@ -103,13 +104,16 @@ namespace FactoryCompass {
             if(detail&&boxIndex>=shelf.Boxes.Count)boxIndex=0;
             if(detail&&shelf.Boxes.Count>1)Pager(panel,boxIndex,shelf.Boxes.Count,240,8,174,i=>{boxIndex=i;Dirty();});
             var target=detail?shelf.Boxes[boxIndex]:center;
-            Center(panel,detail?"成品箱 #"+target.Entity+"   ·   "+target.Amount.ToString("N0")+" 件":center.WorldName,10,45,408,28,14,Ice);
+            Center(panel,detail?"成品箱 #"+target.Entity+"   ·   "+target.Amount.ToString("N0")+" 件":"橙色中心   ·   青色设施   ·   白色机甲",
+                10,45,408,28,detail?14:12,detail?Ice:Mute);
             Globe(panel,428,79,269,target,detail?shelf.Boxes:card.Facilities,locationCamera);
             Center(panel,Coordinates(target.Position),9,352,410,26,14,Blue);
-            if(detail)ButtonAt(panel,"查找其他库存",135,382,158,30,()=>FindItem(shelf.Item,0),0,13);
-            else Center(panel,"橙色中心   ·   青色设施   ·   白色机甲",10,380,408,26,12,Mute);
-            string label=detail?"成品箱":"超市中心";
-            ButtonAt(panel,(target.Planet==LocalId?"标记":"导航至")+label,20,423,388,47,()=>NavigateTo(target),2,16);
+            if(detail){
+                ButtonAt(panel,"回超市中心",20,382,189,32,()=>SelectShelf(0),0,13);
+                ButtonAt(panel,"查找其他库存",219,382,189,32,()=>FindItem(shelf.Item,0),0,13);
+            }
+            ButtonAt(panel,detail?local?"标记成品箱":"跨星导航至成品箱":local?"标记超市中心":"跨星导航至超市",
+                20,423,388,47,()=>NavigateTo(target),2,16);
         }
     }
 }

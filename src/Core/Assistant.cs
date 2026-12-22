@@ -52,7 +52,10 @@ namespace FactoryCompass {
                     Entry b=pending; pending=null; StartPaste(b);
                 }
                 if(Input.GetKeyDown(toggle.Value) && (visible || !VFInput.inputing)) {
-                    if(visible) Hide(); else if(!World.Playing || !VFInput.inFullscreenGUI) { bool resume=hasJob&&page==Page.Stages;StartHome();Show();if(resume)ResumeJob(); }
+                    if(visible) Hide(); else if(!World.Playing || !VFInput.inFullscreenGUI) {
+                        if(ScanKept()&&ViewingMonitor(MonitorTab.Diagnostics))Show();
+                        else { bool resume=hasJob&&page==Page.Stages;StartHome();Show();if(resume)ResumeJob(); }
+                    }
                     return;
                 }
                 CheckPlanSession();
@@ -60,7 +63,7 @@ namespace FactoryCompass {
                 LocationTick();
                 PollLine();
                 if(historyPending&&lineUi.LikeHistory&&visible&&page==Page.Calc&&Time.frameCount%2==0)ReadHistory();
-                if(!visible) { if(diagnosticsUi.Scan!=null)diagnosticsUi.Scan=null;return; }
+                if(!visible) { if(!resumeScan&&diagnosticsUi.Scan!=null)diagnosticsUi.Scan=null;return; }
                 if(page!=Page.Monitor&&diagnosticsUi.Scan!=null&& !trail.Contains(Page.Monitor))diagnosticsUi.Scan=null;
                 if(playingAtOpen!=World.Playing || UIRoot.instance==null) { Hide(); return; }
                 if(page==Page.Stages&&hasJob&&(!Here(job.Session)||Location()!=job.World)){StartHome();Dirty();Alert("星球已变化，请点继续建造重新核对。");return;}
@@ -111,7 +114,7 @@ namespace FactoryCompass {
             if(World.Playing!=playingAtOpen) {
                 mallUi.MallTier=mallUi.MallMode=mallUi.MallFeed=mallUi.MallShape=0;mallUi.ExternalSender=false; mallUi.DraftPage=0;
             }
-            playingAtOpen=World.Playing;mallUi.MallDirty=true;
+            playingAtOpen=World.Playing;mallUi.MallDirty=true;resumeScan=false;
             notice=""; Resize(); Redraw();
             visible=true; root.gameObject.SetActive(true); openAt=Time.unscaledTime;
             Logger.LogInfo("Open "+(playingAtOpen?"factory":"menu")+" / "+Screen.width+"x"+Screen.height+" / UI scale "+canvas.scaleFactor);
@@ -120,7 +123,7 @@ namespace FactoryCompass {
             RememberTarget();
             CloseFlyout();ClearHint();
             DropPreview();CancelGoalSearch();
-            visible=false;
+            visible=resumeScan=false;
             if(root==null) return;
             if(EventSystem.current!=null && EventSystem.current.currentSelectedGameObject!=null &&
                EventSystem.current.currentSelectedGameObject.transform.IsChildOf(root)) EventSystem.current.SetSelectedGameObject(null);
@@ -128,6 +131,7 @@ namespace FactoryCompass {
         }
         void OnDestroy() {
             RemoveSiteHooks();
+            CloseMarker();
             StopWatchingBuild();
             FlushPendingUpdate();
             DropPreview();CancelGoalSearch();

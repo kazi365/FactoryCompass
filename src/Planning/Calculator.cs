@@ -47,30 +47,30 @@ namespace FactoryCompass {
             var items=planner.Recipes.Keys.Where(id=>query!=""?
                 World.Match(World.Name(id)+" "+World.Alias(id)+" "+id,query):MatchesType(id))
                 .OrderByDescending(id=>query!=""&&(id.ToString()==query||World.Name(id)==query)).ThenBy(id=>id).ToArray();
-            Label(body,items.Length+" / "+planner.Recipes.Count+" 种",225,11,148,37,13,Mute);
+            Label(body,items.Length+" / "+planner.Recipes.Count+" 种",225,11,140,37,13,Mute);
             string[] categories=World.Playing?new[]{"全部","常用","材料","建筑","矩阵","已解锁"}:new[]{"全部","常用","材料","建筑","矩阵"};
-            Options(body,398,13,586,33,categories,query==""?lineUi.ProductFilter:-1,k=>{
+            Options(body,372,13,412,33,categories,query==""?lineUi.ProductFilter:-1,k=>{
                 productSearch.text="";lineUi.ProductFilter=k;Top("products");Dirty();
             },13);
             CompactSearch(productSearch,370,68,61,33);
             for(int i=0;i<6;i++){
                 int id=GameIds.BlueMatrix+i;bool on=id==lineUi.Product;
-                var chip=Round(body,447+108*i,68,103,33,on?Selected:Strip,5);
-                Icon(chip,id,12,5,23);
-                Label(chip,matrixNames[i],42,0,59,33,13,on?Teal:Ice);
+                var chip=Round(body,441+74*i,68,70,33,on?Selected:Strip,5);
+                Icon(chip,id,6,5,23);
+                Label(chip,matrixNames[i],32,0,37,33,13,on?Teal:Ice);
                 ActionOn(chip,()=>ToProduct(id));
             }
-            Grid(body,"products",20,113,1072,513,items.Length,8,27,(slot,n,w)=>{
+            Grid(body,"products",20,113,864,459,items.Length,6,27,(slot,n,w)=>{
                 int id=items[n];bool on=id==lineUi.Product;
                 bool locked=World.Playing&&!UnlockedProduct(id);
-                var cell=Round(slot,0,0,w,25,on?Selected:RowTone(n/8),4);
+                var cell=Round(slot,0,0,w,25,on?Selected:RowTone(n/6),4);
                 if(on)Tile(cell,0,3,3,19,Teal);
                 Icon(cell,id,5,2,21);
                 string label=World.Name(id);
                 Label(cell,label,28,0,w-30,25,label.Length>=8?12:13,on?Teal:locked?Ghost:Ice,TextAnchor.MiddleLeft,on);
                 ActionOn(cell,()=>ToProduct(id));
             });
-            if(items.Length==0)Center(body,"没找到产品，可换个名称或清除筛选",20,257,1072,79,14,Mute);
+            if(items.Length==0)Center(body,"没找到产品，可换个名称或清除筛选",20,257,864,79,14,Mute);
         }
         void ResetLists(){Top("steps");Top("related");Top("supply");}
         void Defaults() {

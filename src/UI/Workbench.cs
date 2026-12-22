@@ -198,7 +198,7 @@ namespace FactoryCompass {
             if(AtWorkspace&&workspace.HasPair&&lineUi.WideRoute&&lineUi.RouteTab==0)name="产线 · "+name;
             string note=plan.Seed.Count>0?"首次投入"+string.Join("、",plan.Seed.Keys.Select(World.Name).ToArray())+"启动回流":
                 local>0?"本星供料 "+local+" 种，需接入物流":"需接入 "+plan.Supply.Count+" 种原料";
-            if(WorkWidth>BenchW)Label(body,name+"  ·  "+note,722,10,WorkWidth-1080,39,13,Blue);
+            Label(body,name+"  ·  "+note,722,10,WorkWidth-970,39,13,Blue);
         }
         Plan SpecialTheoretical(double rate,int requestedLoop=0){
             if((lineUi.Fractionate||requestedLoop==115)&&lineUi.Product==GameIds.Deuterium){
@@ -265,11 +265,6 @@ namespace FactoryCompass {
                 bool canConnect=FeederReady();
                 ButtonAt(body,"外接并返回主线",210,13,135,33,canConnect?(Action)(()=>desk.Return(true)):null,canConnect?1:4,13);
             }
-            ButtonAt(body,lineUi.HideRoute?"展开路线":"收起路线",WorkWidth-350,13,105,33,delegate{
-                lineUi.HideRoute=!lineUi.HideRoute;
-                if(lineUi.HideRoute)InvalidateLoads();
-                Dirty();
-            },0,13);
             Tile(body,20,57,WorkWidth-40,1,LineC);
             double goal;
             bool valid=Goal(out goal);
@@ -277,7 +272,7 @@ namespace FactoryCompass {
             RouteOptions();RecipeNote(theoretical);
             if(desk.Return==null)ProductionControls(theoretical);else BenchControls(theoretical);
             RecipeTree(theoretical);
-            if(!lineUi.HideRoute&&lineUi.WideRoute&&lineUi.RouteTab==0)return;
+            if(lineUi.WideRoute&&lineUi.RouteTab==0)return;
             var tabs=AtWorkspace&&workspace.HasPair?new[]{"产线 · 图纸预览","物流与布局"}:new[]{"图纸预览","物流与布局"};
             TabStrip(body,354,65,737,37,tabs,(int)lineUi.Tab,k=>{
                 lineUi.Tab=(PlanTab)k;lineUi.Detail=LogisticsDetail.None;
@@ -359,8 +354,10 @@ namespace FactoryCompass {
             bool delivery=SupplyPreview();
             Icon(map,product,12,5,30);Title(map,World.Name(product),50,4,149,34,14);
             int sizeWidth=delivery?204:set.Modular?214:246;
-            Label(map,(set.BeltCopies?"并行线":set.Grouped?"整图":set.Modular?"塔模块":"一体图")+"   "+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",205,1,sizeWidth,20,12,Mute);
-            Label(map,bp.buildings.Length+" 件   ·   "+BlueprintTech.Label(bp.buildings.Length),205,19,sizeWidth,20,12,Blue);
+            // The totals below already cover a plan that is one blueprint.
+            bool part=bp.buildings.Length!=set.Parts;
+            Label(map,(set.BeltCopies?"并行线":set.Grouped?"整图":set.Modular?"塔模块":"一体图")+"   "+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",205,part?1:10,sizeWidth,20,12,Mute);
+            if(part)Label(map,bp.buildings.Length+" 件   ·   "+BlueprintTech.Label(bp.buildings.Length),205,19,sizeWidth,20,12,Blue);
             if(set.Modular){
                 var other=lineUi.Displayed.AlternativePages;
                 if(other!=null){
@@ -472,7 +469,7 @@ namespace FactoryCompass {
             Label(body,Num(r.TotalMW)+" MW",803,531,141,30,16,Ice,TextAnchor.MiddleLeft,true);
             Metric(951,"折算原矿 / 分",Num(r.Raw),Teal);
             string note=Comparison(r,goal);
-            Label(body,FacilityPower(r),358,559,404,22,12,Blue);
+            Label(body,FacilityPower(r,false),358,559,404,22,12,Blue);
             Label(body,note,358,581,404,24,12,Mute);
             bool limited=World.Playing&&!World.Fits(r.LargestPage);
             string reason=SelectionReason(r,goal);

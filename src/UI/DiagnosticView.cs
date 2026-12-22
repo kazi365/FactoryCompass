@@ -7,6 +7,17 @@ namespace FactoryCompass {
 
         IEnumerator<int> diagnosticSample;
         PlanetFactory samplingFactory;
+        // Locating hides the panel. Keep the findings for the way back.
+        bool resumeScan;
+        void HideForMarker(){
+            bool keep=ViewingMonitor(MonitorTab.Diagnostics)&&diagnosticsUi.Scan!=null&&diagnosticsUi.Scan.Factory!=null;
+            if(diagnosticSample!=null){diagnosticSample.Dispose();diagnosticSample=null;}
+            Hide();resumeScan=keep;
+        }
+        bool ScanKept(){
+            return resumeScan&&World.Playing&&GameMain.localPlanet!=null&&diagnosticsUi.Scan!=null&&
+                diagnosticsUi.Scan.Recent(GameMain.localPlanet.factory,GameMain.gameTick);
+        }
         void ResetDiagnosticSample(){
             if(diagnosticSample!=null)diagnosticSample.Dispose();
             diagnosticSample=null;samplingFactory=null;
@@ -50,6 +61,10 @@ namespace FactoryCompass {
                     worldRead.Dispose();worldRead=null;
                 }else ScanBudget.Step(ref worldRead,deadline);
             }
+            if(!visible&&resumeScan){
+                if(ScanKept())return;
+                resumeScan=false;
+            }
             bool priority=ViewingMonitor(MonitorTab.Diagnostics);
             if(!visible||!World.Playing||!priority&&!ViewingMonitor(MonitorTab.Acceptance)){
                 if(samplingFactory!=null&&(!visible||!World.Playing||!trail.Contains(Page.Monitor)&&page!=Page.Monitor))
@@ -85,8 +100,15 @@ namespace FactoryCompass {
         Diagnosis PlanetCause(){
             var scan=diagnosticsUi.Scan;
             if(scan==null||scan.Factory==null)return null;
-            return scan.PowerIssue??DiagnosticClosedLoop.Primary(scan.Rows.Where(r=>r.Kind!=Fault.Other)
-                .Select(r=>WithDeficit(r.Kind,r.Entity,r.Item,r.Count)));
+            // Same order as the priority page, or the two pages contradict.
+            // Surplus machines rank last and are not a cause.
+            var top=focus.FirstOrDefault();
+            if(top==null||top.Spare)return null;
+            return top.Kind==Fault.Grid?scan.PowerIssue:
+                WithDeficit(top.Kind,top.Entities.FirstOrDefault(),Subject(top),top.Entities.Count);
+        }
+        string NoCause(string none){
+            return focus.Count>0&&focus[0].Spare?"没有要紧的问题。只有富余设备在等料，本星下游不缺。":none;
         }
         Diagnosis LineCause(Acceptance line){
             var scan=diagnosticsUi.Scan;
@@ -128,10 +150,10 @@ namespace FactoryCompass {
             if(cause.Entity>0)ButtonAt(body,"定位设备",582,y,116,34,
                 ()=>MarkEntity(diagnosticsUi.Scan.Factory,cause.Entity),0,13);
             if(cause.Action==Remedy.AddPower)
-                ButtonAt(body,"一键补电",708,y,161,34,()=>OpenPower(cause.Amount),1,14);
+                ButtonAt(body,"规划补电",708,y,161,34,()=>OpenPower(cause.Amount),1,14);
             else if(cause.Action==Remedy.MakeItem){
                 if(planner.Recipes.ContainsKey(cause.Item))
-                    ButtonAt(body,line?"参考本星补产":"一键补产差额",708,y,161,34,()=>Gap(cause.Item,cause.Amount),1,14);
+                    ButtonAt(body,"规划补产",708,y,161,34,()=>Gap(cause.Item,cause.Amount),1,14);
                 else ButtonAt(body,"查看矿源",708,y,161,34,()=>ViewResource(cause.Item),0,14);
             }
         }
@@ -155,7 +177,7 @@ namespace FactoryCompass {
             Options(body,32,75,840,33,new[]{"全部","供电","等料","积货","物流"},diagnosticsUi.DiagnosticTab,
                 delegate(int k){diagnosticsUi.DiagnosticTab=k;Top("scan");Dirty();},16);
             var rows=diagnosticsUi.Scan.Rows.Where(q=>diagnosticsUi.DiagnosticTab==0||q.Group==diagnosticsUi.DiagnosticTab).ToList();
-            DiagnosisBar(PlanetCause(),114,"本星暂无持续异常。电网缺口按各电网当前缺额求和。");
+            DiagnosisBar(PlanetCause(),114,NoCause("本星暂无持续异常。电网缺口按各电网当前缺额求和。"));
             Rows(body,"scan",32,155,840,290,rows.Count,46,(host,i)=>{
                 var r=rows[i];
                 var row=Round(host,0,0,host.sizeDelta.x,43,RowTone(i),5);
@@ -177,7 +199,7 @@ namespace FactoryCompass {
                 if(r.Item>0&&planner.Recipes.ContainsKey(r.Item))
                     ButtonAt(row,"规划产线",713,6,104,31,delegate{InspectItem(r);},1,15);
             });
-            if(rows.Count==0)Center(body,diagnosticsUi.Scan.Samples<3?"正在采样，连续出现三次才提示…":"本次未发现持续异常",32,237,840,83,18,Teal);
+            if(rows.Count==0)Center(body,diagnosticsUi.Scan.Settled?"本次未发现持续异常":WatchTime(diagnosticsUi.Scan)+"…",32,237,840,83,18,Teal);
             Label(body,"加工 "+diagnosticsUi.Scan.Workshops+"    研究站 "+diagnosticsUi.Scan.Labs+"    物流塔 "+diagnosticsUi.Scan.Stations+"    需求箱 "+diagnosticsUi.Scan.Boxes+"    "+(diagnosticsUi.Scan.Partial?"轮查":"带路 ")+diagnosticsUi.Scan.Paths+" 条    ·    高密度不一定堵塞",36,449,835,40,14,Mute);
             Rule();ButtonAt(body,"重新采样",32,519,151,46,OpenScan,0,16);
             Center(body,"共 "+rows.Count+" 项",301,517,295,49,13,Mute);

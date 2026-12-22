@@ -6,8 +6,10 @@ using UnityEngine;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
+        // Two sizes. Look things up in W by H, plan production in this one. It
+        // depends on the screen only, so tabs never move the window edge.
         const int BenchW=1112,BenchH=640,CalcW=1512,CalcH=684;
-        int WorkWidth {get{return MallGoals?(Screen.width<1460?1404:CalcW):page==Page.Calc&&!lineUi.HideRoute?(Screen.width<1460||lineUi.RouteTab==1?1404:CalcW):BenchW;}}
+        int WorkWidth {get{return page==Page.Enlarge?BenchW:Screen.width<1460?1404:CalcW;}}
 
         // Keep only the user's paging choice for this order. Every recompute
         // gets its own verified pair of layouts, never a previous blueprint.

@@ -224,7 +224,7 @@ namespace FactoryCompass {
             worldFilter=InputBox(32,76,390,34,"搜索物品、编号或星球","",50,delegate(string text){Top("worlds");Dirty();});
             quickFind=InputBox(20,67,777,35,"搜产品或蓝图，例如  涡轮  /  黄糖  /  建筑超市","",60,delegate(string text){Top("home-products");Top("home-books");Dirty();});
             locationQuery=InputBox(22,72,329,35,"输入物品名、编号或别名","",60,delegate(string value){Top("location-items");Dirty();});
-            bookSearch=InputBox(194,69,457,33,"搜索所有蓝图，试试「黄糖」或「大塔」","",60,delegate(string t){Top("books");pick=null;Dirty();});
+            bookSearch=InputBox(194,69,300,33,"搜索所有蓝图，试试「黄糖」或「大塔」","",60,delegate(string t){Top("books");pick=null;Dirty();});
             productSearch=InputBox(20,68,342,33,"搜产品名称、简称或编号","",60,delegate(string t){Top("products");Dirty();});
             mallSearch=InputBox(20,68,279,33,"搜建筑名称、简称或编号","",55,delegate(string t){Top("choose");Dirty();});
             plantTarget=InputBox(132,123,138,35,"200 或算式","200",60,t=>ResetPower());

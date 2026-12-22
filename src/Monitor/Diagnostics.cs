@@ -6,15 +6,23 @@ namespace FactoryCompass {
     // equipment, item and symptom are displayed. Dense belts may still flow.
     internal sealed class Observation {
         public int Group,Entity,Item,Product,Value,Hits,Count,Sample,Related;
+        public long Since;
         public Fault Kind;
         public double Lost;
         public string Note,Tip;
+        // Every product of the recipe. A co-product can be the scarce one.
+        public int[] Outputs;
     }
     internal sealed class FactoryScan {
         readonly Dictionary<Tuple<int,int,string>,Observation> history=new Dictionary<Tuple<int,int,string>,Observation>();
         public Diagnosis PowerIssue;
         internal int GridSamples;
         internal readonly Dictionary<int,int> ProducerCounts=new Dictionary<int,int>();
+        // Items that some sampled machine on this planet takes in. Silos,
+        // ejectors and turrets are not sampled.
+        internal readonly HashSet<int> Used=new HashSet<int>();
+        // Items that a tower sends out and still has room for.
+        internal readonly HashSet<int> Exports=new HashSet<int>();
         internal IEnumerable<Observation> Observations {get{return history.Values;}}
         readonly Dictionary<int,double> rates=new Dictionary<int,double>();
         // Nominal output foregone per minute if this sample persists.
@@ -42,8 +50,14 @@ namespace FactoryCompass {
         public int Samples,Workshops,Labs,Stations,Boxes,Paths;
         public bool Partial;
         public PlanetFactory Factory;
-        long tick=-1;
+        long tick=-1,watched;
         int pathCursor=1;
+        // Long enough to walk to a marked machine and come back. A signal seen
+        // before and after the gap still holds, a repaired one drops out.
+        internal const int MemoryTicks=36000;
+        internal int Seconds {get{return (int)(watched/60);}}
+        internal bool Settled {get{return watched>=LastingTicks;}}
+        internal bool Recent(PlanetFactory f,long now){return f!=null&&f==Factory&&tick>=0&&now>=tick&&now-tick<=MemoryTicks;}
         public static bool HasDeficit(PlanetFactory f,int entity){
             if(entity<=0||entity>=f.entityCursor||f.entityPool[entity].id!=entity)return false;
             var net=Network(f,f.entityPool[entity].powerConId);
@@ -60,19 +74,27 @@ namespace FactoryCompass {
             if(key<=0||key>=s.netCursor||key>=s.netPool.Length||s.netPool[key]==null||s.netPool[key].id!=key)return null;
             return s.netPool[key];
         }
-        void Flag(int k,int entity,int item,int product,string msg,string fix,int value=0,Fault kind=Fault.Other,int related=0){
+        // Machines pause between batches and a drone trip leaves a gap, so a
+        // flow signal must last this long. Power and logistics are states.
+        internal const int LastingTicks=600;
+        static bool Flow(Fault kind){return kind==Fault.Input||kind==Fault.Matrix||kind==Fault.Blocked;}
+        void Flag(int k,int entity,int item,int product,string msg,string fix,int value=0,Fault kind=Fault.Other,int related=0,int[] outputs=null){
             if(entity<=0||entity>=Factory.entityCursor||Factory.entityPool[entity].id!=entity)return;
             // One lab can lack several matrices, and a station can lack both
             // drones and vessels. Count each facility once per symptom.
             var key=Tuple.Create(entity,item,msg);
             Observation prior;
             int count=1;
-            if(history.TryGetValue(key,out prior)&&prior.Product==product&&prior.Related==related)
-                count=prior.Hits+(prior.Sample==Samples?0:1);
+            long since=tick;
+            if(history.TryGetValue(key,out prior)&&prior.Product==product&&prior.Related==related){
+                count=prior.Hits+(prior.Sample==Samples?0:1);since=prior.Since;
+            }
+            // Three hits mean confirmed everywhere else in this feature.
+            if(Flow(kind)&&tick-since<LastingTicks)count=Math.Min(count,2);
             double lost;rates.TryGetValue(entity,out lost);
             if(kind==Fault.Unpowered)lost*=Math.Max(0,1-value/100.0);
             history[key]=new Observation{Entity=entity,Group=k,Item=item,Product=product,Note=msg,Lost=lost,
-                Tip=fix,Hits=count,Value=value,Sample=Samples,Kind=kind,Related=related};
+                Tip=fix,Hits=count,Value=value,Sample=Samples,Kind=kind,Related=related,Since=since,Outputs=outputs};
         }
         bool Brownout(int entity,int pc,int product){
             double power=Power(Factory,pc);
@@ -104,26 +126,29 @@ namespace FactoryCompass {
         // Build into a fresh scan so renderers never see half a planet.
         internal IEnumerable<int> Sample(PlanetFactory f,long now,FactoryScan previous=null,Action<int,int> register=null){
             if(f==null||f.factorySystem==null)yield break;
-            if(previous!=null&&previous.Factory==f&&now>=previous.tick&&now-previous.tick<=DiagnosticClosedLoop.MinuteTicks){
-                Factory=f;tick=previous.tick;pathCursor=previous.pathCursor;
+            if(previous!=null&&previous.Recent(f,now)){
+                Factory=f;tick=previous.tick;watched=previous.watched;pathCursor=previous.pathCursor;
                 Samples=previous.Samples;GridSamples=previous.GridSamples;
                 foreach(var pair in previous.history){
                     if((history.Count&63)==0)yield return 0;
                     history.Add(pair.Key,pair.Value);
                 }
             }
-            if(f!=Factory||now<tick||tick>=0&&now-tick>DiagnosticClosedLoop.MinuteTicks){Factory=f;history.Clear();Samples=0;pathCursor=1;tick=-1;}
+            if(!Recent(f,now)){Factory=f;history.Clear();Samples=0;pathCursor=1;tick=-1;watched=0;}
             if(tick>=0&&now-tick<60)yield break;
+            // Time spent away from the page was not observed.
+            if(tick>=0)watched+=Math.Min(now-tick,300);
             tick=now;Samples++;Workshops=Labs=Stations=Boxes=Paths=0;Partial=false;
             var sys=f.factorySystem;
             foreach(var step in DiagnosticClosedLoop.ReadGrid(f.powerSystem,d=>PowerIssue=d))yield return step;
             GridSamples=PowerIssue==null?0:Samples==1?1:GridSamples+1;
-            ProducerCounts.Clear();rates.Clear();
+            ProducerCounts.Clear();Used.Clear();Exports.Clear();rates.Clear();
             for(int i=1;i<sys.assemblerCursor;i++) {
                 if((i&15)==1)yield return 0;
                 var a=sys.assemblerPool[i];if(a.id!=i||a.recipeId<=0)continue;
                 var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                 Workshops++;int product=r.Results[0];
+                Used.UnionWith(r.Items);
                 if(register!=null)register(a.entityId,a.recipeId);
                 rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,product);
                 for(int j=0;j<r.Results.Length;j++)if(Array.IndexOf(r.Results,r.Results[j])==j)CountProducer(r.Results[j]);
@@ -137,7 +162,7 @@ namespace FactoryCompass {
                 }
                 if(a.served==null)continue;
                 for(int j=0;j<r.Items.Length&&j<a.served.Length;j++)if(a.served[j]<r.ItemCounts[j])
-                    Flag(2,a.entityId,r.Items[j],product,"等原料","检查进料带和分拣器",kind:Fault.Input);
+                    Flag(2,a.entityId,r.Items[j],product,"等原料","检查进料带和分拣器",kind:Fault.Input,outputs:r.Results);
             }
             if(sys.labPool!=null)for(int i=1;i<sys.labCursor;i++){
                 if((i&15)==1)yield return 0;
@@ -145,6 +170,7 @@ namespace FactoryCompass {
                 if(!a.researchMode&&a.recipeId>0){
                     var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                     Labs++;int product=r.Results[0];
+                    Used.UnionWith(r.Items);
                     if(register!=null)register(a.entityId,a.recipeId);
                     rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,product);
                     for(int j=0;j<r.Results.Length;j++)if(Array.IndexOf(r.Results,r.Results[j])==j)CountProducer(r.Results[j]);
@@ -158,9 +184,12 @@ namespace FactoryCompass {
                     }
                     if(a.served==null)continue;
                     for(int j=0;j<r.Items.Length&&j<a.served.Length;j++)if(a.served[j]<r.ItemCounts[j])
-                        Flag(2,a.entityId,r.Items[j],product,"等原料","检查研究站进料带和分拣器",kind:Fault.Input);
+                        Flag(2,a.entityId,r.Items[j],product,"等原料","检查研究站进料带和分拣器",kind:Fault.Input,outputs:r.Results);
                 }else if(a.researchMode&&a.techId>0){
                     Labs++;
+                    if(LabComponent.matrixIds!=null&&LabComponent.matrixPoints!=null)
+                        for(int j=0;j<Math.Min(LabComponent.matrixIds.Length,LabComponent.matrixPoints.Length);j++)
+                            if(LabComponent.matrixPoints[j]>0)Used.Add(LabComponent.matrixIds[j]);
                     if(Brownout(a.entityId,a.pcId,GameIds.MatrixLab))continue;
                     if(a.replicating||a.matrixServed==null)continue;
                     foreach(int m in DiagnosticClosedLoop.MissingMatrices(LabComponent.matrixIds,LabComponent.matrixPoints,a.matrixServed))
@@ -171,7 +200,7 @@ namespace FactoryCompass {
                 if((i&15)==1)yield return 0;
                 var fr=sys.fractionatorPool[i];if(fr.id!=i)continue;
                 Workshops++;
-                CountProducer(GameIds.Deuterium);
+                CountProducer(GameIds.Deuterium);Used.Add(GameIds.Hydrogen);
                 if(Brownout(fr.entityId,fr.pcId,GameIds.Deuterium))continue;
                 if(fr.isWorking)continue;
                 if(fr.productOutputCount>=fr.productOutputMax){
@@ -185,6 +214,7 @@ namespace FactoryCompass {
                 if((i&15)==1)yield return 0;
                 var g=ps.genPool[i];
                 if(g.id!=i||g.photovoltaic||g.gamma||g.fuelMask==0||g.useFuelPerTick<=0)continue;
+                if(g.fuelId>0)Used.Add(g.fuelId);
                 // On the last charge the stack and fuelHeat are cleared,
                 // but fuelEnergy still powers the generator until exhausted.
                 if(g.fuelCount==0&&g.fuelEnergy<=0){
@@ -203,6 +233,8 @@ namespace FactoryCompass {
                 var s=tr.stationPool[i];
                 if(s==null||s.id!=i||s.isCollector||s.storage==null)continue;
                 flights.Include(s);
+                foreach(var bin in s.storage)if(bin.itemId>0&&bin.count<bin.max&&
+                    (bin.localLogic==ELogisticStorage.Supply||bin.remoteLogic==ELogisticStorage.Supply))Exports.Add(bin.itemId);
                 if(s.idleDroneCount+s.workDroneCount<=0||Power(f,s.pcId)<DiagnosticClosedLoop.GridThreshold)continue;
                 for(int j=0;j<s.storage.Length;j++)if(s.storage[j].itemId>0&&s.storage[j].localLogic==ELogisticStorage.Supply)localDroneSenders.Add(s.storage[j].itemId);
             }
