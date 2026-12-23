@@ -226,7 +226,10 @@ namespace FactoryCompass {
                     lineUi.PreviewModel=model;
                     if(search.TryCached(ShowCandidate))return;
                     ThreadPool.QueueUserWorkItem(delegate(object state){
-                        search.Run(()=>Thread.VolatileRead(ref lineUi.CurrentDesign)!=id,(chosen,result)=>{
+                        search.Run(()=>{
+                            while(placing)Thread.Sleep(5);
+                            return Thread.VolatileRead(ref lineUi.CurrentDesign)!=id;
+                        },(chosen,result)=>{
                             if(!result.Complete)return;
                             lock(lineUi.PendingLock){
                                 if(id!=lineUi.CurrentDesign)return;

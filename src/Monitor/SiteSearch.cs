@@ -214,7 +214,7 @@ namespace FactoryCompass {
                 }
             }
             var chosen=new List<SiteOption>();
-            foreach(var v in found.OrderBy(v=>v.Wet*2+v.Distance+(v.Yaw>0?3:0))){
+            foreach(var v in found.OrderBy(v=>v.Wet*2+v.Distance+(v.Yaw>0?LatitudeFit.TurnCost:0))){
                 if(chosen.Any(q=>q.Yaw==v.Yaw&&(q.Center-v.Center).sqrMagnitude<30))continue;
                 chosen.Add(v);
                 if(chosen.Count>=limit)break;

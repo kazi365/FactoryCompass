@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 
 namespace FactoryCompass {
@@ -18,6 +19,7 @@ namespace FactoryCompass {
             internal PlanetData Planet;
             internal WeakReference Session;
             internal SiteSearch Map;
+            internal SiteQuery Query;
             internal List<SiteOption> Options;
             internal int Next,Option,WaitUntil,OpenedAt;
             internal bool Open,Wet,Fill;
@@ -35,7 +37,34 @@ namespace FactoryCompass {
             // Negative while it is a construction site, then the entity.
             internal readonly HashSet<int> Parts=new HashSet<int>();
         }
+        // Measuring a sheet of tens of thousands of parts takes a third of a
+        // second. The game keeps drawing meanwhile.
+        sealed class SiteQuery {
+            readonly SiteSearch map;
+            readonly Footprint size;
+            readonly BlueprintData plan;
+            readonly bool dry;
+            readonly int limit;
+            List<SiteOption> found;
+            Exception failure;
+            volatile bool ready;
+            internal bool Ready {get{return ready;}}
+            internal SiteQuery(SiteSearch map,Footprint size,BlueprintData plan,bool dry,int limit){
+                this.map=map;this.size=size;this.plan=plan;this.dry=dry;this.limit=limit;
+            }
+            internal void Run(object state){
+                try{found=map.Find(size,1,dry,limit,plan);}
+                catch(Exception ex){failure=ex;}
+                ready=true;
+            }
+            internal List<SiteOption> Take(){
+                if(failure!=null)throw new InvalidOperationException("Site search failed",failure);
+                return found;
+            }
+        }
         BuildRun building;
+        // Read by the search for other plans, which waits while one is placed.
+        volatile bool placing;
         BuiltPlan built,undoing;
         int undone;
         const int DrySites=24,WetSites=6;
@@ -106,6 +135,7 @@ namespace FactoryCompass {
         }
 
         void BuildTick(){
+            placing=building!=null||undoing!=null;
             if(undoing!=null)StepUndo();
             var run=building;
             if(run==null||Time.frameCount<run.WaitUntil)return;
@@ -128,7 +158,12 @@ namespace FactoryCompass {
                 return;
             }
             if(run.Options==null){
-                run.Options=run.Map.Find(Footprint.Of(plan,b=>ItemBody(b.itemId)),1,!run.Wet,SiteTries(plan,run.Wet),plan);
+                if(run.Query==null){
+                    run.Query=new SiteQuery(run.Map,Footprint.Of(plan,b=>ItemBody(b.itemId)),plan,!run.Wet,SiteTries(plan,run.Wet));
+                    ThreadPool.QueueUserWorkItem(run.Query.Run);
+                }
+                if(!run.Query.Ready)return;
+                run.Options=run.Query.Take();run.Query=null;
                 run.Option=0;
             }
             if(run.Option>=run.Options.Count){
@@ -177,7 +212,12 @@ namespace FactoryCompass {
                 Physics.SyncTransforms();
                 if(tool.CheckBuildConditions())return tool.bpCursor>0?Verdict.Fits:Verdict.No;
                 return OnlyGround(tool)?Verdict.NeedsGround:Verdict.No;
-            }finally{tool.DeactiveColliders(build.model);}
+            }finally{
+                tool.DeactiveColliders(build.model);
+                // The game lists the errors on screen from a table that only
+                // its own buttons fill in. Leave it nothing to list.
+                tool.ClearErrorMessage(true);
+            }
         }
         // Nothing but missing ground: foundations would solve it.
         static bool OnlyGround(BuildTool_BlueprintPaste tool){
@@ -382,6 +422,18 @@ namespace FactoryCompass {
                 z=Math.Max(z,Math.Abs(c.pos.z)+Math.Abs(c.ext.z));
             }
             return new Vector2(x,z);
+        }
+        // The build boxes of a building as the game has them now, seen from
+        // above. A box that stands at an angle counts with the room it takes.
+        static double[][] BuildBoxes(int id){
+            var item=LDB.items.Select(id);var d=item==null?null:item.prefabDesc;
+            if(d==null)return null;
+            var all=d.buildColliders!=null&&d.buildColliders.Length>0?d.buildColliders:new[]{d.buildCollider};
+            return all.Select(c=>{
+                Vector3 x=c.q*new Vector3(c.ext.x,0,0),y=c.q*new Vector3(0,c.ext.y,0),z=c.q*new Vector3(0,0,c.ext.z);
+                float wide=Math.Abs(x.x)+Math.Abs(y.x)+Math.Abs(z.x),tall=Math.Abs(x.y)+Math.Abs(y.y)+Math.Abs(z.y),deep=Math.Abs(x.z)+Math.Abs(y.z)+Math.Abs(z.z);
+                return new double[]{c.pos.x,c.pos.z,wide,deep,c.pos.y-tall,c.pos.y+tall};
+            }).Where(b=>b[2]>.05&&b[3]>.05).ToArray();
         }
         static Vector2 ModelBody(int model){
             Vector2 size;

@@ -135,7 +135,9 @@ namespace FactoryCompass {
                 int direction=row.Wide?1:2;
                 var box=Store(x+(row.Wide?4+pad:0),y-(row.Wide?0:4+pad),q.Product,false,false);
                 Arm(new End(m,direction,0),new End(box,(direction+2)%4,0),q.Product);
-                Piece(s.Take(new[]{GameIds.TeslaTower}),x+(row.Wide?-2-pad:2+pad),y-1);
+                // Halfway to the box of a wide row. On the other side the
+                // pole would touch the box of the machine before.
+                Piece(s.Take(new[]{GameIds.TeslaTower}),x+2+pad,y-1);
             }
             tips.Add(string.Join("、",tracks.OrderByDescending(t=>t.Value[0].localOffset_y).Select(t=>s.Name(t.Key)).ToArray()));
         }

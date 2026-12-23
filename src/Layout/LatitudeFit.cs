@@ -70,7 +70,7 @@ namespace FactoryCompass {
                 group[place]=pair=new LatitudePair(rule,a,b,fraction,dx,dy,limit,segments);
                 pair.Number=kinds++;
             }
-            if(!pair.Odd&&placed.Add(pair.Number*1000L+line))uses.Add(new Use{Pair=pair,Line=line,From=from,To=to});
+            if(placed.Add(pair.Number*1000L+line))uses.Add(new Use{Pair=pair,Line=line,From=from,To=to});
         }
         LatitudeBox Turned(int i,double[] b){
             int c=new[]{1,0,-1,0}[turns[i]],s=new[]{0,1,0,-1}[turns[i]];
@@ -96,6 +96,7 @@ namespace FactoryCompass {
                 }
             }
             foreach(var line in belts.Values)line.Sort((a,b)=>px[a].CompareTo(px[b]));
+            var docks=Docks();
             solid.Sort((a,b)=>py[a.Id].CompareTo(py[b.Id]));
             for(int i=0;i<solid.Count;i++){
                 var s=solid[i];var a=s.Box;
@@ -103,16 +104,16 @@ namespace FactoryCompass {
                     var t=solid[j];var b=t.Box;
                     double dx=px[t.Id]-px[s.Id],dy=py[t.Id]-py[s.Id];
                     if(t.Id==s.Id||a.Low>=b.High||b.Low>=a.High||
-                        Math.Abs(dx)*Slim>a.W+b.W+Math.Abs(b.E-a.E)+(a.H+b.H)*Lean(dx)+.02||
-                        dy*Latitude.Row>a.H+b.H+Math.Abs(b.N-a.N)+(a.W+b.W)*Lean(dx)+Bend(dx)+.02)continue;
+                        Math.Abs(dx)*Slim>a.W+b.W+Math.Abs(b.E-a.E)+(a.H+b.H)*Lean(dx)+.05||
+                        dy*Latitude.Row>a.H+b.H+Math.Abs(b.N-a.N)+(a.W+b.W)*Lean(dx)+Bend(dx)+.05)continue;
                     Add(LatitudePair.Rule.Bodies,s.Id,t.Id,s.Piece*4+t.Piece,a,b,0);
                 }
                 var item=parts[s.Id];
-                if(Layout.Tower(item.itemId)){
-                    // Lanes run into a tower under its docks. Only the foot counts.
-                    if(s.Piece>0)continue;
-                    a.W=a.H=2.3;
-                }
+                // Lanes run into a tower under its docks and close along a
+                // fractionator. The game lets the three cells next to the
+                // building they are wired to pass, and no other belt.
+                HashSet<BlueprintBuilding> lanes;
+                docks.TryGetValue(item,out lanes);
                 double wide=a.W+Math.Abs(a.E)+LatitudePair.Ball+.03,reach=wide/Slim,bend=Bend(reach)+.03;
                 int low=(int)Math.Floor(py[s.Id]+(a.N-a.H-LatitudePair.Ball-bend)/Latitude.Row);
                 int high=(int)Math.Ceiling(py[s.Id]+(a.N+a.H+LatitudePair.Ball+bend)/Latitude.Row);
@@ -120,13 +121,47 @@ namespace FactoryCompass {
                     List<int> line;if(!belts.TryGetValue(row,out line))continue;
                     for(int k=First(line,px[s.Id]-reach);k<line.Count&&px[line[k]]<=px[s.Id]+reach;k++){
                         var b=parts[line[k]];
-                        if(b.outputObj==item||b.inputObj==item)continue;
+                        if(b.outputObj==item||b.inputObj==item||lanes!=null&&lanes.Contains(b))continue;
                         double z=b.localOffset_z*4/3+.2;
                         if(z+LatitudePair.Ball<=a.Low||z-LatitudePair.Ball>=a.High)continue;
                         Add(LatitudePair.Rule.Belt,s.Id,line[k],s.Piece,a,new LatitudeBox(),0);
                     }
                 }
             }
+        }
+        // The cells of every lane that may touch the building it ends at.
+        Dictionary<BlueprintBuilding,HashSet<BlueprintBuilding>> Docks(){
+            var all=new Dictionary<BlueprintBuilding,HashSet<BlueprintBuilding>>();
+            var before=new Dictionary<BlueprintBuilding,List<BlueprintBuilding>>();
+            Action<BlueprintBuilding,BlueprintBuilding> add=(end,belt)=>{
+                HashSet<BlueprintBuilding> set;
+                if(!all.TryGetValue(end,out set))all[end]=set=new HashSet<BlueprintBuilding>();
+                set.Add(belt);
+            };
+            foreach(var b in parts)if(Stock.IsBelt(b.itemId)&&b.outputObj!=null&&Stock.IsBelt(b.outputObj.itemId)){
+                List<BlueprintBuilding> list;
+                if(!before.TryGetValue(b.outputObj,out list))before[b.outputObj]=list=new List<BlueprintBuilding>();
+                list.Add(b);
+            }
+            foreach(var b in parts){
+                if(!Stock.IsBelt(b.itemId))continue;
+                if(b.outputObj!=null&&!Stock.IsBelt(b.outputObj.itemId)){
+                    var step=new List<BlueprintBuilding>{b};
+                    for(int k=0;k<3;k++){
+                        var next=new List<BlueprintBuilding>();
+                        foreach(var c in step){
+                            add(b.outputObj,c);List<BlueprintBuilding> list;
+                            if(before.TryGetValue(c,out list))next.AddRange(list);
+                        }
+                        step=next;
+                    }
+                }
+                if(b.inputObj!=null&&!Stock.IsBelt(b.inputObj.itemId)){
+                    var c=b;
+                    for(int k=0;k<3&&c!=null&&Stock.IsBelt(c.itemId);k++){add(b.inputObj,c);c=c.outputObj;}
+                }
+            }
+            return all;
         }
         int First(List<int> line,double x){
             int a=0,b=line.Count;
@@ -184,6 +219,7 @@ namespace FactoryCompass {
         }
         void Sorters(Dictionary<BlueprintBuilding,int> at,bool turned){
             var known=new Dictionary<string,double[]>();
+            var shapes=new Dictionary<string,int>();var arms=new List<LatitudeArm>();var shape=new List<int>();var ids=new List<int>();
             for(int i=0;i<parts.Length;i++){
                 var b=parts[i];
                 if(!Stock.IsArm(b.itemId)||b.inputObj==null||b.outputObj==null)continue;
@@ -195,6 +231,13 @@ namespace FactoryCompass {
                 if(!a.BeltB){a.Sbx=(x2-px[to])*Latitude.Unit;a.Sby=(y2-py[to])*Latitude.Unit;}
                 string key=string.Join(" ",new[]{a.Bx,a.By,a.Sax,a.Say,a.Sbx,a.Sby,a.Rise}.Select(v=>Math.Round(v*50).ToString()).ToArray())+
                     a.Face+(a.BeltA?a.LongA?"l":"b":"m")+(a.BeltB?a.LongB?"l":"b":"m");
+                int number;
+                if(!shapes.TryGetValue(key,out number)){
+                    shapes[key]=number=arms.Count;
+                    arms.Add(new LatitudeArm{X=a.Bx,Y=a.By,Face=a.Face,BeltA=a.BeltA,BeltB=a.BeltB,LongA=a.LongA,LongB=a.LongB,
+                        Ax=px[from]-px[i],Ay=py[from]-py[i],Asx=a.Sax,Asy=a.Say,Bx=px[to]-px[i],By=py[to]-py[i],Bsx=a.Sbx,Bsy=a.Sby});
+                }
+                ids.Add(i);shape.Add(number);
                 double[] range;
                 if(!known.TryGetValue(key,out range)){
                     range=new[]{Even,Even};
@@ -208,6 +251,47 @@ namespace FactoryCompass {
                 if(range[0]>Slim)Narrow(py[i],range[0]);
                 if(range[1]<Broad)Wide(py[i],range[1]);
             }
+            Crowded(ids,shape,arms);
+        }
+        // Sorters must not touch each other either. The game overlooks what
+        // else a sorter passes in the same plan.
+        void Crowded(List<int> ids,List<int> shape,List<LatitudeArm> arms){
+            const int Side=4;
+            var near=new Dictionary<long,List<int>>();
+            for(int k=0;k<ids.Count;k++){
+                int i=ids[k];var a=arms[shape[k]];
+                double x=px[i]+a.X*.5,y=py[i]+a.Y*.5;
+                int column=(int)Math.Floor(x/Side),row=(int)Math.Floor(y/Side);
+                for(int u=-1;u<=1;u++)for(int v=-1;v<=1;v++){
+                    List<int> list;if(!near.TryGetValue((column+u)*65536L+row+v,out list))continue;
+                    foreach(int o in list){
+                        int j=ids[o];var b=arms[shape[o]];
+                        double sx=Math.Abs(x-px[j]-b.X*.5),sy=Math.Abs(y-py[j]-b.Y*.5);
+                        // Half of each one, what it reaches further and what moves it.
+                        if(sx>(Math.Abs(a.X)+Math.Abs(b.X))*.5+1.6||sy>(Math.Abs(a.Y)+Math.Abs(b.Y))*.5+1.6||
+                            Math.Abs(parts[i].localOffset_z-parts[j].localOffset_z)>.9f&&Math.Abs(parts[i].localOffset_z2-parts[j].localOffset_z2)>.9f)continue;
+                        int low=py[j]<py[i]?o:k,high=low==o?k:o;
+                        Meet(ids[low],ids[high],shape[low],shape[high],arms);
+                    }
+                }
+                long key=column*65536L+row;List<int> own;
+                if(!near.TryGetValue(key,out own))near[key]=own=new List<int>();
+                own.Add(k);
+            }
+        }
+        void Meet(int from,int to,int one,int two,List<LatitudeArm> arms){
+            int line=(int)Math.Floor(py[from]+1e-6);
+            double fraction=py[from]-line,dx=px[to]-px[from],dy=py[to]-py[from];
+            long kind=-1-(one*65536L+two)*128-(long)Math.Round(fraction*100);
+            long place=((long)Math.Round(dx*500)+32768)*65536+(long)Math.Round(dy*500)+32768;
+            Dictionary<long,LatitudePair> group;
+            if(!pairs.TryGetValue(kind,out group))pairs[kind]=group=new Dictionary<long,LatitudePair>();
+            LatitudePair pair;
+            if(!group.TryGetValue(place,out pair)){
+                group[place]=pair=new LatitudePair(arms[one],arms[two],fraction,dx,dy,segments);
+                pair.Number=kinds++;
+            }
+            if(placed.Add(pair.Number*1000L+line))uses.Add(new Use{Pair=pair,Line=line,From=from,To=to});
         }
         void Towers(){
             var towers=Enumerable.Range(0,parts.Length).Where(i=>Layout.Tower(parts[i].itemId)).ToArray();
@@ -301,6 +385,9 @@ namespace FactoryCompass {
                 why.Add(u.Pair.Kind+" "+parts[u.From].itemId+" "+px[u.From]+","+py[u.From]+" / "+parts[u.To].itemId+" "+px[u.To]+","+py[u.To]);
             return why;
         }
+        // What it costs to turn a plan when looking for a place, in metres.
+        // The preview and the search for free ground both go by it.
+        internal const double TurnCost=3;
         // The place whose middle is closest to a row. Null when there is none.
         internal LatitudeSpot Nearest(LatitudeBand[] bands,double middle){
             LatitudeSpot best=null;double least=double.MaxValue;
@@ -308,7 +395,7 @@ namespace FactoryCompass {
                 double away=Math.Abs(row+(Rows-1)*.5-middle);
                 if(away>=least)continue;
                 bool flip=!At(band,row);
-                if(flip&&!At(band,row,true))continue;
+                if(flip&&((away+=TurnCost/Latitude.Row)>=least||!At(band,row,true)))continue;
                 best=new LatitudeSpot(band,row,Rows,flip);least=away;
             }
             return best;

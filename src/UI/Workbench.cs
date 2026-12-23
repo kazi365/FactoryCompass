@@ -399,7 +399,7 @@ namespace FactoryCompass {
                 }else Pager(map,pageIndex,layout.Pages.Count,487,4,234,k=>{modulePage=k;Dirty();});
             }else{
                 string ports=set.Docks>0&&!(set.TowerOut&&set.Pilers>0)?
-                    World.Name(lineUi.Displayed.Equipment.Dock==1?GameIds.PLS:GameIds.ILS)+" "+set.Docks+" 座":OutletNote(set);
+                    set.Docks+" 座"+(lineUi.Displayed.Equipment.Dock==1?"行星塔":"星际塔"):OutletNote(set);
                 if(lineUi.Displayed.AlternativePages!=null)
                     HintOn(ButtonAt(map,"分成 "+lineUi.Displayed.AlternativePages.Level.Count+" 张",426,6,110,29,SwitchPreviewPages,0,13),PageSwitchHint(set,lineUi.Displayed.AlternativePages));
                 else Right(map,ports,delivery?414:462,5,delivery?124:165,31,13,Mute);

@@ -150,22 +150,28 @@ namespace FactoryCompass {
             var fuel=Receiver?null:new Layout.PowerShape(this,s,perFeed);
             var ray=Receiver?new Layout.RayShape(this,s):null;
             Func<int,bool> fits=n=>ray!=null?ray.Choose(n):fuel.Choose(n);
+            var zone=s.Zone??Latitude.Zones(Latitude.Stock)[0];
             int max=cap,left=Count;
             while(left>0){
                 int n=Math.Min(max,left);
-                if(!fits(n)){
-                    // The largest array the site or one latitude band takes.
-                    int low=0,high=n;
-                    while(high-low>1){int mid=(low+high)/2;if(fits(mid))low=mid;else high=mid;}
-                    n=low;
-                }
                 Sheet page=null;
                 while(n>0){
-                    fits(n);
+                    if(!fits(n)){
+                        // The largest array the site or one latitude band takes.
+                        int low=0,high=n;
+                        while(high-low>1){int mid=(low+high)/2;if(fits(mid))low=mid;else high=mid;}
+                        n=low;
+                        if(n<1)break;
+                        fits(n);
+                    }
                     page=new Layout(s.Fresh()).PowerArray(this,n,fuel,ray);
                     int parts=page.Data.buildings.Length;
-                    if(parts<=cap)break;
-                    n=Math.Min(n-1,(int)((long)n*cap/parts));
+                    if(parts>cap)n=Math.Min(n-1,(int)((long)n*cap/parts));
+                    // Bodies may touch in the outer rows, where cells are
+                    // narrow. Then take another number of rows.
+                    else if(LatitudeFit.Fits(page.Data,zone))break;
+                    else if(ray!=null)ray.Refused.Add(ray.Columns);
+                    else fuel.Refused.Add(fuel.Rows);
                 }
                 if(n<1)throw new InvalidOperationException("单台连同进料及供电设施超过蓝图件数或场地上限");
                 page.Copies=left/n;
@@ -219,16 +225,20 @@ namespace FactoryCompass {
         internal sealed class PowerShape {
             // Plants stand Side cells from the belt, lines of rows are Pitch
             // cells apart and belts turn Turn cells beyond the last plant.
+            // Across the belt the plants are one row further on: the game
+            // does not take two sorters that face each other on one cell.
             internal readonly int Side,Pitch,Turn,First,PerFeed,Width,Height;
             internal readonly int TowerGap;
             internal int Rows;
+            // Numbers of rows that turned out to have no place at the latitude.
+            internal readonly HashSet<int> Refused=new HashSet<int>();
             internal const int Row=7;
             internal PowerShape(PowerPlant plan,Stock stock,int perFeed){
                 bool star=plan.Plant.Building==GameIds.ArtificialStar;
                 // Two nodes need 3.5 m between them, three narrow cells are less.
                 bool narrow=stock.Zone!=null&&3*stock.Zone.Narrowest<3.5;
                 Side=star?4:3;Pitch=star?16:narrow?10:9;Turn=star?3:4;PerFeed=perFeed;
-                First=stock.Dock==0?Turn:10;
+                First=stock.Dock==0?Turn:9;
                 TowerGap=stock.Dock==0?0:(TowerPitch(stock.Dock==2,true)+Pitch-1)/Pitch;
                 Width=WidestPage(stock);
                 Height=stock.SiteHeight>0?Math.Min(156,stock.SiteHeight):156;
@@ -243,11 +253,12 @@ namespace FactoryCompass {
                     lines+=left>PerFeed?Math.Max(n,TowerGap):n;
                 }
                 width=Pitch*(lines-1)+2*Side+1;
-                height=First+Row*(Rows-1)+(turns?Turn:0)+1;
+                height=First+Row*(Rows-1)+(units>1?1:0)+(turns?Turn:0)+1;
             }
             internal bool Choose(int units){
                 double best=double.PositiveInfinity;int rows=0,w,h;
                 for(Rows=1;Rows<=(units+1)/2;Rows++){
+                    if(Refused.Contains(Rows))continue;
                     Size(units,out w,out h);
                     if(h>Height)break;
                     if(w>Width)continue;
@@ -272,7 +283,7 @@ namespace FactoryCompass {
         // Stations keep the belts of an array apart, sometimes further than
         // plants link. Poles 17 cells or less apart join the two groups.
         void Bridge(int x,int y){
-            int from=(int)parts.Where(b=>powerNodes.Contains(b.itemId)&&b.localOffset_y==y).Max(b=>b.localOffset_x);
+            int from=(int)parts.Where(b=>powerNodes.Contains(b.itemId)&&Math.Abs(b.localOffset_y-y)<1.5f).Max(b=>b.localOffset_x);
             double wide=s.Zone==null?0:s.Zone.Widest;
             int near=wide==0?8:(int)(11.7/wide),far=wide==0?17:(int)(22.4/wide);
             int gap=x-from,steps=gap<=near?1:Math.Max(2,(gap+far-1)/far);
@@ -289,23 +300,26 @@ namespace FactoryCompass {
             for(int line=0;units>0;line++,x+=shape.Pitch){
                 int way=line%2==0?1:-1;
                 if(line>0){
-                    int end=way>0?shape.First-shape.Turn:top+shape.Turn;
+                    int end=way>0?shape.First-shape.Turn:top+1+shape.Turn;
                     while(y!=end)belt=FeedNode(x-shape.Pitch,y+=-way,-way,belt);
                     for(int k=shape.Pitch-1;k>=0;k--)belt=FeedNode(x-k,y,way,belt);
                 }
                 int rows=Math.Min(shape.Rows,(units+1)/2);
                 for(int i=0;i<rows;i++){
                     int row=way>0?shape.First+PowerShape.Row*i:top-PowerShape.Row*i;
-                    while(y!=row)belt=FeedNode(x,y+=way,way,belt);
+                    if(way<0)row++;
                     // A last single plant stands on the side of the line before.
                     int first=line==0?1:-1;
-                    for(int k=0;k<2&&units>0;k++,units--)Fuel(plan,belt,x,y,(k==0?first:-first)*shape.Side,rate);
+                    for(int k=0;k<2&&units>0;k++,units--,row+=way){
+                        while(y!=row)belt=FeedNode(x,y+=way,way,belt);
+                        Fuel(plan,belt,x,y,(k==0?first:-first)*shape.Side,rate);
+                    }
                 }
                 // A star reaches 5 m, its sorters pick up 4 cells away.
                 if(plan.Plant.Building==GameIds.ArtificialStar)
                     for(int i=0;i<rows;i+=2){
                         int row=way>0?shape.First+PowerShape.Row*i:top-PowerShape.Row*(i+1<rows?i+1:i);
-                        Pole(x+way,row+(i+1<rows?3:-3),0,0);
+                        Pole(x+way,row+(i+1<rows?4:-3),0,0);
                     }
             }
         }
@@ -334,6 +348,7 @@ namespace FactoryCompass {
             internal readonly int Width,Height;
             readonly bool dock;
             internal int Columns;
+            internal readonly HashSet<int> Refused=new HashSet<int>();
             internal RayShape(PowerPlant plan,Stock stock){
                 Lens=plan.Fuel!=0;Photon=plan.Photon;dock=stock.Dock!=0;
                 Column=stock.Zone==null?9:Math.Max(9,stock.Zone.Cells(4.7,2.7));
@@ -353,12 +368,13 @@ namespace FactoryCompass {
                 int rows=Rows(units),low=0,high=Row*(rows-1);
                 foreach(int g in lens.Concat(photon)){low=Math.Min(low,GapY(g));high=Math.Max(high,GapY(g));}
                 height=high-low+1;
-                width=Column*(Math.Min(units,Columns)-1)+1+(!Lens?0:dock?10:lens.Length>1?4:2)+
+                width=Column*(Math.Min(units,Columns)-1)+1+(rows>1?1:0)+(!Lens?0:dock?10:lens.Length>1?4:2)+
                     (!Photon?0:photon.Length>1?4:2);
             }
             internal bool Choose(int units){
                 double best=double.PositiveInfinity;int columns=0,w,h;
                 for(Columns=1;Columns<=units;Columns++){
+                    if(Refused.Contains(Columns))continue;
                     Size(units,out w,out h);
                     if(w>Width)break;
                     if(h>Height)continue;
@@ -370,14 +386,16 @@ namespace FactoryCompass {
             }
         }
         int RayArray(PowerPlant plan,int units,RayShape shape,out int outlets){
-            int rows=shape.Rows(units),last=shape.Column*(Math.Min(units,shape.Columns)-1);
+            // Every second row stands one cell further east. The sorters of two
+            // rows then take from different cells of the belt between them.
+            int rows=shape.Rows(units),last=shape.Column*(Math.Min(units,shape.Columns)-1)+(rows>1?1:0);
             int[] lens=shape.Gaps(true,units),photon=shape.Gaps(false,units);
             var rays=new List<BlueprintBuilding>();
             // A short top row stands next to the belt that serves it alone.
             int shift=lens.Contains(rows)?rows*shape.Columns-units:0;
             for(int i=0;i<units;i++){
                 int row=i/shape.Columns,column=i%shape.Columns+(row==rows-1?shift:0);
-                var ray=Piece(s.Take(new[]{plan.Plant.Building}),column*shape.Column,row*RayShape.Row);
+                var ray=Piece(s.Take(new[]{plan.Plant.Building}),column*shape.Column+row%2,row*RayShape.Row);
                 ray.parameters=new[]{plan.Photon?GameIds.Photon:0};rays.Add(ray);
             }
             if(lens.Length>0)Lenses(plan,rays,lens,last);

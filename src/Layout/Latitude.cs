@@ -112,31 +112,41 @@ namespace FactoryCompass {
 
         // Build colliders seen from above, in metres: centre and half size
         // along the building's own right and forward, then the heights where
-        // the box begins and ends. The numbers are those of the game's
-        // prefabs. Where only the selection frame is known it is used, which
-        // is a little larger.
-        const double Low=5.9,Tall=10;
+        // the box begins and ends. The running game is asked for its own boxes.
+        // This table, from version 0.10.35, stands in where there is no game.
         static readonly double[][] none=new double[0][];
-        static readonly Dictionary<int,double[][]> bodies=new Dictionary<int,double[][]>();
-        static void Size(double x,double z,double top,params int[] ids){Size(new[]{new[]{0,0,x,z,0,top}},ids);}
+        static volatile Dictionary<int,double[][]> bodies=new Dictionary<int,double[][]>();
+        static void Size(double x,double z,double low,double top,params int[] ids){Size(new[]{new[]{0,0,x,z,low,top}},ids);}
         static void Size(double[][] boxes,params int[] ids){foreach(int id in ids)bodies[id]=boxes;}
         static Latitude(){
-            Size(1.911,1.911,Low,GameIds.AssemblerI,GameIds.AssemblerII,GameIds.AssemblerIII);
-            Size(1.911,1.911,Tall,GameIds.RecomposingAssembler);
-            Size(1.452,1.452,Low,GameIds.ArcSmelter,GameIds.PlaneSmelter);
-            Size(1.452,1.452,Tall,GameIds.NegentropySmelter);
-            Size(4.154,2.2,Tall,GameIds.ChemicalPlant,GameIds.QuantumChemicalPlant);
-            Size(1.754,3.601,Tall,GameIds.Refinery);
-            Size(5.153,2.96,Tall,GameIds.ParticleCollider);
-            Size(2.25,2.25,Tall,GameIds.Fractionator);
-            Size(2.9,2.9,Tall,GameIds.MatrixLab,GameIds.SelfEvolutionLab);
-            Size(new[]{new[]{0,0,4.002,2.4,0,Tall},new[]{0,0,2.4,4.002,0,Tall}},GameIds.PLS,GameIds.ILS);
-            Size(1.6,1.6,Low,GameIds.SmallStorage);
-            Size(.3,.3,5.8,GameIds.TeslaTower);
-            Size(new[]{new[]{0,0,1.332,1.5,0,6},new[]{0,0,3.45,3.45,6,7}},GameIds.SatelliteSubstation);
-            Size(new[]{new[]{-.6,.25,2.05,4.15,0,3.5}},GameIds.ThermalPlant,GameIds.FusionPlant);
-            Size(new[]{new[]{0,0,2.33,2.33,0,Tall},new[]{0,0,4.3,2.9,2.54,Tall},new[]{0,0,2.9,4.3,2.54,Tall}},GameIds.ArtificialStar);
-            Size(new[]{new[]{0,0,2.925,2.35,0,Tall},new[]{0,0,4.7,2.7,4.5,5.5},new[]{0,0,2.7,4.7,4.5,5.5}},GameIds.RayReceiver);
+            Size(1.91,1.91,-.32,4.68,GameIds.AssemblerI,GameIds.AssemblerII,GameIds.AssemblerIII,GameIds.RecomposingAssembler);
+            Size(1.45,1.45,-.5,3.7,GameIds.ArcSmelter,GameIds.PlaneSmelter,GameIds.NegentropySmelter);
+            Size(new[]{new[]{-2.5,-.02,1.5,1.52,0,6.6},new[]{.65,.6,3.5,2.2,0,3.6},new[]{3.4,.58,.9,1.25,0,3}},GameIds.ChemicalPlant,GameIds.QuantumChemicalPlant);
+            Size(new[]{new[]{.008,-.3,1.753,3.6,-.55,10.35}},GameIds.Refinery);
+            Size(new[]{new[]{-.7,-.056,5.15,2.96,1.37,13.03},new[]{-.4,0,4.8,2.78,0,2}},GameIds.ParticleCollider);
+            Size(2.25,2.25,0,9,GameIds.Fractionator);
+            Size(2.8,2.8,.1,3.9,GameIds.MatrixLab,GameIds.SelfEvolutionLab);
+            Size(new[]{new[]{0,0,4,2.75,0,26},new[]{0,0,2.75,4,0,26}},GameIds.PLS,GameIds.ILS);
+            Size(1.5,1.5,.1,2.5,GameIds.SmallStorage);
+            Size(.3,.3,0,5.8,GameIds.TeslaTower);
+            Size(new[]{new[]{.011,0,1.331,1.5,0,6},new[]{0,0,3.45,3.45,6,7}},GameIds.SatelliteSubstation);
+            Size(new[]{new[]{-.6,.25,2.05,4.15,-.5,3.5}},GameIds.ThermalPlant,GameIds.FusionPlant);
+            Size(new[]{new[]{0,0,2.325,2.325,-.58,10.24},new[]{0,0,4.3,2.9,2.535,10.265},new[]{0,0,2.9,4.3,2.535,10.265}},GameIds.ArtificialStar);
+            Size(new[]{new[]{0,0,2.925,2.35,0,10},new[]{0,0,4.7,2.7,4.5,5.5},new[]{0,0,2.7,4.7,4.5,5.5}},GameIds.RayReceiver);
+        }
+        // An update or a mod may change a building. Then the game's own boxes
+        // take the place of the table. Returns the buildings that differ.
+        internal static int[] Learn(Func<int,double[][]> read){
+            var next=new Dictionary<int,double[][]>(bodies);
+            var other=new List<int>();
+            foreach(var known in bodies){
+                var boxes=read(known.Key);
+                if(boxes==null||boxes.Length==0||boxes.Length>4)continue;
+                if(boxes.Length==known.Value.Length&&boxes.All(b=>known.Value.Any(o=>!o.Where((v,k)=>Math.Abs(v-b[k])>.006).Any())))continue;
+                next[known.Key]=boxes.OrderBy(b=>b[4]).ToArray();other.Add(known.Key);
+            }
+            bodies=next;
+            return other.ToArray();
         }
         internal static double[][] Body(int id){double[][] boxes;return bodies.TryGetValue(id,out boxes)?boxes:none;}
         // Link and cover distance of a power node in metres.

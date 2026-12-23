@@ -29,10 +29,8 @@ namespace FactoryCompass {
         }
         // Cells narrow on both sides of the equator as well. A high page may
         // have no row there where all of its plants and towers are far enough
-        // apart. Shops near the equator are drawn with that in mind.
-        static bool HasPlace(BlueprintData bp,Stock s){
-            return s.Zone==null&&s.IntegratedMall||LatitudeFit.Fits(bp,SheetZone(s));
-        }
+        // apart, or a belt may pass too close to a tower on every row.
+        static bool HasPlace(BlueprintData bp,Stock s){return LatitudeFit.Fits(bp,SheetZone(s));}
         sealed class Place {internal int Zone,Segments;internal BlueprintBuilding[][] Parts;internal bool Found;}
         Place place;
         // Finished sheets are judged again whenever the player moves a weight
@@ -41,7 +39,6 @@ namespace FactoryCompass {
         internal bool FitsSite(Stock s){
             var pages=Layouts.Pages;
             if(!pages.All(bp=>WithinLimits(bp,s)))return false;
-            if(s.Zone==null&&s.IntegratedMall)return true;
             var zone=SheetZone(s);var known=place;
             if(known==null||known.Zone!=zone.Index||known.Segments!=zone.Segments||!known.Parts.SequenceEqual(pages.Select(bp=>bp.buildings)))
                 place=known=new Place{Zone=zone.Index,Segments=zone.Segments,Parts=pages.Select(bp=>bp.buildings).ToArray(),

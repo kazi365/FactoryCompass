@@ -107,6 +107,12 @@ namespace FactoryCompass {
             ButtonAt(body,caption,23,516,147,45,()=>{scanDetails=details;if(details)Top("scan");Dirty();},0,15);
             ButtonAt(body,"重新采样",180,516,121,45,OpenScan,0,14);
         }
+        // Asks for as much as the details page says is missing.
+        void PlanIssue(FocusIssue issue,int need){
+            var cause=need==Subject(issue)?WithDeficit(issue.Kind,issue.Entities.FirstOrDefault(),need,issue.Entities.Count):null;
+            if(cause!=null&&cause.Action==Remedy.MakeItem)Gap(cause.Item,cause.Amount);
+            else ToProduct(need);
+        }
         void PriorityView(){
             var scan=diagnosticsUi.Scan;
             DiagnosticActions("查看全部  ›",true);
@@ -151,7 +157,7 @@ namespace FactoryCompass {
             int need=choice.Kind==Fault.Vessel?GameIds.LogisticsVessel:choice.Kind==Fault.Drone?GameIds.LogisticsDrone:item;
             if(item>0&&choice.Kind!=Fault.Unpowered){
                 bool made=choice.Kind!=Fault.Blocked&&planner.Recipes.ContainsKey(need);
-                if(made)ButtonAt(advice,"规划产线",14,84,188,34,()=>ToProduct(need),0,13);
+                if(made)ButtonAt(advice,"规划产线",14,84,188,34,()=>PlanIssue(choice,need),0,13);
                 ButtonAt(advice,"查找"+World.Name(need),made?210:14,84,188,34,()=>FindItem(need),0,13);
             }else if(choice.Kind==Fault.Grid)
                 ButtonAt(advice,"规划补电",14,84,188,34,()=>OpenPower(scan.PowerIssue.Amount),0,13);

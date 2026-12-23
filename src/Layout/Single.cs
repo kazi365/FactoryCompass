@@ -17,8 +17,7 @@ namespace FactoryCompass
             bool wide = stock.SiteWidth > 0 && page.dragBoxSize_x > stock.SiteWidth;
             bool tall = stock.SiteHeight > 0 && page.dragBoxSize_y > stock.SiteHeight;
             if (!wide && !tall)
-                return stock.Zone == null || LatitudeFit.Fits(page, stock.Zone) ? null
-                    : "这张图放不进南北纬 " + stock.Zone.Name + "。";
+                return HasPlace(page, stock) ? null : "这张图放不进南北纬 " + SheetZone(stock).Name + "。";
             // Nobody can widen a band of latitude, so do not suggest it.
             if (!wide && stock.Zone != null && stock.SiteHeight == stock.Zone.Rows)
                 return "南北纬 " + stock.Zone.Name + " 最高放 " + stock.SiteHeight + " 格，这张图要 " + page.dragBoxSize_y + " 格。";

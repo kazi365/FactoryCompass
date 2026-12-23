@@ -30,7 +30,6 @@ namespace FactoryCompass {
             readonly PowerScale scale;
             internal Site(PowerScale grid){scale=grid;}
             internal int CenterX2,CenterY2;
-            internal bool CheckLatitude;
             internal bool ConnectedTo(List<Site> grid){
                 foreach(var other in grid)if(Connected(other))return true;
                 return false;
@@ -58,7 +57,7 @@ namespace FactoryCompass {
                 // At the far edges of a tall paste the ground distance of
                 // three longitude cells can fall below the native pole
                 // clearance. Test both possible orientations before rotation.
-                if(CheckLatitude && d==3 && Distance(b)==9 &&
+                if(d==3 && Distance(b)==9 &&
                     (Y==b.Y && Math.Abs(2*Y-CenterY2)>=116 ||
                      X==b.X && Math.Abs(2*X-CenterX2)>=116))return false;
                 return Math.Abs(X-b.X)>=d||Math.Abs(Y-b.Y)>=d;
@@ -312,7 +311,7 @@ namespace FactoryCompass {
 
             var chosen=new List<Site>();
             var seen=new List<bool>(new bool[targets.Count]);int remain=targets.Count;
-            var candidate=new Site(scale){CheckLatitude=Fit!=RowFit.Original,CenterX2=l+r,CenterY2=bottom+top};
+            var candidate=new Site(scale){CenterX2=l+r,CenterY2=bottom+top};
             while(true){
                 if(remain==0){
                     // The middle of a long sorter can be in reach of a pole

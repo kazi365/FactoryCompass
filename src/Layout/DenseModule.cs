@@ -28,6 +28,13 @@ namespace FactoryCompass {
         static int DenseNorth(int kind){return PadY(kind);}
         static int DenseSouth(int kind){return kind==3?2:PadY(kind);}
         static int DenseSockets(int kind){return kind==3?4:3;}
+        // Rows between two machines of a kind that face the same way.
+        static int DenseClose(int machine,bool turned){
+            var body=Latitude.Body(machine);
+            if(body.Length==0)return 6;
+            Func<double[],double,double> edge=(b,side)=>turned?-b[0]+side*b[2]:b[1]+side*b[3];
+            return Math.Max(4,(int)Math.Ceiling((body.Max(b=>edge(b,1))-body.Min(b=>edge(b,-1))+.03)/Latitude.Row));
+        }
 
         // Sockets of one face from west to east.
         End[] DenseFace(Band band,BlueprintBuilding machine,int side){
@@ -35,7 +42,9 @@ namespace FactoryCompass {
         }
         // Give every good of an aisle its sockets. Two sorters that face each
         // other must not meet: the upper one reaches down to its lane, the
-        // lower one up to its own. A good may run on two lanes.
+        // lower one up to its own, and both a little past it. On one lane
+        // they need the width of a sorter between their middles. A good may
+        // run on two lanes.
         DenseAisle DenseTaps(DenseLane[] lanes,float[] upper,float[] lower,int pitch,int arm){
             int n=lanes.Length;
             var goods=lanes.Distinct().ToArray();
@@ -63,7 +72,7 @@ namespace FactoryCompass {
             };
             var ups=plans(upper,true);var downs=plans(lower,false);
             var best=new DenseAisle{Lanes=lanes};
-            double score=0;
+            double score=0,apart=2*LatitudeArm.Wide+.03,cell=ChainSheets.SheetZone(s).Narrowest;
             foreach(var u in ups){
                 if(u.Key<=score)break;
                 foreach(var d in downs){
@@ -75,7 +84,7 @@ namespace FactoryCompass {
                             int a=u.Value[i],b=d.Value[k];
                             if(a<b||b<0)continue;
                             double dx=Math.Abs(upper[i]-lower[k])%pitch;dx=Math.Min(dx,pitch-dx);
-                            if(dx>.75||a==b&&lanes[a].Out&&dx<.01)continue;
+                            if(dx*cell>apart)continue;
                             clash=true;break;
                         }
                     if(clash)continue;
@@ -250,12 +259,14 @@ namespace FactoryCompass {
             if(aisles==null)throw new InvalidOperationException("走道放不下分拣器");
             var level=new int[form.Rows];
             var top=new int[form.Rows+1];
+            // Rows without lanes between them stand as close as their bodies let them.
+            int near=(DenseClose(jobs[0].FixedMachine,kind==5)+1)/2,back=DenseClose(jobs[0].FixedMachine,kind==5)/2;
             int y=0;
             for(int k=0;k<=form.Rows;k++){
                 int n=aisles[k]==null?0:aisles[k].Lanes.Length;
-                if(k>0)y-=n>0?DenseSouth(kind):2;
+                if(k>0)y-=n>0?DenseSouth(kind):back;
                 top[k]=y;y-=Math.Max(0,n-1);
-                if(k<form.Rows){y-=n>0?DenseNorth(kind):2;level[k]=y;}
+                if(k<form.Rows){y-=n>0?DenseNorth(kind):k>0?near:2;level[k]=y;}
             }
             var units=new List<BlueprintBuilding>[form.Rows];
             int placed=0;

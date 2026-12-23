@@ -324,6 +324,20 @@ namespace FactoryCompass {
             }
         }
 
+        // The foot of a tower is a cross. Three cells from its middle a turning
+        // lane only touches the arm, two rows to either side. The game lets the
+        // first three cells of a lane lie under the docks of its own tower: the
+        // port, the cell in front and one more. On a side port that is the
+        // first step after the bend.
+        static bool PassesFoot(TowerLane l,BlueprintBuilding station){
+            int y=(int)Math.Round(station.localOffset_y),step=Math.Sign(l.Target-l.Origin);
+            int first=station!=l.Station?0:l.Face==0?2:1;
+            for(int row=l.Origin+first*step;(l.Target-row)*step>=0;row+=step)
+                if(Math.Abs(row-y)<=2)return true;
+            return false;
+        }
+        // How far a passing belt keeps from the middle of a tower, in metres.
+        const double TowerFoot=4+LatitudePair.Ball+.02;
         bool shortDock;
         int DockMargin(int lanes){
             if(shortDock)return lanes+3;
@@ -433,17 +447,22 @@ namespace FactoryCompass {
             }
             if(s.WestBank){WestPorts(lanes,edge);return;}
             int[] turns=null;
+            int exit=2;
             if(shop){
                 turns=ShopTurns(lanes.Select(l=>l.Origin).ToArray(),lanes.Select(l=>l.Target).ToArray());
-                // Two tiles for the station port and a straight exit.
-                x=edge-3-turns.Max();
+                // Two tiles for the station port and a straight exit. A lane
+                // that turns beside a station has to pass its foot.
+                foreach(var l in lanes.Where(l=>l.Origin!=l.Target))
+                    if(lanes.Any(o=>PassesFoot(l,o.Station)))
+                        exit=Math.Max(exit,(int)Math.Ceiling(TowerFoot/(s.Zone==null?Latitude.Row:s.Zone.Narrowest))-turns[l.Order]);
+                x=edge-1-exit-turns.Max();
                 int column=0;
                 foreach(var t in lanes.Select(l=>l.Station).Distinct())
                     t.localOffset_x=t.localOffset_x2=zigzag&&column++%2==1?x-outside:x;
             }
             foreach(var l in lanes){
                 int originY=l.Origin;
-                int bend=shop?x+2+turns[l.Order]:x-side*((shortDock?3:5)+(l.Target>originY?lanes.Length-1-l.Order:l.Order));
+                int bend=shop?x+exit+turns[l.Order]:x-side*((shortDock?3:5)+(l.Target>originY?lanes.Length-1-l.Order:l.Order));
                 var t=l.Station;
                 int ty=(int)Math.Round(t.localOffset_y),tx=(int)Math.Round(t.localOffset_x);
                 double ex,ey;

@@ -90,6 +90,8 @@ namespace FactoryCompass {
             Top("supply");Dirty();
         }
         static string CompactRate(double rate){
+            if(rate>=1e9)return ">999M";
+            if(rate>=1e6)return (rate/1e6).ToString("0.#",CultureInfo.InvariantCulture)+"M";
             if(rate>=10000)return (rate/1000).ToString("0.#",CultureInfo.InvariantCulture)+"k";
             if(rate>=1000)return rate.ToString("0",CultureInfo.InvariantCulture);
             if(rate>0&&rate<.001)return "<.001";

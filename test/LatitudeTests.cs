@@ -28,6 +28,18 @@ public static partial class ChainTests {
             A(Latitude.ZoneAt(size,size*5/4)==zones.Last(),"the pole belongs to the last zone");
         }
     }
+    // The running game is asked for its own boxes. The same ones in another
+    // order change nothing, others take the place of the table.
+    static void LiveSizes(){
+        int[] ids={GameIds.AssemblerI,GameIds.ILS,GameIds.ArtificialStar,GameIds.TeslaTower};
+        var before=ids.ToDictionary(id=>id,id=>Latitude.Body(id));
+        A(Latitude.Learn(id=>null).Length==0,"sizes without a game");
+        A(Latitude.Learn(id=>Latitude.Body(id).Reverse().ToArray()).Length==0&&ids.All(id=>Latitude.Body(id)==before[id]),"same boxes in another order");
+        var wide=new[]{new[]{0,0,2.4,2.4,0,5.0}};
+        A(Latitude.Learn(id=>id==GameIds.AssemblerI?wide:null).SequenceEqual(new[]{GameIds.AssemblerI})&&Latitude.Body(GameIds.AssemblerI)[0][2]==2.4,"a changed building");
+        Latitude.Learn(id=>id==GameIds.AssemblerI?before[id]:null);
+        A(Latitude.Body(GameIds.AssemblerI)[0][2]==1.91,"the old size is back");
+    }
     // Near the equator the cells narrow a little too. Plants side by side
     // touch about fifty rows away from it, so a page with plants at both ends
     // has no place once it is too high.
@@ -38,7 +50,7 @@ public static partial class ChainTests {
         var s=basic.Fresh();s.Zone=null;s.SiteHeight=0;s.Limit=0;
         A(ChainSheets.FitsPage(page(90),s),"plants 90 rows apart have a place");
         A(!ChainSheets.FitsPage(page(111),s),"plants 111 rows apart have none");
-        s.IntegratedMall=true;A(ChainSheets.FitsPage(page(111),s),"shops near the equator are not measured");
+        s.IntegratedMall=true;A(!ChainSheets.FitsPage(page(111),s),"shops near the equator are measured too");
     }
     // The same page as the game shows it after so many quarter turns.
     static BlueprintData Turned(BlueprintData page,int quarters){
@@ -62,9 +74,62 @@ public static partial class ChainTests {
         var north=(new Vector3(0,1,0)-up*up.y).normalized;var east=Ground(b.localOffset_x+1,b.localOffset_y,from,cell,rise)-p;east=(east-up*Vector3.Dot(east,up)).normalized;
         double a=b.yaw*Math.PI/180;float c=(float)Math.Cos(a),s=(float)Math.Sin(a);
         Vector3 z=north*c+east*s,x=east*c-north*s;
-        // The paste check allows bodies to touch, so a centimetre is let go.
+        // The paste check lets bodies touch, so three millimetres are let go.
         return Latitude.Body(b.itemId).Select(k=>new GroundBox{C=p+x*(float)k[0]+z*(float)k[1]+up*(float)((k[4]+k[5])*.5),
-            X=x,Y=up,Z=z,E=new Vector3((float)k[2]-.01f,(float)(k[5]-k[4])*.5f-.01f,(float)k[3]-.01f)}).ToArray();
+            X=x,Y=up,Z=z,E=new Vector3((float)k[2]-.003f,(float)(k[5]-k[4])*.5f-.003f,(float)k[3]-.003f)}).ToArray();
+    }
+    static bool Along(BlueprintBuilding a,BlueprintBuilding b){return ((int)Math.Round(a.yaw/90)-(int)Math.Round(b.yaw/90))%2==0;}
+    // A sorter as the game lays it: ends at machines on their sockets, ends on
+    // belts slid along, and a longer box where it stands on a belt.
+    static GroundBox Sorter(BlueprintBuilding b,int from,double cell){
+        Func<BlueprintBuilding,Vector3> at=q=>Ground(q.localOffset_x,q.localOffset_y,from,cell);
+        Vector3 a=at(b),e=Ground(b.localOffset_x2,b.localOffset_y2,from,cell);
+        bool beltA=Stock.IsBelt(b.inputObj.itemId),beltB=Stock.IsBelt(b.outputObj.itemId);
+        // Sockets keep their distance in metres whatever the cells measure.
+        Func<BlueprintBuilding,double,double,Vector3> socket=(m,x,y)=>{
+            Vector3 p=at(m),up=p.normalized,north=(new Vector3(0,1,0)-up*up.y).normalized;
+            var east=Ground(m.localOffset_x+1,m.localOffset_y,from,cell)-p;east=(east-up*Vector3.Dot(east,up)).normalized;
+            return p+east*(float)((x-m.localOffset_x)*1.2566371)+north*(float)((y-m.localOffset_y)*1.2566371);
+        };
+        Func<Vector3,Vector3> facing=p=>{
+            Vector3 up=p.normalized,north=(new Vector3(0,1,0)-up*up.y).normalized;double turn=b.yaw*Math.PI/180;
+            return north*(float)Math.Cos(turn)+Vector3.Cross(up,north)*(float)Math.Sin(turn);
+        };
+        if(!beltA){
+            var move=socket(b.inputObj,b.localOffset_x,b.localOffset_y)-a;a+=move;
+            if(beltB&&!Along(b.outputObj,b)){var f=facing(e);e+=move-f*Vector3.Dot(move,f);}
+        }
+        if(!beltB){
+            var move=socket(b.outputObj,b.localOffset_x2,b.localOffset_y2)-e;e+=move;
+            if(beltA&&!Along(b.inputObj,b)){var f=facing(a);a+=move-f*Vector3.Dot(move,f);}
+        }
+        var z=e-a;float length=z.magnitude;z=z.normalized;
+        Vector3 rise=((a+e)*.5f).normalized,side=Vector3.Cross(rise,z).normalized;
+        float ends=(beltA?.35f:0)+(beltB?.35f:0);
+        return new GroundBox{C=(a+e)*.5f+z*((beltB?.35f:0)-(beltA?.35f:0)),X=side,Y=Vector3.Cross(z,side).normalized,Z=z,
+            E=new Vector3(.26f,.3f,Math.Max(.1f,length*.5f-.385f+ends))};
+    }
+    static void CheckSorters(BlueprintBuilding[] parts,int from,double cell,string where){
+        var arms=parts.Where(b=>Stock.IsArm(b.itemId)&&b.inputObj!=null&&b.outputObj!=null)
+            .Select(b=>new{B=b,Box=Sorter(b,from,cell)}).OrderBy(b=>b.B.localOffset_y+b.B.localOffset_y2).ToArray();
+        for(int i=0;i<arms.Length;i++)for(int j=i+1;j<arms.Length;j++){
+            var a=arms[i];var b=arms[j];
+            if(b.B.localOffset_y+b.B.localOffset_y2-a.B.localOffset_y-a.B.localOffset_y2>10)break;
+            if((a.Box.C-b.Box.C).sqrMagnitude>30)continue;
+            A(!Touch(a.Box,b.Box),"sorters clear at "+where+": "+a.B.localOffset_x+","+a.B.localOffset_y+" / "+b.B.localOffset_x+","+b.B.localOffset_y);
+        }
+    }
+    // The three cells next to a building they are wired to may touch it.
+    static HashSet<BlueprintBuilding> LaneOf(BlueprintBuilding end,BlueprintBuilding[] parts){
+        var lane=new HashSet<BlueprintBuilding>();
+        foreach(var b in parts.Where(b=>Stock.IsBelt(b.itemId)))
+            if(b.outputObj==end){
+                var step=new[]{b};
+                for(int k=0;k<3;k++){lane.UnionWith(step);var now=step;step=parts.Where(q=>Stock.IsBelt(q.itemId)&&now.Contains(q.outputObj)).ToArray();}
+            }else if(b.inputObj==end){
+                var step=b;for(int k=0;k<3&&step!=null&&Stock.IsBelt(step.itemId);k++){lane.Add(step);step=step.outputObj;}
+            }
+        return lane;
     }
     static void CheckPlace(BlueprintBuilding[] parts,int from,double cell,string where){
         Func<BlueprintBuilding,Vector3> at=b=>Ground(b.localOffset_x,b.localOffset_y,from,cell,b.localOffset_z*4/3);
@@ -78,17 +143,20 @@ public static partial class ChainTests {
                 A(gap>(a.B.itemId==GameIds.ILS||b.B.itemId==GameIds.ILS?28.99f:14.99f),"tower distance at "+where+": "+name(a.B)+" / "+name(b.B)+" "+gap);
             if(gap<16)A(!a.Boxes.Any(x=>b.Boxes.Any(y=>Touch(x,y))),"bodies clear at "+where+": "+name(a.B)+" / "+name(b.B));
         }
+        var lanes=solid.Where(g=>Layout.Tower(g.B.itemId)||g.B.itemId==GameIds.Fractionator).Select(g=>g.B).Distinct().ToDictionary(b=>b,b=>LaneOf(b,parts));
         foreach(var b in parts.Where(b=>Stock.IsBelt(b.itemId))){
             var p=at(b);p+=p.normalized*.2f;
             foreach(var g in solid){
                 if(b.outputObj==g.B||b.inputObj==g.B||(g.P-p).sqrMagnitude>100)continue;
-                // Belts pass under the deck of a tower, beside its foot.
-                bool clear=Layout.Tower(g.B.itemId)?Math.Max(Math.Abs(Vector3.Dot(p-g.P,g.Boxes[0].X)),Math.Abs(Vector3.Dot(p-g.P,g.Boxes[0].Z)))>2.5f:
-                    g.Boxes.All(x=>Away(x,p)>.21f);
-                A(clear,"belt clear at "+where+": "+name(b)+" beside "+name(g.B));
+                if(lanes.ContainsKey(g.B)&&lanes[g.B].Contains(b))continue;
+                A(g.Boxes.All(x=>Away(x,p)>.23f),"belt clear at "+where+": "+name(b)+" beside "+name(g.B));
             }
             if(b.outputObj!=null&&Stock.IsBelt(b.outputObj.itemId)){float d=(at(b)-at(b.outputObj)).sqrMagnitude;A(d<5.301f&&d>.16f,"belt step at "+where+": "+name(b)+" "+d);}
         }
+        var nodes=parts.Where(b=>powerLinks.ContainsKey(b.itemId)).Select(b=>new{B=b,P=at(b)}).ToArray();
+        for(int i=0;i<nodes.Length;i++)for(int j=i+1;j<nodes.Length;j++)
+            A((nodes[i].P-nodes[j].P).magnitude>=3.5f,"power nodes apart at "+where+": "+name(nodes[i].B)+" / "+name(nodes[j].B));
+        CheckSorters(parts,from,cell,where);
         CheckGroundPower(parts,from,cell,where);
     }
     // Lowest and highest place of the page in every band of the zone.
@@ -128,7 +196,7 @@ public static partial class ChainTests {
     }
     public static string Latitudes(string fixture,int index){
         System.Threading.Thread.CurrentThread.CurrentCulture=System.Globalization.CultureInfo.InvariantCulture;
-        ZoneTable();
+        ZoneTable();LiveSizes();
         Stock basic;var p=Vanilla(fixture,out basic);
         HighPages(basic);
         var zone=Latitude.Zones(200)[index];

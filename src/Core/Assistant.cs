@@ -82,6 +82,10 @@ namespace FactoryCompass {
         }
         void Init() {
             planner=World.CreatePlanner();
+            try{
+                var other=Latitude.Learn(BuildBoxes);
+                Logger.LogInfo("Building sizes read from the game."+(other.Length==0?"":" Changed since 0.10.35: "+string.Join(",",other.Select(i=>i.ToString()).ToArray())));
+            }catch(Exception ex){Logger.LogWarning("Building sizes not readable, using the table: "+ex.Message);}
             lineUi.Product=RecentProducts().DefaultIfEmpty(lineUi.Product).First();
             catalog.Scan();historyPending=catalog.All.Count>0;
             Logger.LogInfo("Database: "+planner.Recipes.Count+" craftable outputs. Blueprint files: "+catalog.All.Count+" / absent: "+catalog.Missing+".");

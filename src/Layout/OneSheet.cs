@@ -23,13 +23,60 @@ namespace FactoryCompass {
                     parts.Add(b);
                 }
             }
+            int shift=StripShift(band,plan.Span);
+            SpacePoles(band,shift);
             foreach(var b in parts){
                 if(b.inputObj!=null)b.tempInputObjIdx=b.inputObj.index;
                 if(b.outputObj!=null)b.tempOutputObjIdx=b.outputObj.index;
             }
-            int shift=StripShift(band,plan.Span);
             clusters=JoinGrids(band.Low+shift,band.High+shift,rows);
             return FinishIds(new[]{product},false,1);
+        }
+        // Where two blocks meet, their poles may stand closer than the 3.5 m
+        // the game asks for. One of them goes. If it serves something that no
+        // other pole reaches, it moves to a free cell from where it still does.
+        void SpacePoles(LatitudeBand band,int shift){
+            var poles=parts.Where(GridPiece).ToList();
+            Func<BlueprintBuilding,double,double,bool> close=(p,x,y)=>{
+                double e=(p.localOffset_x-x)*band.Cell((p.localOffset_y+y)*.5-shift),n=(p.localOffset_y-y)*Latitude.Row;
+                return e*e+n*n<3.55*3.55;
+            };
+            var tight=new List<BlueprintBuilding[]>();
+            for(int i=0;i<poles.Count;i++)for(int j=0;j<i;j++)
+                if(close(poles[i],poles[j].localOffset_x,poles[j].localOffset_y))tight.Add(new[]{poles[i],poles[j]});
+            if(tight.Count==0)return;
+            // The game powers a sorter at the end where it picks up.
+            var loads=parts.Where(b=>Stock.IsArm(b.itemId)||Tower(b.itemId)||b.recipeId>0||b.itemId==GameIds.SprayCoater||
+                b.itemId==GameIds.Fractionator||b.itemId==Piler||b.itemId==GameIds.Dispenser).ToList();
+            float wide=s.Zone==null?1:(float)(s.Zone.Widest/Latitude.Row);
+            Func<BlueprintBuilding,double,double,int,bool> serves=(b,x,y,id)=>{
+                double e=(b.localOffset_x-x)*wide,n=b.localOffset_y-y,reach=id==GameIds.TeslaTower?PoleReach:SatelliteReach;
+                return e*e+n*n<=reach*reach;
+            };
+            HashSet<int> floor=null;
+            foreach(var pair in tight){
+                if(!poles.Contains(pair[0])||!poles.Contains(pair[1])||!close(pair[0],pair[1].localOffset_x,pair[1].localOffset_y))continue;
+                var own=pair.Select(p=>loads.Where(b=>serves(b,p.localOffset_x,p.localOffset_y,p.itemId)&&
+                    !poles.Any(q=>q!=p&&serves(b,q.localOffset_x,q.localOffset_y,q.itemId))).ToList()).ToArray();
+                int k=own[0].Count<=own[1].Count?0:1;
+                if(own[k].Count==0){poles.Remove(pair[k]);parts.Remove(pair[k]);continue;}
+                if(floor==null)floor=FloorCells(parts);
+                for(int turn=0;turn<2;turn++,k=1-k){
+                    var p=pair[k];int px=(int)p.localOffset_x,py=(int)p.localOffset_y,best=Int32.MaxValue,bx=0,by=0;
+                    if(p.itemId!=GameIds.TeslaTower)continue;
+                    for(int x=px-6;x<=px+6;x++)for(int y=py-6;y<=py+6;y++){
+                        int away=(x-px)*(x-px)+(y-py)*(y-py);
+                        if(away>=best||floor.Contains(GridKey(x,y))||poles.Any(q=>q!=p&&close(q,x,y))||
+                            own[k].Any(b=>!serves(b,x,y,p.itemId)))continue;
+                        best=away;bx=x;by=y;
+                    }
+                    if(best==Int32.MaxValue)continue;
+                    p.localOffset_x=p.localOffset_x2=bx;p.localOffset_y=p.localOffset_y2=by;
+                    floor.Add(GridKey(bx,by));
+                    break;
+                }
+            }
+            for(int i=0;i<parts.Count;i++)parts[i].index=i;
         }
         // Every block brings its own poles. Neighbours mostly reach each
         // other. Where they do not, a pole in a free cell closes the gap. It
@@ -272,7 +319,7 @@ namespace FactoryCompass {
         internal static int SheetBudget(Stock stock){
             return stock.Limit>0?Math.Min(LayoutLimits.SheetParts,stock.Limit):LayoutLimits.SheetParts;
         }
-        static LatitudeZone SheetZone(Stock stock){
+        internal static LatitudeZone SheetZone(Stock stock){
             return stock.Zone??FactoryCompass.Latitude.Zones(FactoryCompass.Latitude.Stock)[0];
         }
         static int SheetRows(LatitudeZone zone,Stock stock){
