@@ -282,7 +282,7 @@ namespace FactoryCompass {
             if(s.Inlets==null)return;
             var actual=new Dictionary<int,InletKind>();
             foreach(var bp in Layouts.Pages){
-                if(!Layout.AccessibleEnds(bp))throw new InvalidOperationException("混合进料口受阻，请更换接入方式");
+                if(!Layout.AccessibleEnds(bp))throw new InvalidOperationException("混合进料口受阻，请更换进料方式");
                 if(HasMixedPorts && bp.buildings.Any(x=>Layout.Tower(x.itemId)))
                     InletPolicy.CheckStationAisles(bp);
                 foreach(var pair in InletPolicy.Ports(bp)){

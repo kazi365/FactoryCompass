@@ -31,7 +31,10 @@ namespace FactoryCompass {
         internal HashSet<int> TransferGoods;
         // Private placement probes, never set on the caller's stock.
         internal bool WestBank, TightShelves, NarrowCoating;
-        internal int Shelves;
+        internal int Shelves,StationLimit=ShopPlanner.TowerLimit;
+        // The latitude this plan is for. Null is the equator, where the
+        // original rules hold. SiteHeight carries the zone's height as well.
+        internal LatitudeZone Zone=null;
         // Restore the unoptimized template independently of the transport grades.
         internal bool KeepOrder, KeepLanes;
         public int RefRun,RefPitch,RefCount;

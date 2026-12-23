@@ -118,8 +118,8 @@ namespace FactoryCompass {
                 var seen=new HashSet<ChainSheets>();
                 foreach(var w in new[]{stock.Weights}.Concat(cached?OptimizeWeights.Presets:Enumerable.Empty<OptimizeWeights>())){
                     AutoPlan m=null; AutoPlan.Result r=null;
-                    if(!Select(Preview(stock,w),0,0,(a,b)=>{m=a;r=b;}) || r.AlternativePages!=null ||
-                        !seen.Add(r.Pick) || folds.ContainsValue(r.Pick))continue;
+                    if(!Select(Preview(stock,w),0,0,(a,b)=>{m=a;r=b;}) || r.AlternativePages!=null || r.Pick.IsMatrix ||
+                        !seen.Add(r.Pick) || folds.ContainsValue(r.Pick) || !unfolded.Add(r.Pick))continue;
                     var q=r.Pick.FoldLongLine(m,r.Equipment,stop,ref trials);
                     if(q==r.Pick)continue;
                     folds.Add(r.Pick,q);

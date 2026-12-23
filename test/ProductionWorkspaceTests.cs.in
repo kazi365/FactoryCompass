@@ -11,7 +11,7 @@ namespace FactoryCompass {
     /*Expression*/
     class Stock { /*Pools*/ }
     public sealed partial class Assistant {
-        enum Page { Home,Choose,Equipment,Goals,Stages,Calc,Products,Enlarge,Monitor,Locate,Facilities,Terrain,Ports,SuiteBill,Library }
+        enum Page { Home,Choose,Equipment,Goals,Stages,Calc,Products,Enlarge,Monitor,Locate,Facilities,Ports,SuiteBill,Library,Structure }
         enum PlanTab {Preview,Logistics}
         enum RoutePreference { Standard, Rare, Economy }
         enum LogisticsDetail {None,Ports}
@@ -108,6 +108,9 @@ namespace FactoryCompass {
         void ApplyGrade(int grade){lineUi.CalcGrade=grade;}
         void RememberFeeds(){desk.Before=new object();}
         void ResetPlanTabs(){lineUi.Tab=PlanTab.Preview;lineUi.Detail=LogisticsDetail.None;}
+        /*Overlay*/
+        int looked;
+        bool CloseStructure(){if(page!=Page.Structure||looked==0)return false;looked--;return true;}
         void Alert(string text){notice=text;}
         void OpenTask(Page next){Go(next);}
         void RestoreBasket(){mallUi.Transient=false;}
@@ -119,14 +122,18 @@ namespace FactoryCompass {
         void ResetLists(){}void RememberProduct(int item){}void ResetFactory(){}void Hide(){}void Footer(){}
         void OpenPlanning(){throw new Exception("unexpected legacy path");}
         void InvalidateWorkspaceSupply(){}bool SupplyReady(){return true;}
+        sealed class Ground {internal int Index;}
+        Ground ground=new Ground();
+        Ground ZoneHere(){return ground;}
         string CompactRate(double n){return n.ToString();}
         const int Mute=0;
         object body=null;
-        int modulePage,stagePage;
+        int stagePage;
         bool hasJob,refused;
         string site;
         Dictionary<string,Action> buttons=new Dictionary<string,Action>();
-        void ButtonAt(object host,string s,int x,int y,int w,int h,Action click,int kind,int size){buttons[s]=click;}
+        object ButtonAt(object host,string s,int x,int y,int w,int h,Action click,int kind,int size){buttons[s]=click;return null;}
+        void HintOn(object target,string s){}const string HandTip="";
         void Right(object host,string s,int x,int y,int w,int h,int size,int tone){}
         void LocateShelves(int[] items){}
         void SetPage(int n){stagePage=n;}
@@ -135,7 +142,16 @@ namespace FactoryCompass {
             hasJob=true;if(show)Go(Page.Stages);return true;
         }
         void UseLive(bool plan){if(!HasLayout)return;sheets=new Drawings();TryBeginJob();}
-        void OpenTerrain(string drawing){site=hasJob?drawing:"no job";Go(Page.Terrain);}
+        sealed class BuildSet {internal Drawings Pages=new Drawings();}
+        BuildSet job=new BuildSet();
+        HashSet<int> marked=new HashSet<int>();
+        string placed="";
+        string JobName(){return "line";}
+        int[] ShelvesOf(Drawings set){return null;}
+        void PreviewPage(string drawing){site=hasJob?drawing:"no job";}
+        void BuildHere(string name,IEnumerable<string> pages,int[] shelves,BuildSet owner,IEnumerable<int> numbers){
+            placed=string.Join(",",pages.ToArray())+" "+string.Join(",",numbers.Select(n=>n.ToString()).ToArray());
+        }
         /*ShopBar*/
         /*Site*/
         /*Gear*/
@@ -156,27 +172,25 @@ namespace FactoryCompass {
                 " item="+(Target==null?0:Target.Item)+" rows="+workspace.Targets.Count+
                 " rate="+rateField.text+" issue="+planIssue+" notice="+notice);
         }
-        // Previewing at a site needs a build job. Both entries used to open the
-        // search without one, and the preview then claimed the wrong planet.
+        // One press builds every page that is not standing yet. Placing by
+        // hand needs a build job too: without one the preview once claimed
+        // that the wrong planet was open.
         void CheckSites(int a,int part){
-            OpenProductTarget(part);var line=Target;
-            HasLayout=true;modulePage=1;hasJob=false;site=null;FindSite();
-            Check(hasJob&&site=="second"&&page==Page.Terrain&&stagePage==1,"line search starts the job for the page on screen");
-            Back();Check(page==Page.Stages,"back to building");
-            Back();Check(page==Page.Calc&&Target==line,"then back to the plan");
-            modulePage=7;stagePage=0;FindSite();Check(site=="third"&&stagePage==2,"page index within the plan");Back();Back();
-            hasJob=false;refused=true;site=null;FindSite();
-            Check(site==null&&page==Page.Calc&&notice=="blocked","a refused plan stays on the workbench");
-            refused=false;HasLayout=false;FindSite();Check(site==null&&page==Page.Calc,"no plan to place");
-            JoinShop(line);OpenProductTarget(a);ChangeKind(Target,true);ComputePlan();
+            hasJob=false;placed="";BuildJob();BuildOnePage();Check(placed=="","nothing to build");
+            hasJob=true;marked.Clear();BuildJob();Check(placed=="first,second,third 0,1,2","the whole set at once");
+            marked.Add(1);BuildJob();Check(placed=="first,third 0,2","only the pages that are left");
+            stagePage=1;BuildOnePage();Check(placed=="second 1","a single page on request");
+            marked.UnionWith(new[]{0,2});BuildJob();
+            Check(placed=="first,second,third 0,1,2"&&marked.Count==0&&stagePage==0,"a finished set starts over");
+            OpenProductTarget(a);ChangeKind(Target,true);ComputePlan();
             Check(page==Page.Goals,"on the shop page");
-            hasJob=false;site=null;ShopNavigation(0,300);buttons["找空地"]();
-            Check(hasJob&&site=="first"&&page==Page.Terrain,"shop search starts the job");
-            Back();Check(page==Page.Goals,"back to the shop");
-            hasJob=false;refused=true;site=null;buttons["找空地"]();
+            hasJob=false;site=null;ShopNavigation(0,300);buttons["自己选位置"]();
+            Check(hasJob&&site=="first","placing a shop by hand starts the job");
+            while(page!=Page.Goals)Back();
+            hasJob=false;refused=true;site=null;buttons["自己选位置"]();
             Check(site==null&&page==Page.Goals,"a refused shop stays on its page");
             refused=false;World.Playing=false;ShopNavigation(0,300);
-            Check(buttons["找空地"]==null,"no search from the main menu");World.Playing=true;
+            Check(buttons["自己选位置"]==null,"no placing from the main menu");World.Playing=true;
             while(Target!=null)RemoveTarget(Target);
             Back();
         }
@@ -270,6 +284,11 @@ namespace FactoryCompass {
             ChooseTarget(shelf);
             Check(shelf.Shelf==150&&buy.SetEquals(new[]{b})&&shopRecipes[part]==8,"line changes do not affect shop");
             SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==2,"FCW version two");
+            // Only a chosen latitude needs the newer format.
+            workspace.Site=3;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==3,"FCW version three");
+            workspace.Site=0;ReadWorkspace();Check(workspace.Site==3&&workspace.Targets.Count==2,"restore the latitude");
+            workspace.Site=0;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==2,"back to version two");
+            line=workspace.Find(a,false);shelf=workspace.Find(a,true);
             RemoveTarget(line);Check(Target==shelf&&shelf.Shelf==150&&mallUi.Basket.ContainsKey(a),"delete rate only");
             ReadWorkspace();
             line=workspace.Find(a,false);shelf=workspace.Find(a,true);
@@ -361,6 +380,11 @@ namespace FactoryCompass {
             Check(!Target.Inventory&&!planner.Choices.ContainsKey(part)&&!desk.Inside.Contains(part),"independent product");
             ChangeKind(Target,true);Check(!Target.Inventory&&ShelfRestriction(part)!="","unsupported inventory");
             var material=Target;
+            Go(Page.Products);Go(Page.Structure);looked=2;Back();Back();
+            Check(page==Page.Structure,"step through the recipe structure");Back();Back();
+            Check(page==Page.Calc&&Target==material&&trail.Count==1,"leave the recipe structure");
+            Go(Page.Products);Go(Page.Structure);OpenProductTarget(part);
+            Check(page==Page.Calc&&Target==material&&trail.Count==1,"plan from the recipe structure");
             workspace.Feed=SupplyPreset.Bus;SettingsChanged();
             Check(WorkspaceIssue()!=""&&workspace.Feed==SupplyPreset.Bus,"preserve unsupported line preset");
             ChooseTarget(first);
@@ -377,6 +401,10 @@ namespace FactoryCompass {
             Check(!workspace.Accepts(before),"courier speed changes invalidate old plans");
             before=shopTicket;GameMain.history.dispenserDeliveryMaxAngle++;WorkspaceTick();
             Check(!workspace.Accepts(before),"courier range changes invalidate old plans");
+            before=shopTicket;ground.Index=2;WorkspaceTick();
+            Check(!workspace.Accepts(before),"automatic plans follow the player's latitude");
+            workspace.Site=2;WorkspaceTick();before=shopTicket;ground.Index=0;WorkspaceTick();
+            Check(workspace.Accepts(before),"a chosen latitude stays");workspace.Site=0;WorkspaceTick();
             World.Locked.Add(a);GameMain.history.recipeUnlocked.Add(10);WorkspaceTick();
             Check(planIssue!=""&&Target.Inventory&&Target.Shelf==100,"shelf stays on technology change");
             World.Locked.Clear();GameMain.history.recipeUnlocked.Add(20);WorkspaceTick();
@@ -387,7 +415,7 @@ namespace FactoryCompass {
             Check(!workspace.Accepts(before)&&!workspace.Accepts(pendingTicket)&&workspace.Accepts(shopTicket),"late stock and line completions");
             var current=shopTicket;workspace.ChangeSettings();Check(!workspace.Accepts(current),"settings revision");
             current=workspace.Begin();workspace.Begin();Check(!workspace.Accepts(current),"two runs one row");
-            foreach(var child in new[]{Page.Enlarge,Page.Facilities,Page.SuiteBill,Page.Ports,Page.Terrain,Page.Stages}){
+            foreach(var child in new[]{Page.Enlarge,Page.Facilities,Page.SuiteBill,Page.Ports,Page.Stages}){
                 Go(child);popup=true;Back();Check(page==child,"dismiss popup "+child);
                 Back();Check(page==Page.Goals&&Target==first&&trail.Count==1,"return to inventory "+child);
             }
@@ -400,7 +428,7 @@ namespace FactoryCompass {
             foreach(var caller in new[]{Page.Monitor,Page.Locate,Page.Stages}){
                 Go(caller);offsets["caller"]=77;OpenProductTarget(part);
                 Go(Page.Enlarge);Back();Check(page==Page.Calc&&Target==material,"line after enlarge");
-                Go(Page.Terrain);Back();Check(page==Page.Calc&&Target==material,"line after terrain");
+                Go(Page.Ports);Back();Check(page==Page.Calc&&Target==material,"line after its inlets");
                 lineUi.Tab=PlanTab.Logistics;lineUi.Detail=LogisticsDetail.Ports;
                 Back();Check(lineUi.Detail==LogisticsDetail.None&&page==Page.Calc,"logistics detail");
                 Back();Check(page==caller&&offsets["caller"]==77&&trail.Single()==Page.Home,"restore "+caller);

@@ -91,9 +91,8 @@ namespace FactoryCompass
                     next = CompactVerified(plan, equipment, stop, false, ref forecasts, dense);
                     if (next == this) return this;
                     var page = next.Layouts.Pages.Single();
-                    var copy = new BlueprintData();
-                    if (copy.FromBase64String(page.ToBase64String()) != BlueprintDataIOError.OK ||
-                        copy.buildings.Length != page.buildings.Length) return this;
+                    var copy = BlueprintCopy.Of(page);
+                    if (copy == null) return this;
                     Layout.Validate(copy);
                     Layout.ValidatePowerClearance(copy);
                 }

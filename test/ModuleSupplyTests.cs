@@ -352,7 +352,7 @@ public static partial class ChainTests {
             limited.Level.Count<original.Level.Count,"green 120 tight paste cap");
         var feed=model.Chain.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
         foreach(var q in new[]{whole,limited}){
-            A(Layout.WithinPageBudget(original.Area,q.Area)&&q.Docks<original.Docks &&
+            A(FairSheet(original,q)&&q.Docks<original.Docks &&
                 q.Power<=original.Power+1e-7 && q.TotalMW<=original.TotalMW+1e-7,"physical bill");
             Eq(q.Raw,original.Raw);
             Eq(q.Bottles,original.Bottles);

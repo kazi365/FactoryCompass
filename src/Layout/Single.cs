@@ -16,7 +16,12 @@ namespace FactoryCompass
         {
             bool wide = stock.SiteWidth > 0 && page.dragBoxSize_x > stock.SiteWidth;
             bool tall = stock.SiteHeight > 0 && page.dragBoxSize_y > stock.SiteHeight;
-            if (!wide && !tall) return null;
+            if (!wide && !tall)
+                return stock.Zone == null || LatitudeFit.Fits(page, stock.Zone) ? null
+                    : "这张图放不进南北纬 " + stock.Zone.Name + "。";
+            // Nobody can widen a band of latitude, so do not suggest it.
+            if (!wide && stock.Zone != null && stock.SiteHeight == stock.Zone.Rows)
+                return "南北纬 " + stock.Zone.Name + " 最高放 " + stock.SiteHeight + " 格，这张图要 " + page.dragBoxSize_y + " 格。";
             string width = wide ? "宽 " + page.dragBoxSize_x + " 格（限 " + stock.SiteWidth + " 格）" : "";
             string height = tall ? "高 " + page.dragBoxSize_y + " 格（限 " + stock.SiteHeight + " 格）" : "";
             return "超出场地范围，蓝图" + width + (wide && tall ? "、" : "") + height + "，请放宽场地或外接中间品。";
@@ -52,8 +57,8 @@ namespace FactoryCompass
         internal string DrugInlet { get { return HasMixedPorts ? "按标记" : TowerIn ? "物流塔" : Turned ? (Reversed ? "右侧" : "左侧") : Reversed ? "上方" : "下方"; } }
         internal string ConnectionHint {
             get {
-                return Inlet+"进料，"+Outlet+"出货。"+(Drug>0?DrugInlet+"供药。":"")+
-                    (Docks>0?"配置对端塔、补运输工具并通电。":"接通电网。");
+                return Inlet+"进料，"+Outlet+"出货。"+(Drug>0?DrugInlet+"送增产剂。":"")+
+                    (Docks>0?"设好对面的塔、放好运输工具，再接上电网。":"接上电网就能用。");
             }
         }
         internal int SpecialProduct;
@@ -1019,7 +1024,7 @@ namespace FactoryCompass
                     + (s.DockSide == 1 ? "。塔进料、成品带直出。" : s.DockSide == 2 ? "。原料带直入、塔供成品。" : "。进料需求，成品供应。") + "接通电网、补运输工具并配置对端塔。"
                     + (one.TowerOut&&one.Pilers>0?"成品集装 "+one.RawOutlets+" 路合为 "+one.Discharge.Count+" 个入塔口。":"")
                     + network + (ink ? (s.DockSide == 2 ? paint : "含增产剂进料。") : "");
-            string detail = ChainSheets.Latitude(blueprint.dragBoxSize_y) + "。" + TowerHint(blueprint);
+            string detail = SiteHint(blueprint, s);
             if (one.HasMixedPorts)
                 blueprint.desc = one.PortNote(s)+(one.TowerOut?"塔供成品。":"成品带直出。")+network+paint;
             else if (one.Couriers > 0) detail += one.Flights[0];

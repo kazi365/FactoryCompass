@@ -66,7 +66,7 @@ namespace FactoryCompass {
                     .ToDictionary(n=>n.Id,n=>n.Recipe.Id);
             if(sheets.Modular)
                 foreach(var part in sheets.Units)selected[part.Key]=part.Value.First().Recipe;
-            return new PlanSpec{Matrix=sheets.IsMatrix,Ports=extra.Ports,DeliveryMetres=extra.DeliveryMetres,SenderDispatch=extra.SenderDispatch,AirBridge=extra.AirBridge,SprayRecipes=extra.SprayRecipes,KeepOrder=extra.KeepOrder,KeepLanes=extra.KeepLanes,MixedBelts=extra.MixedBelts,SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,
+            return new PlanSpec{Matrix=sheets.IsMatrix,Ports=extra.Ports,DeliveryMetres=extra.DeliveryMetres,SenderDispatch=extra.SenderDispatch,AirBridge=extra.AirBridge,SprayRecipes=extra.SprayRecipes,KeepOrder=extra.KeepOrder,KeepLanes=extra.KeepLanes,MixedBelts=extra.MixedBelts,SelfSpray=extra.SelfSpray,Narrow=sheets.IntegratedMall?wideShopTowers:extra.Narrow,Dock=sheets.IntegratedMall&&shopMode>=4?shopMode-3:extra.Dock,DockSide=extra.DockSide,DockStack=extra.DockStack,DockWarper=extra.DockWarper,Fractionate=extra.Fractionate,LoopRecipe=extra.LoopRecipe,Trade=extra.Trade,Cluster=extra.Cluster,Reverse=extra.Reverse,RowSpan=extra.RowSpan,SiteWidth=extra.SiteWidth,SiteHeight=extra.SiteHeight,Zone=ZoneIndex(lineUi.ActiveStock),
                 Tier=sheets.IntegratedMall?0:mallUi.MallTier,Mode=sheets.IntegratedMall&&shopMode==3?2:mallUi.MallMode,Shape=mallUi.MallShape,Feed=sheets.IntegratedMall?Math.Min(2,shopMode):mallUi.MallFeed,Goal=goalIndex,External=mallUi.ExternalSender,
                 BeltTier=sheets.IntegratedMall?shopGear.Belt:sheets.IsMatrix?MatrixTier(sheets,Stock.Belts,lineUi.LineBelt):lineUi.LineBelt,
                 ArmTier=sheets.IntegratedMall?shopGear.Arm:sheets.IsMatrix?MatrixTier(sheets,Stock.Arms,lineUi.LineArm):lineUi.LineArm,Outlet=lineUi.LineOutlet,Routing=sheets.Single||sheets.Modular?sheets.Routing:lineUi.LineRouting,Grid=lineUi.LineGrid,Factory=lineUi.FactoryMode,Variant=sheets.Variant,Height=lineUi.LabCap,Spray=lineUi.LineSpray,Grade=lineUi.LineGrade,Machines=sheets.IntegratedMall?shopGear.Saved():lineUi.LockedUnits,
@@ -87,8 +87,8 @@ namespace FactoryCompass {
             if(sheets==null)return false;
             if(lineUi.FactoryMode&&!mallUi.Refill&&(sheets.Single||sheets.Modular)&&
                 (!AutoPlan.Verified(sheets)||
-                    sheets.Layouts.Pages.Any(bp=>!ChainSheets.FitsPage(bp,lineUi.ActiveStock)))){
-                Alert("产量、物流或场地核验未通过，已拦截建造。");return false;
+                    !sheets.FitsSite(lineUi.ActiveStock))){
+                Alert("产量、物流或场地检查没有通过，先不能建造。");return false;
             }
             string spec=CurrentSpec().Encode(),key=Revision(sheets,spec);
             bool keep=hasJob&&job.Key==key&&job.World==Location()&&Here(job.Session);
@@ -148,7 +148,7 @@ namespace FactoryCompass {
             int next=stagePage;
             for(int step=1;step<n;step++){int k=(stagePage+step)%n;if(!marked.Contains(k)){next=k;break;}}
             SetPage(next);
-            Alert(marked.Count==n?"整套已标记完成，请核对进料和供电。":"已完成 "+marked.Count+" / "+n+" 张。");
+            Alert(marked.Count==n?"整套都标记完成了，记得检查进料和供电。":"已完成 "+marked.Count+" / "+n+" 张。");
         }
         const string SpecName="工厂配置.fcplan";
         static string ConfigOf(Entry e){return Path.Combine(Path.GetDirectoryName(e.Full),SpecName);}
@@ -168,7 +168,7 @@ namespace FactoryCompass {
                 PlanSpec.Save(path,job.Spec);
             }finally{catalog.Scan();}
             if(job.Pages.IntegratedMall){Alert(count>0?"一体超市已存入「我的定制」。":"相同的一体超市已保存。");return;}
-            Alert("已存入「我的定制」，新增 "+count+" 张，保留 "+(pages.Count-count)+" 张。可从任一页整套选型。");
+            Alert("已存入「我的定制」，新增 "+count+" 张，保留 "+(pages.Count-count)+" 张。");
         }
         void LoadSeries(Entry e){
             string path=ConfigOf(e);

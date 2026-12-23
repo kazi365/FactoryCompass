@@ -219,7 +219,8 @@ public static partial class ChainTests {
     }
     static ChainSheets Candidate(int width,int parts,double rate,int missing=0){
         var v=new ChainSheets{Missing=missing,Trial=new FactoryCompass.FlowResult{Fulfilment=rate}};
-        v.Layouts.Pages.Add(new BlueprintData{dragBoxSize_x=width,dragBoxSize_y=10,buildings=new BlueprintBuilding[parts]});
+        v.Layouts.Pages.Add(new BlueprintData{dragBoxSize_x=width,dragBoxSize_y=10,
+            buildings=Enumerable.Range(0,parts).Select(i=>new BlueprintBuilding{index=i}).ToArray()});
         return v;
     }
     static Plan Selected(Planner p,int id,int goal,Dictionary<int,LocalFeed> feeds,int outside=0,int inside=0){
@@ -413,7 +414,7 @@ public static partial class ChainTests {
         A(!q.Bots||heads.Count==0,"no exposed dispenser input belts");
         if(q.TowerIn){
             int slots=plan.Stock.Dock==1||plan.Stock.DockWarper?4:5;
-            A(q.Docks==(feeds.Length+slots-1)/slots&&q.Docks<=3&&
+            A(q.Docks==(feeds.Length+slots-1)/slots&&q.Docks<=ShopPlanner.TowerLimit&&
                 bp.buildings.Count(b=>Layout.Tower(b.itemId))==q.Docks&&
                 heads.All(h=>h.inputObj!=null&&Layout.Tower(h.inputObj.itemId)),"station inputs not connected");
         }

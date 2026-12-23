@@ -210,6 +210,8 @@ namespace FactoryCompass
             internal HashSet<int> AutomaticFeeds=new HashSet<int>();
             internal Stock Equipment;
             internal bool Complete;
+            // The plan is final, but its comparison is still being drawn up.
+            internal bool Preparing;
             // Off and sprayed fractionation use different probabilities. Both
             // spray buttons are equivalent for this process.
             internal int[] FractionatorCounts;
@@ -288,10 +290,8 @@ namespace FactoryCompass
                         if(canceled())return;
                         if(!q.SpecialLine&&!q.IntegratedMall)Layout.GroundOpenEnds(page);
                         Layout.Validate(page);Layout.ValidatePowerClearance(page);
-                        var copy=new BlueprintData();
-                        if(copy.FromBase64String(page.ToBase64String())!=BlueprintDataIOError.OK||
-                            copy.buildings.Length!=page.buildings.Length)
-                            throw new System.IO.InvalidDataException("蓝图序列化往返失败");
+                        var copy=BlueprintCopy.Of(page);
+                        if(copy==null)throw new System.IO.InvalidDataException("蓝图序列化往返失败");
                         Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
                     }
                     if(Probes!=null)Probes.Checked.Add(q.Layouts);
@@ -1030,7 +1030,7 @@ namespace FactoryCompass
                 var order=new Dictionary<int,int>{{Product,1}};
                 if(Stock.Single){
                     Result regular=null;
-                    string splitReason="单页未通过校验";
+                    string splitReason=Stock.Zone==null?"单页未通过校验":"这个纬度一张放不下";
                     bool canPage=ChainSheets.MaySplit(Stock)||ChainSheets.MayRepeat(Stock);
                     Chain=null;
                     try {
@@ -1040,7 +1040,7 @@ namespace FactoryCompass
                         if(!canPage||Chain==null&&!(ex is MachineBudgetExceeded))throw;
                         if(ex is MachineBudgetExceeded)splitReason="设备件数超限";
                         else if(ex.Message.StartsWith("产线过宽"))splitReason="原排布跨纬线";
-                        else if(ex is SiteTooSmall)splitReason="场地宽高受限";
+                        else if(ex is SiteTooSmall&&Stock.Zone==null)splitReason="场地宽高受限";
                     }
                     if(canceled())return;
                     if(regular!=null&&Verified(regular.Pick)&&ChainSheets.FitsPage(regular.Pick.Layouts.Pages[0],Stock)){

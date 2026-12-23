@@ -246,7 +246,7 @@ namespace FactoryCompass {
             string code;
             using(var sha=SHA256.Create()) code=BitConverter.ToString(sha.ComputeHash(Encoding.ASCII.GetBytes(raw.Split('"')[1]))).Replace("-","").Substring(0,10);
             string sd=bp.shortDesc??"";
-            string productName=(sd.StartsWith("一体 ")||sd.StartsWith("分馏")||sd.StartsWith("循环 "))?World.Name(bp.icon0):string.Join("·",FinalMachines(bp).Select(t=>World.Name(LDB.recipes.Select(t.recipeId).Results[0])).Distinct().Take(2).ToArray());
+            string productName=(sd.StartsWith("一体 ")||sd.StartsWith("分馏")||sd.StartsWith("循环 ")||sd.Contains("联合产线 "))?World.Name(bp.icon0):string.Join("·",FinalMachines(bp).Select(t=>World.Name(LDB.recipes.Select(t.recipeId).Results[0])).Distinct().Take(2).ToArray());
             if(string.IsNullOrEmpty(productName))productName=World.Name(bp.icon0);
             string filename=prefix+productName.Replace("/","-").Replace("\\","-")+" "+code+".txt";
             string file=Path.Combine(folder,filename);
@@ -268,15 +268,8 @@ namespace FactoryCompass {
         void PreviewPage(BlueprintData source) {
             string reason=PasteBlock(new Entry{Count=source.buildings.Length});
             if(reason!="") {Alert(reason);return;}
-            pendingShelves=null;
-            if(sheets!=null&&sheets.IntegratedMall&&sheets.Layouts.Pages.Contains(source)){
-                // Restored page sets carry the original order, but do not
-                // recreate the planner's temporary shelf capacity table.
-                pendingShelves=sheets.Shelf.Keys.ToArray();
-                if(pendingShelves.Length==0&&hasJob&&job.Pages==sheets)
-                    pendingShelves=PlanSpec.Parse(job.Spec).Orders.Keys.ToArray();
-            }
-            rotating=0;pendingLayout=CheckCopy(source);pendingFrame=Time.frameCount+2;Hide();
+            pendingShelves=sheets!=null&&sheets.Layouts.Pages.Contains(source)?ShelvesOf(sheets):null;
+            pendingLayout=CheckCopy(source);pendingFrame=Time.frameCount+2;Hide();
         }
         void BeginLayout(BlueprintData bp) {
             if(!World.Playing) return;
@@ -286,7 +279,6 @@ namespace FactoryCompass {
                 if(bp.buildings.Any(z=>!World.Item(z.itemId) || z.recipeId>0 && !World.Known(z.recipeId))) {Show(); Alert("科技有变化，请返回并重新选型。");return;}
                 GameMain.mainPlayer.controller.OpenBlueprintPasteMode(bp,"",true);
                 WatchPlacement(pendingShelves);
-                if(rotating!=0)GameMain.mainPlayer.controller.actionBuild.blueprintPasteTool.yaw=rotating;rotating=0;
             } catch(Exception ex) {Show();Alert("预览未能打开  "+ex.Message);Logger.LogWarning(ex);}
         }
     }

@@ -26,6 +26,7 @@ public static partial class ChainTests {
         // preset exceeds 32 machines and cannot rely on the clustering pass.
         var wide=new[]{2105,2104,2103,2040,2206,2208,2209,2212,2201,2202,2203,2204,2205};
         var families=Stock.Pools.Concat(new[]{Stock.Belts,Stock.Arms}).ToArray();
+        var firsts=new Dictionary<string,double[]>();
         var cases=new List<string>{"case\tinGame\ttargets\tparts\tmissing\tfirstAll\tseconds\tfulfilment\tfatal\tside\tmachines\tbelts\tarms\tshelves\ttowers"};
         foreach(bool live in new[]{false,true}){
             var frozen=basis.Fresh();frozen.IntegratedMall=true;frozen.InGame=live;frozen.Limit=live?45000:-1;
@@ -45,7 +46,7 @@ public static partial class ChainTests {
             tech.ShopMachines[1]=GameIds.NegentropySmelter;
             A(tech.Take(Stock.Pools[0])==GameIds.RecomposingAssembler&&tech.Take(Stock.Pools[1])==GameIds.NegentropySmelter,"manual rare grades");
             foreach(string tag in new[]{"auto","early","manual","partial","rate","ore","buy","make","bins","chemical",
-                                        "tower-wide","tower-upgrade","tower-full","tower-cut"}){
+                                        "tower-wide","tower-upgrade","tower-full","tower-cut","tower-more"}){
                 var name=tag+(live?"-game":"-offline");
                 var s=frozen.Fresh();
                 var ids=tag=="chemical"?new[]{2305}:new[]{"early","ore","buy","make"}.Contains(tag)?early:all;
@@ -55,6 +56,9 @@ public static partial class ChainTests {
                         tag=="tower-full"?wide.Concat(new[]{2003}).ToArray():
                         tag=="tower-cut"?wide.Concat(new[]{2210}).ToArray():wide;
                     s.Dock=s.ShopBoundary=2;
+                    // Three stations keep the recipe cut and the refit under
+                    // test. The panel allows six, see tower-more.
+                    if(tag!="tower-more")s.StationLimit=3;
                     s.Bidirectional=s.PreferShopTech=s.CanDeliver=true;
                     s.StackInput=s.StackOutput=4;
                 }
@@ -78,7 +82,11 @@ public static partial class ChainTests {
                 A(entries.All(b=>s.Unlocked(b.itemId)),name+" locked building");
                 A(q.Parts==entries.Length&&ChainSheets.FitsPage(bp,s),name+" count");
                 A(!live||q.Missing>0,name+" empty bag");
-                if(tower){
+                if(tag=="tower-more"){
+                    var few=firsts["tower-wide"+(live?"-game":"-offline")];
+                    A(q.TowerIn&&q.Docks>3&&q.Docks<=ShopPlanner.TowerLimit,name+" more stations "+q.Docks);
+                    A(q.Parts<few[0]*.6&&q.Forecast(o.Chain,o.Stock).First.Values.Max()<few[1]/4,name+" smaller and quicker than three stations");
+                }else if(tower){
                     A(q.TowerIn&&q.Docks==3&&entries.Count(b=>b.itemId==GameIds.ILS)==3,name+" original tower preset");
                     A(q.Layouts.Strips.Single().Feeds.Length<=ShopPlanner.FeedLimit(s),name+" tower slots");
                     if(tag=="tower-cut")A(q.Layouts.Strips.Single().Feeds.Length==15,name+" minimum cut fills three towers");
@@ -105,6 +113,7 @@ public static partial class ChainTests {
                    flow.Fulfilment,flow.FatalBlocked,flow.SideBlocked,String.Join(",",entries.Where(b=>b.recipeId>0).Select(b=>b.itemId).Distinct().OrderBy(v=>v)),
                    belt,arm,q.Shelf.Values.Sum(),q.Docks}));
                 Console.WriteLine(cases.Last());
+                firsts[name]=new[]{(double)q.Parts,flow.First.Values.Max()};
                 if(dest.Length>0)File.WriteAllText(Path.Combine(dest,name+".txt"),bp.ToBase64String());
             }
         }

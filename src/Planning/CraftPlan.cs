@@ -48,6 +48,21 @@ namespace FactoryCompass {
                 item==GameIds.Hydrogen||item==GameIds.Deuterium))return new CraftSource(null);
             return new CraftSource(Get(item));
         }
+        // Steps from the ore by the usual recipes, to group lists by. Unlocks
+        // and recipe choices must not move a product to another group.
+        readonly Dictionary<int,int> usualLevels=new Dictionary<int,int>();
+        internal int UsualLevel(int item){
+            int level;
+            if(usualLevels.TryGetValue(item,out level))return level;
+            List<Formula> list;
+            if(item==GameIds.SiliconOre||item==GameIds.Hydrogen||item==GameIds.Deuterium||
+                !Recipes.TryGetValue(item,out list)||list.Count==0)return usualLevels[item]=1;
+            // A recipe that leads back to its own product ends here.
+            usualLevels[item]=0;
+            foreach(int input in list.OrderBy(f=>f.Out[0]!=item).ThenBy(f=>f.Id).First().In)
+                level=Math.Max(level,UsualLevel(input));
+            return usualLevels[item]=Math.Max(2,level+1);
+        }
         internal bool SelectSource(int item,int id){
             if(id==115&&item==GameIds.Deuterium){
                 if(Known!=null&&!Known(id))return false;

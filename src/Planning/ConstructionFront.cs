@@ -164,6 +164,7 @@ namespace FactoryCompass {
                 if(search.AutomaticCoating && stock.SprayRecipes==null)
                     IndexProcesses(search,pool,published,stop,ref tested,ref forecasts,samples);
                 FinishLeaders(pool,published,stock,stop,ref forecasts,samples);
+                FinishRivals(pool,published,stock,stop,ref forecasts,samples);
                 var points=new List<ConstructionCost>();
                 var options=new Dictionary<ConstructionCost,Option>();
                 for(int i=0;i<pool.Count;i++){
@@ -171,7 +172,7 @@ namespace FactoryCompass {
                     var q=pool[i].Sheets;
                     var cost=new ConstructionCost(q,o.Model.Product,Array.IndexOf(published,q),stop);
                     costs.Add(q,cost);
-                    if(q.Modular)pageOwners[q]=o.Model;
+                    if(q.Modular)pageOwners[q]=o;
                     if(i<constructionCount && (leaders.Contains(q)||q.PackedSupply)){
                         points.Add(cost);
                         options.Add(cost,o);

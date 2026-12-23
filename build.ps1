@@ -28,7 +28,7 @@ $names = @(
     'UnityEngine','UnityEngine.CoreModule','UnityEngine.UI','UnityEngine.UIModule',
     'UnityEngine.TextRenderingModule','UnityEngine.InputLegacyModule','UnityEngine.IMGUIModule',
     'UnityEngine.ImageConversionModule','UnityEngine.UnityWebRequestModule',
-    'UnityEngine.TextCoreFontEngineModule','UnityEngine.TextCoreTextEngineModule'
+    'UnityEngine.TextCoreFontEngineModule','UnityEngine.TextCoreTextEngineModule','UnityEngine.PhysicsModule'
 )
 $refs = @($names | ForEach-Object { $lib = Join-Path $managed "$_.dll"; if (Test-Path -LiteralPath $lib) { "/reference:$lib" } })
 $refs += '/reference:' + (Join-Path $BepInExCore 'BepInEx.dll')

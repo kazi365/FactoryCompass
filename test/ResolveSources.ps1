@@ -47,10 +47,15 @@ $v031 = 'FacilityEstimates','PlanKey','PlanCache'
     if ($root -eq $current -or $byName.ContainsKey('FloorPlan')) { $units += 'FloorPlan' }
     if ($root -eq $current -or $byName.ContainsKey('SupplyTrial')) { $units += 'SupplyTrial' }
     if ($root -eq $current -or $byName.ContainsKey('ShelfRows')) { $units += 'ShelfRows' }
+    if ($root -eq $current -or $byName.ContainsKey('ShopBlocks')) { $units += 'ShopBlocks' }
     if ($root -eq $current -or $byName.ContainsKey('SteelPairs')) { $units += 'SteelPairs' }
     if ($root -eq $current -or $byName.ContainsKey('PackingSearch')) { $units += 'PackingSearch','MixedShelves','PatchBoard' }
     if ($root -eq $current -or $byName.ContainsKey('MiddleBus')) { $units += 'MiddleBus' }
-    foreach ($name in 'RouteRefinement','ModuleRefinement','LeaderRefinement','ConstructionFront','DeliveryAudit','BoardRoutes','RowCompaction','PlacementPages','PageBudget','JointShelves','ProcessPages') {
+    if ($root -eq $current -or $byName.ContainsKey('LatitudeFit')) { $units += 'Latitude','LatitudePair','LatitudeFit' }
+    if ($root -eq $current -or $byName.ContainsKey('BlueprintCopy')) { $units += 'BlueprintCopy' }
+    if ($root -eq $current -or $byName.ContainsKey('OneSheet')) { $units += 'DenseModule','OneSheet' }
+    if ($root -eq $current -or $byName.ContainsKey('RecipeGraph')) { $units += 'RecipeGraph','RecipeGraphLayout' }
+    foreach ($name in 'RouteRefinement','ModuleRefinement','LeaderRefinement','SheetChoice','ConstructionFront','DeliveryAudit','BoardRoutes','RowCompaction','PlacementPages','PageBudget','JointShelves','ProcessPages') {
         if ($root -eq $current -or $byName.ContainsKey($name)) { $units += $name }
     }
     foreach ($name in 'MatrixRows','MatrixChannels','MatrixBus','MatrixPorts','MatrixContour','MatrixSeams','MatrixBid') {
@@ -60,13 +65,14 @@ $v031 = 'FacilityEstimates','PlanKey','PlanCache'
         $required = $units + @(
             'Assistant','Industry','PanelState','PlanSpec','Profile','Updater',
             'Optimise','ShopRoute','Blueprints','Diagnostics','Examples','PlanetReport',
-            'SavedPages','Terrain','Calculator','Goals','Job','LivePlanner',
+            'SavedPages','Calculator','Goals','Job','LivePlanner',
             'Acceptance','BookView','Dashboard','Dense','DiagnosticView','FactoryMode',
             'Generator','HoverCards','LargeView','LinePanel','MallView','PlanDrawing',
             'PlanningView','Salvage','Skin','SupplyDesk','View','WeightControls',
             'Workbench'
         )
-        if ($root -eq $current) { $required += 'CraftView' }
+        if ($root -eq $current) { $required += 'CraftView','SiteLatitude','SiteSearch','DirectBuild','BuildBar' }
+        else { $required += 'Terrain' }
         $olderModules = $AllowMissing -and $root -ne $current -and
             (Get-Content -LiteralPath $byName.Assistant -Raw) -match 'AssemblyVersion\("0\.3\.[01]\.0"\)'
         if (!$olderModules) {

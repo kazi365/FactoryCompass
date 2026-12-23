@@ -85,6 +85,8 @@ namespace FactoryCompass {
         internal GlobeView View;
         internal Vector3 Target,Player;
         internal Vector3[] Others;
+        // Rings of latitude to light up, north and south.
+        internal LatitudeZone Zone;
         Vector3 axis,horizontal,vertical;
         float radius;
         Vector2 middle;
@@ -141,6 +143,24 @@ namespace FactoryCompass {
                 last=next;previous=show;
             }
         }
+        // The side of a ring that faces the viewer, clear to the edge of the disk.
+        void Belt(VertexHelper mesh,double from,double to){
+            const int across=36;
+            var tone=new Color(.20f,.92f,.95f,.34f);
+            int rows=Math.Max(1,(int)Math.Ceiling((to-from)/4)),first=mesh.currentVertCount;
+            for(int i=0;i<=rows;i++){
+                float lat=(float)(from+(to-from)*i/rows)*Mathf.Deg2Rad;
+                float k=-Mathf.Tan(lat)*Mathf.Tan(View.Latitude);
+                float half=k<=-1?Mathf.PI:k>=1?0:Mathf.Acos(k);
+                for(int j=0;j<=across;j++){
+                    var n=Normal(View.Longitude+half*(2f*j/across-1),lat);
+                    mesh.AddVert(middle+new Vector2(Vector3.Dot(horizontal,n),Vector3.Dot(vertical,n))*radius,tone,Vector2.zero);
+                    if(i==0||j==0)continue;
+                    int v=first+i*(across+1)+j;
+                    mesh.AddTriangle(v,v-1,v-across-2);mesh.AddTriangle(v,v-across-2,v-across-1);
+                }
+            }
+        }
         protected override void OnPopulateMesh(VertexHelper mesh){
             mesh.Clear();
             if(View==null)return;
@@ -153,6 +173,11 @@ namespace FactoryCompass {
             Disk(mesh,middle,radius+11,new Color(.1f,.73f,.9f,.42f),Color.clear,96);
             Disk(mesh,middle,radius+1.3f,Cyan,Cyan,96);
             Disk(mesh,middle,radius,new Color(.026f,.08f,.154f),new Color(.04f,.20f,.31f),96);
+            if(Zone!=null){
+                double low=Zone.Bands[0].Degrees(Zone.Bands[0].Near),high=Zone.Bands[Zone.Bands.Length-1].Degrees(Zone.Bands[Zone.Bands.Length-1].Far);
+                if(Zone.Middle)Belt(mesh,-high,high);
+                else{Belt(mesh,low,high);Belt(mesh,-high,-low);}
+            }
             int delta=View.Zoom>2?10:20;
             for(int k=-180;k<180;k+=delta)Arc(mesh,true,k);
             for(int k=-80;k<=80;k+=delta)Arc(mesh,false,k);
@@ -162,7 +187,7 @@ namespace FactoryCompass {
             if(Player.sqrMagnitude>.5f&&Project(Player,out p)){
                 Disk(mesh,p,6,Pearl,new Color(.79f,.94f,1,.1f),16);Disk(mesh,p,2.8f,Pearl,Pearl,10);
             }
-            if(Project(Target,out p)){
+            if(Target.sqrMagnitude>.5f&&Project(Target,out p)){
                 Disk(mesh,p,12,new Color(1,.66f,.15f,.65f),Color.clear,24);
                 Disk(mesh,p,4,Amber,Amber,16);
                 for(int i=0;i<4;i++){

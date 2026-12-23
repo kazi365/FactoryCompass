@@ -54,7 +54,8 @@ namespace FactoryCompass {
                 stamp=(stamp*31+h.logisticCourierCarries)*31+h.logisticCourierSpeedModified.GetHashCode();
                 stamp=stamp*31+h.dispenserDeliveryMaxAngle.GetHashCode();
                 foreach(int id in WorkspaceDevices)stamp=stamp*31+(World.Item(id)?1:0);
-                return stamp;
+                // A plan that follows the player changes with the latitude zone.
+                return workspace.Site==0?stamp*31+ZoneHere().Index:stamp;
             }
         }
         static readonly int[] WorkspaceDevices=Stock.Pools.SelectMany(p=>p).Concat(Stock.Arms).Concat(Stock.Belts)
@@ -203,7 +204,7 @@ namespace FactoryCompass {
             if(desk.Return!=null)desk.Return(false);
             if(mallUi.Transient)RestoreBasket();
             RefreshWorkspaceContext();
-            if(page==Page.Products||page==Page.Choose){
+            while(page==Page.Products||page==Page.Choose||page==Page.Structure){
                 page=trail.Count>0?trail.Pop():Page.Home;
                 parentTargets.Remove(trail.Count);
             }

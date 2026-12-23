@@ -44,6 +44,7 @@ namespace FactoryCompass
                 foreach(var c in pool.Where(t=>published.Contains(t.Sheets)).ToArray()){
                     if(stop())throw new OperationCanceledException();
                     var q=c.Sheets;
+                    if(finished.ContainsKey(q)||finished.ContainsValue(q))continue;
                     var o=c.Owner;
                     var m=o.Model;
                     if(m.Chain==null || q.SpecialLine || q.IntegratedMall)continue;
@@ -99,6 +100,10 @@ namespace FactoryCompass
                     if(stop())throw new OperationCanceledException();
                     Select(Preview(stock,weights),0,0,(m,r)=>{
                         if(seen.Add(r.Pick.Layouts))leaders.Add(new KeyValuePair<AutoPlan,AutoPlan.Result>(m,r));
+                        var rival=RivalSheets(r.Pick,Page,stock,weights).FirstOrDefault(o=>Page(o).PackedSupply);
+                        if(rival!=null && seen.Add(Page(rival).Layouts))
+                            leaders.Add(new KeyValuePair<AutoPlan,AutoPlan.Result>(rival.Model,
+                                new AutoPlan.Result{Pick=Page(rival),Equipment=rival.Result.Equipment}));
                     });
                 }
                 foreach(var leader in leaders){

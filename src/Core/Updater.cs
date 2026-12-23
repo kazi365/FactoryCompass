@@ -439,7 +439,7 @@ exit 5";
                     label = "v" + PluginVersion + " · 检查更新";
                     break;
             }
-            var btn = ButtonAt(body, label, 240, 14, 248, 30, TriggerUpdateAction, style, 12);
+            var btn = ButtonAt(body, label, 24, 526, style == 5 ? 150 : 248, 34, TriggerUpdateAction, style, 12);
             HintOn(btn, tip);
         }
     }

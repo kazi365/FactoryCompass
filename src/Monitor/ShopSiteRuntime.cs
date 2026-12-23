@@ -13,13 +13,18 @@ namespace FactoryCompass {
         static int SiteFrame {get{return Time.frameCount;}}
         void LogSiteEvent(Exception ex){Logger.LogWarning("Shop build event: "+ex);}
         void WatchSavedShop(Entry e){
-            if(!HasSpec(e))return;
+            var shelves=SavedShelves(e);
+            if(shelves!=null)WatchPlacement(shelves);
+        }
+        int[] SavedShelves(Entry e){
+            if(!HasSpec(e))return null;
             try{
                 string path=ConfigOf(e);
-                if(new FileInfo(path).Length>32768)return;
+                if(new FileInfo(path).Length>32768)return null;
                 var spec=PlanSpec.Parse(File.ReadAllText(path));
-                if(!spec.Factory&&spec.Refill&&spec.Orders.Count>0)WatchPlacement(spec.Orders.Keys.ToArray());
+                if(!spec.Factory&&spec.Refill&&spec.Orders.Count>0)return spec.Orders.Keys.ToArray();
             }catch(Exception ex){Logger.LogWarning("Could not identify shop order: "+ex.Message);}
+            return null;
         }
         // A drag can create multiple complete copies during one frame.
         // The native preview array is ordered by copy, then building. Advance

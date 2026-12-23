@@ -20,11 +20,10 @@ namespace FactoryCompass {
             var bands=new List<List<Action<RectTransform>>>();
             foreach(bool direct in new[]{false,true}){
                 var items=inputs.Where(r=>(r.Level==1)==direct).ToList();
-                string title=direct?"1级 · 原矿与流体直采":"外部输入";
-                var tone=direct?Blue:Gold;
-                bands.Add(new List<Action<RectTransform>>{host=>
-                    Label(host,title+"  ·  "+items.Count,2,2,limit-4,20,12,items.Count>0?tone:Ghost,TextAnchor.MiddleLeft,items.Count>0)});
+                // An empty group says nothing, so its heading is left out too.
                 if(items.Count==0)continue;
+                string title=direct?"原矿与流体 · 直采":"外部输入 · 需要送进来";
+                bands.Add(new List<Action<RectTransform>>{host=>Label(host,title,2,2,limit-4,20,12,Mute)});
                 var band=new List<Action<RectTransform>>();
                 bands.Add(band);
                 int used=0;
@@ -32,8 +31,8 @@ namespace FactoryCompass {
                     var row=item;
                     int id=row.Item;
                     string name=World.Name(id);
-                    string rate=(direct||width<440?"":"L"+row.Level+" · ")+row.Quantity;
-                    int action=(row.Transport!=null?25:4)+(row.Source!=null?27:row.Cancel!=null?22:0);
+                    string rate=(direct||width<440?"":row.Level+"级 · ")+row.Quantity;
+                    int action=(row.Transport!=null?35:4)+(row.Source!=null?27:row.Cancel!=null?22:0);
                     // A Chinese unit such as 件/批 needs two full-width glyphs.
                     int right=rate.Sum(c=>c>127?13:8)+4;
                     int w=Math.Min(limit,27+Math.Min(width<440?74:118,name.Length*13)+right+action);
@@ -43,15 +42,14 @@ namespace FactoryCompass {
                     int x=used;used+=w+4;
                     band.Add(host=>{
                         bool focused=focus==id;
-                        var chip=Border(host,x,1,w,23,focused?Selected:direct?C(0x13263b):AmberBg,
-                            focused?Teal:direct?LineC:AmberLine,4);
+                        var chip=Border(host,x,1,w,23,focused?Selected:C(0x1a3049),focused?Teal:NoEdge,5);
                         Icon(chip,id,4,2,17);
                         Label(chip,name,23,0,w-action-right-25,21,12,Ice);
-                        Right(chip,rate,w-action-right-2,0,right,21,12,tone);
+                        Right(chip,rate,w-action-right-2,0,right,21,12,Mute);
                         ActionOn(chip,row.Focus);HintOn(chip,row.Tip);
                         if(row.Transport!=null)row.Transport(chip,w-action);
                         if(row.Source!=null)RouteSource(chip,w-27,0,row.Source);
-                        else if(row.Cancel!=null)HintOn(ButtonAt(chip,"×",w-23,1,20,19,row.Cancel,6,14),"改回自制");
+                        else if(row.Cancel!=null)HintOn(ButtonAt(chip,"×",w-23,1,20,19,row.Cancel,3,14),"改回自制");
                     });
                 }
             }
@@ -64,38 +62,42 @@ namespace FactoryCompass {
             return 79+height;
         }
         void RouteSource(RectTransform host,int x,int y,Action<RectTransform> open){
-            var button=Border(host,x,y,25,21,C(0x10253a),CyanLine,3);
-            Center(button,"⇄",0,0,23,19,15,Teal);
+            var button=Round(host,x,y+1,24,19,C(0x274764),4);
+            // Drawn arrows look the same with every installed font.
+            Stroke(button,12,7,11,1.4f,0,Ice);Stroke(button,15.5f,5.4f,5,1.4f,-42,Ice);
+            Stroke(button,12,12,11,1.4f,0,Ice);Stroke(button,8.5f,13.6f,5,1.4f,-42,Ice);
             ActionOn(button,()=>open(button));
-            HintOn(button,"切换配方或直采来源");
+            HintOn(button,"换配方或来源");
         }
         void RouteTools(RectTransform tree,int y,int width,int tab,bool descending,Action<int> select,
             Action sort,Action expand,string extra,Action onExtra,Action<int> preset){
             int span=width-18,view=(span-98)/2;
             int x=12+2*view;
             TabStrip(tree,9,y,2*view,27,new[]{"按等级","配方树"},tab,select);
-            if(tab==1)ButtonAt(tree,"展开",x,y,45,27,expand,0,12);
-            else HintOn(ButtonAt(tree,descending?"高→低":"低→高",x,y,45,27,sort,0,12),"切换等级顺序");
-            var other=ButtonAt(tree,extra,x+48,y,47,27,onExtra,tab==2?1:0,12);
-            if(extra=="合计")HintOn(other,"进料合计 · 查看全部外部入口用量");
+            if(tab==1)HintOn(ButtonAt(tree,"展开",x,y,45,27,expand,5,12),"展开全部收起的分支");
+            else HintOn(ButtonAt(tree,descending?"高→低":"低→高",x,y,45,27,sort,5,12),"切换等级顺序。"+LevelHelp);
+            HintOn(ButtonAt(tree,extra,x+48,y,47,27,onExtra,tab==2?1:5,12),
+                extra=="合计"?"只看要送进来的材料，每种一行":"切换每分钟或每秒");
             if(preset==null){
-                Label(tree,"专线按净消耗计入，内部回流无需外供",12,y+29,span-6,25,12,Mute);
+                Label(tree,"循环产线只算净消耗，内部回流不用外供",12,y+29,span-6,25,12,Mute);
                 return;
             }
             int third=(span-6)/3;
             ButtonAt(tree,"全部自制",9,y+30,third,24,()=>preset(0),5,12);
-            ButtonAt(tree,"2级全外供",12+third,y+30,third,24,()=>preset(2),5,12);
-            ButtonAt(tree,"≤3级全外供",15+third*2,y+30,span-2*third-6,24,()=>preset(3),5,12);
+            HintOn(ButtonAt(tree,"2级全外供",12+third,y+30,third,24,()=>preset(2),5,12),
+                "2级材料都从外面送来，更高级的自己做。"+LevelHelp);
+            HintOn(ButtonAt(tree,"2、3级全外供",15+third*2,y+30,span-2*third-6,24,()=>preset(3),5,12),
+                "2级和3级材料都从外面送来，更高级的自己做。"+LevelHelp);
         }
+        const string LevelHelp="1级是原矿和流体，每多加工一步加一级。";
         void RouteLevel(RectTransform host,int level,Action<bool> apply){
             int w=(int)host.sizeDelta.x;
-            var tag=Border(host,2,10,44,22,Selected,CyanLine,3);
-            Center(tag,level+"级",0,0,42,20,12,Teal,true);
+            Label(host,level+"级材料",4,13,66,24,13,Ice,TextAnchor.MiddleLeft,true);
             int end=apply!=null?w-154:w-4;
-            if(end>54)Tile(host,52,21,end-52,1,LineC);
+            if(end>78)Tile(host,72,25,end-72,1,LineC);
             if(apply==null)return;
-            ButtonAt(host,"本级自制",w-148,9,72,24,()=>apply(false),5,12);
-            ButtonAt(host,"本级外供",w-73,9,72,24,()=>apply(true),5,12);
+            ButtonAt(host,"本级自制",w-148,13,72,24,()=>apply(false),5,12);
+            ButtonAt(host,"本级外供",w-73,13,72,24,()=>apply(true),5,12);
         }
         sealed class RouteEntry {
             internal int Id,Depth=-1;
@@ -108,13 +110,13 @@ namespace FactoryCompass {
         RectTransform RouteRow(RectTransform host,RouteEntry r){
             int w=(int)host.sizeDelta.x;
             bool highlight=r.Highlight,outside=r.Outside;
-            var cell=Border(host,0,1,w,CraftPitch-3,highlight?Selected:outside?C(0x231d14):C(0x112438),
-                highlight?Teal:outside?AmberLine:C(0x1c3752,.8f),4);
+            var cell=Border(host,0,1,w,CraftPitch-3,highlight?Selected:outside?C(0x1b3450):C(0x14273c),
+                highlight?Teal:NoEdge,6);
             ActionOn(cell,r.Focus);
             int x=5;
             if(r.Depth>=0){
                 x+=Math.Min(w>400?156:24,r.Depth*(w>400?15:6));
-                if(r.Fold!=null)ButtonAt(cell,r.Folded?"+":"−",x,4,19,19,r.Fold,3,13);
+                if(r.Fold!=null)ButtonAt(cell,r.Folded?"+":"−",x,4,19,19,r.Fold,0,13);
                 else{
                     Tile(cell,x+9,0,1,r.Last?13:CraftPitch-5,LineC);
                     Tile(cell,x+10,13,8,1,LineC);
@@ -126,61 +128,62 @@ namespace FactoryCompass {
             string name=World.Name(r.Id);
             int end=w>540?w/3:w-right;
             int textWidth=Math.Min(name.Length*15+5,end-x-(r.Source!=null?28:3));
-            Label(cell,name,x,1,textWidth,20,14,highlight?Teal:outside?Gold:Ice);
+            Label(cell,name,x,1,textWidth,20,14,highlight?Teal:Ice);
             if(r.Source!=null)RouteSource(cell,x+textWidth,0,r.Source);
             if(r.Supply!=null){
-                ButtonAt(cell,"自制",w-82,6,37,27,()=>{if(outside)r.Supply(false);},outside?4:0,12);
-                ButtonAt(cell,"外供",w-43,6,37,27,()=>{if(!outside)r.Supply(true);},outside?6:4,12);
-            }else Right(cell,r.State,w-right,0,right-7,38,12,r.Target?Teal:outside?Gold:Blue);
+                // The filled half is where the material comes from now.
+                ButtonAt(cell,"自制",w-82,6,37,27,()=>{if(outside)r.Supply(false);},outside?3:1,12);
+                ButtonAt(cell,"外供",w-43,6,37,27,()=>{if(!outside)r.Supply(true);},outside?1:3,12);
+            }else Right(cell,r.State,w-right,0,right-7,38,12,r.Target?Ice:outside?Blue:Mute);
             int available=end-x-4;
             int note=w<=540&&!string.IsNullOrEmpty(r.Total)&&available>=142?Math.Min(115,available/2):0;
-            Label(cell,r.Caption,x,21,available-note,17,12,highlight?Ice:outside?Gold:Mute);
+            Label(cell,r.Caption,x,21,available-note,17,12,highlight?Ice:Mute);
             if(note>0)Right(cell,r.Total,w-right-note-4,21,note,17,12,Ghost);
             return cell;
         }
         void RouteFooter(RectTransform tree,int width,string count,Action cancel,Action undo,Action reset){
             Tile(tree,10,555,width-22,1,LineC);
-            if(cancel!=null)ButtonAt(tree,"取消定位",10,561,82,27,cancel,1,12);
+            if(cancel!=null)ButtonAt(tree,"取消定位",10,561,82,27,cancel,0,12);
             else Label(tree,count,11,560,width-181,29,12,Mute);
-            if(undo!=null)ButtonAt(tree,"撤销",width-162,561,60,27,undo,1,12);
-            ButtonAt(tree,"恢复自动",width-98,561,86,27,reset,0,12);
+            if(undo!=null)ButtonAt(tree,"撤销",width-162,561,60,27,undo,0,12);
+            HintOn(ButtonAt(tree,"恢复自动",width-98,561,86,27,reset,5,12),"清掉手动改过的自制、外供和配方，重新自动选择");
         }
-        bool CapacityHeader(RectTransform tree,string title,bool online){
+        bool CapacityHeader(RectTransform tree,string time,bool online){
             int wide=(int)tree.sizeDelta.x-276;
-            if(World.Playing){
-                ButtonAt(tree,"资源盘点",118+wide,48,83,28,OpenResourceSurvey,0,12);
-                ButtonAt(tree,"刷新",207+wide,48,57,28,RefreshProduction,1,12);
-            }
-            Label(tree,title,13,47,102+wide,30,12,Blue);
             if(!online){
-                Center(tree,"进入存档后读取本星产能",10,187,256+wide,40,15,Ice,true);
-                Center(tree,"记录实际产耗、可接余量与缺口",9,228,258+wide,31,12,Mute);
-                Center(tree,"主菜单预览不计入本星供料",9,264,258+wide,30,12,Mute);
+                Center(tree,"进入存档后可用",10,205,256+wide,34,15,Ice,true);
+                Center(tree,"会比较这条路线的需求和本星多出来的产量",9,240,258+wide,28,12,Mute);
                 return false;
             }
-            Label(tree,"需求 / 可接 / 缺口    ·    每分钟",12,79,250+wide,24,12,Ice);
-            Label(tree,"供应点有货时，按实产减实耗估算",12,103,254+wide,23,12,Mute);
+            Title(tree,"本星能供多少",13,46,114+wide,30,14);
+            ButtonAt(tree,"资源盘点",130+wide,48,76,27,OpenResourceSurvey,5,12);
+            var refresh=ButtonAt(tree,"刷新",211+wide,48,53,27,RefreshProduction,5,12);
+            if(!string.IsNullOrEmpty(time))HintOn(refresh,"这些数读取于 "+time);
+            Label(tree,"按近 1 分钟统计，每分钟件数。供应点有货、产量比消耗多，才算能供。",13,78,251+wide,48,12,Mute,
+                TextAnchor.MiddleLeft,false,true);
             return true;
         }
+        // One line says what is needed and what the planet has to spare.
         RectTransform CapacityRow(RectTransform row,int i,int id,LocalFeed feed,double need,string status){
             int w=(int)row.sizeDelta.x;
-            var r=Round(row,0,0,w,68,i%2==0?Strip:Side,6);
-            Icon(r,id,5,4,18);
-            Label(r,World.Name(id),27,1,w-119,21,13,Ice);
-            Right(r,status,w-88,1,78,21,12,feed.Covers(need)?Teal:Blue);
+            var r=Round(row,0,0,w,68,C(0x203650,.45f),6);
+            Icon(r,id,6,4,18);
+            Label(r,World.Name(id),29,2,w-101,20,13,Ice);
+            Right(r,status,w-68,2,59,20,12,Mute);
             double gap=feed.Gap(need);
-            Label(r,CompactRate(need)+"  /  "+CompactRate(feed.Available)+"  /  "+CompactRate(gap),
-                9,22,w-83,21,12,gap>.000001?Gold:Teal);
-            string actual=feed.Measured?"产 "+CompactRate(feed.Made)+"   耗 "+CompactRate(feed.Used):"暂无产耗记录";
-            if(feed.Net>0&&feed.Stock==0)actual+="   无货源";
-            Label(r,actual,9,43,w-86,22,11,Mute);
+            bool covers=gap<1e-7,some=feed.Available>0;
+            Label(r,"要 "+CompactRate(need)+(covers?"，本星够供":some?"，本星能供 "+CompactRate(feed.Available)+"，差 "+CompactRate(gap):
+                "，本星没有富余"),9,22,w-18,19,12,covers?Teal:status=="外供"?Gold:Ice);
+            string actual=feed.Measured?"现产 "+CompactRate(feed.Made)+"，现耗 "+CompactRate(feed.Used):"";
+            if(feed.Net>0&&feed.Stock==0)actual+="，供应点没货";
+            if(actual!="")Label(r,actual,9,42,w-86,20,12,Mute);
             return r;
         }
         void CapacityFooter(RectTransform tree,string message,Action undo){
             int wide=(int)tree.sizeDelta.x-276;
             Tile(tree,12,555,252+wide,1,LineC);
-            if(undo!=null)ButtonAt(tree,"撤销调整",177+wide,562,86,26,undo,1,12);
-            Label(tree,undo==null?message:"已调整合成路线",13,560,undo==null?251+wide:158+wide,30,12,Mute);
+            if(undo!=null)ButtonAt(tree,"撤销",203+wide,562,60,26,undo,0,12);
+            Label(tree,undo==null?message:"已调整合成路线",13,560,undo==null?251+wide:184+wide,30,12,Mute);
         }
     }
 }

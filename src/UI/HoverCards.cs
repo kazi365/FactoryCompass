@@ -38,8 +38,8 @@ namespace FactoryCompass {
             overlay.anchoredPosition=new Vector2(left,-Mathf.Clamp(top,8,window.rect.height-h-8));
         }
         RectTransform FloatCard(RectTransform layer,float w,float h){
-            Round(layer,-2,3,w+4,h+3,C(0x020812,.62f),7);
-            return Border(layer,0,0,w,h,C(0x0e2034,.98f),CyanLine,5);
+            Round(layer,-3,3,w+6,h+5,C(0x020812,.6f),11);
+            return Border(layer,0,0,w,h,C(0x13253a,.99f),C(0x3f6484,.9f),9);
         }
         void OpenFlyout(RectTransform anchor,List<MenuEntry> items,float width){
             if(!anchor||items.Count==0)return;
@@ -52,7 +52,7 @@ namespace FactoryCompass {
             var host=FloatCard(layer,width,height);
             for(int i=0;i<items.Count;i++){
                 var choice=items[i];
-                var row=Round(host,5,5+37*i,width-12,35,choice.Chosen?Selected:i%2==0?Panel:Strip,5);
+                var row=Round(host,5,5+37*i,width-12,35,choice.Chosen?Selected:C(0x203650,choice.Select==null?0f:.45f),6);
                 if(choice.Icon>0)Icon(row,choice.Icon,7,8,19);
                 float x=choice.Icon>0?33:11;
                 float right=choice.Note!=""?59:choice.Chosen?33:16;
@@ -66,11 +66,11 @@ namespace FactoryCompass {
         }
         RectTransform Selector(Transform host,float x,float y,float w,float h,string label,
                 Func<List<MenuEntry>> entries,int icon=0,float menuWidth=208){
-            var box=Border(host,x,y,w,h,C(0x13273d),LineC,4);
+            var box=Round(host,x,y,w,h,C(0x1b3048),6);
             if(icon>0)Icon(box,icon,8,(h-22)/2,20);
             int start=icon>0?34:10;
-            Label(box,label,start,0,w-start-26,h-2,14,Ice);
-            Stroke(box,w-18,(h-2)/2,7,1.5f,-42,Mute);Stroke(box,w-13,(h-2)/2,7,1.5f,42,Mute);
+            Label(box,label,start,0,w-start-26,h-1,14,Ice);
+            Stroke(box,w-19,h/2,7,1.5f,-42,Mute);Stroke(box,w-14,h/2,7,1.5f,42,Mute);
             ActionOn(box,()=>OpenFlyout(box,entries(),Math.Max(w,menuWidth)));
             return box;
         }
@@ -88,6 +88,9 @@ namespace FactoryCompass {
         // Only the hovered cell owns its card. Decorative images and text
         // do not receive pointer events or block the underlying scroll view.
         void BindHint(RectTransform cell,Func<RectTransform,Vector2> build,bool sidebar){
+            // Plain text and tiles ignore the pointer unless told otherwise.
+            var face=cell.GetComponent<Graphic>();
+            if(face!=null)face.raycastTarget=true;
             cell.gameObject.AddComponent<ItemHover>().Display=show=>{
                 if(!show){if(hintOwner==cell)ClearHint();return;}
                 if(!cell||!cell.gameObject.activeInHierarchy||flyout||!window)return;
@@ -118,7 +121,7 @@ namespace FactoryCompass {
                 Lines.Add(new KeyValuePair<string,string>(label,value));
             }
         }
-        void DataHint(RectTransform cell,Func<HintInfo> read){
+        void DataHint(RectTransform cell,Func<HintInfo> read,bool sidebar=true){
             BindHint(cell,layer=>{
                 var info=read();
                 const int w=254;
@@ -140,7 +143,7 @@ namespace FactoryCompass {
                     Label(panel,info.Action,13,y+6,226,29,13,Teal);
                 }
                 return new Vector2(w,h);
-            },true);
+            },sidebar);
         }
         string RouteRate(double perMinute){
             return lineUi.RouteScale==2?Num(perMinute/60)+" / 秒":Num(perMinute)+" / 分";
@@ -178,7 +181,7 @@ namespace FactoryCompass {
                     info.Add("本星可接",RouteRate(Local(id).Available));
                 if(plan.Seed.ContainsKey(id))info.Add("单台启动",Num(plan.Seed[id])+" 件");
                 info.Action=edge!=null&&edge.Toggle?"点图标定位，右侧切换自制或外供":"点击定位材料及消耗方";
-                if(choices)info.Action="点名称旁的 ⇄ 切换配方或直采来源";
+                if(choices)info.Action="名称旁的按钮可换配方或来源";
                 return info;
             });
         }

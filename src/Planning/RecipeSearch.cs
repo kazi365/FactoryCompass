@@ -256,9 +256,7 @@ namespace FactoryCompass {
                 }
             }
         }
-        static bool Buildable(ChainSheets q,Stock stock){
-            return q.Layouts.Pages.All(bp=>ChainSheets.FitsPage(bp,stock));
-        }
+        static bool Buildable(ChainSheets q,Stock stock){return q.FitsSite(stock);}
         // A single blueprint earns priority only if it is safe to paste
         // and reaches the target. A multi-page set is judged page by page.
         internal static List<ChainSheets> Shortlist(IEnumerable<ChainSheets> picks,Stock stock){

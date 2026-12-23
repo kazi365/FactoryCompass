@@ -34,7 +34,7 @@ namespace FactoryCompass {
         }
 
         void AddPlacement(int first,int end,BlueprintData page,ref int sourceIndex,ref int targetIndex,
-            int[] order=null,int[] offsets=null){
+            int[] order=null,int[] offsets=null,bool poles=false){
             var old=ModulesBeforePlacement;
             var record=new StripInfo{Form=7,Orders=new List<Request>()};
             int next=targetIndex,towers=0;
@@ -50,7 +50,7 @@ namespace FactoryCompass {
                 foreach(var b in old.Layouts.Pages[i].buildings){
                     if(Layout.Tower(b.itemId))towers++;
                     buildingIndex[sourceIndex++]=next;
-                    if(end==first+1 || !Layout.GridPiece(b))next++;
+                    if(poles || end==first+1 || !Layout.GridPiece(b))next++;
                 }
             }
             targetIndex+=page.buildings.Length;
@@ -73,8 +73,15 @@ namespace FactoryCompass {
                 var row=Layouts.Strips[i];
                 row.Feeds=row.InputRates.Keys.ToArray();
                 var page=Layouts.Pages[i];
-                page.shortDesc=(BeltCopies?"并行 ":"模块 ")+(i+1).ToString("00")+" "+page.shortDesc;
+                // One sheet holds the whole factory and needs no number.
+                page.shortDesc=(Level.Count>1?(BeltCopies?"并行 ":"模块 ")+(i+1).ToString("00")+" ":"")+PlainTitle(page.shortDesc);
             }
+        }
+        // The title of a page without the number that a set gave it.
+        static string PlainTitle(string title){
+            title=title??"";
+            int end=title.StartsWith("模块 ")||title.StartsWith("并行 ")?title.IndexOf(' ',3):-1;
+            return end<0?title:title.Substring(end+1);
         }
 
         // The live technology limit and the generator's own ceiling are
@@ -108,7 +115,7 @@ namespace FactoryCompass {
                     if(!Layout.AccessibleEnds(page)||!Layout.NoLargeYard(page)||
                         !Layout.WithinPageBudget(blocks.Sum(b=>b.Area),page.dragBoxSize_x*page.dragBoxSize_y))continue;
                     page.shortDesc="联合产线 "+stock.Name(product);
-                    page.desc=BeltCopies?"并行产线。按各带首标注分别供料、接电和取货。":Layout.TowerHint(page)+"同星塔间运输。接通电网，补充运输机，按接线表配置供需，持续取走副产物。";
+                    page.desc=BeltCopies?"并行产线。按各带首标注分别供料、接电和取货。":Layout.FactoryHint(page,stock);
                     return RoundTripModule(page,BeltCopies);
                 }catch(InvalidDataException){}
                  catch(InvalidOperationException){}
@@ -219,9 +226,7 @@ namespace FactoryCompass {
                 }
                 if(page==null){
                     page=RoundTripModule(Layouts.Pages[first],BeltCopies);
-                    var title=page.shortDesc??"";
-                    int prefix=title.Length>3?title.IndexOf(' ',3):-1;
-                    if(prefix>=0)page.shortDesc=title.Substring(prefix+1);
+                    page.shortDesc=PlainTitle(page.shortDesc);
                     end=first+1;
                 }
                 next.AddPlacement(first,end,page,ref source,ref target);
@@ -286,13 +291,12 @@ namespace FactoryCompass {
             internal readonly Profile[] Faces;
             internal readonly BlueprintData SourcePage;
             internal readonly bool KeepAxis;
-            internal BlockPrint(BlueprintData page,int index){
+            internal BlockPrint(BlueprintData page,int index,bool grid=false,int spare=0,bool mayTurn=true){
                 var rotation=LatitudeTurn(page);
                 KeepAxis=rotation.HasValue;
-                if(rotation==true){
-                    var rotated=new BlueprintData();
-                    if(rotated.FromBase64String(page.ToBase64String())!=BlueprintDataIOError.OK)
-                        throw new InvalidDataException("物流模块读取失败");
+                if(rotation==true&&mayTurn){
+                    var rotated=BlueprintCopy.Of(page);
+                    if(rotated==null)throw new InvalidDataException("物流模块读取失败");
                     TurnLine(rotated);
                     page=rotated;
                 }
@@ -301,7 +305,7 @@ namespace FactoryCompass {
                 var towers=new List<Pin>();
                 int left=Int32.MaxValue,right=Int32.MinValue,bottom=left,top=right;
                 foreach(var b in page.buildings){
-                    if(GridPiece(b))continue;
+                    if(!grid&&GridPiece(b))continue;
                     Parts++;
                     int x=(int)Math.Round(b.localOffset_x),y=(int)Math.Round(b.localOffset_y);
                     left=Math.Min(left,(int)Math.Floor(b.localOffset_x));
@@ -318,6 +322,9 @@ namespace FactoryCompass {
                     bool turn=TurnedBody(b);
                     int px=BodyPadding(b,!turn),py=BodyPadding(b,turn);
                     if(Stock.Pools[0].Contains(b.itemId))px=py=2;
+                    // The canopy of a satellite station is wider than its foot.
+                    if(b.itemId==GameIds.SatelliteSubstation)px=py=3;
+                    px+=spare;
                     if(Tower(b.itemId))towers.Add(new Pin(x,y,b.itemId==GameIds.ILS));
                     for(int a=x-px;a<=x+px;a++)
                         for(int c=y-py;c<=y+py;c++)floor.Add(GridKey(a,c));
@@ -384,7 +391,8 @@ namespace FactoryCompass {
         // envelopes include the complete projected belt spans and arm paths.
         // A second contour enforces the two native station separation radii.
         static Imposition StackBlocks(Profile[] order,int width,bool wide,int style,Func<bool> stop,
-            int[] south=null,int[] north=null){
+            int[] south=null,int[] north=null,int[] pitch=null){
+            var apart=pitch??new[]{TowerPitch(false,wide),TowerPitch(true,wide)};
             var roof=new int[width];var local=new int[width];var stellar=new int[width];
             var plan=new Imposition(order.Length){Span=width,Style=style};
             int minX=width,maxX=0,minY=Int32.MaxValue,maxY=0;
@@ -396,8 +404,10 @@ namespace FactoryCompass {
                 for(int x=0;x<=width-w;x++)for(int dir=0;dir<=1;dir++){
                     bool flip=dir!=0;
                     if(south!=null){
-                        int offset=flip?width-w-x:x;
-                        int index=f.Block.Index;
+                        // One range for both ways round, or one for each.
+                        bool both=pitch==null;
+                        int offset=flip&&both?width-w-x:x;
+                        int index=f.Block.Index+(flip&&!both?south.Length/2:0);
                         if(offset<south[index] || offset>north[index])continue;
                     }
                     int y=0,fill=0;
@@ -421,8 +431,8 @@ namespace FactoryCompass {
                     roof[best.X+k]=best.Y+(best.Flip?h-f.Low[w-1-k]:f.High[k]);
                 foreach(var p in f.Towers){
                     int cx=best.AtX(p.X),cy=best.AtY(p.Y);
-                    ExcludeTower(local,cx,cy,TowerPitch(p.Stellar,wide));
-                    ExcludeTower(stellar,cx,cy,TowerPitch(true,wide));
+                    ExcludeTower(local,cx,cy,apart[p.Stellar?1:0]);
+                    ExcludeTower(stellar,cx,cy,apart[1]);
                 }
                 minX=Math.Min(minX,best.AtX(best.Flip?f.Right:f.Left));
                 maxX=Math.Max(maxX,best.AtX(best.Flip?f.Left:f.Right));
@@ -581,9 +591,8 @@ namespace FactoryCompass {
             foreach(var slot in plan.Slots.OrderBy(b=>b.Face.Block.Index)){
                 if(stop())throw new OperationCanceledException();
                 var f=slot.Face;
-                var copy=new BlueprintData();
-                if(copy.FromBase64String(f.Block.SourcePage.ToBase64String())!=BlueprintDataIOError.OK)
-                    throw new InvalidDataException("物流模块读取失败");
+                var copy=BlueprintCopy.Of(f.Block.SourcePage);
+                if(copy==null)throw new InvalidDataException("物流模块读取失败");
                 if(slot.Flip)ReverseLine(copy);
                 int u=slot.AtX(0)+(slot.Flip?f.X+1-(f.Swap?copy.dragBoxSize_y:copy.dragBoxSize_x):-f.X);
                 int v=slot.AtY(0)+(slot.Flip?f.Y+1-(f.Swap?copy.dragBoxSize_x:copy.dragBoxSize_y):-f.Y);

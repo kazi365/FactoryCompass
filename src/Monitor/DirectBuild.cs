@@ -1,0 +1,435 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FactoryCompass {
+    // "建造" finds free ground near the player and starts the construction
+    // there. SiteSearch proposes sites, the game's paste tool has the last
+    // word on each of them. The call order is the one NativePreflight has
+    // proven in the game.
+    public sealed partial class Assistant {
+        sealed class BuildRun {
+            internal string Name;
+            internal readonly List<BlueprintData> Plans=new List<BlueprintData>();
+            internal readonly List<int> Numbers=new List<int>();
+            internal int[] Shelves;
+            internal Job Owner;
+            internal PlanetData Planet;
+            internal WeakReference Session;
+            internal SiteSearch Map;
+            internal List<SiteOption> Options;
+            internal int Next,Option,WaitUntil,OpenedAt;
+            internal bool Open,Wet,Fill;
+            internal BuiltPlan Result;
+        }
+        sealed class BuiltPlan {
+            internal string Name;
+            internal PlanetFactory Factory;
+            internal WeakReference Session;
+            internal Vector3 Center;
+            internal int Pages,Lacking;
+            internal float PowerGap;
+            internal Job Owner;
+            internal readonly List<int> Numbers=new List<int>();
+            // Negative while it is a construction site, then the entity.
+            internal readonly HashSet<int> Parts=new HashSet<int>();
+        }
+        BuildRun building;
+        BuiltPlan built,undoing;
+        int undone;
+        const int DrySites=24,WetSites=6;
+        // The game takes seconds to check a sheet of tens of thousands of parts.
+        static int SiteTries(BlueprintData plan,bool wet){
+            int parts=Math.Max(1,plan.buildings.Length);
+            return wet?Math.Max(2,Math.Min(WetSites,30000/parts)):Math.Max(3,Math.Min(DrySites,120000/parts));
+        }
+        static bool Vast(BlueprintData plan){return Math.Max(plan.dragBoxSize_x,plan.dragBoxSize_y)>240;}
+        const string HandTip="用游戏自带的蓝图模式，自己找位置、转方向";
+
+        void BuildHere(string name,IEnumerable<BlueprintData> pages,int[] shelves=null,Job owner=null,IEnumerable<int> numbers=null){
+            var plans=pages.ToList();
+            if(plans.Count==0)return;
+            string reason=PasteBlock(new Entry{Count=plans.Max(p=>p.buildings.Length)});
+            if(reason!=""){Alert(reason);return;}
+            if(plans.Any(p=>p.buildings.Any(z=>!World.Item(z.itemId)||z.recipeId>0&&!World.Known(z.recipeId)))){
+                Alert("科技有变化，请返回并重新选型。");return;
+            }
+            StartRun(name,plans.Select(CheckCopy),shelves,owner,numbers);
+        }
+        void StartRun(string name,IEnumerable<BlueprintData> plans,int[] shelves,Job owner,IEnumerable<int> numbers){
+            var run=new BuildRun{Name=name,Shelves=shelves,Owner=owner,Planet=GameMain.localPlanet,Session=SessionRef(),
+                WaitUntil=Time.frameCount+2};
+            run.Plans.AddRange(plans);
+            if(numbers!=null)run.Numbers.AddRange(numbers);
+            run.Result=new BuiltPlan{Name=name,Owner=owner,Factory=run.Planet.factory,Session=run.Session,PowerGap=float.MaxValue};
+            CloseBar();Hide();
+            var large=run.Plans.OrderByDescending(p=>p.buildings.Length).First();
+            if(large.buildings.Length>LayoutLimits.PageParts)
+                ShowBar("正在找空地","图纸有 "+large.buildings.Length+" 件，游戏检查时会卡几秒");
+            building=run;
+        }
+        // Every page that is not marked as built yet.
+        void BuildJob(){
+            if(!hasJob)return;
+            var pages=job.Pages.Layouts.Pages;
+            // A finished set can be built again, on new ground.
+            if(marked.Count>=pages.Count){marked.Clear();SetPage(0);}
+            var left=Enumerable.Range(0,pages.Count).Where(i=>!marked.Contains(i)).ToArray();
+            BuildHere(JobName(),left.Select(i=>pages[i]),ShelvesOf(job.Pages),job,left);
+        }
+        void BuildOnePage(){
+            if(hasJob)BuildHere(JobName(),new[]{job.Pages.Layouts.Pages[stagePage]},ShelvesOf(job.Pages),job,new[]{stagePage});
+        }
+        // A plan of several latitude bands, or one with its own foundations,
+        // was drawn for one place. Leave that place to the player.
+        void BuildEntry(Entry e){
+            string reason=PasteBlock(e);
+            if(reason!=""){Alert(reason);return;}
+            var data=e.Load();
+            if(data.areas==null||data.areas.Length!=1||data.reformData!=null&&data.reformData.reformCount>0||data.buildings.Length==0){
+                Preview(e);return;
+            }
+            StartRun(e.Title,new[]{data},SavedShelves(e),null,null);
+        }
+        string JobName(){
+            if(job.Pages.IntegratedMall)return "建筑超市";
+            var goods=PlanSpec.Parse(job.Spec).Orders.Keys.ToArray();
+            return World.Name(goods.Length==0?job.Pages.Layouts.Pages[0].icon0:goods[0])+(goods.Length>1?"等":"")+"产线";
+        }
+        int[] ShelvesOf(ChainSheets set){
+            if(set==null||!set.IntegratedMall)return null;
+            // Restored page sets carry the original order, but do not
+            // recreate the planner's temporary shelf capacity table.
+            var shelves=set.Shelf.Keys.ToArray();
+            return shelves.Length==0&&hasJob&&job.Pages==set?PlanSpec.Parse(job.Spec).Orders.Keys.ToArray():shelves;
+        }
+
+        void BuildTick(){
+            if(undoing!=null)StepUndo();
+            var run=building;
+            if(run==null||Time.frameCount<run.WaitUntil)return;
+            try{
+                if(!World.Playing||!Here(run.Session)||GameMain.localPlanet!=run.Planet||run.Planet.factory==null){
+                    building=null;return;
+                }
+                StepBuild(run);
+            }catch(Exception ex){
+                Logger.LogWarning("Direct build: "+ex);
+                HandOver(run,"自动选位没有成功");
+            }
+        }
+        void StepBuild(BuildRun run){
+            var build=GameMain.mainPlayer.controller.actionBuild;
+            var tool=build.blueprintPasteTool;
+            var plan=run.Plans[run.Next];
+            if(run.Map==null){
+                run.Map=ReadGround(run.Planet,run.Plans.Max(p=>Math.Max(p.dragBoxSize_x,p.dragBoxSize_y)));
+                return;
+            }
+            if(run.Options==null){
+                run.Options=run.Map.Find(Footprint.Of(plan,b=>ItemBody(b.itemId)),1,!run.Wet,SiteTries(plan,run.Wet),plan);
+                run.Option=0;
+            }
+            if(run.Option>=run.Options.Count){
+                if(!run.Wet){run.Wet=true;run.Options=null;return;}
+                HandOver(run,NoRoom(plan));return;
+            }
+            if(!run.Open){
+                if(build.blueprintMode!=EBlueprintMode.None){building=null;WarnBar("还不能建造","请先退出已有蓝图模式");return;}
+                GameMain.mainPlayer.controller.OpenBlueprintPasteMode(plan,"",true);
+                WatchPlacement(run.Shelves);
+                run.Open=true;run.OpenedAt=Time.frameCount;run.WaitUntil=Time.frameCount+1;
+                return;
+            }
+            // Escape or the right button leaves the mode: the player said no.
+            if(build.blueprintMode!=EBlueprintMode.Paste){building=null;CloseBar();return;}
+            if(!tool.active){
+                if(Time.frameCount-run.OpenedAt>90)throw new InvalidOperationException("Paste mode did not start");
+                return;
+            }
+            float started=Time.realtimeSinceStartup;
+            while(run.Option<run.Options.Count){
+                var site=run.Options[run.Option++];
+                var verdict=TrySite(run.Planet,build,tool,site);
+                if(verdict==Verdict.Fits){Construct(run,build,tool,site,false);return;}
+                if(run.Wet&&verdict==Verdict.NeedsGround){
+                    if(run.Fill){Construct(run,build,tool,site,true);return;}
+                    AskFoundation(run,build,tool,site);return;
+                }
+                // A large plan takes a while to check. Keep the game moving.
+                if(Time.realtimeSinceStartup-started>.05f)return;
+            }
+        }
+        enum Verdict {No,Fits,NeedsGround}
+        static Verdict TrySite(PlanetData planet,PlayerAction_Build build,BuildTool_BlueprintPaste tool,SiteOption site){
+            var pos=planet.aux.Snap(site.Pos.normalized*planet.realRadius,true);
+            tool.ClearErrorMessage(true);
+            tool.cursorValid=tool.castGround=tool.castTerrain=true;
+            tool.cursorTarget=tool.castGroundPos=tool.castGroundPosSnapped=pos;
+            tool.startGroundPosSnapped=tool.lastGroundPosSnapped=tool.dotsSnapped[0]=pos;
+            tool.dotsCursor=1;tool.yaw=site.Yaw;tool.anchorType=0;tool.isDragging=false;
+            tool.GenerateBlueprintGratBoxes();
+            if(!tool.CheckBuildConditionsPrestage())return Verdict.No;
+            tool.DeterminePreviewsPrestage(true,true);
+            tool.ActiveColliders(build.model);
+            try{
+                Physics.SyncTransforms();
+                if(tool.CheckBuildConditions())return tool.bpCursor>0?Verdict.Fits:Verdict.No;
+                return OnlyGround(tool)?Verdict.NeedsGround:Verdict.No;
+            }finally{tool.DeactiveColliders(build.model);}
+        }
+        // Nothing but missing ground: foundations would solve it.
+        static bool OnlyGround(BuildTool_BlueprintPaste tool){
+            bool ground=false;
+            for(int i=0;i<tool.bpCursor;i++){
+                var p=tool.bpPool[i];
+                if(p==null||p.condition==EBuildCondition.Ok||p.condition==EBuildCondition.NotEnoughItem||
+                    p.condition==EBuildCondition.NeedConn||p.condition==EBuildCondition.ConnWithErrorBuilding)continue;
+                if(p.condition!=EBuildCondition.NeedGround)return false;
+                ground=true;
+            }
+            return ground;
+        }
+        void Construct(BuildRun run,PlayerAction_Build build,BuildTool_BlueprintPaste tool,SiteOption site,bool fill){
+            var f=run.Planet.factory;
+            var parts=new List<int>();
+            Action<int,int> note=(id,change)=>{if(change==1&&id>0)parts.Add(id);};
+            f.onPrebuildChange+=note;
+            try{
+                if(fill){
+                    // The game's own confirm button: it lays the foundations,
+                    // checks again and then builds.
+                    build.controller.cmd.stage=1;
+                    tool.RefreshPasteSettings();
+                    tool.MoveToNextStage();
+                    if(parts.Count==0&&((int)tool.result&3)==0)tool.MoveToNextStage();
+                }else{
+                    tool.CreatePrebuilds();
+                    tool.ResetStates();
+                }
+            }finally{f.onPrebuildChange-=note;}
+            if(parts.Count==0){
+                build.Close();building=null;
+                WarnBar("没有建成",fill?"地基或沙土不够，补齐后再试":"游戏没有接受这个位置");
+                return;
+            }
+            var result=run.Result;
+            var nodes=new List<KeyValuePair<Vector3,float>>();
+            foreach(int id in parts){
+                var p=f.prebuildPool[id];
+                if(p.id!=id)continue;
+                result.Parts.Add(-id);
+                if(p.itemRequired>0)result.Lacking++;
+                var d=BodyModel(p.modelIndex);
+                if(d!=null&&d.isPowerNode)nodes.Add(new KeyValuePair<Vector3,float>(p.pos,d.powerConnectDistance));
+                if(run.Next+1<run.Plans.Count)Stand(run.Map,p.pos,p.rot,p.modelIndex);
+            }
+            result.PowerGap=Math.Min(result.PowerGap,PowerGap(f,nodes));
+            if(result.Pages++==0)result.Center=site.Center;
+            if(run.Owner!=null&&run.Owner==job&&run.Next<run.Numbers.Count){
+                int number=run.Numbers[run.Next];
+                result.Numbers.Add(number);marked.Add(number);SetPage(number);
+            }
+            build.Close();
+            run.Open=run.Wet=run.Fill=false;run.Options=null;
+            run.WaitUntil=Time.frameCount+2;
+            if(++run.Next<run.Plans.Count)return;
+            building=null;built=result;
+            ReportBuild(result);
+        }
+        void ReportBuild(BuiltPlan r){
+            MarkPoint(r.Center,r.Name,0,true);
+            var notes=new List<string>{Whereabouts(r.Center)};
+            if(r.Lacking>0)notes.Add("背包还缺 "+r.Lacking+" 件，补上就接着建");
+            if(r.PowerGap<float.MaxValue&&r.PowerGap>0)notes.Add(r.PowerGap>999?"还没接上电网":"离电网还差 "+Math.Ceiling(r.PowerGap)+" 米");
+            string title="已开工  "+r.Name+(r.Pages>1?"，共 "+r.Pages+" 张":""),note=string.Join("  ·  ",notes.ToArray());
+            if(r.Owner!=null&&r.Owner==job)ShowBar(title,note,"怎么接料",OpenFeeds,"撤销",UndoBuild);
+            else ShowBar(title,note,"撤销",UndoBuild);
+        }
+        void OpenFeeds(){
+            if(!hasJob||visible)return;
+            StartHome();Show();ResumeJob();
+            if(page==Page.Stages){Top("ports");Go(Page.Ports);}
+        }
+        static string Whereabouts(Vector3 at){
+            var here=GameMain.mainPlayer.position;var up=here.normalized;
+            var east=Vector3.Cross(Vector3.up,up).normalized;var north=Vector3.Cross(up,east);
+            var way=at-here;
+            float distance=Vector3.Angle(here,at)*Mathf.Deg2Rad*GameMain.localPlanet.realRadius;
+            if(distance<8)return "就在你脚下";
+            int turn=(int)Math.Round(Math.Atan2(Vector3.Dot(way,east),Vector3.Dot(way,north))/(Math.PI/4));
+            return new[]{"北","东北","东","东南","南","西南","西","西北"}[(turn+8)%8]+"边 "+Math.Round(distance)+" 米";
+        }
+        // Zero once any new node links to an existing one. The game links two
+        // nodes within the longer of their two reaches.
+        static float PowerGap(PlanetFactory f,List<KeyValuePair<Vector3,float>> nodes){
+            if(nodes.Count==0||f.powerSystem==null)return float.MaxValue;
+            float best=1000;
+            var pool=f.powerSystem.nodePool;
+            for(int i=1;i<f.powerSystem.nodeCursor;i++){
+                if(pool[i].id!=i)continue;
+                foreach(var n in nodes){
+                    float gap=(pool[i].powerPoint-n.Key).magnitude-Math.Max(pool[i].connectDistance,n.Value);
+                    if(gap<best)best=gap;
+                }
+                if(best<=0)return 0;
+            }
+            return best;
+        }
+
+        // The last resort is the game's normal paste mode.
+        void HandOver(BuildRun run,string reason){
+            building=null;
+            var plan=run.Plans[run.Next];
+            var build=GameMain.mainPlayer.controller.actionBuild;
+            if(run.Open&&build.blueprintMode==EBlueprintMode.Paste)build.Close();
+            var shelves=run.Shelves;
+            string size="图纸 "+plan.dragBoxSize_x+" × "+plan.dragBoxSize_y+" 格"+(Vast(plan)?"，要连成一片的空地。可以换颗空星球，或在规划页改成分张":"");
+            if(run.Next==0){WarnBar(reason,size,"自己选位置",()=>PasteByHand(plan,shelves));return;}
+            built=run.Result;MarkPoint(built.Center,built.Name,0,true);
+            WarnBar(reason,size+"，前面 "+run.Next+" 张已开工","自己选位置",()=>PasteByHand(plan,shelves),"撤销前面的",UndoBuild);
+        }
+        string NoRoom(BlueprintData plan){
+            int segments=GridSegments();
+            double here=PlayerLatitude()/360*segments*5;
+            var bands=Latitude.Bands(segments);
+            // The closest rows that take the plan, in any of its four directions.
+            LatitudeSpot spot=null;double away=double.MaxValue;
+            foreach(bool side in new[]{false,true}){
+                var other=new LatitudeFit(plan,side,segments).Nearest(bands,here);
+                if(other==null)continue;
+                double far=Math.Abs(other.Row+(other.Rows-1)*.5-here);
+                if(far<away){away=far;spot=other;}
+            }
+            if(spot==null)return "这张图在哪个纬度都放不下，请拆小";
+            if(away*Latitude.Row<=SiteSearch.Reach)return Vast(plan)?"放不下这么大的图":"附近 "+SiteSearch.Reach+" 米内没有合适的空地";
+            double middle=spot.Row+(spot.Rows-1)*.5;
+            return "这个纬度放不下，往"+(middle>here?"北":"南")+"走约 "+Math.Round(away*Latitude.Row/10)*10+" 米再建（"+
+                (middle<0?"南":"北")+"纬 "+Math.Round(Math.Abs(spot.Band.Degrees(middle)))+"°）";
+        }
+        void AskFoundation(BuildRun run,PlayerAction_Build build,BuildTool_BlueprintPaste tool,SiteOption site){
+            build.controller.cmd.stage=1;
+            tool.RefreshPasteSettings();
+            int blocks=tool.estReformCount,sand=tool.estNeedSandCount;
+            build.Close();building=null;
+            run.Open=false;run.Option--;
+            WarnBar("附近没有干地，要铺地基",Whereabouts(site.Center)+"  ·  地基 "+blocks+" 块"+(sand>0?"，沙土 "+sand:""),"铺好并建造",()=>{
+                run.Fill=true;run.WaitUntil=Time.frameCount+2;building=run;
+            },"自己选位置",()=>PasteByHand(run.Plans[run.Next],run.Shelves));
+        }
+        void PasteByHand(BlueprintData plan,int[] shelves){
+            string reason=PasteBlock(new Entry{Count=plan.buildings.Length});
+            if(reason!=""){WarnBar("还不能建造",reason);return;}
+            pendingShelves=shelves;pendingLayout=plan;pendingFrame=Time.frameCount+2;Hide();
+        }
+
+        // Undo follows parts that drones have finished in the meantime, and
+        // forgets removed ones: the game gives their numbers to other objects.
+        void TrackBuilt(PlanetFactory f,int entity,int prebuild){
+            if(DropBuilt(built,f,-prebuild))built.Parts.Add(entity);
+            if(DropBuilt(undoing,f,-prebuild))undoing.Parts.Add(entity);
+            if(building!=null&&DropBuilt(building.Result,f,-prebuild))building.Result.Parts.Add(entity);
+        }
+        void TrackRemoved(PlanetFactory f,int id){
+            DropBuilt(built,f,id);DropBuilt(undoing,f,id);
+            if(building!=null)DropBuilt(building.Result,f,id);
+        }
+        static bool DropBuilt(BuiltPlan plan,PlanetFactory f,int id){
+            return plan!=null&&plan.Factory==f&&plan.Parts.Remove(id);
+        }
+        void UndoBuild(){
+            var r=built;built=null;
+            if(r==null)return;
+            if(!World.Playing||!Here(r.Session)||GameMain.localPlanet==null||GameMain.localPlanet.factory!=r.Factory){
+                WarnBar("撤销不了","星球或存档已变化");return;
+            }
+            undoing=r;undone=0;pinPlanet=null;CloseMarker();
+            if(r.Owner!=null&&r.Owner==job&&r.Numbers.Count>0){
+                marked.ExceptWith(r.Numbers);SetPage(r.Numbers[0]);
+            }
+            ShowBar("正在撤销  "+r.Name,"");
+        }
+        // Taking down a whole factory in one frame would freeze the game.
+        void StepUndo(){
+            var r=undoing;
+            if(!World.Playing||!Here(r.Session)||GameMain.localPlanet==null||GameMain.localPlanet.factory!=r.Factory){undoing=null;CloseBar();return;}
+            var build=GameMain.mainPlayer.controller.actionBuild;
+            float started=Time.realtimeSinceStartup;
+            while(r.Parts.Count>0&&Time.realtimeSinceStartup-started<.012f){
+                int id=r.Parts.First();
+                r.Parts.Remove(id);
+                if(build.DoDismantleObject(id))undone++;
+            }
+            if(r.Parts.Count>0)return;
+            undoing=null;
+            ShowBar("已撤销  "+r.Name,"拆掉 "+undone+" 件，材料放回背包");
+        }
+
+        // Obstacles and ground near the player, read once per build.
+        static readonly Dictionary<int,Vector2> bodySizes=new Dictionary<int,Vector2>();
+        static PrefabDesc BodyModel(int model){
+            var m=LDB.models.Select(model);
+            return m==null?null:m.prefabDesc;
+        }
+        static Vector2 Body(PrefabDesc d){
+            if(d==null)return new Vector2(1,1);
+            if(d.isBelt||d.isInserter)return new Vector2(.3f,.3f);
+            var shapes=d.buildColliders!=null&&d.buildColliders.Length>0?d.buildColliders:new[]{d.buildCollider};
+            float x=.5f,z=.5f;
+            foreach(var c in shapes){
+                x=Math.Max(x,Math.Abs(c.pos.x)+Math.Abs(c.ext.x));
+                z=Math.Max(z,Math.Abs(c.pos.z)+Math.Abs(c.ext.z));
+            }
+            return new Vector2(x,z);
+        }
+        static Vector2 ModelBody(int model){
+            Vector2 size;
+            if(!bodySizes.TryGetValue(model,out size))bodySizes[model]=size=Body(BodyModel(model));
+            return size;
+        }
+        static Vector2 ItemBody(int item){
+            var proto=LDB.items.Select(item);
+            return proto==null?new Vector2(1,1):ModelBody(proto.ModelIndex);
+        }
+        static void Stand(SiteSearch map,Vector3 pos,Quaternion rot,int model){
+            var size=ModelBody(model);
+            map.Block(pos,rot*Vector3.right,rot*Vector3.forward,size.x,size.y,0);
+        }
+        static SiteSearch ReadGround(PlanetData planet,int cells){
+            var f=planet.factory;
+            var here=GameMain.mainPlayer.position.normalized*planet.realRadius;
+            float range=SiteSearch.RangeFor(cells,planet.realRadius);
+            var map=new SiteSearch(planet.aux.mainGrid.segment,planet.realRadius,here,range);
+            float far=(range+16)*(range+16);
+            for(int i=1;i<f.entityCursor;i++){
+                var e=f.entityPool[i];
+                if(e.id==i&&(e.pos-here).sqrMagnitude<far)Stand(map,e.pos,e.rot,e.modelIndex);
+            }
+            for(int i=1;i<f.prebuildCursor;i++){
+                var p=f.prebuildPool[i];
+                if(p.id==i&&(p.pos-here).sqrMagnitude<far)Stand(map,p.pos,p.rot,p.modelIndex);
+            }
+            for(int i=1;i<f.veinCursor;i++){
+                var v=f.veinPool[i];
+                if(v.id==i&&(v.pos-here).sqrMagnitude<far)map.Block(v.pos,v.type==EVeinType.Oil?2.4f:1.2f,0);
+            }
+            for(int i=1;f.enemyPool!=null&&i<f.enemyCursor;i++){
+                var e=f.enemyPool[i];
+                Vector3 pos=e.pos;
+                if(e.id==i&&!e.dynamic&&!e.isSpace&&(pos-here).sqrMagnitude<far)map.Block(pos,4,2);
+            }
+            for(int i=1;f.ruinPool!=null&&i<f.ruinCursor;i++){
+                var r=f.ruinPool[i];
+                if(r.id==i&&(r.pos-here).sqrMagnitude<far)map.Block(r.pos,4,1);
+            }
+            var data=planet.data;
+            if(data!=null){
+                float dry=planet.realRadius-.3f;
+                if(planet.waterItemId!=0)dry=Math.Max(dry,planet.realRadius+planet.waterHeight-.2f);
+                map.Ground(way=>data.QueryModifiedHeight(way)<dry);
+            }
+            return map;
+        }
+    }
+}

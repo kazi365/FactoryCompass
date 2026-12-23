@@ -29,12 +29,12 @@ namespace FactoryCompass {
                 moduleChecks.Sum(m=>m.Copies)!=Level.Count)return this;
             if(BeltCopies)return PlaceModules(s,model.Product,stop);
             if(s.PreferHistory || s.KeepOrder || s.KeepLanes || s.DockSide!=0 ||
-                s.Outlet!=0 || s.Feed!=0 || s.Routing>1 || !MaySplit(s))return this;
+                s.Outlet!=0 || s.Feed!=0 || s.Routing>1 || !MaySplit(s))return JoinSheets(s,model.Product,stop);
             var search=new PageSearch(this,model,stop);
             var result=search.Run();
             tested+=search.Tested;
             forecasts+=search.Forecasts;
-            return result;
+            return result.JoinSheets(s,model.Product,stop);
         }
 
         sealed class PageSearch {

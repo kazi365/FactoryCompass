@@ -21,7 +21,9 @@ namespace FactoryCompass {
             internal readonly HashSet<int> Folded=new HashSet<int>();
             internal int Product = GameIds.YellowMatrix;
             internal bool Seconds;
-            internal int ProductFilter;
+            internal int ProductFilter,StructureItem;
+            internal bool PickStructure;
+            internal readonly Stack<int> StructureTrail=new Stack<int>();
             internal Stock ActiveStock;
             internal bool FactoryMode;
             internal int LineBelt, LineArm, LineOutlet, LineRouting, LineGrid;
@@ -46,6 +48,8 @@ namespace FactoryCompass {
             internal readonly object PendingLock = new object();
             internal AutoPlan.Result PendingResult;
             internal int PendingDesign;
+            // Set by the worker once the plan on screen can be compared.
+            internal volatile bool AlternativesReady;
             internal string Invalid = "";
             internal bool Awaiting;
             internal bool LikeHistory, ReverseLine, CoatFeed, DockWarper, Fractionate;

@@ -37,11 +37,9 @@ namespace FactoryCompass {
 
         void ShopWorkbench(){
             Header("建筑超市");
-            Label(body,workspace.HasPair?"超市 · 一体图":"一体图预览",354,10,125,39,16,Ice,TextAnchor.MiddleLeft,true);
-            int right=Math.Min(354+ShopCenterWidth,WorkWidth-328);
-            ShopSelection(right);
-            ButtonAt(body,"刷新",right-73,13,73,33,RefreshProduction,0,13);
-            ShopNavigation(right+15,WorkWidth-right-141);
+            HintOn(ButtonAt(body,"定位超市",262,13,84,33,()=>LocateShelves(mallUi.Basket.Keys.OrderBy(i=>i).ToArray()),0,13),"看已经建好的超市在哪里，还有多少存货");
+            LatitudeSelector(body,354,13,176,33);
+            HintOn(ButtonAt(body,"刷新",WorkWidth-199,13,74,33,RefreshProduction,0,13),"按现在的背包、科技和本星存货重新规划");
             ShopShelves();
             if(!ShopExpanded)ShopPreview();
             ShopRoute();
@@ -83,11 +81,7 @@ namespace FactoryCompass {
             field.Select();field.ActivateInputField();
         }
         void ShopShelves(){ProductionControls(null);}
-        void ShopSelection(int right){
-            if(Target==null)return;
-            Icon(body,Target.Item,483,16,27);
-            Label(body,World.Name(Target.Item)+"  ·  "+Target.Shelf+" 件",519,10,right-611,39,14,Teal);
-        }
+
         void SaveShop(){
             // Saving a preview must not replace the active construction job.
             var prior=job;
@@ -104,57 +98,47 @@ namespace FactoryCompass {
             bool busy=shopSearch!=null;
             if(!ready){
                 var blank=Border(body,x,66,w,597,Ink,LineC,6);
-                Center(blank,busy?"正在规划一体超市…":planIssue==""?"请先选择建筑":planIssue,26,172,w-54,100,16,busy?Blue:Gold,true);
-                if(!busy)ButtonAt(blank,"重新计算",w/2-68,284,136,39,()=>ComputePlan(true),2,14);
+                Center(blank,busy?"正在规划超市…":planIssue==""?"先在左边选要备货的建筑":planIssue,26,172,w-54,100,16,busy?Ice:Gold,true);
+                var lower=busy?null:NextZone(planIssue);
+                if(lower!=null)ButtonAt(blank,"改按 "+lower.Name+" 出图",w/2-90,284,180,39,()=>ChooseSite(lower.Index+1),2,14);
+                else if(!busy)ButtonAt(blank,"重新计算",w/2-68,284,136,39,()=>ComputePlan(true),2,14);
                 return;
             }
-            var bp=sheets.Layouts.Pages[0];var row=sheets.Layouts.Strips[0];
-            var details=Border(body,x,66,w,431,Ink,LineC,6);
-            Title(details,bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",12,6,143,34,15);
-            ButtonAt(details,"放大查看",w-385,7,80,31,()=>OpenLarge(bp),1,13);
-            ButtonAt(details,"进料明细",w-298,7,80,31,()=>{Top("ports");Go(Page.Ports);},0,13);
-            ButtonAt(details,"功耗与配船",w-211,7,105,31,()=>{Top("facility");Go(Page.Facilities);},0,13);
-            ButtonAt(details,"材料明细",w-99,7,85,31,()=>{Top("bill");Go(Page.SuiteBill);},0,13);
-            PaintPlan(details,bp,9,45,w-20,273,false);
-            Tile(details,12,326,w-26,1,LineC);
-            bool mixed=ShopMixed;
-            string channel=mixed?"混合":sheets.TowerIn?"物流塔需求槽":sheets.Bots?"配送箱":"带头";
-            Label(details,channel+"进料   ·   "+row.Feeds.Length+" 种",13,329,w-221,26,13,Blue);
-            Right(details,row.Form==8?"本批用量 / 件":"需求量 / 分",w-193,329,178,26,12,Mute);
-            Grid(details,"shop-inlets",11,357,w-24,64,row.Feeds.Length,w>=720?4:3,31,(host,i,width)=>{
-                int id=row.Feeds[i];
-                double amount=row.InletQuantities.Count==row.Feeds.Length?row.InletQuantities[i]:PlantBalance.At(row.InputRates,id);
-                var chip=Round(host,0,0,width,28,Strip,5);
-                Icon(chip,id,4,4,20);
-                if(mixed)Label(chip,PortShort(sheets.ShopPorts[id]),26,0,16,28,12,Blue);
-                Label(chip,World.Name(id),mixed?43:29,0,width-(mixed?103:89),28,12,Ice);
-                Right(chip,CompactRate(amount),width-58,0,52,28,12,Teal);
-                ActionOn(chip,()=>FocusShopInlet(id));
-                HintOn(chip,(mixed?ShopChannel(id):channel+" "+(i+1))+" · "+World.Name(id)+"  "+Num(amount)+(row.Form==8?" 件":" / 分")+" · 点击定位");
-            },false);
+            var bp=sheets.Layouts.Pages[0];
+            var details=Border(body,x,66,w,430,Ink,LineC,6);
+            Title(details,workspace.HasPair?"超市 · 一体图":"一体图预览",14,6,150,34,15);
+            ButtonAt(details,"进料明细",w-388,8,80,29,()=>{Top("ports");Go(Page.Ports);},0,13);
+            ButtonAt(details,"材料明细",w-300,8,80,29,()=>{Top("bill");Go(Page.SuiteBill);},0,13);
+            ButtonAt(details,"功耗与配船",w-212,8,100,29,()=>{Top("facility");Go(Page.Facilities);},0,13);
+            ButtonAt(details,"放大查看",w-104,8,88,29,()=>OpenLarge(bp),0,13);
+            Tile(details,12,43,w-26,1,LineC);
+            // The route column already lists every inlet with its amount.
+            PaintPlan(details,bp,9,48,w-20,374,false);
 
-            var bar=Round(body,x,508,w,59,Selected,6);
-            int quarter=w/4,limit=shopResult.Stock.Limit;
-            GoalMetric(bar,13,quarter-14,"占地",sheets.Area+" 格");
-            GoalMetric(bar,quarter+5,quarter-9,"建造用料",sheets.Parts+(limit>0?" / "+limit:"")+" 件");
+            int limit=shopResult.Stock.Limit;
             var trial=sheets.Trial;
             bool allArrived=trial!=null&&mallUi.Basket.Keys.All(trial.First.ContainsKey);
             int first=allArrived?mallUi.Basket.Keys.Select(id=>trial.First[id]).DefaultIfEmpty(0).Max():0;
             bool stocked=trial!=null&&trial.Fulfilment>=.999999;
-            GoalMetric(bar,2*quarter+5,quarter-9,"预计全品出货",first>0?ShopDuration(first):trial==null?"待核对":"未全出货");
-            GoalMetric(bar,3*quarter+5,quarter-9,"预计备齐",stocked?ShopDuration(trial.Seconds):trial==null?"待核对":"未达目标");
-            string info=World.Playing?(sheets.Missing>0?"背包缺 "+sheets.Missing+" 件":"建造用料已备齐"):"主菜单预览，进入存档后可建造";
-            string block=World.Playing?PasteBlock(new Entry{Count=bp.buildings.Length}):"主菜单";
             bool limited=World.Playing&&limit>0&&bp.buildings.Length>limit;
-            if(limited)block="整图超出蓝图上限 "+(bp.buildings.Length-limit)+" 件";
-            string detail=block!=""&&World.Playing?block:!stocked?"请核对供料与目标":sheets.Constraints.FirstOrDefault()??"接好进料和电网后，从成品箱取货";
-            Label(body,info,x+3,582,w-290,32,14,World.Playing&&sheets.Missing>0?Gold:Ice);
-            Label(body,detail,x+3,614,w-290,33,13,block!=""&&World.Playing||!stocked?Gold:Mute);
-            ButtonAt(body,"保存蓝图",x+w-272,591,121,50,SaveShop,1,15);
+            Metric(0,"占地",bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",Ice);
+            Metric(1,"建造用料",sheets.Parts+" 件",limited?Gold:Ice);
+            HintOn(Metric(2,"总功率",Num(sheets.TotalMW)+" MW",Ice),FacilityPower(sheets,false));
+            HintOn(Metric(3,"每样都有货",first>0?ShopDuration(first):trial==null?"还没算出":"出不齐",first>0?Ice:Gold),"从空箱开始，每种成品都至少出一件要多久");
+            HintOn(Metric(4,"预计备齐",stocked?ShopDuration(trial.Seconds):trial==null?"还没算出":"备不齐",stocked?Teal:Gold),"从空箱开始，全部补到箱上限要多久");
+            string block=World.Playing?PasteBlock(new Entry{Count=bp.buildings.Length}):"";
+            if(limited)block="整图超出蓝图上限 "+(bp.buildings.Length-limit)+" 件，可以外供一些零件";
+            bool warn=block!=""||!stocked;
+            string detail=block!=""?block:!stocked?"按现在的供料备不齐，请调整供料或目标":
+                sheets.Constraints.FirstOrDefault()??string.Join("  ·  ",new[]{ReachText(sheets.Layouts.Pages),"接好进料和供电就能用"}.Where(t=>t!="").ToArray());
+            BuildStatus(sheets,x+4,614,320);
+            Label(body,detail,x+4,638,322,20,12,warn?Gold:Ghost);
+            ButtonAt(body,"保存蓝图",x+331,617,104,42,SaveShop,0,14);
+            ShopNavigation(x+443,617);
             bool canBuild=World.Playing&&block=="";
-            ButtonAt(body,"建造",x+w-142,591,142,50,canBuild?(Action)(()=>{
-                if(TryBeginJob(false))PreviewPage(bp);
-            }):null,canBuild?2:4,17);
+            ButtonAt(body,"建造",x+547,617,190,42,canBuild?(Action)(()=>{
+                if(TryBeginJob())BuildJob();
+            }):null,canBuild?2:4,15);
         }
     }
 }

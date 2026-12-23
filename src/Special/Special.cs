@@ -105,9 +105,8 @@ namespace FactoryCompass {
                 bp.buildings.Length>split.Pages.Sum(p=>p.buildings.Length) ||
                 s.InGame && s.Miss>split.Bill.Sum(p=>Math.Max(0,p.Value-s.Bag(p.Key))) ||
                 !ChainSheets.CanFeedProcess(bp,plan,plan.Nodes[orders[0].Product],s,bots) || !AccessibleEnds(bp))return split;
-            var copy=new BlueprintData();
-            if(copy.FromBase64String(bp.ToBase64String())!=BlueprintDataIOError.OK ||
-                copy.buildings.Length!=bp.buildings.Length)return split;
+            var copy=BlueprintCopy.Of(bp);
+            if(copy==null)return split;
             Validate(copy);
             ValidatePowerClearance(copy);
             var result=new Draft{Bill=s.Used,CombinedProcess=true};

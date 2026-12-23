@@ -1,0 +1,170 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using FactoryCompass;
+
+// Plans for other latitudes. Every page is put on the ground in all the ways
+// the zone allows and measured there in metres.
+public static partial class ChainTests {
+    static Vector3 GridPoint(double column,double row,LatitudeBand band,double radius){
+        return BlueprintUtils.GetDir((float)(column*2*Math.PI/band.Around),(float)(row*2*Math.PI/(band.Segments*5)))*(float)radius;
+    }
+    static void ZoneTable(){
+        A(string.Join(" ",Latitude.Zones(200).Select(z=>z.Name+":"+z.Rows).ToArray())=="0–29°:161 29–47°:50 47–65°:25 65–76°:15","zones of a stock planet");
+        foreach(int size in new[]{80,100,160,200,400}){
+            var zones=Latitude.Zones(size);var bands=Latitude.Bands(size);
+            A(zones.Length>0&&zones[0].Middle&&zones.Skip(1).All(z=>!z.Middle&&z.Rows>=Latitude.LeastRows),"zones on size "+size);
+            A(zones.Skip(1).Select((z,i)=>z.Rows<zones[i].Rows&&z.From>=zones[i].To).All(b=>b),"zones in order on size "+size);
+            foreach(var band in bands)for(int row=band.Low;row<=band.High;row++){
+                A(BlueprintUtils.GetLongitudeSegmentCount(row,size)*5==band.Around,"cells of row "+row+" on size "+size);
+                double real=(GridPoint(3,row,band,size+.2)-GridPoint(4,row,band,size+.2)).magnitude;
+                A(Math.Abs(real-band.Cell(row))<.006,"cell width of row "+row+" on size "+size+" "+real);
+            }
+            foreach(var zone in zones)foreach(int side in new[]{1,-1}){
+                A(Latitude.ZoneAt(size,side*zone.Bands[0].Near)==zone&&Latitude.ZoneAt(size,side*zone.Bands.Last().Far)==zone,"zone edges on size "+size);
+                A(zone.Holds(zone.Clamp(side*9999))&&zone.Clamp(side*9999)*side>0,"clamp keeps the side");
+            }
+            A(Latitude.ZoneAt(size,size*5/4)==zones.Last(),"the pole belongs to the last zone");
+        }
+    }
+    // Near the equator the cells narrow a little too. Plants side by side
+    // touch about fifty rows away from it, so a page with plants at both ends
+    // has no place once it is too high.
+    static void HighPages(Stock basic){
+        Func<int,BlueprintData> page=last=>new BlueprintData{dragBoxSize_x=15,dragBoxSize_y=last+7,
+            buildings=new[]{0,last}.SelectMany(y=>new[]{3,10}.Select(x=>new BlueprintBuilding{itemId=2317,modelIndex=376,
+                localOffset_x=x,localOffset_x2=x,localOffset_y=y+3,localOffset_y2=y+3})).Select((b,i)=>{b.index=i;return b;}).ToArray()};
+        var s=basic.Fresh();s.Zone=null;s.SiteHeight=0;s.Limit=0;
+        A(ChainSheets.FitsPage(page(90),s),"plants 90 rows apart have a place");
+        A(!ChainSheets.FitsPage(page(111),s),"plants 111 rows apart have none");
+        s.IntegratedMall=true;A(ChainSheets.FitsPage(page(111),s),"shops near the equator are not measured");
+    }
+    // The same page as the game shows it after so many quarter turns.
+    static BlueprintData Turned(BlueprintData page,int quarters){
+        var copy=RoundTrip(page);
+        for(int n=0;n<quarters;n++){
+            int h=copy.dragBoxSize_y;
+            foreach(var b in copy.buildings){
+                float x=b.localOffset_x,x2=b.localOffset_x2;
+                b.localOffset_x=h-1-b.localOffset_y;b.localOffset_y=x;
+                b.localOffset_x2=h-1-b.localOffset_y2;b.localOffset_y2=x2;
+                b.yaw-=90;b.yaw2-=90;
+            }
+            copy.dragBoxSize_y=copy.dragBoxSize_x;copy.dragBoxSize_x=h;
+        }
+        return copy;
+    }
+    // Machines, towers and poles as boxes in metres.
+    static GroundBox[] Solid(BlueprintBuilding b,int from,double cell){
+        double rise=b.localOffset_z*4/3;
+        Vector3 p=Ground(b.localOffset_x,b.localOffset_y,from,cell,rise),up=p.normalized;
+        var north=(new Vector3(0,1,0)-up*up.y).normalized;var east=Ground(b.localOffset_x+1,b.localOffset_y,from,cell,rise)-p;east=(east-up*Vector3.Dot(east,up)).normalized;
+        double a=b.yaw*Math.PI/180;float c=(float)Math.Cos(a),s=(float)Math.Sin(a);
+        Vector3 z=north*c+east*s,x=east*c-north*s;
+        // The paste check allows bodies to touch, so a centimetre is let go.
+        return Latitude.Body(b.itemId).Select(k=>new GroundBox{C=p+x*(float)k[0]+z*(float)k[1]+up*(float)((k[4]+k[5])*.5),
+            X=x,Y=up,Z=z,E=new Vector3((float)k[2]-.01f,(float)(k[5]-k[4])*.5f-.01f,(float)k[3]-.01f)}).ToArray();
+    }
+    static void CheckPlace(BlueprintBuilding[] parts,int from,double cell,string where){
+        Func<BlueprintBuilding,Vector3> at=b=>Ground(b.localOffset_x,b.localOffset_y,from,cell,b.localOffset_z*4/3);
+        Func<BlueprintBuilding,string> name=b=>b.itemId+" "+b.localOffset_x+","+b.localOffset_y;
+        var solid=parts.Where(b=>b.localOffset_z<.5f&&Latitude.Body(b.itemId).Length>0).Select(b=>new{B=b,P=at(b),Boxes=Solid(b,from,cell)}).OrderBy(b=>b.B.localOffset_y).ToArray();
+        for(int i=0;i<solid.Length;i++)for(int j=i+1;j<solid.Length&&solid[j].B.localOffset_y-solid[i].B.localOffset_y<13;j++){
+            var a=solid[i];var b=solid[j];
+            float gap=(a.P-b.P).magnitude;
+            if(gap>31)continue;
+            if(Layout.Tower(a.B.itemId)&&Layout.Tower(b.B.itemId))
+                A(gap>(a.B.itemId==GameIds.ILS||b.B.itemId==GameIds.ILS?28.99f:14.99f),"tower distance at "+where+": "+name(a.B)+" / "+name(b.B)+" "+gap);
+            if(gap<16)A(!a.Boxes.Any(x=>b.Boxes.Any(y=>Touch(x,y))),"bodies clear at "+where+": "+name(a.B)+" / "+name(b.B));
+        }
+        foreach(var b in parts.Where(b=>Stock.IsBelt(b.itemId))){
+            var p=at(b);p+=p.normalized*.2f;
+            foreach(var g in solid){
+                if(b.outputObj==g.B||b.inputObj==g.B||(g.P-p).sqrMagnitude>100)continue;
+                // Belts pass under the deck of a tower, beside its foot.
+                bool clear=Layout.Tower(g.B.itemId)?Math.Max(Math.Abs(Vector3.Dot(p-g.P,g.Boxes[0].X)),Math.Abs(Vector3.Dot(p-g.P,g.Boxes[0].Z)))>2.5f:
+                    g.Boxes.All(x=>Away(x,p)>.21f);
+                A(clear,"belt clear at "+where+": "+name(b)+" beside "+name(g.B));
+            }
+            if(b.outputObj!=null&&Stock.IsBelt(b.outputObj.itemId)){float d=(at(b)-at(b.outputObj)).sqrMagnitude;A(d<5.301f&&d>.16f,"belt step at "+where+": "+name(b)+" "+d);}
+        }
+        CheckGroundPower(parts,from,cell,where);
+    }
+    // Lowest and highest place of the page in every band of the zone.
+    static int CheckPlaces(BlueprintData page,LatitudeZone zone,string name){
+        int places=0;
+        foreach(int quarters in new[]{0,1,2,3}){
+            var fit=new LatitudeFit(page,quarters%2==1);BlueprintData view=null;
+            foreach(var band in zone.Bands){
+                var rows=Enumerable.Range(band.Low,Math.Max(0,band.Rows-fit.Rows+1)).Where(r=>fit.At(band,r,quarters>1)).ToArray();
+                if(rows.Length==0)continue;
+                if(view==null)view=Turned(page,quarters);
+                foreach(int row in new[]{rows[0],rows[rows.Length-1]}.Distinct()){
+                    CheckPlace(view.buildings,row,2*Math.PI/band.Around,name+" turned "+quarters+" at row "+row+" of "+zone.Name);places++;
+                }
+            }
+        }
+        return places;
+    }
+    static void CheckZonePages(List<BlueprintData> pages,Stock s,string name,ref int count,ref int places){
+        foreach(var source in pages){
+            var page=RoundTrip(source);
+            Layout.ValidatePowerClearance(page);
+            A(ChainSheets.FitsPage(page,s)&&page.dragBoxSize_y<=s.Zone.Rows,name+" is too tall for "+s.Zone.Name);
+            A(LatitudeFit.Fits(page,s.Zone),name+" has no place at "+s.Zone.Name);
+            int spots=CheckPlaces(page,s.Zone,name);
+            A(spots>=s.Zone.Bands.Length,name+" was not measured");
+            places+=spots;count++;
+        }
+    }
+    static ShopPlan ZoneShop(Planner p,Stock s,int mode,params int[] ids){
+        var t=s.Fresh();
+        t.InGame=t.IntegratedMall=t.PreferShopTech=t.Bidirectional=t.CanDeliver=true;t.Limit=45000;t.StackInput=t.StackOutput=4;
+        t.CourierMaxAngle=180;t.CourierSpeed=20;t.Carry=20;
+        t.Limits=ids.ToDictionary(id=>id,s.Stack);
+        t.Mode=mode==3?2:1;t.ShopBoundary=mode==0?0:mode==1?1:2;t.Dock=mode>=4?mode-3:0;
+        return new ShopPlanner(p,t,k=>k,Basket(ids),1,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).ChooseBus(()=>false);
+    }
+    public static string Latitudes(string fixture,int index){
+        System.Threading.Thread.CurrentThread.CurrentCulture=System.Globalization.CultureInfo.InvariantCulture;
+        ZoneTable();
+        Stock basic;var p=Vanilla(fixture,out basic);
+        HighPages(basic);
+        var zone=Latitude.Zones(200)[index];
+        basic.Zone=zone;basic.SiteHeight=zone.Rows;
+        int lines=0,shops=0,power=0,places=0;
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        // Product, rate and station of a line.
+        foreach(var v in new[]{new[]{1101,360,0},new[]{1301,120,0},new[]{1303,90,0},new[]{1204,60,1},new[]{1401,60,2},new[]{1503,3,1},new[]{6003,30,0},new[]{6005,10,1},new[]{1803,6,2},new[]{1608,6,0},new[]{1804,6,0}}){
+            var s=basic.Fresh();s.Dock=v[2];
+            var r=PlanNetwork(p,s,v[0],v[1]);string name="line "+v[0]+" "+v[1]+" station "+v[2];
+            A(r!=null&&r.Complete&&r.Pick!=null,name+" "+(r==null?"nothing":r.Problem));
+            A(AutoPlan.Safe(r.Pick.Trial)&&r.Pick.Trial.Rate[v[0]]>=v[1]-1e-6,name+" misses its goal");
+            CheckZonePages(r.Pick.Layouts.Pages,r.Equipment,name,ref lines,ref places);
+            // Modules that only fit the outermost zone in one row, the way
+            // they were planned, or on their head in one of its bands. They
+            // still go on common sheets: 9 modules on one, 24 on four.
+            if(v[0]==1608||v[0]==1804)A(r.Pick.Layouts.Pages.Count<=(v[0]==1608?1:4),name+" needs "+r.Pick.Layouts.Pages.Count+" sheets");
+        }
+        long after=timer.ElapsedMilliseconds;
+        var few=new[]{2001,2011,2101,2201};var many=new[]{2001,2011,2101,2201,2203,2303,2302,2020,2301,2307,2204,2106};
+        foreach(var set in new[]{few,many})foreach(int mode in new[]{0,1,3,4,5}){
+            if(set==many&&mode==1)continue;
+            var plan=ZoneShop(p,basic,mode,set);
+            string name="shop of "+set.Length+" mode "+mode;
+            A(!plan.Service.HasFatalStop&&plan.Service.First.Count==set.Length,name+" leaves shelves empty");
+            CheckZonePages(plan.Layout.Layouts.Pages,plan.Stock,name,ref shops,ref places);
+            A(Layout.AccessibleEnds(plan.Layout.Layouts.Pages[0])||Layout.ShopEnds(plan.Layout.Layouts.Pages[0]),name+" has a hidden inlet");
+        }
+        long later=timer.ElapsedMilliseconds;
+        var rich=basic.Fresh();rich.Grid=1;rich.BeltTier=0;rich.ArmTier=4;rich.InGame=true;rich.Limit=-1;
+        foreach(int dock in new[]{0,1})foreach(var plant in new[]{new PowerPlant(0,1006,120,null),new PowerPlant(1,1802,600,null),new PowerPlant(2,1803,2880,null),
+            new PowerPlant(3,1209,300,new PowerPlant.Sun())}){
+            rich.Dock=dock;plant.Build(rich);
+            CheckZonePages(plant.Sheets.Select(t=>t.Data).ToList(),rich,"plant "+plant.Plant.Building+" station "+dock,ref power,ref places);
+        }
+        return "Latitude PASS "+zone.Name+": "+lines+" line pages, "+shops+" shops, "+power+" power pages on "+places+" places, "+
+            after/1000+" + "+(later-after)/1000+" + "+(timer.ElapsedMilliseconds-later)/1000+" s";
+    }
+}

@@ -52,7 +52,8 @@ $tests=@(
     @('Planning\AutoPlan.cs','internal sealed class LocalFeed','// The key describes'),
     @('Layout\InletPorts.cs','internal enum InletKind','// Map contains'),
     @('UI\CraftView.cs','static string PortShort(','InletKind RequestedPort('),
-    @('UI\ShopTransport.cs','bool ShopMixed {',"}#END")
+    @('UI\ShopTransport.cs','bool ShopMixed {',"}#END"),
+    @('UI\Workbench.cs','RectTransform Metric(','string ShortStep(')
 )
 $index=0
 foreach ($test in $tests) {

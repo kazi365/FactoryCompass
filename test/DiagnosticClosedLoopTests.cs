@@ -45,6 +45,9 @@ namespace FactoryCompass {
     // Exercise the actual game events, without starting a scene or player.
     public sealed partial class Assistant {
         static WeakReference SessionRef(){return new WeakReference(GameMain.data);}
+        // Direct building follows the same two events for its undo.
+        void TrackBuilt(PlanetFactory f,int entity,int prebuild){}
+        void TrackRemoved(PlanetFactory f,int id){}
         static bool Here(WeakReference reference){
             if(injectSiteErrors)throw new InvalidOperationException("injected event failure");
             return reference!=null&&reference.Target==GameMain.data;

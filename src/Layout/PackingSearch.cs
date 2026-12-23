@@ -262,6 +262,7 @@ namespace FactoryCompass
         ModulePage PackModule(Stock stock, int index, Func<bool> stop, ref int trials, bool tight, bool autoTower, ChainSheets exclude=null)
         {
             var old = moduleChecks[moduleChecks.Count-1-index];
+            if (old.Pick.Dense) return old;
             var setup = old.Setup.Fresh();
             setup.Bag = stock.Bag;
             setup.TightShelves = tight;

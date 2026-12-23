@@ -129,7 +129,7 @@ namespace FactoryCompass {
             ChangedSites();
         }
         void SiteComplete(PlanetFactory f,int entity,int prebuild){
-            try{CompleteMember(f,entity,prebuild);}catch(Exception ex){EventError(ex);}
+            try{TrackBuilt(f,entity,prebuild);CompleteMember(f,entity,prebuild);}catch(Exception ex){EventError(ex);}
         }
         void CompleteMember(PlanetFactory f,int entity,int prebuild){
             if(f==null||f.planet==null||entity<=0||!Here(siteSession))return;
@@ -146,10 +146,10 @@ namespace FactoryCompass {
             m.Entity=entity;builtSites[key]=m;
         }
         void SiteRemoved(PlanetFactory f,int id){
-            try{RemoveMember(f,id);}catch(Exception ex){EventError(ex);}
+            try{TrackRemoved(f,id);RemoveMember(f,id);}catch(Exception ex){EventError(ex);}
         }
         void SiteKilled(PlanetFactory f,int next,int old){
-            try{RemoveMember(f,old);}catch(Exception ex){EventError(ex);}
+            try{TrackRemoved(f,old);RemoveMember(f,old);}catch(Exception ex){EventError(ex);}
         }
         void RemoveMember(PlanetFactory f,int id){
             if(f==null||f.planet==null||!Here(siteSession)||id==int.MinValue)return;

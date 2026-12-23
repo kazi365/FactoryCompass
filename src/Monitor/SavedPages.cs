@@ -37,7 +37,7 @@ namespace FactoryCompass {
         void ReadOriginal(Entry e){
             string path=ConfigOf(e);string index=path+".pages";
             if(!HasSpec(e)||!File.Exists(index)||new FileInfo(path).Length>32768||new FileInfo(index).Length>1048576)
-                throw new InvalidDataException("缺少原始分页配置，可以尝试整套选型");
+                throw new InvalidDataException("缺少原始分页配置，可以改用「整套重新规划」");
             string spec=File.ReadAllText(path);
             var p=PlanSpec.Parse(spec);
             var rows=File.ReadAllLines(index);
@@ -102,7 +102,7 @@ namespace FactoryCompass {
                     var exports=belts?new HashSet<int>(p.Orders.Keys):modules?ChainSheets.ModuleOutputs(bp):null;
                     foreach(var b in FinalMachines(bp)){
                         var f=LDB.recipes.Select(b.recipeId);
-                        if(f==null||f.Results.Length<1||f.Results.Length>2)throw new InvalidDataException("配方有变化，请整套选型");
+                        if(f==null||f.Results.Length<1||f.Results.Length>2)throw new InvalidDataException("配方有变化，请用「整套重新规划」");
                         if(set.IntegratedMall){
                             int product=f.Results.FirstOrDefault(p.Orders.ContainsKey);
                             if(product>0)info.Orders.Add(new Request(product,f.ID,ProductionKind((int)f.Type),f.Items,f.ItemCounts,b.itemId));
@@ -151,7 +151,7 @@ namespace FactoryCompass {
             if(bots!=0)set.Layouts.Bill[GameIds.LogisticsBot]=bots;
             if(p.Matrix)set.RestoreMatrixFlag();
             string key=Revision(set,spec);
-            if(!Path.GetFileName(folder).EndsWith(" "+key,StringComparison.Ordinal)||set.Key!=p.Choice)throw new InvalidDataException("原图或说明有修改，请改用整套选型");
+            if(!Path.GetFileName(folder).EndsWith(" "+key,StringComparison.Ordinal)||set.Key!=p.Choice)throw new InvalidDataException("原图或说明有修改，请用「整套重新规划」");
             job=new Job{Spec=spec,Key=key,World=Location(),Inventory=InventoryFor(set),Pages=set,Session=SessionRef()};
             LoadProgress();ResumeJob();
             if(set.IntegratedMall){Alert("已打开保存的一体超市。");return;}

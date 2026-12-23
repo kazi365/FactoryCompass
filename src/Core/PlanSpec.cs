@@ -14,6 +14,8 @@ namespace FactoryCompass {
         public int BeltTier,ArmTier,Outlet,Routing,Grid;
         public int Spray,Grade=3,Variant,Height;
         public int Dock,DockSide,DockStack,LoopRecipe,RowSpan,SiteWidth,SiteHeight;
+        // Index of the latitude zone the plan was made for. Zero is the equator.
+        public int Zone;
         public bool Cluster,Reverse,Narrow,SelfSpray,DockWarper,Fractionate;
         public Dictionary<int,int> Ports=new Dictionary<int,int>();
         public int DeliveryMetres=30;
@@ -48,7 +50,11 @@ namespace FactoryCompass {
         static string Show(IEnumerable<int> items){
             return string.Join(",",items.OrderBy(p=>p).Select(p=>p.ToString()).ToArray());
         }
-        public string Encode(){
+        // A plan for a higher latitude wraps the usual text. Older versions
+        // refuse it instead of drawing a plan that does not fit there.
+        const string Placed="FC14|";
+        public string Encode(){return Zone>0?Placed+Zone+"|"+Body():Body();}
+        string Body(){
             bool v13=!Factory&&Ports.Count>0;
             if(v13)CheckShopPorts();
             bool v11=Factory&&Ports.Count>0||Matrix;
@@ -95,6 +101,13 @@ namespace FactoryCompass {
         }
         public static PlanSpec Parse(string raw){
             if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
+            if(raw.StartsWith(Placed,StringComparison.Ordinal)){
+                int end=raw.IndexOf('|',Placed.Length);
+                if(end<0||string.CompareOrdinal(raw,end+1,Placed,0,Placed.Length)==0)throw new InvalidDataException("无法识别这版规划配置");
+                int zone=Number(raw.Substring(Placed.Length,end-Placed.Length),1,9);
+                var plan=Parse(raw.Substring(end+1));
+                plan.Zone=zone;return plan;
+            }
             var t=raw.Split('|');
             bool v13=t.Length==48&&t[0]=="FC13";
             bool v12=t.Length==50&&t[0]=="FC12"&&t[49]=="5";

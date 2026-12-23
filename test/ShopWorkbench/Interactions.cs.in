@@ -31,7 +31,9 @@ namespace FactoryCompass {
       public string title;public Action click;
       public MenuEntry(string t,Action fn,bool selected=false,int id=0,string status=""){title=t;click=fn;}
     }
-    class Line {public bool FactoryMode=false;public int DockSide;}
+    class Line {public bool FactoryMode=false;public int DockSide;public PlanSpec LineSpec=new PlanSpec();}
+    class Ground {public int Index=0;}
+    static Ground ZoneHere(){return new Ground();}
     class Request {public Action<string> Rejected;}
     class Response {public Stock Stock=new Stock();public HashSet<int> External=new HashSet<int>();}
     class Layouts {public bool TowerIn=true,Bots=false;public Layouts LayoutsData{get{return this;}}public Layouts[] Strips{get{return new[]{this};}} public int[] Feeds={GameIds.IronOre};}

@@ -15,6 +15,23 @@ namespace FactoryCompass
         public int Upstream, Form;
         internal readonly List<double> InletQuantities=new List<double>();
         public Dictionary<int, double> InputRates = new Dictionary<int, double>();
+        // A shop in several blocks takes in one material at several places.
+        // It stays one entry here, with the total quantity.
+        internal void AddInlets(IEnumerable<int> ids, Dictionary<int, double> incoming)
+        {
+            var list = new List<int>(Feeds ?? new int[0]);
+            foreach (int id in ids)
+            {
+                int i = list.IndexOf(id);
+                if (i < 0)
+                {
+                    list.Add(id);
+                    InletQuantities.Add(incoming[id]);
+                }
+                else InletQuantities[i] += incoming[id];
+            }
+            Feeds = list.ToArray();
+        }
     }
 
     public sealed partial class Draft
@@ -1004,6 +1021,7 @@ namespace FactoryCompass
             }
 
             var sites = new List<int[]>();
+            float stretch = s.Zone == null ? 1 : (float)(s.Zone.Widest / Latitude.Row);
             for (int x = left - 1; x <= right + 1; x++)
                 for (int y = bottom; y <= top; y++)
                 {
@@ -1016,7 +1034,7 @@ namespace FactoryCompass
                     };
                     for (int k = 0; k < target.Count; k++)
                     {
-                        float dx = target[k][0] - x, dy = target[k][1] - y;
+                        float dx = (target[k][0] - x) * stretch, dy = target[k][1] - y;
                         if (dx * dx + dy * dy <= 43.0f)
                             site.Add(k);
                     }

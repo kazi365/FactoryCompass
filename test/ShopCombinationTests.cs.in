@@ -106,7 +106,7 @@ public static partial class ChainTests {
         } catch(Exception e) {
             note=(e.GetType().Name+": "+e.Message).Replace('\t',' ').Replace('\r',' ').Replace('\n',' ');
             status=note.Contains("净空")?"clearance":note.Contains("建筑位置冲突")?"collision":
-                stage=="plan"&&(note.Contains("三塔最多接入")||note.Contains("超过三塔货槽"))?"limit":stage;
+                stage=="plan"&&(note.Contains("座塔最多接入")||note.Contains("座塔的货槽上限"))?"limit":stage;
         }
         report.WriteLine(String.Join("\t",name,mode,limited?"tier1":"full",ids.Length,status,
             machines,parts,inlets,towers,first,seconds,fill.ToString("R",CultureInfo.InvariantCulture),

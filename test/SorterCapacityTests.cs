@@ -101,7 +101,8 @@ public static partial class ChainTests {
             feed.Keys.All(i=>i>=GameIds.Water&&i<=GameIds.LastRawResource||i==GameIds.Hydrogen||
                 i==GameIds.Deuterium||i==GameIds.Photon),key+" automatic cut to intermediate supply");
         if(game)A(q.Missing==q.Parts,key+" empty-bag construction cost");
-        if(arm!=1)A(q.Single&&q.Layouts.Pages.Count==1,key+" avoid tower fragments on the full six-port stage");
+        // Belts alone or modules joined by towers, but never loose pages.
+        if(arm!=1)A(q.Layouts.Pages.Count==1&&(q.Single||q.Grouped&&q.Area<=11424),key+" avoid tower fragments on the full six-port stage");
         var parts=q.Layouts.Pages.SelectMany(bp=>bp.buildings).ToList();
         A(parts.All(b=>s.Unlocked(b.itemId)),key+" unlocked bill");
         var machines=parts.Where(b=>b.recipeId==stage.Recipe.Id).ToList();

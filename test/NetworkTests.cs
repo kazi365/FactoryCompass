@@ -4,6 +4,26 @@ using System.Linq;
 using FactoryCompass;
 
 public static partial class ChainTests {
+    // Pages merged into fewer towers stay within the page budget. A sheet that
+    // sets pages side by side keeps their towers and needs room between them,
+    // but never half as much again as the pages and their margins.
+    static bool FairSheet(ChainSheets before,ChainSheets after){
+        if(!after.Grouped||after.BeltCopies)return after.Docks<before.Docks&&Layout.WithinPageBudget(before.Area,after.Area);
+        var pages=after.LogicalPages;
+        return (pages==before||FairSheet(before,pages))&&after.Docks==pages.Docks&&
+            after.Area<=1.5*pages.Layouts.Pages.Sum(b=>Ground(b));
+    }
+    // What a page takes among others: a free row all round, and half the
+    // distance from its towers to the next ones, 15 m or 29 m by the tower.
+    static double Ground(BlueprintData b){
+        double west=-1,south=-1,east=b.dragBoxSize_x,north=b.dragBoxSize_y;
+        foreach(var t in b.buildings.Where(z=>Layout.Tower(z.itemId))){
+            double half=(t.itemId==2104?29:15)*.5/1.2566;
+            west=Math.Min(west,t.localOffset_x-half);east=Math.Max(east,t.localOffset_x+half);
+            south=Math.Min(south,t.localOffset_y-half);north=Math.Max(north,t.localOffset_y+half);
+        }
+        return (east-west+1)*(north-south+1);
+    }
     // Start with the original one-path test for serial layouts. For manifolds,
     // check every edge, including splitter port stubs and piler connections.
     static HashSet<int> TransportGraph(BlueprintData bp,ChainSheets q){
@@ -46,15 +66,20 @@ public static partial class ChainTests {
         A(count==nodes.Length,"cyclic conveyor");
         return feed;
     }
-    static void GridCheck(BlueprintData bp){
+    static void GridCheck(BlueprintData bp,LatitudeZone zone=null){
+        // A plan for another latitude is measured in metres, with the cell
+        // widths of every row it can stand on.
+        if(zone!=null){A(LatitudeFit.Fits(bp,zone),"no place at "+zone.Name);return;}
         var stations=bp.buildings.Where(b=>b.itemId==2201||b.itemId==2212).ToList();
         Func<BlueprintBuilding,float,float,double> dist=(p,x,y)=>Math.Pow(x-p.localOffset_x,2)+Math.Pow(y-p.localOffset_y,2);
         foreach(var piece in bp.buildings){
             bool arm=Stock.Arms.Contains(piece.itemId);
             if(!arm&&!Layout.Tower(piece.itemId)&&piece.recipeId==0&&piece.itemId!=2040&&piece.itemId!=2313&&piece.itemId!=2314)continue;
             float x=piece.localOffset_x,y=piece.localOffset_y;
+            // The game powers a sorter at its pick-up end, within 10.5 or 26.5 m.
+            A(stations.Any(p=>dist(p,x,y)<=Math.Pow((p.itemId==2212?26.5:10.5)/1.2579,2)),"power reach");
             if(arm){x=(x+piece.localOffset_x2)/2;y=(y+piece.localOffset_y2)/2;}
-            A(stations.Any(p=>dist(p,x,y)<=Math.Pow(p.itemId==2212?19.41:7.36,2)),"power coverage");
+            A(stations.Any(p=>dist(p,x,y)<=Math.Pow(p.itemId==2212?21:8.3,2)),"power coverage");
         }
         var group=new HashSet<BlueprintBuilding>{stations.First()};
         while(group.Count<stations.Count){

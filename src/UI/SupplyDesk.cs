@@ -180,36 +180,36 @@ namespace FactoryCompass {
             if(CheckingSupply()){SupplyCheckPanel(tree);return;}
             if(surveySnapshot!=null&&DrawResourceSurvey(tree))return;
             int wide=(int)tree.sizeDelta.x-276;
-            if(!CapacityHeader(tree,desk.Online?"近1分 "+desk.TimeLabel:"本星生产统计",desk.Online)){
-                SupplyFooter(tree,"只读取当前星球的数据");return;
-            }
+            if(!CapacityHeader(tree,desk.TimeLabel,desk.Online))return;
             var plan=FeedPlan();
-            if(plan==null){Center(tree,"请先检查目标产量",10,193,256+wide,36,14,Mute);return;}
+            if(plan==null){Center(tree,"先填好目标产量",10,193,256+wide,36,14,Mute);return;}
             var craft=new CraftPlan(planner,plan,lineUi.Product,lineUi.LastSources);
             var items=craft.Items.Values.Where(q=>!q.Final&&(q.Made||q.IsInput)).OrderBy(q=>q.Item).ToList();
             Rows(tree,"supply",10,132,257+wide,366,items.Count,73,(row,i)=>{
                 var item=items[i];int id=item.Item;var f=Local(id);
                 double need=plan.Required(id),gap=f.Gap(need);
-                string status=item.Source.IsMining?"直采":item.IsInput?(f.Covers(need)?"本星":"外供"):
-                    f.Covers(need)?"可外供":f.Available>0?"部分可接":"自制";
+                string status=item.Source.IsMining?"直采":item.IsInput?"外供":"自制";
                 var r=CapacityRow(row,i,id,f,need,status);
-                r.GetComponent<Image>().raycastTarget=true;
                 float w=row.sizeDelta.x;
                 if(Changeable(item,plan)&&desk.Return==null&&gap>1e-7&&planner.Get(id)!=null)
-                    ButtonAt(r,f.Available>0?"补差额":"补产",w-70,41,63,23,()=>StartFeeder(id,need,f),1,12);
+                    HintOn(ButtonAt(r,"规划补产",w-74,41,67,23,()=>StartFeeder(id,need,f),0,12),
+                        "另做一张蓝图，补上每分钟差的 "+CompactRate(gap)+" 件");
                 DataHint(r,delegate{
                     var info=new HintInfo{Item=id,Title=World.Name(id),Status=status};
-                    info.Add("名义产 / 耗",Num(f.Nominal)+" / "+Num(f.NominalUse));
-                    info.Add("实际净余",f.Measured?Num(f.Made-f.Used)+" / 分":"未知");
-                    info.Add("库存",f.Measured?Num(f.Inventory):"未知");
+                    info.Add("满负荷产能 / 分",Num(f.Nominal));
+                    info.Add("满负荷消耗 / 分",Num(f.NominalUse));
+                    if(f.Measured){
+                        info.Add("实际多出 / 分",Num(f.Made-f.Used));
+                        info.Add("本星库存",Num(f.Inventory));
+                    }
                     info.Add("供应点存货",Num(f.Stock));
                     return info;
                 });
             },false);
-            if(items.Count==0)Center(tree,"当前没有需要接入的材料",12,204,252+wide,36,13,Mute);
+            if(items.Count==0)Center(tree,"这条路线不用别的材料",12,204,252+wide,36,13,Mute);
             int count=plan.Supply.Count(p=>Local(p.Key).Covers(p.Value));
-            Label(tree,count>0?"本星可供 "+count+" 种，需接入物流":"未找到余量充足的供料点",12,509,252+wide,34,12,count>0?Teal:Mute);
-            SupplyFooter(tree,"悬停查看名义产能与库存，需核对物流");
+            Label(tree,count>0?"外供里有 "+count+" 种本星够供，接上物流就能用":"外供和直采的材料，本星都没有富余",12,509,252+wide,34,12,count>0?Teal:Mute);
+            SupplyFooter(tree,"悬停可看满负荷产能和库存");
         }
 
         // Keep two independently saveable blueprints. Returning restores the
@@ -260,12 +260,12 @@ namespace FactoryCompass {
             notice="";Footer();
             ResetInlets();lineUi.LastSources.Clear();lineUi.WideRoute=false;
             desk.Feeder=id;desk.Minimum=(int)Math.Ceiling(gap-1e-8);desk.Before=null;lineUi.Product=id;
-            desk.Split="本星 "+CompactRate(localFeed.Available)+" + 需补 "+CompactRate(desk.Minimum)+" / 分，保存后用带或塔接回主线";
+            desk.Split="主线要 "+CompactRate(need)+"，本星能供 "+CompactRate(localFeed.Available)+"，这张补 "+CompactRate(desk.Minimum)+" / 分";
             lineUi.Folded.Clear();lineUi.Tab=PlanTab.Preview;lineUi.Detail=LogisticsDetail.None;
             lineUi.RouteTab=0;lineUi.Seconds=false;planner.External.Remove(id);
             if(fraction){
                 manualLoop=115;planner.Choices.Remove(id);desk.Inside.Remove(GameIds.Hydrogen);
-                desk.Split="氢分馏专线 · 保存后返回主线，重氢将作为外供入口";
+                desk.Split="这是氢分馏专线，接回主线后重氢改为外供";
             }
             rateField.text=RateInput.Show(gap,false);
             Top("route");Top("materials");Top("intakes");Schedule();

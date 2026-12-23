@@ -68,6 +68,7 @@ namespace FactoryCompass {
                 w.Write(s.Dock);w.Write(s.DockSide);w.Write(s.StationStack);w.Write(s.DockWarper);
                 w.Write(s.Fractionate);w.Write(s.LoopRecipe);w.Write(s.RowPolicy);w.Write(s.RowSpan);
                 w.Write(s.SiteWidth);w.Write(s.SiteHeight);w.Write(s.Cluster);w.Write(s.Reverse);
+                w.Write(s.Zone==null?-1:s.Zone.Index);w.Write(s.Zone==null?0:s.Zone.Segments);
                 w.Write(s.PreferHistory);w.Write(s.SelfSpray);w.Write(s.Narrow);w.Write(s.MixedBelts);
                 w.Write(s.ShortDock);w.Write(s.KeepOrder);w.Write(s.KeepLanes);
                 w.Write(s.WestBank);w.Write(s.Shelves);w.Write(s.TightShelves);w.Write(s.NarrowCoating);
