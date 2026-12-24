@@ -4,12 +4,32 @@ using System.Collections.Generic;
 
 namespace FactoryCompass {
     internal sealed partial class Layout {
+        // How a draft measures power distances. On the equator a cell counts
+        // as one in both directions. A plan for another latitude has to work
+        // with the widest cell there, which pulls poles apart, and with the
+        // narrowest, which pushes them together.
+        sealed class PowerScale {
+            internal readonly bool Zone;
+            internal readonly float X=1,Y=1;
+            internal readonly double NearX=1,NearY=1;
+            internal PowerScale(LatitudeZone zone,bool straight,bool turned){
+                if(zone==null)return;
+                Zone=true;
+                float wide=(float)(zone.Widest/Latitude.Row);
+                double near=zone.Narrowest/Latitude.Row;
+                if(straight){X=wide;NearX=near;}
+                if(turned){Y=wide;NearY=near;}
+            }
+        }
         // Round down the measured 10.5/26.5 m service and 22.5/53.5 m link
-        // distances in equatorial grid cells. Leave room for arm pivots and latitude.
+        // distances in equatorial grid cells. Leave room for arm pivots.
+        // A row is 1.2579 m, so a zone can use nearly the full reach.
+        internal const float PoleReach=8.15f,SatelliteReach=20.8f;
         sealed class Site {
             internal int X,Y,Id;
+            readonly PowerScale scale;
+            internal Site(PowerScale grid){scale=grid;}
             internal int CenterX2,CenterY2;
-            internal bool CheckLatitude;
             internal bool ConnectedTo(List<Site> grid){
                 foreach(var other in grid)if(Connected(other))return true;
                 return false;
@@ -18,17 +38,26 @@ namespace FactoryCompass {
                 foreach(var other in grid)if(!Clears(other))return false;
                 return true;
             }
-            internal int Distance(Site other){
-                int dx=X-other.X,dy=Y-other.Y;
+            internal double Distance(Site other){
+                double dx=(X-other.X)*scale.X,dy=(Y-other.Y)*scale.Y;
                 return dx*dx+dy*dy;
             }
-            internal bool Connected(Site b){return Distance(b)<=(Id==GameIds.SatelliteSubstation&&b.Id==GameIds.SatelliteSubstation?39*39:16*16);}
+            internal bool Connected(Site b){
+                bool far=Id==GameIds.SatelliteSubstation&&b.Id==GameIds.SatelliteSubstation;
+                return Distance(b)<=(scale.Zone?far?42*42:17.6*17.6:far?39*39:16*16);
+            }
             internal bool Clears(Site b){
                 int d=Id==GameIds.SatelliteSubstation&&b.Id==GameIds.SatelliteSubstation?7:Id==GameIds.SatelliteSubstation||b.Id==GameIds.SatelliteSubstation?4:3;
+                if(scale.Zone){
+                    // The game wants 3.5 m between any two poles.
+                    double x=(X-b.X)*scale.NearX,y=(Y-b.Y)*scale.NearY;
+                    if(x*x+y*y<2.86*2.86)return false;
+                    if(d==3)return true;
+                }
                 // At the far edges of a tall paste the ground distance of
                 // three longitude cells can fall below the native pole
                 // clearance. Test both possible orientations before rotation.
-                if(CheckLatitude && d==3 && Distance(b)==9 &&
+                if(d==3 && Distance(b)==9 &&
                     (Y==b.Y && Math.Abs(2*Y-CenterY2)>=116 ||
                      X==b.X && Math.Abs(2*X-CenterX2)>=116))return false;
                 return Math.Abs(X-b.X)>=d||Math.Abs(Y-b.Y)>=d;
@@ -40,16 +69,17 @@ namespace FactoryCompass {
         sealed class PowerCoverage {
             readonly int left,right,bottom,top,height;
             readonly float radius;
+            readonly PowerScale scale;
             internal readonly int[] Delta;
 
-            internal PowerCoverage(int x0,int x1,int y0,int y1,float reach){
-                left=x0;right=x1;bottom=y0;top=y1;radius=reach;
+            internal PowerCoverage(int x0,int x1,int y0,int y1,float reach,PowerScale grid){
+                left=x0;right=x1;bottom=y0;top=y1;radius=reach;scale=grid;
                 height=top-bottom+1;
                 Delta=new int[(right-left+1)*height+1];
             }
 
             internal bool Covers(float[] target,int x,int y){
-                float dx=target[0]-x,dy=target[1]-y;
+                float dx=(target[0]-x)*scale.X,dy=(target[1]-y)*scale.Y;
                 return dx*dx+dy*dy<=radius*radius;
             }
 
@@ -161,6 +191,7 @@ namespace FactoryCompass {
         void GridPower(int generator=0,int reserveX=0,int reserveY=0,bool compactEnds=false,
             Func<BlueprintBuilding,bool> turnedBody=null){
             var targets=new List<float[]>();
+            var pickups=new List<float[]>();
             int l=999,r=-999,bottom=999,top=-999;
             int grid=Stock.AvailableGrid(s.Grid,s.Unlocked(GameIds.TeslaTower),s.Unlocked(GameIds.SatelliteSubstation));
             bool tower=grid!=3&&s.Unlocked(GameIds.TeslaTower);
@@ -170,17 +201,32 @@ namespace FactoryCompass {
                 int x=(int)Math.Round(b.localOffset_x),y=(int)Math.Round(b.localOffset_y);
                 l=Math.Min(x,l);r=Math.Max(x,r);bottom=Math.Min(y,bottom);top=Math.Max(y,top);
             }
+            // OrientLine turns a line that is too tall for its site. A few
+            // cells short of that limit the poles themselves can tip it over.
+            int tall=top-bottom+1;
+            bool turns=!s.IntegratedMall&&s.SiteHeight>0&&tall>s.SiteHeight;
+            bool unsure=!s.IntegratedMall&&(turnedBody!=null||
+                !turns&&(s.SiteHeight>0&&tall+4>s.SiteHeight||s.Narrow||one!=null&&one.Perimeter));
+            var scale=new PowerScale(s.Zone,!turns||unsure,turns||unsure);
             // A lone receiver without a belt has only a one-cell bounding box.
             // Search outside the reserved footprint even for this smallest case.
             int margin=generator==0?2:Math.Max(reserveX,reserveY)+(tower?1:4);
             int left=l-margin,right=r+margin,low=bottom-margin,upper=top+margin;
+            if(s.Zone!=null&&!turns&&!unsure){
+                // Poles must not push the page over the rows of its latitude.
+                int spare=Math.Max(0,s.SiteHeight-tall);
+                low=bottom-Math.Min(margin,spare/2);
+                upper=top+Math.Min(margin,spare-spare/2);
+            }
             int halo=wide?1:0;
             var floor=new PowerMask(left-halo,right+halo,low-halo,upper+halo);
             var high=wide?new PowerMask(left,right,low,upper):default(PowerMask);
             foreach(var b in parts){
                 if(Stock.IsArm((int)b.itemId)){
                     float u=b.localOffset_x,v=b.localOffset_y,dx=b.localOffset_x2-u,dy=b.localOffset_y2-v;
-                    targets.Add(new[]{u+dx*.5f,v+dy*.5f});
+                    // The game powers a sorter at the end where it picks up.
+                    if(scale.Zone)targets.Add(new[]{u,v});
+                    else{targets.Add(new[]{u+dx*.5f,v+dy*.5f});pickups.Add(new[]{u,v});}
                     for(int k=0;k<=10;k++)floor.Add(GridKey((int)Math.Round(u+dx*k/10),(int)Math.Round(v+dy*k/10)));
                     continue;
                 }
@@ -193,6 +239,19 @@ namespace FactoryCompass {
                 int px=BodyPadding(b,!turn),py=BodyPadding(b,turn);
                 if(id==generator){px=reserveX;py=reserveY;}
                 for(int i=x-px;i<=x+px;i++)for(int j=y-py;j<=y+py;j++)floor.Add(GridKey(i,j));
+                if(scale.Zone){
+                    // Cells get narrow towards the pole. Keep the post of a
+                    // power tower clear of the real body there.
+                    int side=((int)Math.Round(b.yaw/90)+4)%4;
+                    foreach(var box in Latitude.Body(id)){
+                        double e=side==0?box[0]:side==1?box[1]:side==2?-box[0]:-box[1];
+                        double n=side==0?box[1]:side==1?-box[0]:side==2?-box[1]:box[0];
+                        double w=(side%2==0?box[2]:box[3])+.31,h=(side%2==0?box[3]:box[2])+.31;
+                        double cx=Latitude.Row*scale.NearX,cy=Latitude.Row*scale.NearY;
+                        for(int i=(int)Math.Ceiling(x+(e-w)/cx);i<=(int)Math.Floor(x+(e+w)/cx);i++)
+                            for(int j=(int)Math.Ceiling(y+(n-h)/cy);j<=(int)Math.Floor(y+(n+h)/cy);j++)floor.Add(GridKey(i,j));
+                    }
+                }
                 if(wide&&(id==generator||b.recipeId>0||Tower(id)||id==GameIds.Fractionator||id==GameIds.Dispenser)){
                     // The satellite canopy is wider than the base, especially
                     // next to labs, chemical plants and particle colliders.
@@ -220,13 +279,15 @@ namespace FactoryCompass {
             if(s.IntegratedMall)foreach(var tail in parts.Where(v=>Stock.IsBelt(v.itemId)&&
                 v.outputObj==null&&v.yaw==90&&v.localOffset_z<.1f))
                 floor.Add(GridKey((int)Math.Ceiling(tail.localOffset_x)+1,(int)tail.localOffset_y));
+            foreach(int cell in approach)floor.Add(cell);
             if(shortShop&&!compactEnds)foreach(var head in parts.Where(v=>Stock.IsBelt(v.itemId)&&v.parameters.Length>1)){
                 int y=(int)head.localOffset_y;
+                if(approach.Contains(GridKey((int)head.localOffset_x-1,y)))continue;
                 for(int x=l-2;x<(int)head.localOffset_x;x++)floor.Add(GridKey(x,y));
             }
             int height=upper-low+1,area=(right-left+1)*height;
-            var poles=tower?new PowerCoverage(left,right,low,upper,s.IntegratedMall?6.25f:7.35f):null;
-            var satellites=wide?new PowerCoverage(left,right,low,upper,19.4f):null;
+            var poles=tower?new PowerCoverage(left,right,low,upper,scale.Zone?PoleReach:s.IntegratedMall?6.25f:7.35f,scale):null;
+            var satellites=wide?new PowerCoverage(left,right,low,upper,scale.Zone?SatelliteReach:19.4f,scale):null;
             foreach(var target in targets){
                 if(tower)poles.Change(target,1);
                 if(wide)satellites.Change(target,1);
@@ -249,9 +310,23 @@ namespace FactoryCompass {
             }
 
             var chosen=new List<Site>();
-            var seen=new bool[targets.Count];int remain=targets.Count;
-            var candidate=new Site{CheckLatitude=Fit!=RowFit.Original,CenterX2=l+r,CenterY2=bottom+top};
-            while(remain>0){
+            var seen=new List<bool>(new bool[targets.Count]);int remain=targets.Count;
+            var candidate=new Site(scale){CenterX2=l+r,CenterY2=bottom+top};
+            while(true){
+                if(remain==0){
+                    // The middle of a long sorter can be in reach of a pole
+                    // while its pick-up end is not. Serve those ends as well.
+                    foreach(var end in pickups){
+                        if(chosen.Any(p=>{
+                            double dx=end[0]-p.X,dy=end[1]-p.Y,reachable=p.Id==GameIds.TeslaTower?PoleReach:SatelliteReach;
+                            return dx*dx+dy*dy<=reachable*reachable;}))continue;
+                        targets.Add(end);seen.Add(false);remain++;
+                        if(tower)poles.Change(end,1);
+                        if(wide)satellites.Change(end,1);
+                    }
+                    pickups.Clear();
+                    if(remain==0)break;
+                }
                 Site best=null;int score=Int32.MinValue;
                 // Taking a piece changes stock only between passes.
                 bool noSat=wide&&s.InGame&&grid!=2&&s.Left(GameIds.SatelliteSubstation)<=0;
@@ -285,7 +360,7 @@ namespace FactoryCompass {
                         if(!ok){blocked[cell]|=mask;continue;}
                         if(!link)value-=80;
                         if(value<=score)continue;
-                        if(best==null)best=new Site();
+                        if(best==null)best=new Site(scale);
                         score=value;best.X=x;best.Y=y;best.Id=candidate.Id;
                     }
                 }
@@ -307,7 +382,7 @@ namespace FactoryCompass {
                 int next=-1;
                 for(int i=0;i<rest.Count;i++)if(rest[i].ConnectedTo(network)){next=i;break;}
                 if(next>=0){network.Add(rest[next]);rest.RemoveAt(next);continue;}
-                Site goal=null;int nearest=Int32.MaxValue;
+                Site goal=null;double nearest=double.MaxValue;
                 foreach(var p in rest)foreach(var n in network)if(n.Distance(p)<nearest){nearest=n.Distance(p);goal=p;}
                 // Enumerate relay positions only when needed. Cells rejected
                 // for lack of coverage can still connect separated clusters.
@@ -316,9 +391,9 @@ namespace FactoryCompass {
                 for(int x=left;x<=right;x++)for(int y=low;y<=upper;y++){
                     if((blocked[(x-left)*height+y-low]&(tower?pole:sat))!=0)continue;
                     candidate.X=x;candidate.Y=y;
-                    int d=candidate.Distance(goal);
+                    double d=candidate.Distance(goal);
                     if(d>=nearest||!candidate.ConnectedTo(network)||!candidate.ClearsAll(chosen))continue;
-                    if(bridge==null)bridge=new Site{Id=candidate.Id};
+                    if(bridge==null)bridge=new Site(scale){Id=candidate.Id};
                     bridge.X=x;bridge.Y=y;nearest=d;
                 }
                 if(bridge==null)throw new InvalidOperationException(grid==3?"卫星配电站之间缺少空位，试试卫星优先":"两段供电网间缺少接力位置");

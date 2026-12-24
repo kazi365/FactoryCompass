@@ -40,7 +40,7 @@ public static partial class ChainTests {
         A(original!=null && original.Level.Count>merged.Level.Count && original.Docks>merged.Docks,
             key+" missing independent alternative");
         A(merged.ReducedPages && merged.PackedSupply && merged.ModulesBeforePlacement==original,key+" merge provenance");
-        A(Layout.WithinPageBudget(original.Area,merged.Area),key+" area");
+        A(FairSheet(original,merged),key+" area");
         A(merged.Power<=original.Power+1e-6 && merged.TotalMW<=original.TotalMW+1e-6,key+" power");
         A(merged.Missing==merged.Layouts.Short && merged.Missing==(s.InGame?
             merged.Layouts.Bill.Sum(t=>Math.Max(0,t.Value-s.Bag(t.Key))):0),key+" stock");

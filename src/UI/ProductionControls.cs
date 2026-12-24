@@ -6,21 +6,20 @@ using UnityEngine;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         void ProductionControls(Plan plan){
-            var panel=Border(body,20,66,316,597,Panel,LineC,6);
-            ButtonAt(panel,"＋ 添加物品",12,6,101,28,()=>OpenProducts(),1,13);
-            ButtonAt(panel,"批量选建筑",117,6,90,28,OpenShelfPicker,0,13);
+            var panel=Border(body,20,66,316,597,Panel,NoEdge,8);
+            ButtonAt(panel,"＋ 添加物品",12,6,101,28,()=>OpenProducts(),0,13);
+            HintOn(ButtonAt(panel,"批量选建筑",117,6,90,28,OpenShelfPicker,0,13),"一次勾选多种建筑，排进同一张超市蓝图");
             Selector(panel,211,6,89,28,"清单",()=>new List<MenuEntry>{
                 new MenuEntry("保存清单与公共设置",SaveWorkspace),
                 new MenuEntry("读取清单 · 替换当前",System.IO.File.Exists(WorkspacePath)?(Action)ReadWorkspace:null)
             },0,208);
             if(showWeights){
-                ButtonAt(panel,"‹ 返回目标清单",12,53,286,34,delegate{editingWeights=showWeights=false;Dirty();},1,13);
-                Title(panel,"产线优化偏好",14,100,210,30,15);
+                ButtonAt(panel,"返回目标清单",9,44,110,28,delegate{editingWeights=showWeights=false;Dirty();},5,13);
                 WeightControls();return;
             }
             TargetRows(panel);
             if(Target==null){
-                Center(panel,"添加物品或批量选择建筑",12,205,286,37,13,Mute);return;
+                Center(panel,"还没有目标",12,205,286,37,13,Ghost);return;
             }
             if(Target.Inventory)ShelfControls();
             else{
@@ -42,56 +41,47 @@ namespace FactoryCompass {
                 Tile(body,36,536,284,1,LineC);
                 Label(body,"增产剂",36,546,72,31,13,Mute);
                 Label(body,"仅用于按产量目标",110,546,210,31,13,Ghost);
-                Label(body,"成品箱按整格进位，满箱停产，取走就补。",36,584,284,27,12,Mute);
-                Label(body,World.Playing?"按存档科技选型 · 背包只读":"主菜单试算",36,617,284,27,12,Ghost);
+                Label(body,"成品箱满了就停产，取走后自动补齐。",36,584,284,27,12,Mute);
             }else SprayControls();
         }
         // Keep the same four row positions when adding or removing the last rate target.
         const int TargetPitch=37;
         int TargetViewportHeight {get{return 4*TargetPitch;}}
         void TargetRows(RectTransform panel){
-            bool mixed=workspace.Targets.Any(t=>!t.Inventory);
             var paired=new HashSet<int>(workspace.Targets.GroupBy(t=>t.Item).Where(g=>g.Count()>1).Select(g=>g.Key));
             Rows(panel,"production-targets",12,37,290,TargetViewportHeight,workspace.Targets.Count,TargetPitch,(host,i)=>{
                 var row=workspace.Targets[i];
                 int w=(int)host.sizeDelta.x;
                 bool active=row==Target,dual=paired.Contains(row.Item);
-                int h=TargetPitch-1,top=mixed?17:4,controlHeight=mixed?19:28;
-                var cell=Round(host,0,0,w,h,active?Selected:RowTone(i),4);
-                if(active)Tile(cell,0,3,3,h-6,Teal);
-                Icon(cell,row.Item,5,mixed?0:7,mixed?17:21);
-                Label(cell,World.Name(row.Item),29,0,mixed?w-140:w-207,mixed?top:h,12,active?Teal:Ice);
+                int h=TargetPitch-2;
+                var cell=Round(host,0,0,w,h,active?Selected:C(0x203650,.4f),6);
+                Icon(cell,row.Item,6,7,21);
+                // Two rows of one product build two plants. Say so under the name.
+                Label(cell,World.Name(row.Item),32,dual?1:0,w-206,dual?17:h,12,active?Teal:Ice);
+                if(dual)Label(cell,"独立生产",32,18,w-206,15,12,Mute);
                 ActionOn(cell,()=>ChooseTarget(row));
                 string reason=ShelfRestriction(row.Item);
-                if(dual){
-                    ButtonAt(cell,row.Inventory?"查看产线":"查看库存",w-106,0,79,top,
-                        ()=>ChooseTarget(workspace.Find(row.Item,!row.Inventory)),5,12);
-                    Label(cell,"独立生产 · 两套设施",166,top,w-168,controlHeight,12,Gold);
-                }else if(!row.Inventory){
-                    var join=ButtonAt(cell,"加入超市",w-106,0,79,top,
-                        reason==""?(Action)(()=>JoinShop(row)):null,reason==""?1:4,12);
-                    HintOn(join,reason==""?"保留产线并新增库存行，两套设施独立生产。":reason);
-                    if(reason!="")Label(cell,reason.Contains("解锁")?"当前尚未解锁":"超市不支持此品",166,top,w-168,controlHeight,12,Mute);
-                }
-                Selector(cell,mixed?5:w-176,top,86,controlHeight,row.Inventory?"按库存":"按产量",delegate{
-                    return new List<MenuEntry>{
+                Selector(cell,w-172,4,84,27,row.Inventory?"按库存":"按产量",delegate{
+                    var kinds=new List<MenuEntry>{
                         new MenuEntry("按产量",()=>ChangeKind(row,false),!row.Inventory),
                         new MenuEntry(reason==""?"按库存":"按库存 · "+reason,
                             reason==""?(Action)(()=>ChangeKind(row,true)):null,row.Inventory)
                     };
+                    if(!row.Inventory&&!dual&&reason=="")kinds.Add(new MenuEntry("产线和超市各建一套",()=>JoinShop(row)));
+                    return kinds;
                 },0,254);
                 string value=row.Inventory?row.Shelf+"件":row.Rate+(row.Seconds?"/秒":"/分");
                 string display=value;
                 double rate;
                 if(!row.Inventory&&value.Length>7&&Expression.Try(row.Rate,out rate))
                     display=CompactRate(rate)+(row.Seconds?"/秒":"/分");
-                var amount=ButtonAt(cell,display,mixed?93:w-88,top,mixed?70:64,controlHeight,delegate{
+                var amount=ButtonAt(cell,display,w-86,4,62,27,delegate{
                     if(!active){ChooseTarget(row);return;}
                     if(row.Inventory)EditShelf(cell,row.Item);
                     else{rateField.Select();rateField.ActivateInputField();}
-                },active?1:5,12);
+                },5,12);
                 HintOn(amount,World.Name(row.Item)+"  "+value);
-                ButtonAt(cell,"×",w-23,mixed?0:top,22,mixed?top:controlHeight,()=>RemoveTarget(row),5,14);
+                HintOn(ButtonAt(cell,"×",w-23,4,20,27,()=>RemoveTarget(row),3,14),"移除"+World.Name(row.Item));
             },false);
         }
         void ShelfControls(){
@@ -99,7 +89,7 @@ namespace FactoryCompass {
             int cap=step*StorageDepth()*30;
             Label(body,"箱上限",36,257,61,39,13,Mute);
             ButtonAt(body,"−",100,260,36,33,amount>step?(Action)(()=>UpdateShelf(item,Math.Min(cap,amount-step))):null,amount>step?0:4,14);
-            var value=ButtonAt(body,amount+" 件",140,260,140,33,null,1,13);
+            var value=ButtonAt(body,amount+" 件",140,260,140,33,null,0,13);
             ActionOn(value,()=>EditShelf(value,item));
             ButtonAt(body,"+",284,260,36,33,amount<cap?(Action)(()=>UpdateShelf(item,amount+step)):null,amount<cap?0:4,14);
             int actual;
@@ -109,7 +99,7 @@ namespace FactoryCompass {
         void SharedEquipment(int[] kinds,Func<int[],int> actualUse){
             Title(body,"设备等级",36,333,83,26,14);
             if(!Target.Inventory)
-                ButtonAt(body,"偏好 · "+WeightTitle,119,333,112,26,delegate{showWeights=true;Dirty();},5,12);
+                HintOn(ButtonAt(body,"偏好 · "+WeightTitle,119,333,112,26,OpenWeights,5,12),"优先省地、省电、省原矿，还是好施工");
             ButtonAt(body,"全部自动",237,333,83,26,delegate{
                 workspace.Machines.Clear();workspace.Arm=workspace.Belt=0;
                 ClearFamilyPins(-1);SettingsChanged();
@@ -147,7 +137,7 @@ namespace FactoryCompass {
         }
         List<MenuEntry> FeedMenu(bool fromShop){
             var entries=new List<MenuEntry>();
-            if(fromShop)entries.Add(new MenuEntry("与左侧供料预设同步，点物品旁的「自」可单选",null));
+            if(fromShop)entries.Add(new MenuEntry("与左侧供料预设同步，点材料旁的按钮可单选",null));
             for(int i=0;i<=(int)SupplyPreset.Belt;i++){
                 var option=(SupplyPreset)i;
                 bool known=i<3||i>5||(i==3?CanUseBoxes():World.Item(ShopDevice(i)));
@@ -168,25 +158,24 @@ namespace FactoryCompass {
         const int AccessWidth=118;
         void InletHeader(Transform tree,int width,int count,bool inventory){
             int x=width-60-AccessWidth;
-            string title=inventory?"外部入口":"最终入口";
-            Label(tree,title+" · "+(count<0?"—":count.ToString()),11,42,x-14,26,13,Ice,TextAnchor.MiddleLeft,true);
+            Label(tree,count<0?"进料":"进料 "+count+" 种",11,42,x-14,26,13,Ice,TextAnchor.MiddleLeft,true);
             if(!inventory){
                 TransportSelector(tree,x,42,AccessWidth,26,false);
-                ButtonAt(tree,lineUi.WideRoute?"缩小":"放大",width-56,42,46,26,delegate{
+                HintOn(ButtonAt(tree,lineUi.WideRoute?"缩小":"放大",width-56,42,46,26,delegate{
                     lineUi.WideRoute=!lineUi.WideRoute;Top("entries");Dirty();
-                },0,12);
+                },5,12),lineUi.WideRoute?"缩回右栏，显示图纸":"加宽路线，暂时盖住图纸");
                 return;
             }
             // Automatic planning may choose a different inlet than the preset name.
-            string kind=count<0?"接入方式":ShopMixed?"混接 "+shopPorts.Count:sheets.TowerIn?ShopTower()+" × "+sheets.Docks:
+            string kind=count<0?"进料方式":ShopMixed?"混接 "+shopPorts.Count:sheets.TowerIn?ShopTower()+" × "+sheets.Docks:
                 sheets.Bots?"配送箱":"带头";
             if(AtWorkspace&&Target!=null){
                 var access=Selector(tree,x,42,AccessWidth,26,kind,()=>FeedMenu(true),0,350);
-                HintOn(access,(count>=0&&ShopMixed?ShopPortSummary():"接入方式")+" · 点物品旁的按钮可逐项指定");
+                HintOn(access,(count>=0&&ShopMixed?ShopPortSummary()+"    ·    ":"")+"原料怎么送进来。点材料旁的按钮可单独选");
             }else Right(tree,kind,x,42,AccessWidth,26,13,Ice);
-            ButtonAt(tree,shopWideRoute?"缩小":"放大",width-56,42,46,26,delegate{
+            HintOn(ButtonAt(tree,shopWideRoute?"缩小":"放大",width-56,42,46,26,delegate{
                 shopWideRoute=!shopWideRoute;Top("shop-chips");Dirty();
-            },0,12);
+            },5,12),shopWideRoute?"缩回右栏，显示图纸":"加宽路线，暂时盖住图纸");
         }
     }
 }

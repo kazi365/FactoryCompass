@@ -172,7 +172,9 @@ namespace FactoryCompass
             try
             {
                 if (s.Dock == 0) s.Dock = s.Unlocked(GameIds.PLS) ? 1 : 2;
-                if (s.IntegratedMall && dock == 0 && stations.Length > ShopPlanner.FeedLimit(s)
+                // Three stations are enough for a mixed set: go interstellar
+                // once planetary ones can no longer hold it.
+                if (s.IntegratedMall && dock == 0 && stations.Length > 12
                     && s.Unlocked(GameIds.ILS)) s.Dock = 2;
                 int tower = s.Dock == 1 ? GameIds.PLS : GameIds.ILS;
                 if (!s.Unlocked(tower)) throw new InvalidOperationException("未解锁所需物流塔");
@@ -184,10 +186,10 @@ namespace FactoryCompass
                     Material = p.Item, Return = p.Return }).ToArray();
                 bool reserve = s.Dock == 2 && s.DockWarper;
                 var packs = SharedBank(lanes, s.Dock == 1 || reserve ? 4 : 5, reserve);
-                if (s.IntegratedMall && packs.Count > ShopPlanner.TowerLimit)
-                    throw new InvalidOperationException("进料超过三塔货槽上限。"+ShopPlanner.GroupAdvice);
+                if (s.IntegratedMall && packs.Count > s.StationLimit)
+                    throw new InvalidOperationException("进料超过 "+s.StationLimit+" 座塔的货槽上限。"+ShopPlanner.GroupAdvice);
                 if (s.InGame && s.Left(tower) < packs.Count)
-                    one.NoteTowerStock(s.Name(tower) + " 需 " + packs.Count + " 座，库存不足");
+                    one.NoteTowerStock("要 " + packs.Count + " 座" + s.Name(tower) + "，背包里不够");
                 Mount(lanes, packs, edge, -1);
             }
             finally
@@ -246,7 +248,8 @@ namespace FactoryCompass
             one.TowerOut = stations.Any(p => p.Return);
             if (stations.Length == 0 && !free.Any(p => p.Box)) return;
             foreach (var group in free.Where(p => p.Box).GroupBy(p => p.Item))
-                one.BoxSupplies.Add(group.Key, BoxSupply.Size(s, group.Key, group.Max(p => p.Rate)));
+                // Blocks of one shop share the entry. It holds the whole demand.
+                one.BoxSupplies[group.Key] = BoxSupply.Size(s, group.Key, group.Max(p => p.Rate));
 
             int west = (int)Math.Floor(parts.Min(b => b.localOffset_x));
             if (ports.Select(p => p.Row).Distinct().Count() != ports.Count)

@@ -21,6 +21,7 @@ namespace FactoryCompass {
         // New-game defaults are also used for menu previews.
         public int StackInput=2,StackOutput=1,LegacyStack=1;
         public bool Bidirectional;
+        internal bool AutoStationStack=false,SizeModulePorts;
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
         internal bool MixedBelts,ShortDock,PlanMissingTrunks;
@@ -31,7 +32,10 @@ namespace FactoryCompass {
         internal HashSet<int> TransferGoods;
         // Private placement probes, never set on the caller's stock.
         internal bool WestBank, TightShelves, NarrowCoating;
-        internal int Shelves;
+        internal int Shelves,StationLimit=ShopPlanner.TowerLimit;
+        // The latitude this plan is for. Null is the equator, where the
+        // original rules hold. SiteHeight carries the zone's height as well.
+        internal LatitudeZone Zone=null;
         // Restore the unoptimized template independently of the transport grades.
         internal bool KeepOrder, KeepLanes;
         public int RefRun,RefPitch,RefCount;

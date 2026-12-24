@@ -36,29 +36,50 @@ namespace FactoryCompass {
             int point=LDB.items.Select(GameIds.Proliferator(lineUi.LineGrade)).Ability;
             s.Bonus=Cargo.incTableMilli[point];s.Acc=Cargo.accTableMilli[point];s.Power=Cargo.powerTableRatio[point];
         }
-        void FactorySettings(){
+        // One line per setting: name, what it does, and the control.
+        void FactorySettings(int y){
             int id=mallUi.Basket.Keys.First();
-            double make=local==null?0:PlantBalance.At(local.Make,id);
-            var row=Round(body,32,222,840,81,Panel,10);
-            Label(row,canBorrow?"本星已有产能  "+Num(make)+" / 分":"进入存档后可按现有设备补缺",15,2,391,39,16,Blue);
-            Label(row,lineUi.LineSpray==0?"设备随科技与库存选型，手选机型优先":World.Name(GameIds.Proliferator(lineUi.LineGrade))+" · "+sprayNames[lineUi.LineSpray]+"，按图中药带或物流塔供药",15,37,490,38,15,lineUi.LineSpray==0?Mute:Gold);
-            bool labs=chain!=null&&chain.Steps.Any(n=>n.Kind==2);
-            if(labs)ButtonAt(row,lineUi.LabCap==1?"研究站平铺":"研究站最多 "+LabDepth()+" 层",504,17,158,47,delegate{lineUi.LabCap=lineUi.LabCap==1?0:1;ComputePlan();},1,15);
-            if(canBorrow&&!mallUi.Refill)ButtonAt(row,lineUi.ExpandedTarget>0?"恢复原目标":"只补缺口",677,17,145,47,delegate{
-                if(lineUi.ExpandedTarget>0){mallUi.RateTargets[id]=lineUi.ExpandedTarget;lineUi.ExpandedTarget=0;ComputePlan(true);return;}
-                var balance=ReadPlanet();
-                double existing=PlantBalance.At(balance.Make,id);
-                double target=TargetFor(id,false),delta=target-existing;
-                if(delta<=0){Alert("现有设备名义产能已够，建议先检查供料、电网和堵塞。");return;}
-                if(existing<=0){Alert("本星还没有同产物的设备。");return;}
-                lineUi.ExpandedTarget=target;mallUi.RateTargets[id]=delta;borrowLocal=false;ComputePlan(true);
-                Alert("已扣除本星满速产能 "+Num(existing)+" / 分。新增目标 "+delta+" / 分。");
-            },1,16);
-            if(sheets!=null){
-                int steps=chain!=null?chain.Steps.Count():1;
-                Label(body,steps+" 道工序    ·    "+FacilityPower(sheets),37,323,813,38,15,Blue);
-                Label(body,"修改目标后会自动重新计算。",37,366,813,35,14,Mute);
+            var other=mallUi.Choices.FirstOrDefault(q=>q!=sheets &&
+                (q.ModulesBeforePlacement==sheets || sheets!=null&&sheets.ModulesBeforePlacement==q));
+            Action<string,string,Action<RectTransform>> setting=(name,note,control)=>{
+                var row=Round(body,24,y,856,56,Panel,8);
+                Label(row,name,18,7,440,22,14,Ice);
+                Label(row,note,18,29,560,20,12,Mute);
+                control(row);y+=62;
+            };
+            if(canBorrow&&!mallUi.Refill){
+                double make=local==null?0:PlantBalance.At(local.Make,id);
+                bool partial=lineUi.ExpandedTarget>0;
+                setting(partial?"只补缺口，总目标 "+Num(lineUi.ExpandedTarget)+" / 分":"本星现有产能 "+Num(make)+" / 分","减去本星现有的产能，只建还差的部分",row=>
+                    ButtonAt(row,partial?"恢复原目标":"只补缺口",650,11,192,34,delegate{
+                        if(lineUi.ExpandedTarget>0){mallUi.RateTargets[id]=lineUi.ExpandedTarget;lineUi.ExpandedTarget=0;ComputePlan(true);return;}
+                        var balance=ReadPlanet();
+                        double existing=PlantBalance.At(balance.Make,id);
+                        double target=TargetFor(id,false),delta=target-existing;
+                        if(delta<=0){Alert("现有设备全开就够用，先检查供料、供电和堵塞。");return;}
+                        if(existing<=0){Alert("本星还没有同产物的设备。");return;}
+                        lineUi.ExpandedTarget=target;mallUi.RateTargets[id]=delta;borrowLocal=false;ComputePlan(true);
+                        Alert("已减去本星满速产能 "+Num(existing)+" / 分，只建还差的 "+Num(delta)+" / 分。");
+                    },0,14));
             }
+            if(chain!=null&&chain.Steps.Any(n=>n.Kind==2))
+                setting("研究站","叠起来省地，平铺只用一层",row=>
+                    Options(row,570,11,272,34,new[]{"最多叠 "+LabDepth()+" 层","平铺"},lineUi.LabCap==1?1:0,k=>{lineUi.LabCap=k;ComputePlan();},13));
+            if(sheets!=null&&other!=null){
+                setting("现在是 "+sheets.Level.Count+" 张","可以"+PageSwitchHint(sheets,other),row=>
+                    ButtonAt(row,(other.ReducedPages?"合成 ":"分成 ")+other.Level.Count+" 张",650,11,192,34,()=>{
+                        if(!CanSelectPages(other,lineUi.ActiveStock))return;
+                        int product=mallUi.Basket.Keys.First();
+                        RememberPages(product,TargetFor(product,false),other);
+                        if(alternativePageStock!=null){
+                            var prior=lineUi.ActiveStock;
+                            lineUi.ActiveStock=alternativePageStock;
+                            alternativePageStock=prior;
+                        }
+                        sheets=other;stagePage=0;Dirty();
+                    },0,14));
+            }
+            if(lineUi.LineSpray!=0)Label(body,"喷涂 "+World.Name(GameIds.Proliferator(lineUi.LineGrade))+"，"+sprayNames[lineUi.LineSpray]+"。按图里的药带或物流塔送增产剂。",28,y+2,848,24,12,Mute);
         }
         void ApplyGrade(int grade){
             lineUi.CalcGrade=grade;int p=LDB.items.Select(GameIds.Proliferator(grade)).Ability;

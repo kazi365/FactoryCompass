@@ -124,21 +124,8 @@ namespace FactoryCompass
         // belts. A tangent port at a boundary can also be reached from outside.
         internal static bool AccessibleEnds(BlueprintData page)
         {
-            var blocked=new HashSet<int>();
-            var incoming=new bool[page.buildings.Length];
-            foreach(var b in page.buildings){
-                if(Stock.IsArm(b.itemId))continue;
-                int x=(int)Math.Round(b.localOffset_x),y=(int)Math.Round(b.localOffset_y);
-                if(Stock.IsBelt(b.itemId)){
-                    ReserveBelt(blocked,b);
-                    if(b.outputObj!=null)incoming[b.outputObj.index]=true;
-                }else{
-                    bool turn=((int)Math.Round(b.yaw/90)&1)!=0;
-                    if(b.itemId==GameIds.Refinery)turn=!turn;
-                    int w=BodyPadding(b,!turn),h=BodyPadding(b,turn);
-                    for(int i=x-w;i<=x+w;i++)for(int j=y-h;j<=y+h;j++)blocked.Add(GridKey(i,j));
-                }
-            }
+            bool[] incoming;
+            var blocked=Occupied(page,out incoming);
             int right=page.dragBoxSize_x-1,top=page.dragBoxSize_y-1;
             foreach(var b in page.buildings){
                 if(!Stock.IsBelt(b.itemId)||b.parameters==null||b.parameters.Length<2||b.parameters[0]<=0)continue;
@@ -152,6 +139,25 @@ namespace FactoryCompass
                     if(blocked.Contains(GridKey(x,y)))return false;
             }
             return true;
+        }
+        static HashSet<int> Occupied(BlueprintData page,out bool[] incoming)
+        {
+            var blocked=new HashSet<int>();
+            incoming=new bool[page.buildings.Length];
+            foreach(var b in page.buildings){
+                if(Stock.IsArm(b.itemId))continue;
+                int x=(int)Math.Round(b.localOffset_x),y=(int)Math.Round(b.localOffset_y);
+                if(Stock.IsBelt(b.itemId)){
+                    ReserveBelt(blocked,b);
+                    if(b.outputObj!=null)incoming[b.outputObj.index]=true;
+                }else{
+                    bool turn=((int)Math.Round(b.yaw/90)&1)!=0;
+                    if(b.itemId==GameIds.Refinery)turn=!turn;
+                    int w=BodyPadding(b,!turn),h=BodyPadding(b,turn);
+                    for(int i=x-w;i<=x+w;i++)for(int j=y-h;j<=y+h;j++)blocked.Add(GridKey(i,j));
+                }
+            }
+            return blocked;
         }
     }
 

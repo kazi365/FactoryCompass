@@ -204,15 +204,14 @@ namespace FactoryCompass {
             var old=new MatrixCost(this);
             var baseline=new FlowResult[4];
             var seen=new HashSet<string>();
-            string encoded=original.ToBase64String();
             int remaining=2;
             // Leave a coater bank completely stationary. Only its external
             // lead and the other free perimeter labels can be shortened.
             foreach(int mode in Coaters>0?new[]{0}:new[]{2,1,0}){
                 if(stop())throw new OperationCanceledException();
                 try{
-                    var bp=new BlueprintData();
-                    if(bp.FromBase64String(encoded)!=BlueprintDataIOError.OK)return this;
+                    var bp=BlueprintCopy.Of(original);
+                    if(bp==null)return this;
                     var stock=equipment.Fresh();
                     var q=new ChainSheets(stock.Facilities){Raw=Raw,Joined=Joined,Perimeter=Perimeter,Planar=Planar,
                         Routing=Routing,Linked=Linked,Paired=Paired,Variant=Variant,RawOutlets=RawOutlets,
@@ -233,7 +232,7 @@ namespace FactoryCompass {
                     q.Audit(m.Chain,stock);q.Estimate(m.Chain);
                     if(q.Key!=Key || q.TransportBound<.999999 || q.Area>=Area ||
                         !new MatrixCost(q).Beats(old) || UpgradesTransport(this,q,Stock.Arms) ||
-                        UpgradesTransport(this,q,Stock.Belts) || !seen.Add(page.ToBase64String().Split('"')[1]))continue;
+                        UpgradesTransport(this,q,Stock.Belts) || !seen.Add(BlueprintCopy.Body(page)))continue;
                     if(remaining--<=0)break;
                     if(q.MatrixTrial(m,equipment,this,0,stop,ref forecasts,baseline))return q;
                 }catch(InvalidOperationException ex){if(m.Trace!=null)m.Trace("Seam "+ex.Message);}

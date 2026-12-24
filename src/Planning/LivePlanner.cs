@@ -58,7 +58,7 @@ namespace FactoryCompass {
             compactPageRate=rate;
         }
         static bool CanSelectPages(ChainSheets set,Stock stock){
-            return stock!=null&&AutoPlan.Verified(set)&&set.Layouts.Pages.All(p=>ChainSheets.FitsPage(p,stock));
+            return stock!=null&&AutoPlan.Verified(set)&&set.FitsSite(stock);
         }
         void ApplyPagePreference(AutoPlan model,AutoPlan.Result result,string savedChoice=null){
             var other=result.AlternativePages;
@@ -157,7 +157,7 @@ namespace FactoryCompass {
             }
             var copy=FreezePlanner(s);
             var outside=planner.InputBoundary(lineUi.Product);
-            ConfigureLine(s);
+            ConfigureLine(s);PlaceStock(s);
             if(AtWorkspace&&workspace.Feed==SupplyPreset.Box)BoxPreset(s,rate);
             else if(lineUi.Ports.Count>0){
                 s.Inlets=new InletPolicy(lineUi.Ports,lineUi.DeliveryMetres);
@@ -175,6 +175,7 @@ namespace FactoryCompass {
         }
         void LiveTick(){
             if(page!=Page.Calc||AtWorkspace&&Target==null)return;
+            if(waitLine!=null)waitLine.text=WaitText();
             var check=deliveryPreview;
             if(check!=null&&check.Ready&&!check.Canceled&&!check.Reported){
                 check.Reported=true;
@@ -221,10 +222,14 @@ namespace FactoryCompass {
                     AcceptLineSupply();
                     var model=Capture(requested);
                     var search=new RecipeSearch(model,desk.Local,LineInputs(requested),planCache);
+                    search.Prepared=()=>lineUi.AlternativesReady=true;
                     lineUi.PreviewModel=model;
                     if(search.TryCached(ShowCandidate))return;
                     ThreadPool.QueueUserWorkItem(delegate(object state){
-                        search.Run(()=>Thread.VolatileRead(ref lineUi.CurrentDesign)!=id,(chosen,result)=>{
+                        search.Run(()=>{
+                            while(placing)Thread.Sleep(5);
+                            return Thread.VolatileRead(ref lineUi.CurrentDesign)!=id;
+                        },(chosen,result)=>{
                             if(!result.Complete)return;
                             lock(lineUi.PendingLock){
                                 if(id!=lineUi.CurrentDesign)return;
@@ -240,6 +245,10 @@ namespace FactoryCompass {
                     if(pendingTicket==null||workspace.Accepts(pendingTicket))ShowCandidate(lineUi.PendingModel,lineUi.PendingResult);
                     lineUi.PendingModel=null;lineUi.PendingResult=null;
                 }
+            }
+            if(lineUi.AlternativesReady){
+                lineUi.AlternativesReady=false;
+                if(showWeights&&!editingWeights)Dirty();
             }
         }
         void ShowCandidate(AutoPlan model,AutoPlan.Result result){
@@ -292,7 +301,7 @@ namespace FactoryCompass {
                 DeliveryMetres=s.Inlets==null?30:s.Inlets.Distance,SenderDispatch=s.ExternalSender,Orders=new Dictionary<int,int>{{lineUi.Product,1}},
                 Rates=new Dictionary<int,double>{{lineUi.Product,model.PerMinute}},
                 AirBridge=s.AirBridge,SprayRecipes=s.SprayRecipes,KeepOrder=s.KeepOrder,KeepLanes=s.KeepLanes,MixedBelts=s.MixedBelts,Limits=new Dictionary<int,int>{{lineUi.Product,StackFor(lineUi.Product)}},
-                SelfSpray=s.SelfSpray,Narrow=s.Narrow,Dock=s.Dock,DockSide=s.DockSide,DockStack=s.StationStack,DockWarper=s.DockWarper,Fractionate=s.Fractionate,LoopRecipe=s.LoopRecipe,Trade=s.Trade,Cluster=s.Cluster,Reverse=s.Reverse,RowSpan=s.RowSpan,SiteWidth=s.SiteWidth,SiteHeight=s.SiteHeight,
+                SelfSpray=s.SelfSpray,Narrow=s.Narrow,Dock=s.Dock,DockSide=s.DockSide,DockStack=chosen.Docks>0?s.StationStack:0,DockWarper=s.DockWarper,Fractionate=s.Fractionate,LoopRecipe=s.LoopRecipe,Trade=s.Trade,Cluster=s.Cluster,Reverse=s.Reverse,RowSpan=s.RowSpan,SiteWidth=s.SiteWidth,SiteHeight=OwnHeight(s),Zone=ZoneIndex(s),
                 Choice=chosen.Key,Mode=s.Mode,Feed=s.Feed,Variant=chosen.Variant,Height=s.LabDepth==1&&LabDepth()>1?1:0,
                 Machines=s.MachineIds,Recipes=s.RecipeIds,Buy=model.Outside,
                 BeltTier=chosen.IsMatrix?MatrixTier(chosen,Stock.Belts,s.BeltTier):s.BeltTier,
@@ -308,7 +317,7 @@ namespace FactoryCompass {
                 SaveSeries();
             }finally{job=old;}
         }
-        void UseLive(bool plan,bool build=false){
+        void UseLive(bool plan,bool build=false,bool byHand=false){
             if(!HasLayout||!lineUi.Displayed.Complete)return;
             var spec=PreviewSpec();var model=lineUi.PreviewModel;
             CancelGoalSearch();
@@ -330,11 +339,10 @@ namespace FactoryCompass {
                 Go(Page.Goals);
             }
             else{
-                if(!TryBeginJob())return;
-                // Reuse the native paste flow, including all tech, site and
-                // blueprint checks. The player chooses the position in game.
-                if(build&&World.Playing&&sheets.Layouts.Pages.Count==1&&sheets.Constraints.Count==0)
-                    PreviewPage(sheets.Layouts.Pages[stagePage]);
+                if(!TryBeginJob()||!build||!World.Playing)return;
+                // A plan with a caveat stops at the building page to show it.
+                if(byHand)PreviewPage(sheets.Layouts.Pages[stagePage]);
+                else if(sheets.Constraints.Count==0)BuildJob();
             }
         }
         void SetFamily(int type,int index){

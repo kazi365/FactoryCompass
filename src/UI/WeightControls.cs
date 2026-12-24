@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using BepInEx.Configuration;
 using UnityEngine;
 using UnityEngine.UI;
@@ -28,7 +29,7 @@ namespace FactoryCompass {
         readonly int[] draftWeights=new int[4];
         bool editingWeights;
         static readonly string[] PresetTitles={"均衡","省地省件","省电","省原矿"};
-        static readonly string[] WeightTitles={"占地","建筑件数","供电","折算原矿"};
+        static readonly string[] WeightTitles={"占地","建筑件数","供电","原矿"};
         Objective? referenceMetrics;
         double referenceRate;
         int referenceProduct;
@@ -73,7 +74,7 @@ namespace FactoryCompass {
         void DraftPreview(Text label){
             double rate;
             if(weightDrawing!=null)weightDrawing.transform.parent.gameObject.SetActive(false);
-            label.text="松开后按当前供料补算";
+            label.text="松开滑块后重新计算";
             if(!Goal(out rate)||!Here(lineUi.CalcSession)||lineUi.CalcLocation!=Location())return;
             try{
                 // Preview on the last captured planet survey. PickWeights
@@ -87,49 +88,57 @@ namespace FactoryCompass {
                     label.text=q.Area+" 格 · "+q.Parts+" 件 · 设备 "+Num(q.Power)+" MW";
                     if(weightDrawing==null||lineUi.Tab!=PlanTab.Preview)return;
                     weightDrawing.transform.parent.gameObject.SetActive(true);
-                    weightCaption.text="权重预览    第 1 / "+q.Layouts.Pages.Count+" 页    "+label.text+" · "+Num(q.Raw)+" 矿/分";
+                    weightCaption.text="预览"+(q.Layouts.Pages.Count>1?"第 1 张，共 "+q.Layouts.Pages.Count+" 张":"")+"    "+label.text+" · 每分钟 "+Num(q.Raw)+" 矿";
                     var size=weightDrawing.rectTransform.sizeDelta;
                     if(weightDrawing.Data!=q.Layouts.Pages[0])
-                        weightDrawing.Configure(q.Layouts.Pages[0],size.x,size.y,false);
+                        weightDrawing.Configure(q.Layouts.Pages[0],size.x,size.y,false,SpotFor(q.Layouts.Pages[0]));
                 });
             }catch(InvalidOperationException e){label.text=e.Message;}
         }
-        bool WeightControls(){
-            Options(body,36,219,284,30,PresetTitles,WeightIndex<4?WeightIndex:-1,PickWeights,12);
-            var toggleWeight=ButtonAt(body,(editingWeights?"▾ ":"▸ ")+"自定义权重"+(WeightIndex==4?"  ✓":""),36,254,135,27,delegate{
-                editingWeights=!editingWeights;
-                for(int k=0;k<4;k++)draftWeights[k]=Mathf.Clamp(custom[k].Value,0,100);
-                Dirty();
-            },WeightIndex==4?1:5,12);
-            var w=CurrentWeights;
-            HintOn(toggleWeight,"占地 / 件数 / "+(WeightIndex==5?"总功率":"设备功率")+" / 原矿 / 施工    "+
-                string.Join(" / ",new[]{w.Area,w.Parts,w.Power,w.Raw,w.Construction}.Select(x=>x.ToString("P0")).ToArray()));
-            var build=ButtonAt(body,"施工优先",176,254,78,27,()=>PickWeights(5),WeightIndex==5?1:5,12);
-            HintOn(build,"施工占 60%，兼顾分页、接线、走带、外料和物流。占地、件数、总功率和原矿各占 10%。");
+        void OpenWeights(){
+            for(int k=0;k<4;k++)draftWeights[k]=Mathf.Clamp(custom[k].Value,0,100);
+            showWeights=true;Dirty();
+        }
+        // One list of goals with a line of explanation each. The sliders
+        // belong to the last one and stay out of sight for the others.
+        void WeightControls(){
+            Title(body,"优先考虑什么",36,146,200,28,15);
+            editingWeights=WeightIndex==4;
+            string[] names={"均衡","省地省件","省电","省原矿","施工优先","自定义"};
+            string[] notes={"占地、件数、供电和原矿都兼顾","占地小，用的建筑少","生产设备的功率最低","消耗的矿石最少",
+                "张数少、接线简单，好摆放","自己定占地、件数、供电和原矿的比重"};
+            int[] presets={0,1,2,3,5,4};
+            for(int i=0;i<presets.Length;i++){
+                int index=presets[i];
+                bool on=WeightIndex==index;
+                var row=Round(body,30,178+42*i,296,38,on?Selected:C(0x203650,.45f),6);
+                Label(row,names[i],12,2,272,19,13,on?Teal:Ice,TextAnchor.MiddleLeft,on);
+                Label(row,notes[i],12,20,272,16,12,Mute);
+                if(!on)ActionOn(row,()=>PickWeights(index));
+            }
             bool ready=HasAlternatives;
-            ButtonAt(body,"候选详情",259,254,61,27,ready?(Action)(()=>ShowAlternatives(0)):null,ready?0:4,12);
+            bool soon=!ready&&HasLayout&&lineUi.Displayed.Preparing;
+            ButtonAt(body,soon?"正在准备备选方案…":"比较备选方案",30,618,296,33,ready?(Action)(()=>ShowAlternatives(0)):null,ready?0:4,13);
             weightDrawing=null;
-            if(!editingWeights)return false;
-            var live=Label(body,"松开即应用，全部为零时使用均衡",36,452,284,26,12,Mute);
+            if(!editingWeights)return;
+            var live=Label(body,"松开滑块就生效",36,562,284,24,12,Mute);
             for(int i=0;i<4;i++){
-                int k=i,y=293+i*40;
+                int k=i,y=438+i*30;
                 Label(body,WeightTitles[i],36,y,67,28,12,Ice);
-                var number=Label(body,draftWeights[i].ToString(),279,y,41,28,13,Teal,TextAnchor.MiddleRight);
+                var number=Label(body,draftWeights[i].ToString(),279,y,41,28,13,Ice,TextAnchor.MiddleRight);
                 var host=Box(body,"Weight",106,y,172,28);
                 Fill(host,Color.clear,true);
-                Tile(host,6,12,160,4,LineC);
+                Round(host,6,12,160,4,Track,2);
                 var track=Box(host,"Track",6,0,160,28);
-                var thumb=Tile(track,0,5,12,18,Teal);
-                thumb.pivot=new Vector2(.5f,.5f);thumb.sizeDelta=new Vector2(12,-10);thumb.anchoredPosition=Vector2.zero;
+                var thumb=Round(track,0,5,12,18,Teal,6);
+                thumb.pivot=new Vector2(.5f,.5f);thumb.sizeDelta=new Vector2(12,-12);thumb.anchoredPosition=Vector2.zero;
                 var slider=host.gameObject.AddComponent<WeightSlider>();
                 slider.minValue=0;slider.maxValue=100;slider.wholeNumbers=true;
                 slider.handleRect=thumb;slider.targetGraphic=thumb.GetComponent<Image>();
                 slider.value=draftWeights[i];
                 slider.onValueChanged.AddListener(v=>{draftWeights[k]=(int)v;number.text=draftWeights[k].ToString();DraftPreview(live);});
-                slider.Commit=()=>{PickWeights(4);editingWeights=true;};
+                slider.Commit=()=>PickWeights(4);
             }
-            ButtonAt(body,"应用并收起",36,482,284,32,()=>PickWeights(4),1,13);
-            return true;
         }
 
         // Reuse the existing flyout lifecycle (including Esc, redraw and
@@ -153,95 +162,113 @@ namespace FactoryCompass {
             string title=merged?"合并铺设":preset==5?"施工优先":preset<0?"备选":PresetTitles[preset];
             flyout=Box(window,"Candidates",0,0,window.rect.width,window.rect.height);
             Fill(flyout,C(0,.4f),true);ActionOn(flyout,delegate{CloseFlyout();});
-            const int width=570,height=610;
+            // A row that is zero, or the same as the row above it, adds nothing.
+            var rows=new List<KeyValuePair<string,Func<ConstructionCost,double>>>();
+            Action<bool,string,Func<ConstructionCost,double>> row=(show,label,get)=>{
+                double a=get(current),b=peer==null?a:get(peer);
+                if(show&&(double.IsNaN(a)||double.IsNaN(b)||a!=0||b!=0))rows.Add(new KeyValuePair<string,Func<ConstructionCost,double>>(label,get));
+            };
+            bool paged=current.Pages>1||peer!=null&&peer.Pages>1;
+            row(true,"占地 / 格",c=>c.Area);row(true,"建造用料 / 件",c=>c.Parts);
+            row(paged,"张数",c=>c.Pages);row(paged,"最大一张 / 件",c=>c.Largest);
+            row(true,"生产设备 / MW",c=>c.Power);
+            row(current.TotalMW!=current.Power||peer!=null&&peer.TotalMW!=peer.Power,"总功率 / MW",c=>c.TotalMW);
+            row(true,"消耗原矿 / 分",c=>c.Raw);row(true,"要送进来的种类",c=>c.Inputs);row(true,"要送进来的数量 / 分",c=>c.Feed);
+            row(true,"物流塔",c=>c.Towers);row(true,"占用的塔槽",c=>c.Slots);row(true,"进料带口",c=>c.Ports);
+            row(true,"同星运输机",c=>c.NoDrone?double.NaN:c.Drones);row(true,"配送运输机",c=>c.Couriers);
+            row(true,"运输船（10 光年）",c=>c.NoWarp?double.NaN:c.Ships);
+            row(true,"翘曲器 / 分",c=>c.NoWarp?double.NaN:c.Warpers);
+            row(true,"架空的传送带",c=>c.Raised);row(true,"传送带转弯",c=>c.Bends);
+            const int width=570;
+            int height=170+24*rows.Count;
             var layer=Box(flyout,"Costs",(window.rect.width-width)/2,(window.rect.height-height)/2,width,height);
             var card=FloatCard(layer,width,height);
-            Title(card,"达标候选  ·  "+World.Name(lineUi.Product),16,8,440,30,17);
-            ButtonAt(card,"关闭",488,9,66,28,delegate{CloseFlyout();},0,13);
-            string reason=w.Construction>0?"施工占 60%，综合分页、接线、走带、外料和物流。占地、件数、总功率和原矿各占 10%。":
-                string.Format("核对库存和分页后，按占地 {0:P0}、件数 {1:P0}、设备功率 {2:P0}、原矿 {3:P0} 选图。",w.Area,w.Parts,w.Power,w.Raw);
+            Title(card,"备选方案  ·  "+World.Name(lineUi.Product),20,10,430,30,17);
+            ButtonAt(card,"关闭",486,11,64,28,delegate{CloseFlyout();},5,13);
+            string reason="都能达到目标产量。当前按「"+WeightTitle+"」挑的。";
             if(result.AlternativePages!=null&&result.AlternativePages.ReducedPages)
-                reason="当前为原紧凑方案。备选按默认合页展示，切换权重时优先保留原紧凑方案。";
-            Label(card,reason,16,40,538,26,13,Blue);
-            Right(card,"当前 · "+WeightTitle,187,68,116,24,13,Teal,true);
+                reason="当前是分张的，备选按合并后的张数列出。";
+            Label(card,reason,20,41,530,24,12,Mute);
+            Right(card,"当前",190,68,110,24,12,Mute);
             if(peer!=null){
-                Right(card,title,310,68,116,24,13,Ice,true);
-                Right(card,"当前减备选",433,68,119,24,13,Mute);
+                Right(card,title,310,68,116,24,12,Mute);
+                Right(card,"换过去",434,68,112,24,12,Mute);
             }
-            int y=94;
-            Action<string,Func<ConstructionCost,double>> row=(label,get)=>{
-                double a=get(current);
-                if((y-94)%44==0)Tile(card,10,y,550,22,Strip);
-                Label(card,label,16,y,170,22,13,Mute);
-                Right(card,double.IsNaN(a)?"不可用":a.ToString("0.###"),187,y,116,22,13,Teal);
-                if(peer!=null){
-                    double b=get(peer);
-                    Right(card,double.IsNaN(b)?"不可用":b.ToString("0.###"),310,y,116,22,13,Ice);
-                    Right(card,double.IsNaN(a-b)?"—":(a-b).ToString("+0.###;-0.###;0"),433,y,119,22,13,Mute);
-                }
-                y+=22;
-            };
-            row("占地 / 格",c=>c.Area);row("件数",c=>c.Parts);
-            row("页数",c=>c.Pages);row("最大单页 / 件",c=>c.Largest);
-            row("设备功率 / MW",c=>c.Power);row("含辅助物流 / MW",c=>c.TotalMW);
-            row("折算原矿 / 分",c=>c.Raw);row("外料种类",c=>c.Inputs);row("外料合计 / 分",c=>c.Feed);
-            row("物流塔",c=>c.Towers);row("已设货槽",c=>c.Slots);row("外接带口",c=>c.Ports);
-            row("同星运输机",c=>c.NoDrone?double.NaN:c.Drones);row("配送运输机",c=>c.Couriers);
-            row("运输船 · 10 光年",c=>c.NoWarp?double.NaN:c.Ships);
-            row("翘曲器 / 分",c=>c.NoWarp?double.NaN:c.Warpers);
-            row("高架带段",c=>c.Raised);row("带内转弯",c=>c.Bends);row("走带罚分 · 越低越好",c=>c.Readability*1000);
-            Label(card,"满供模拟达标。物流按满载往返估算，功率按满负荷与同时充电估算。",16,517,538,30,13,Mute);
+            for(int i=0;i<rows.Count;i++){
+                float y=94+24*i;
+                double a=rows[i].Value(current);
+                if(i%2==0)Round(card,12,y,546,24,C(0x203650,.5f),5);
+                Label(card,rows[i].Key,20,y,170,24,13,Ice);
+                Right(card,double.IsNaN(a)?"用不了":a.ToString("0.##"),190,y,110,24,13,Ice);
+                if(peer==null)continue;
+                double b=rows[i].Value(peer);
+                Right(card,double.IsNaN(b)?"用不了":b.ToString("0.##"),310,y,116,24,13,Ice);
+                // All of these are costs, so a drop is the good direction.
+                string change=double.IsNaN(b-a)?"":Math.Abs(b-a)<.005?"一样":(b-a).ToString("+0.##;-0.##");
+                Right(card,change,434,y,112,24,13,change=="一样"||change==""?Ghost:b<a?Teal:Gold);
+            }
+            float bottom=height-58;
             if(peers.Length>0){
-                ButtonAt(card,"‹",16,560,40,33,()=>ShowAlternatives((index+peers.Length-1)%peers.Length));
-                Center(card,"备选 "+(index+1)+" / "+peers.Length,58,560,113,33,14,Ice);
-                ButtonAt(card,"›",173,560,40,33,()=>ShowAlternatives((index+1)%peers.Length));
-                if(merged||preset>=0)ButtonAt(card,"切换至"+title,408,560,146,33,()=>{
+                if(peers.Length>1){
+                    ButtonAt(card,"‹",20,bottom,38,34,()=>ShowAlternatives((index+peers.Length-1)%peers.Length));
+                    Center(card,"备选 "+(index+1)+" / "+peers.Length,60,bottom,106,34,13,Ice);
+                    ButtonAt(card,"›",168,bottom,38,34,()=>ShowAlternatives((index+1)%peers.Length));
+                }
+                if(merged||preset>=0)ButtonAt(card,"换成"+title,400,bottom,150,34,()=>{
                     CloseFlyout();
                     if(result!=lineUi.Displayed||!HasAlternatives)return;
                     if(merged)SwitchPreviewPages();
                     else PickWeights(preset);
-                },1,14);
-                else Right(card,"此项仅供参考",350,560,204,33,13,Mute);
-            }else Label(card,"本次搜索没有其他非劣候选。",16,560,430,33,13,Mute);
+                },2,14);
+                else Right(card,"这一份只供参考",350,bottom,200,34,13,Mute);
+            }else Label(card,"没有更好的备选，当前这份各方面都不输。",20,bottom,530,34,13,Mute);
         }
         static string SplitSummary(AutoPlan.Result r){
             var q=r.Pick;
             if(q.ReducedPages){
-                if(q.Level.Count==1)return q.BeltCopies?"整图可一次铺设，分路进料":"整图可一次铺设，中间品走线内传送带";
-                int cap=ChainSheets.PasteBudget(r.Equipment);
-                return (q.Parts>cap?"单张限 "+cap+" 件":"场地或接线限制")+"，合为 "+q.Level.Count+" 张";
+                if(q.Level.Count==1)return "整张图能一次放下，"+(q.BeltCopies?"各路分别进料":q.Grouped?"各段靠物流塔互相送料":"零件走图里的传送带");
+                int cap=q.Grouped?ChainSheets.SheetBudget(r.Equipment):ChainSheets.PasteBudget(r.Equipment);
+                return (q.Parts>cap?"一张最多 "+cap+" 件":r.Equipment.Zone!=null?"这个纬度一张放不下":"受场地或接线限制")+"，合成 "+q.Level.Count+" 张";
             }
-            return (r.SplitReason==""?"":r.SplitReason+"，")+"拆为 "+q.Layouts.Pages.Count+(q.BeltCopies?" 页独立产线":" 页塔模块");
+            return (r.SplitReason==""?"":r.SplitReason+"，")+"拆成 "+q.Layouts.Pages.Count+(q.BeltCopies?" 张，每张都是一条完整的产线":" 张，用物流塔互相送料");
         }
         string SelectionReason(ChainSheets q,double goal){
             var r=lineUi.Displayed;var s=r.Equipment;
-            if(q.IsMatrix)return "紧凑矩阵 · 共享直带 "+q.Paired+" 条，直连 "+q.Linked+" 处，喷涂机 "+q.Coaters+" 台";
-            if(q.IsSeam)return lineUi.FormMode==5?"矩阵未胜出，已压紧原图并保留直连":"已压紧原图，保留机间直连";
-            if(lineUi.FormMode==5)return "矩阵未同时满足紧凑度和供料要求，已保留原布局";
+            if(q.IsMatrix){
+                var links=new[]{q.Paired>0?"共用传送带 "+q.Paired+" 条":"",q.Linked>0?"机器直接相连 "+q.Linked+" 处":"",
+                    q.Coaters>0?"喷涂机 "+q.Coaters+" 台":""}.Where(t=>t!="").ToArray();
+                return "用紧凑矩阵排布"+(links.Length>0?"，"+string.Join("，",links):"");
+            }
+            if(q.IsSeam)return lineUi.FormMode==5?"用紧凑矩阵不划算，已把原来的布局压紧":"已把布局压紧，机器直接相连";
+            if(lineUi.FormMode==5)return "紧凑矩阵放不下或供料不够，保留了原布局";
             bool same=referenceMetrics.HasValue&&referenceProduct==lineUi.Product&&Math.Abs(goal-referenceRate)<1e-8;
             if(r.CoatedAlternativeRaw>0 && q.Coaters==0)
-                return "按当前权重选用无喷涂工艺，原矿当量 "+Num(q.Raw)+"，喷涂备选 "+Num(r.CoatedAlternativeRaw);
+                return "这次不喷涂更合适，每分钟耗原矿 "+Num(q.Raw)+"，喷涂要 "+Num(r.CoatedAlternativeRaw);
             if(same&&WeightIndex==2&&q.Power<referenceMetrics.Value.Power&&referenceMachines!=Machines(q))
-                return "换用低功耗设备，生产功率降低 "+Num(referenceMetrics.Value.Power-q.Power)+" MW";
+                return "换了更省电的设备，少用 "+Num(referenceMetrics.Value.Power-q.Power)+" MW";
             if(s.Spray==1&&q.Bottles>0&&lineUi.PreviewModel.Chain!=null){
                 int count=lineUi.PreviewModel.Chain.Steps.Count(n=>n.Recipe!=null&&s.Applies(n.Recipe));
                 if(count>0){
                     string saved=r.NoSprayRaw>q.Raw?"省原矿 "+(1-q.Raw/r.NoSprayRaw).ToString("P1")+"，":"";
-                    return count+" 道工序"+(s.Grade==3?"三级":s.Grade==2?"二级":"一级")+"增产，"+saved+"耗药 "+Math.Round(q.Bottles,1).ToString("0.#")+" 瓶/分";
+                    return count+" 道工序喷"+(s.Grade==3?"三级":s.Grade==2?"二级":"一级")+"增产剂，"+saved+"每分钟用 "+Math.Round(q.Bottles,1).ToString("0.#")+" 瓶";
                 }
             }
             if(q.Modular)return SplitSummary(r);
             if(same&&WeightIndex==1&&q.Area<referenceMetrics.Value.Area)
-                return "紧凑布局节省 "+Num(referenceMetrics.Value.Area-q.Area)+" 格";
+                return "排得更紧，省了 "+Num(referenceMetrics.Value.Area-q.Area)+" 格";
             return "";
         }
         string Comparison(ChainSheets q,double goal){
             if(!referenceMetrics.HasValue||referenceProduct!=lineUi.Product||Math.Abs(goal-referenceRate)>1e-8)
-                return "成品设备 "+q.Units[lineUi.Product].Count+" 台    ·    原料 "+q.NetInlets.Count+" 种    ·    传送带 "+Stock.Belts.Sum(id=>q.BillCount(id))+" 件";
+                return "";
             var v=referenceMetrics.Value;
-            Func<double,string> delta=x=>x.ToString("+0.##;-0.##;0");
-            return "较"+referenceName+"   "+delta(q.Area-v.Area)+" 格   "+delta(q.Parts-v.Parts)+" 件   "+
-                "设备 "+delta(q.Power-v.Power)+" MW   "+delta(q.Raw-v.Raw)+" 矿/分";
+            var changes=new List<string>();
+            Action<double,string,string> add=(x,name,unit)=>{
+                if(Math.Abs(x)>=.005)changes.Add(name+(x>0?"多 ":"少 ")+Num(Math.Round(Math.Abs(x),2))+" "+unit);
+            };
+            add(q.Area-v.Area,"占地","格");add(q.Parts-v.Parts,"用料","件");
+            add(q.Power-v.Power,"设备用电","MW");add(q.Raw-v.Raw,"原矿","/ 分");
+            return changes.Count==0?"和「"+referenceName+"」的结果一样":"比「"+referenceName+"」"+string.Join("，",changes.ToArray());
         }
     }
 }

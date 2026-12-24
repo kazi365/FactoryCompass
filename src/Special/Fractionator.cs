@@ -305,7 +305,7 @@ namespace FactoryCompass
             string dockInfo = (one.Docks > 0 ? (s.Dock == 1 ? "行星" : "星际") + "物流塔 ×" + one.Docks + "。" : "")
                 + one.Inlet + "进氢、" + one.Outlet + "出重氢。";
             string sprayInfo = useSpray ? one.DrugInlet + "进药，" + (s.SelfSpray ? "内置自喷环，" : "") + s.Name(one.Drug) + "约 " + Math.Ceiling(one.Bottles) + " 瓶/分。" : "";
-            bp.desc = ChainSheets.Latitude(bp.dragBoxSize_y) + "。" + TowerHint(bp) + "分馏塔 ×" + totalUnits + "（" + loops + " 组循环，" + loopStack + " 叠）。" + dockInfo + sprayInfo + "优先回流防卡死，接电通氢即可运行。";
+            bp.desc = SiteHint(bp, s) + "分馏塔 ×" + totalUnits + "（" + loops + " 组循环，" + loopStack + " 叠）。" + dockInfo + sprayInfo + "优先回流防卡死，接电通氢即可运行。";
             if (bp.desc.Length > 185)
                 bp.desc = bp.desc.Substring(0, 184) + "…";
 

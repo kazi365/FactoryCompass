@@ -4,6 +4,7 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
+using Color=System.Int32;
 
 namespace FactoryCompass {
   /*Source13*/
@@ -23,6 +24,7 @@ namespace FactoryCompass {
     }
     class Transform {
       internal Action click; internal string label; internal int x,y,w,h;
+      internal List<MenuEntry> menu;
       internal Transform sizeDelta {get{return new Transform{x=w,y=h};}}
       internal int x2 {get{return x+w;}} internal int y2 {get{return y+h;}}
       internal List<RectTransform> children=new List<RectTransform>();
@@ -47,12 +49,12 @@ namespace FactoryCompass {
       Test(r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x2<=host.w&&r.y2<=host.h,"Bounds: "+r+" at "+host);
       host.children.Add(r);return r;
     }
-    const int Ghost=0,Strip=1,Ink=2,LineC=3,Teal=4,Panel=5,Blue=6,Ice=7,CyanLine=8,Gold=9,Mute=10,Selected=11,AmberBg=12,AmberLine=13,Side=14;
+    const int Ghost=0,Strip=1,Ink=2,LineC=3,Teal=4,Panel=5,Blue=6,Ice=7,CyanLine=8,Gold=9,Mute=10,Selected=11,AmberBg=12,AmberLine=13,Side=14,NoEdge=15;
     enum ERecipeType{Assemble,Smelt,Research,Chemical}
     enum TextAnchor{MiddleLeft}
     enum Page{Calc,Enlarge,Ports,Facilities,SuiteBill,Goals}
     Page page=Page.Goals;
-    bool MallGoals=true,Broad=true;
+    bool MallGoals=true,Broad=true,Roomy=true;
     class LineUi{
       public bool Seconds=false,HideRoute=false,WideRoute=false,BeltOnly=false,SenderDispatch=false;
       public int RouteTab=0,StationMode=0,DockSide=0,DeliveryMetres=30;
@@ -77,6 +79,12 @@ namespace FactoryCompass {
     void Right(Transform p,string s,float x,float y,float w,float h,int size,int color){Box(p,s,x,y,w,h);}
     void Center(Transform p,string s,float x,float y,float w,float h,int size,int color,bool bold=false){Box(p,s,x,y,w,h);}
     void Icon(Transform p,int id,float x,float y,float n){Box(p,"icon",x,y,n,n);}
+    void Stroke(params object[] line){}
+    RectTransform LatitudeSelector(Transform host,float x,float y,float w,float h){return Box(host,"latitude",x,y,w,h);}
+    string ReachText(List<Blueprint> pages){return "";}
+    class Ground {public int Index=0;public string Name="";}
+    Ground NextZone(string issue){return null;}
+    void ChooseSite(int site){}
     void ActionOn(Transform target,Action callback){target.click=callback;}
     void HintOn(Transform target,string s){}
     void TabStrip(Transform p,float x,float y,float w,float h,string[] tabs,int current,Action<int> change){Box(p,"tabs",x,y,w,h);}
@@ -99,6 +107,7 @@ namespace FactoryCompass {
       if(caption=="按库存"||caption=="按产量"){
         Test(w-10-26>=caption.Length*14,"Target type would wrap");
         Test(h-2>=17,"Target type has too little height inside selector");
+        r.menu=items();
       }
       if(items!=null&&host==body)menus.Add(r.y,items());
       if(y==42&&host!=body){
@@ -154,6 +163,7 @@ namespace FactoryCompass {
       public Dictionary<int,InletKind> ShopPorts=new Dictionary<int,InletKind>();
       public int ShopDock=0;
       public Layouts Layouts=new Layouts(); public bool TowerIn=true,Bots=false;
+      public double TotalMW=90;
       public Dictionary<int,List<int>> Units=ids.Take(5).ToDictionary(i=>i,i=>new List<int>{i});
       public int Area=8400,Parts=2400,Missing=2400,Docks=12;
       public List<string> Constraints=new List<string>();public Trial Trial=new Trial();
@@ -171,7 +181,7 @@ namespace FactoryCompass {
     int StorageDepth(){return 2;}int StackFor(int id){return 100;}
     void EditShelf(RectTransform a,int id){}
     string PasteBlock(Entry e){return "";}
-    void SaveShop(){}bool TryBeginJob(bool show){return false;}
+    void SaveShop(){}bool TryBeginJob(bool show=true){return false;}void BuildJob(){}const string HandTip="";
     void PreviewPage(Blueprint bp){}void OpenLarge(Blueprint bp){}
     void PaintPlan(Transform host,Blueprint bp,int x,int y,int w,int h,bool b){Box(host,"map",x,y,w,h);}
     void Go(Page p){}void Top(string s){}
@@ -207,6 +217,11 @@ namespace FactoryCompass {
     void ChangeKind(ProductionTarget t,bool inventory){workspace.SetKind(t,inventory,true);}
     bool showWeights=false,editingWeights=false;
     void WeightControls(){Test(showWeights||!editingWeights,"weights");}
+    void OpenWeights(){}
+    string LineInlet(){return "带头";}
+    string FacilityPower(Sheets q,bool total=true){return "生产设备 90 MW";}
+    void BuildStatus(Sheets q,int x,int y,int width){Box(body,"build status",x,y,width,24);}
+    static string RouteUse(int id,string recipe,int[] uses){return recipe;}
     void ToggleUnit(){}void Schedule(){}void SprayControls(){}
     /*Source14*/
     /*Source15*/
@@ -228,7 +243,7 @@ namespace FactoryCompass {
     void Header(string title){
       int width=WorkWidth;
                   Round(body,20,13,78,33,Strip,6);
-            Title(body,"生产规划",115,8,220,42,23);
+            Title(body,"生产规划",114,8,137,42,23);
             Tile(body,20,57,width-40,1,LineC);
     }
     // Draw the production widgets and the real shop route with a synthetic
@@ -285,6 +300,7 @@ namespace FactoryCompass {
     /*Source20*/
     /*Source22*/
     /*Source23*/
+    /*Source24*/
     Dictionary<int,int> shopPorts=new Dictionary<int,int>();
     List<MenuEntry> portItems;
     int shopMode=0;
@@ -403,7 +419,7 @@ namespace FactoryCompass {
           var rows=inset.Find("production-targets");
           var cells=rows.Find("Viewport").children.Select(c=>c.Find("Round")).ToList();
           Test(cells.Count(c=>c.children.Any(t=>t.label.Contains("独立生产")))==2,"both pair rows show independent production");
-          Test(cells.Last().children.Any(t=>t.label.Contains("超市不支持")),"unsupported shelf explains reason");
+          Test(cells.Last().Find("Selector").menu.Any(m=>m.title.Contains("超市暂不支持此成品")&&m.apply==null),"unsupported shelf explains reason");
           Test(rows.y2+panel.y+inset.y+4<=256,"fourth row overlaps rate field or inventory controls");
           var editor=body.Find(inventory?"箱上限":"options");
           Test(editor.y==257&&editor.h==39&&body.Find("供料预设").y==301&&body.Find("设备等级").y==333,
@@ -427,8 +443,8 @@ namespace FactoryCompass {
       int before=updates;accessItems[5].apply();
       Test(updates==before+1&&workspace.Feed==SupplyPreset.Planet,"shop preset callback");
       shopResult.Stock.Dock=2;
-      foreach(string caption in new[]{"星际塔 × 12","配送箱","带头","接入方式"}){
-        shop.children.Clear();InletHeader(shop,shop.w,caption=="接入方式"?-1:4,true);
+      foreach(string caption in new[]{"星际塔 × 12","配送箱","带头","进料方式"}){
+        shop.children.Clear();InletHeader(shop,shop.w,caption=="进料方式"?-1:4,true);
         Test(accessLabel==caption,"actual transport "+caption);
         sheets.Bots=sheets.TowerIn;sheets.TowerIn=false;
       }
@@ -482,13 +498,13 @@ namespace FactoryCompass {
             Test(amount.w>=amount.label.Sum(c=>c>127?12:7),"batch unit wraps");
           }
           var first=cells.First();
-          first.Find("自").click();
+          first.Find("自动").click();
           Test(portItems[0].title.Contains("行星塔")&&portItems.Count==6,"current physical inlet and choices");
           var item=ids[5];
           foreach(int k in new[]{1,2,3}){portItems[k+1].apply();Test(shopPorts[item]==k,"per-item channel callback");}
           portItems[1].apply();Test(shopPorts.Count==0,"restore automatic channel");
           portItems.Last().apply();Test(!isOutside&&changed==item,"self-supply from port menu");
-          boxesAllowed=false;cells.Last().Find("自").click();
+          boxesAllowed=false;cells.Last().Find("自动").click();
           Test(portItems[3].apply==null&&portItems.Last().apply==null,"delivery and self-supply restrictions");
           boxesAllowed=true;
           var list=rows.Find("Viewport").children;

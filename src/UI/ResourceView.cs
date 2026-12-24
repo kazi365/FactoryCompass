@@ -12,7 +12,6 @@ namespace FactoryCompass {
 
         OreSource oreSource;
         Report oreHistory;
-        string oreTime="";
 
         // This is a rate check for an ordinary steel line. Never infer how
         // much of a planet's ore reaches the selected blueprint from totals.
@@ -32,14 +31,14 @@ namespace FactoryCompass {
             var q=lineUi.Displayed.Pick;
             var stock=lineUi.Displayed.Equipment;
             double need=q.NetInlets[GameIds.IronOre];
-            string demand="铁矿需 "+CompactRate(need)+"/分";
+            string demand="铁矿每分钟要 "+CompactRate(need);
             double per=CurrentPointRate();
-            string points=per>0?"    ·    满电小矿机需覆盖 "+OreSource.Points(need,per):"";
+            string points=per>0?"，小矿机要覆盖 "+OreSource.Points(need,per)+" 个矿点":"";
             var iron=lineUi.PreviewModel.Chain.Nodes[GameIds.IronIngot];
             if(iron.Recipe!=null&&iron.Recipe.In.Length==1&&iron.Recipe.In[0]==GameIds.IronOre&&iron.Gain>0){
                 double full=q.Capacity[GameIds.IronIngot]*iron.Recipe.Qty[0]/iron.Recipe.Amount(iron.Id)/iron.Gain;
-                demand+="    ·    "+q.Units[iron.Id].Count+" 座铁块炉全开 "+CompactRate(full)+"/分";
-                if(per>0)points+=" / "+OreSource.Points(full,per);
+                // Furnaces are whole machines, so they can draw more than the target needs.
+                if(full>need+.5)points+="。"+q.Units[iron.Id].Count+" 座铁块炉全开要 "+CompactRate(full)+(per>0?"（"+OreSource.Points(full,per)+" 个矿点）":"");
             }
             double belt=double.MaxValue;
             int lanes=0;
@@ -60,16 +59,15 @@ namespace FactoryCompass {
                 }else if(b.filterId==GameIds.IronIngot&&
                     (ingotArm==null||ArmTransport.Rate(stock,b)<ArmTransport.Rate(stock,ingotArm)))ingotArm=b;
             }
-            string speed=lanes>0?"矿带 "+lanes+" 路，最慢 "+CompactRate(belt/60)+"/秒":"";
-            speed+=ArmNote("进矿",oreArm,stock)+ArmNote("铁块",ingotArm,stock);
+            string speed=lanes>0?"每秒最多：矿带 "+CompactRate(belt/60)+(lanes>1?"（"+lanes+" 路，各自计算）":""):"每秒最多：";
+            speed+=ArmNote("取矿分拣器",oreArm,stock)+ArmNote("取铁块分拣器",ingotArm,stock);
             Tile(map,12,top,711,1,LineC);
-            Label(map,demand+points+(per>0?" 点":""),16,top+2,698,22,12,Ice);
-            Label(map,speed,16,top+23,698,22,12,Blue);
+            Label(map,demand+points,16,top+2,698,22,12,Ice);
+            Label(map,speed,16,top+23,698,22,12,Mute);
         }
 
         static string ArmNote(string material,BlueprintBuilding arm,Stock stock){
-            return arm==null?"":"    ·    "+material+"最慢单爪 "+ArmTransport.Span(arm)+" 格 "+
-                CompactRate(ArmTransport.Rate(stock,arm)/60)+"/秒";
+            return arm==null?"":"，"+material+" "+CompactRate(ArmTransport.Rate(stock,arm)/60)+"（跨 "+ArmTransport.Span(arm)+" 格）";
         }
 
         // The selected port and entered rates belong to this preview only.
@@ -130,32 +128,30 @@ namespace FactoryCompass {
             bool solid=LDB.veins.dataArray.Any(v=>v!=null&&v.MiningItem==item&&(EVeinType)v.ID!=EVeinType.Oil);
             oreSource=here==null||!solid?null:ResourceSurveyLive.ReadOre(here,item,GameMain.history.miningSpeedScale);
             oreHistory=here!=null&&here.factory!=null&&Stats(here.factory)!=null?Measure(here.factory,item):null;
-            oreTime=DateTime.Now.ToString("HH:mm:ss");
             Dirty();
         }
 
         static string SupplyResult(SupplyTrial.Estimate e){
-            string status="预计 "+CompactRate(e.Rate)+" / 目标 "+CompactRate(e.Target)+" 件/分";
-            if(e.Met)status+="\n预计达标，末端可间歇待料。";
+            string status="每分钟能产 "+CompactRate(e.Rate)+" 件，目标是 "+CompactRate(e.Target)+" 件";
+            if(e.Met)status+="\n能达到目标，偶尔等料属于正常。";
             else if(e.Waiting>0)
-                status+="\n"+World.Name(e.Stage)+"工序 "+e.Waiting+" 台待料\n缺 "+World.Name(e.Missing)+
-                    (e.Shortfall>1e-7?" "+CompactRate(e.Shortfall)+"/分":"");
-            else status+="\n检查进带、分拣器跨距和出货。";
-            if(e.SideBlocked)status+="\n副产物出口有积压。";
-            else if(e.OverCapacity)status+="\n已按各路带宽限流。";
-            else if(e.Seconds==21600)status+="\n已复核 6 小时供料。";
+                status+="\n缺"+World.Name(e.Missing)+(e.Shortfall>1e-7?"，每分钟差 "+CompactRate(e.Shortfall)+" 件":"")+
+                    "，"+World.Name(e.Stage)+"有 "+e.Waiting+" 台在等料。";
+            else status+="\n原料够，卡在传送带、分拣器或出货上。";
+            if(e.SideBlocked)status+="\n副产物出口会堵住。";
+            else if(e.OverCapacity)status+="\n填的数超过带速，已按带速算。";
             return status;
         }
 
         void ApplySupplyTarget(SupplyRun run,Text result){
             if(!CheckingSupply()||run==null||run!=supplyRun||run.Canceled)return;
-            if(!run.Ready){run.Replan=true;result.text="试算完毕后按实供重算…";return;}
+            if(!run.Ready){run.Replan=true;result.text="算完就按这个产量重新规划…";return;}
             if(run.Answer==null)return;
             var e=run.Answer;
             if(e.Suggested>=e.Target){
-                result.text=e.SideBlocked?"请检查副产物出口。":"预计达到原目标，无需调低。";return;
+                result.text=e.SideBlocked?"产量够，但副产物出口会堵住。":"能达到原目标，不用调低。";return;
             }
-            if(e.Suggested<1e-6){result.text="预计产出过低，请补足原料后再重算。";return;}
+            if(e.Suggested<1e-6){result.text="这样几乎产不出东西，先补足原料。";return;}
             // Only the production rate changes. The editor owns conversion
             // to items/second, validation and invalidation of the old plan.
             rateField.text=RateInput.Show(e.Suggested,lineUi.Seconds);
@@ -193,68 +189,48 @@ namespace FactoryCompass {
             }
             foreach(var pair in labels)
                 if(pair.Value)pair.Value.text=DeliveryValue(pair.Key);
-            if(rates.Count!=supplyFields.Count){result.text="请输入非负到带量或算式，断料填 0。";return;}
-            if(rates.Count==0){result.text="填写一项或多项实际到带量。\n未填的进料口按充足供料试算。";return;}
-            result.text="按带速和分拣器跨距试算中…";
+            if(rates.Count!=supplyFields.Count){result.text="请填 0 或更大的数，也可以写算式。";return;}
+            if(rates.Count==0){result.text="填好任意一种原料后，这里显示能产多少。";return;}
+            result.text="正在算…";
             supplyRun=new SupplyRun();
             StartCoroutine(DeliverSupply(supplyRun,supplyTrial,rates,result));
         }
 
         string DeliveryValue(SupplyTrial.Port port){
             string text;double amount;
-            if(!supplyFields.TryGetValue(port,out text))return "—";
-            return Expression.Try(text,out amount)&&amount>=0?CompactRate(amount):"请检查";
+            if(!supplyFields.TryGetValue(port,out text))return "够用";
+            return Expression.Try(text,out amount)&&amount>=0?CompactRate(amount)+"/分":"填错了";
         }
 
         void SupplyCheckPanel(RectTransform tree){
             var selected=supplyPort;
             int wide=(int)tree.sizeDelta.x-276;
             var trial=supplyTrial;
-            Label(tree,"到带量 / 分",12,46,96,30,14,Ice);
-            ButtonAt(tree,"刷新",103+wide,47,49,28,OpenSupplyCheck,1,12);
-            ButtonAt(tree,"清空",158+wide,47,49,28,()=>{supplyFields.Clear();Dirty();},0,12);
-            ButtonAt(tree,"返回",213+wide,47,50,28,()=>SupplyTab(1),0,12);
+            Title(tree,"实供试算",13,46,120,30,14);
+            ButtonAt(tree,"清空",147+wide,47,56,28,()=>{supplyFields.Clear();Dirty();},5,12);
+            ButtonAt(tree,"返回",208+wide,47,56,28,()=>SupplyTab(1),5,12);
+            Label(tree,"填上每种原料每分钟实际能送到多少，看产量会变成多少。没填的按够用算。",13,79,251+wide,42,12,Mute,
+                TextAnchor.MiddleLeft,false,true);
             var labels=new Dictionary<SupplyTrial.Port,Text>();
-            Rows(tree,"deliveries",11,83,254+wide,116,trial.Ports.Count,29,(row,i)=>{
+            Rows(tree,"deliveries",11,126,254+wide,116,trial.Ports.Count,29,(row,i)=>{
                 var port=trial.Ports[i];float w=row.sizeDelta.x;
-                var r=Round(row,0,0,w,27,port==selected?Selected:RowTone(i),4);
-                Icon(r,port.Item,4,3,20);
+                bool on=port==selected;
+                var r=Round(row,0,0,w,27,on?Selected:C(0x203650,.4f),5);
+                Icon(r,port.Item,6,3,20);
                 string lane=port.IsLane?"  第 "+port.Number+" 路":port.Count>1?"  合计":"";
-                Label(r,World.Name(port.Item)+lane,29,0,w-92,27,12,Ice);
-                labels[port]=Label(r,DeliveryValue(port),w-62,0,54,27,12,Teal,TextAnchor.MiddleRight);
+                Label(r,World.Name(port.Item)+lane,31,0,w-110,27,12,on?Teal:Ice);
+                labels[port]=Label(r,DeliveryValue(port),w-78,0,70,27,12,supplyFields.ContainsKey(port)?Ice:Mute,TextAnchor.MiddleRight);
                 ActionOn(r,()=>SelectDelivery(port));
             },false);
-            string demand=selected.IsLane?"带口标注 ":"目标需求 ";
-            Label(tree,demand+CompactRate(selected.Demand)+"/分"+(selected.Limit>0?
-                "   ·   带宽 "+CompactRate(selected.Limit)+"/分":""),13,202,251+wide,24,12,Blue);
-            string hint=selected.Count<=1?"本星产耗只作参考，请填写本线实收量。":
-                selected.IsLane?"黄圈为所选带口，按分路填会清除合计。":"按合计填会清除该原料的分路限量。";
-            Label(tree,hint,13,226,251+wide,23,12,Mute);
-            Tile(tree,13,253,251+wide,1,LineC);
-            if(oreSource!=null){
-                var a=oreSource;
-                double per=CurrentPointRate();
-                Label(tree,"普通矿机满电 "+CompactRate(per)+"/分/点，需 "+
-                    OreSource.Points(selected.Demand,per)+" 点",13,258,251+wide,22,12,Ice);
-                Label(tree,"小矿机 "+a.Miners+" 台，大矿机 "+a.Advanced+" 台，估采 "+CompactRate(a.Extraction)+"/分",
-                    13,280,251+wide,22,12,Ice);
-                Label(tree,"小矿机直出约 "+CompactRate(a.DirectRate)+"/分"+
-                    (a.Limited>0?"，"+a.Limited+" 台带速不足":"，仅计首段"),13,302,251+wide,22,12,a.Limited>0?Gold:Mute);
-            }else{
-                Label(tree,"填每分钟送至带头的数量，可用算式。\n合流或分流后请分别核对实际带速。\n本星总量未扣其他线路分走的份额。",
-                    13,255,251+wide,69,12,Mute);
-            }
-            if(oreHistory!=null)
-                Label(tree,"本星近 1 分钟  产 "+CompactRate(oreHistory.Make)+"  耗 "+CompactRate(oreHistory.Use)+
-                    "   "+oreTime,13,323,251+wide,23,12,Blue);
-            else Label(tree,"暂无本星产耗记录，可直接输入。",13,323,251+wide,23,12,Mute);
-            Tile(tree,13,350,251+wide,1,LineC);
             string title=World.Name(selected.Item)+(selected.IsLane?" 第 "+selected.Number+" 路":selected.Count>1?" 合计":"");
-            Label(tree,title+" 实收 / 分",13,353,251+wide,24,13,Ice);
-            var result=Label(tree,"",14,440,248+wide,86,13,Blue);
+            Label(tree,title+"每分钟送到",13,252,150+wide,26,13,Ice);
+            Right(tree,"满产要 "+CompactRate(selected.Demand),143+wide,252,121,26,12,Mute);
+            var result=Label(tree,"",25,379,227+wide,72,13,Ice);
+            Round(tree,13,369,251+wide,92,Track,6);
+            result.transform.SetAsLastSibling();
             string initial;
             supplyFields.TryGetValue(selected,out initial);
-            var input=InputBox(14,382,177+wide,33,"如 180 或 6 × 30",initial??"",36,t=>{
+            var input=InputBox(14,282,177+wide,33,"如 180 或 6 × 30",initial??"",36,t=>{
                 if(!CheckingSupply()||trial!=supplyTrial||supplyPort!=selected)return;
                 if(String.IsNullOrWhiteSpace(t))supplyFields.Remove(selected);
                 else{
@@ -266,12 +242,30 @@ namespace FactoryCompass {
             });
             var frame=(RectTransform)input.transform.parent;
             frame.SetParent(tree,false);
-            frame.anchoredPosition=new Vector2(13,-381);
-            ButtonAt(tree,"清除",199+wide,382,64,33,()=>{input.text="";},0,13);
-            Label(tree,"自动试算，未填原料及喷涂用药按足量。",13,418,251+wide,23,12,Mute);
-            ButtonAt(tree,"按实供重算",14,531,248+wide,32,()=>ApplySupplyTarget(supplyRun,result),1,13);
-            Label(tree,"仅下调目标，保留单位与设备设置。",13,565,251+wide,26,12,Mute);
+            frame.anchoredPosition=new Vector2(13,-281);
+            ButtonAt(tree,"清除",199+wide,282,65,33,()=>{input.text="";},5,13);
+            string belts=selected.Limit>0?"这路传送带每分钟最多送 "+CompactRate(selected.Limit)+" 件。":"";
+            if(selected.Count>1)belts+=selected.IsLane?"黄圈是选中的带口。填了分路就不看合计。":"填了合计就不看分路。";
+            Label(tree,belts,13,319,251+wide,42,12,Mute,TextAnchor.MiddleLeft,false,true);
+            HintOn(ButtonAt(tree,"按这个产量重新规划",13,469,251+wide,32,()=>ApplySupplyTarget(supplyRun,result),0,13),
+                "只把目标产量调低到能做到的数，其他设置不变");
+            Label(tree,DeliveryFacts(selected),13,508,251+wide,80,12,Mute,TextAnchor.UpperLeft,false,true);
             UpdateDelivery(result,labels);
+        }
+        // Planet figures are only a reference. Other lines may take a share.
+        string DeliveryFacts(SupplyTrial.Port port){
+            string text="";
+            if(oreHistory!=null&&oreHistory.Make+oreHistory.Use>0)
+                text="参考：本星近 1 分钟产 "+CompactRate(oreHistory.Make)+"，耗 "+CompactRate(oreHistory.Use)+"。";
+            if(oreSource==null)return text;
+            double per=CurrentPointRate();
+            if(text!="")text+="\n";
+            string rigs=string.Join("、",new[]{oreSource.Miners>0?"小矿机 "+oreSource.Miners+" 台":"",
+                oreSource.Advanced>0?"大矿机 "+oreSource.Advanced+" 台":""}.Where(s=>s!="").ToArray());
+            text+=rigs==""?"本星还没有矿机在采它。":"本星有"+rigs+"，每分钟约采 "+CompactRate(oreSource.Extraction)+
+                (oreSource.Limited>0?"，其中 "+oreSource.Limited+" 台被带速限制":"")+"。";
+            if(per>0)text+="满产要覆盖 "+OreSource.Points(port.Demand,per)+" 个矿点。";
+            return text;
         }
 
         bool SurveyCurrent(){
@@ -312,29 +306,29 @@ namespace FactoryCompass {
             if(a.Nodes>0){
                 string reserve=a.Ore>=100000000?Num(a.Ore/100000000.0)+"亿":
                     a.Ore>=10000?Num(a.Ore/10000.0)+"万":a.Ore.ToString();
-                return (a.Infinite?"无限矿":"余矿 "+reserve)+(a.GasGiants>0?" + 气源":"");
+                return (a.Infinite?"储量无限":"还剩 "+reserve)+(a.GasGiants>0?"，气态行星也有":"");
             }
-            if(a.Oceans>0)return "海洋液源";
-            if(a.GasGiants>0)return "轨道气源";
-            return "未发现";
+            if(a.Oceans>0)return "海洋，水泵 "+a.Pumps+" 台";
+            if(a.GasGiants>0)return "气态行星，采集器 "+a.Collectors+" 台";
+            return "没有发现";
         }
 
         static HintInfo ResourceHint(ResourceAmount a,double need){
-            var info=new HintInfo{Item=a.Item,Title=World.Name(a.Item),Status="每分"};
-            info.Add("规划需求",Num(need));
-            info.Add("在采估算",Num(a.Rate));
-            info.Add(a.Rate>=need?"余量":"缺口",Num(Math.Abs(a.Balance(need))));
+            var info=new HintInfo{Item=a.Item,Title=World.Name(a.Item),Status="每分钟"};
+            if(need>0)info.Add("规划要用",Num(need));
+            info.Add("现在约采",Num(a.Rate));
+            if(need>0)info.Add(a.Rate>=need?"多出":"还差",Num(Math.Abs(a.Balance(need))));
             if(a.Nodes>0){
                 info.Add(a.Oil?"油井":"小矿机 / 大矿机",a.Oil?a.Wells.ToString():a.Miners+" / "+a.Advanced);
                 info.Add(a.Oil?"自然涌量 / 分":"剩余储量",a.Oil?Num(a.OilFlow):a.Infinite?"无限":a.Ore.ToString());
-                info.Add("已覆盖 / 总点数",a.Covered+" / "+a.Nodes);
-                if(!a.Oil)info.Add("未覆盖储量",a.Infinite&&a.FreeNodes>0?"无限":a.UncoveredOre.ToString());
-                info.Add("可增采 / 分",Num(a.Potential));
-                info.Action="按普通设备满电、每点覆盖一次估算";
+                info.Add("在采 / 总矿点",a.Covered+" / "+a.Nodes);
+                if(!a.Oil)info.Add("没开采的储量",a.Infinite&&a.FreeNodes>0?"无限":a.UncoveredOre.ToString());
+                info.Add("还能多采 / 分",Num(a.Potential));
+                info.Action="按普通矿机满电、每点一台估算";
             }
-            if(a.Oceans>0)info.Add("液源星 / 水泵",a.Oceans+" / "+a.Pumps);
+            if(a.Oceans>0)info.Add("有海洋的星球 / 水泵",a.Oceans+" / "+a.Pumps);
             if(a.GasGiants>0){
-                info.Add("气源星 / 采集器",a.GasGiants+" / "+a.Collectors);
+                info.Add("气态行星 / 采集器",a.GasGiants+" / "+a.Collectors);
                 info.Add("气源基础量 / 分",Num(a.GasFlow));
             }
             return info;
@@ -356,9 +350,8 @@ namespace FactoryCompass {
                 }
                 return list;
             },0,255);
-            ButtonAt(tree,"刷新",151+wide,47,53,29,OpenResourceSurvey,1,12);
-            ButtonAt(tree,"返回",210+wide,47,54,29,()=>{surveySnapshot=null;Dirty();},0,12);
-            Label(tree,"已读 "+snapshot.Planets.Count+" / "+snapshot.PlanetCount+" 颗星球    ·    "+snapshot.TimeLabel,12,79,254,24,12,Blue);
+            ButtonAt(tree,"刷新",151+wide,47,54,29,OpenResourceSurvey,5,12);
+            ButtonAt(tree,"返回",210+wide,47,54,29,()=>{surveySnapshot=null;Dirty();},5,12);
             bool actual=HasLayout;
             var plan=actual||MallGoals?null:FeedPlan();
             var demand=actual?lineUi.Displayed.Pick.NetInlets:MallGoals&&shopResult!=null?
@@ -371,28 +364,28 @@ namespace FactoryCompass {
             }
             rows=rows.OrderByDescending(a=>a.Item==surveyFocus).ThenByDescending(a=>demand.ContainsKey(a.Item))
                 .ThenBy(a=>a.Balance(PlantBalance.At(demand,a.Item))).ThenBy(a=>a.Item).ToList();
-            Label(tree,(actual?"蓝图净需求":MallGoals?"超市进料":plan==null?"目标无效":"配方需求")+" · "+(local?"本星":"所选范围")+"在采估算 / 分",12,102,254,24,12,Ice);
-            Rows(tree,"resources",10,131,257+wide,365,rows.Count,90,(row,i)=>{
+            // Only resources this plan uses can be short. The rest just list what is there.
+            Label(tree,(rows.Any(a=>demand.ContainsKey(a.Item))?"这份规划要用的排在前面。":"")+"每分钟件数，按现有矿机和供电估算。",12,79,252+wide,36,12,Mute,
+                TextAnchor.MiddleLeft,false,true);
+            const int pitch=70;
+            Rows(tree,"resources",10,118,257+wide,428,rows.Count,pitch,(row,i)=>{
                 var a=rows[i];double need=PlantBalance.At(demand,a.Item),balance=a.Balance(need);
                 float w=row.sizeDelta.x;
-                var r=Round(row,0,0,w,85,RowTone(i),6);
-                r.GetComponent<Image>().raycastTarget=true;
-                Icon(r,a.Item,5,4,19);
-                Label(r,World.Name(a.Item),29,1,w-120,24,13,Ice);
-                Right(r,(balance<0?"缺口 ":"余量 ")+CompactRate(Math.Abs(balance)),w-93,1,85,24,12,balance<0?Gold:Teal);
-                Label(r,"需 "+CompactRate(need)+"    ·    在采 "+CompactRate(a.Rate),9,22,w-16,21,12,Blue);
-                Label(r,ReserveText(a)+(a.Nodes>0?"    未覆盖 "+a.FreeNodes+" 点":""),9,42,w-16,21,12,Mute);
-                string potential=a.Nodes>0?"可增采约 "+CompactRate(a.Potential)+"/分":"";
-                if(a.GasGiants>0)potential+="   轨道采集器 "+a.Collectors;
-                if(a.Oceans>0)potential="水泵 "+a.Pumps+" 台   ·   液源星 "+a.Oceans+" 颗";
-                Label(r,potential,9,62,w-16,21,12,Mute);
+                var r=Round(row,0,0,w,pitch-5,C(0x203650,.45f),6);
+                Icon(r,a.Item,6,4,19);
+                Label(r,World.Name(a.Item),30,2,w-140,22,13,Ice);
+                if(need>0)Right(r,balance<0?"还差 "+CompactRate(-balance):"够用，多 "+CompactRate(balance),w-108,2,99,22,12,balance<0?Gold:Teal);
+                int gear=a.Miners+a.Advanced+a.Wells+a.Pumps+a.Collectors;
+                Label(r,(need>0?"要用 "+CompactRate(need)+"，":"")+(a.Rate>0?"现在约采 "+CompactRate(a.Rate):gear>0?gear+" 台采集设备没在出货":"还没有开采"),9,23,w-18,20,12,need>0?Ice:Mute);
+                Label(r,ReserveText(a)+(a.FreeNodes>0?"，"+a.FreeNodes+" 个矿点没开采"+(a.Potential>0&&wide>60?"，约可多采 "+CompactRate(a.Potential):""):""),9,42,w-18,20,12,Mute);
                 DataHint(r,()=>ResourceHint(a,need));
             },false);
-            if(snapshot.Planets.Count==0||rows.Count==0)
-                Center(tree,"暂无可读资源\n请先解锁宇宙探索并在星图探测",10,224,256+wide,48,13,Mute);
-            Label(tree,"按供电、采速和库存快照估算\n余量未扣其他产线用量或运输损耗",12,501,253,48,12,Mute);
+            if(snapshot.Planets.Count==0||rows.Count==0){
+                Center(tree,"还没有资源数据",10,224,256+wide,30,14,Ice,true);
+                Center(tree,"先解锁宇宙探索，再到星图里探测星球",10,254,256+wide,26,12,Mute);
+            }
             Tile(tree,12,555,252+wide,1,LineC);
-            Label(tree,"仅统计已探测星球，悬停查看设备明细",12,560,253,30,12,Blue);
+            Label(tree,"已探测 "+snapshot.Planets.Count+" / "+snapshot.PlanetCount+" 颗星球，没扣其他产线的用量",12,560,253+wide,30,12,Mute);
             return true;
         }
     }

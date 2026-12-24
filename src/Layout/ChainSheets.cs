@@ -86,9 +86,12 @@ namespace FactoryCompass {
                 throw new InvalidOperationException("成品箱没有全部接通，请检查目标");
             Layout.Validate(bp);
             Layout.ValidatePowerClearance(bp);
+            if(s.SiteHeight>0&&!FitsPage(bp,s))
+                throw new SiteTooSmall(s.Zone==null?"超市高过场地，请减少建筑种类。":
+                    "超市放不进南北纬 "+s.Zone.Name+"，请减少建筑种类或换个纬度。");
             if(shop.HasMixedPorts){
-                if(!Layout.AccessibleEnds(bp)||!Layout.PasteClearance(bp))
-                    throw new InvalidOperationException("超市入口受阻，请更换接入方式");
+                if(!(Layout.AccessibleEnds(bp)||s.SiteHeight>0&&Layout.ShopEnds(bp))||!Layout.PasteClearance(bp))
+                    throw new InvalidOperationException("超市入口受阻，请更换进料方式");
                 InletPolicy.CheckStationAisles(bp);
             }
             string name=s.Name(finals[0].Id)+(finals.Count==1?"":"等 "+finals.Count+" 种");
@@ -96,7 +99,7 @@ namespace FactoryCompass {
             string supply=string.Join("、",draft.Strips[0].Feeds.Select(s.Name).ToArray());
             bool mixed=shop.ShopPorts.Values.Distinct().Count()>1;
             string mode=mixed?"逐项混接":shop.TowerIn?(shop.ShopDock==1?"行星塔":"星际塔"):shop.Bots?"配送箱":"传送带";
-            string description=Layout.TowerHint(bp)+ShopPlanner.FeedName(draft.Strips[0].Feeds)+" · "+mode+"    "+supply+"。"+
+            string description=Layout.TowerHint(bp,s)+ShopPlanner.FeedName(draft.Strips[0].Feeds)+" · "+mode+"    "+supply+"。"+
                 (shop.TowerIn?"设置对端供应并补充运输机。":"")+(shop.Bots?"设置供货箱并补充配送运输机。":"")+
                 (!shop.TowerIn&&!shop.Bots||shop.ShopPorts.ContainsValue(InletKind.Belt)?"按带头图标接入。":"")+
                 "接通电网，从两侧成品箱取货。";
@@ -104,7 +107,7 @@ namespace FactoryCompass {
             bp.desc=description.Length>186?description.Substring(0,185)+"…":description;
             if(source.Limit>0&&shop.Parts>source.Limit){
                 string message="整图 "+shop.Parts+" 件，当前蓝图上限 "+source.Limit+" 件。"+ShopPlanner.GroupAdvice;
-                if(shop.Docks>=ShopPlanner.TowerLimit)throw new ShopPlanner.PageLimit(message);
+                if(shop.Docks>ShopPlanner.PreviewTowers)throw new ShopPlanner.PageLimit(message);
                 shop.Constraints.Insert(0,message);
             }
             return shop;
@@ -234,21 +237,24 @@ namespace FactoryCompass {
                     double limit=IntegratedMall?ShopLaneRate(pieces,material):max;
                     if(needed>(limit>0?limit:max)+1e-7)Warn(k,s.Name(material)+" 可能超过单条带的运量");
                     if(!Bots||IntegratedMall&&HasMixedPorts&&ShopPorts[material]!=InletKind.Box)continue;
-                    var port=pieces.FirstOrDefault(b=>b.itemId==GameIds.Dispenser&&b.filterId==material&&b.parameters[1]==2);
-                    if(port==null)throw new InvalidOperationException("缺少 "+s.Name(material)+" 的需求箱。");
-                    var chest=port.inputObj;
-                    var outlets=arms.Where(a=>a.inputObj==chest).ToList();
-                    double unload=outlets.Sum(a=>ArmTransport.Rate(s,a));
+                    // A shop in several blocks has a demand box in each block
+                    // that uses the material. All of them get equal fleets.
+                    var ports=pieces.Where(b=>b.itemId==GameIds.Dispenser&&b.filterId==material&&b.parameters[1]==2)
+                        .Take(IntegratedMall?int.MaxValue:1).ToList();
+                    if(ports.Count==0)throw new InvalidOperationException("缺少 "+s.Name(material)+" 的需求箱。");
+                    var taps=ports.Select(p=>arms.Where(a=>a.inputObj==p.inputObj).ToList()).ToList();
+                    double unload=taps.Sum(t=>t.Sum(a=>ArmTransport.Rate(s,a)));
                     if(unload+1e-7<needed)Warn(k,s.Name(material)+" 需求箱出料较慢");
                     if(s.ExternalSender && !Units.ContainsKey(material)){
                         advice.Add(s.Name(material)+"由图外送");
                     }else if(Dispatch.Contains(material)){
                         advice.Add(s.Name(material)+"×0");
                     }else{
-                        double load=DepotLoad(pieces,s,material,needed,outlets);
+                        double load=taps.Count==1?DepotLoad(pieces,s,material,needed,taps[0]):
+                            taps.Max(t=>DepotLoad(pieces,s,material,needed*t.Sum(a=>ArmTransport.Rate(s,a))/Math.Max(1e-9,unload),t));
                         int take=IntegratedMall&&HasMixedPorts?BoxSupplies[material].Count:Fleet(k,material,load,false,s);
-                        advice.Add(s.Name(material)+"×"+take);
-                        Couriers+=take;
+                        advice.Add(s.Name(material)+(ports.Count==1?"×":"各×")+take);
+                        Couriers+=take*ports.Count;
                     }
                 }
                 if(Bots){

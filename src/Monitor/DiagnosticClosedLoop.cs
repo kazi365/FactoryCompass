@@ -57,7 +57,7 @@ namespace FactoryCompass {
                 if(gap<=0)continue;
                 lowest=Math.Min(lowest,net.consumerRatio);missing+=gap;n++;
             }
-            publish(n==0?null:new Diagnosis(Fault.Grid,0,0,n,missing*60/1000000,"最低满足率 "+lowest.ToString("P1")));
+            publish(n==0?null:new Diagnosis(Fault.Grid,0,0,n,missing*60/1000000,(n>1?"最低满足率 ":"满足率 ")+lowest.ToString("P1")));
         }
 
         // AssemblerComponent.InternalUpdate and LabComponent.InternalUpdateAssemble
@@ -104,9 +104,9 @@ namespace FactoryCompass {
         // never as proof of a particular line's output or a broken belt.
         internal static Diagnosis Input(Fault kind,int entity,int item,int count,
             double made,double used,double nominalGap,double projectedGap){
-            if(used>made)return new Diagnosis(kind,entity,item,count,used-made,"本星净耗");
-            if(nominalGap>0)return new Diagnosis(kind,entity,item,count,nominalGap,"名义缺口");
-            if(projectedGap>0)return new Diagnosis(kind,entity,item,count,projectedGap,"按掉产估算");
+            if(used>made)return new Diagnosis(kind,entity,item,count,used-made,"本星差");
+            if(nominalGap>0)return new Diagnosis(kind,entity,item,count,nominalGap,"全开时缺");
+            if(projectedGap>0)return new Diagnosis(kind,entity,item,count,projectedGap,"估计缺");
             return new Diagnosis(kind,entity,item,count);
         }
         internal static Diagnosis Primary(IEnumerable<Diagnosis> symptoms){

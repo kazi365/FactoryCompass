@@ -15,9 +15,10 @@ function Get-WorkspaceCode([string]$file,[string]$begin,[string]$end){
 }
 $extract=@{
     Nav=Get-WorkspaceCode 'UI\View' 'void Go(Page next)' 'void StartHome()'
+    Overlay=Get-WorkspaceCode 'UI\StructureView' 'static bool Overlay(Page p)' '// Any two of these'
     Entry=Get-WorkspaceCode 'UI\ProductionTabs' 'void OpenProduction()' 'void ShopNavigation('
     ShopBar=Get-WorkspaceCode 'UI\ProductionTabs' 'void ShopNavigation(' '#end'
-    Site=Get-WorkspaceCode 'Monitor\Terrain' 'void FindSite()' 'void OpenTerrain('
+    Site=Get-WorkspaceCode 'Monitor\DirectBuild' 'void BuildJob()' '// A plan of several latitude bands'
     FeedMenu=Get-WorkspaceCode 'UI\ProductionControls' 'static string FeedName(' 'const int AccessWidth='
     Presets=Get-WorkspaceCode 'Mall\ShopRoute' 'static readonly string[] ShopLabels' 'IEnumerable<int> ShopModes('
     MenuEntry=Get-WorkspaceCode 'UI\HoverCards' 'sealed class MenuEntry' 'bool CloseFlyout('

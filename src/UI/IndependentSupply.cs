@@ -36,7 +36,7 @@ namespace FactoryCompass {
                 Label(cell,message,7,0,w-84,pitch-4,12,Gold);
                 var button=ButtonAt(cell,"设为外供",w-72,6,66,30,delegate{
                     if(AtWorkspace&&workspace.Accepts(ticket))supply(id);
-                },1,12);
+                },0,12);
                 HintOn(button,message);
             },false);
             return bottom-height;

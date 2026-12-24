@@ -176,7 +176,8 @@ public static partial class ChainTests {
                 A(failed,"tower slot or budget limit gives grouping advice");
             };
             s.Dock=count==8||count==12?1:2;
-            if(count>15){reject();continue;}
+            // Three stations hold 15 goods, a fourth one takes the sixteenth.
+            if(count>15){s.StationLimit=3;reject();s.StationLimit=ShopPlanner.TowerLimit;}
             foreach(int mode in new[]{0,1,2}){
                 s.Narrow=mode==1;s.SiteWidth=mode==2?200:0;
                 var r=build();var q=r.Layout;
@@ -184,16 +185,24 @@ public static partial class ChainTests {
                 Layout.Validate(bp);Layout.ValidatePowerClearance(bp);GridCheck(bp);TransportGraph(bp,q);
                 var ys=bp.buildings.Where(x=>Layout.Tower(x.itemId)).Select(x=>x.localOffset_y).OrderBy(y=>y).ToArray();
                 int pitch=s.Dock==1?(mode==0?12:18):(mode==0?24:28);
-                int towers=count<=10?2:3;
+                int towers=count<=10?2:count>15?4:3;
                 if(towers==2&&mode==0)pitch++;
-                A(ys.Length==towers&&ys.Select((y,i)=>y-pitch*i).Distinct().Count()==1,"tower bank spacing");
+                // Three interstellar stations stand in two columns, half a
+                // pitch apart. The game wants 29 m between any two of them and
+                // 15 m between planetary ones, also where cells are narrowest.
+                int step=s.Dock==2&&towers>2?pitch/2:pitch;
+                A(ys.Length==towers&&ys.Select((y,i)=>y-step*i).Distinct().Count()==1,"tower bank spacing");
+                var bank=bp.buildings.Where(x=>Layout.Tower(x.itemId)).ToArray();
+                double cell=mode==0?1.102:1.043;
+                A(bank.All(a=>bank.All(b=>a==b||Math.Sqrt(Math.Pow((a.localOffset_x-b.localOffset_x)*cell,2)+
+                    Math.Pow((a.localOffset_y-b.localOffset_y)*1.2566,2))>(s.Dock==2?29:15))),"stations too close for the game");
                 A(bp.desc.Contains(Layout.EquatorAdvice)==(mode==0),"compact tower latitude warning");
                 A(r.Service.Fulfilment>=.999999&&q.Layouts.Strips.Single().Feeds.Length==count,"all shop inputs reach their consumers");
                 Console.WriteLine("shop {0} inputs, pitch={1} tiles, {2} parts",count,pitch,q.Parts);
             }
             if(count<=10)continue;
             s.SiteWidth=0;s.Narrow=false;s.Limit=100;reject();
-            if(count==15){s.Limit=900;s.DockWarper=true;reject();}
+            if(count==15){s.Limit=900;s.DockWarper=true;s.StationLimit=3;reject();}
         }
     }
 

@@ -27,9 +27,9 @@ namespace FactoryCompass {
             int value;
             var kind=shopPorts.TryGetValue(id,out value)?(InletKind)value:InletKind.Auto;
             RectTransform button=null;
-            button=ButtonAt(host,PortShort(kind),x,1,22,19,
-                ()=>OpenFlyout(button,ShopPortMenu(id,kind,editable),268),kind==InletKind.Auto?0:3,12);
-            HintOn(button,World.Name(id)+" · "+(kind==InletKind.Auto?"自动采用":"已指定")+ShopChannel(id)+" · 点击选择接入方式或自制");
+            button=ButtonAt(host,PortShort(kind),x,1,32,19,
+                ()=>OpenFlyout(button,ShopPortMenu(id,kind,editable),268),kind==InletKind.Auto?3:0,11);
+            HintOn(button,"怎么送进来："+(kind==InletKind.Auto?"自动，现在用":"指定")+ShopChannel(id)+"    ·    点击更换，或改成自制");
         }
         List<MenuEntry> ShopPortMenu(int id,InletKind kind,bool editable){
             bool box=CanUseBoxes();

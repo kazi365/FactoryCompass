@@ -31,6 +31,8 @@ namespace FactoryCompass {
         public int Id,Level,MinCount,Kind;
         public Formula Recipe;
         public double Final,Input,Borrow,Reused,Rate,Capacity;
+        // Extra jobs in a station module do not change the signed material bill.
+        internal int InstalledMinimum;
         // Nominal machine capacity is still used for duty and power. A row
         // cannot deliver more than its finite sorter sockets can move.
         internal double SorterLimit=double.PositiveInfinity;
@@ -59,6 +61,9 @@ namespace FactoryCompass {
         readonly Stock stock;
         readonly Func<int,int> category;
         readonly ISet<int> buy;
+        // Only large automatic local-station chains use the extra capacity.
+        // Keep small layouts, explicit transport, limited pages and spray unchanged.
+        internal Dictionary<int,double> ModuleTargets { get; private set; }
         internal bool Imported(int id){return buy.Contains(id)&&!requested.Contains(id);}
         readonly bool usePlanet;
         readonly HashSet<int> path=new HashSet<int>();
@@ -78,7 +83,8 @@ namespace FactoryCompass {
             ISet<int> external,PlantBalance planet,bool useExisting)
             :this(p,inventory,kind,basket,target,external,planet,useExisting,false) { }
         internal SupplyChain(Planner p,Stock inventory,Func<int,int> kind,Dictionary<int,int> basket,double target,
-            ISet<int> external,PlantBalance planet,bool useExisting,bool demandOnly) {
+            ISet<int> external,PlantBalance planet,bool useExisting,bool demandOnly,
+            Dictionary<int,double> installed=null,int copies=1) {
             if(basket.Count==0||basket.Any(k=>k.Value<=0)||!(target>0&&target<=10000))throw new InvalidOperationException("请先勾选建筑并检查补货目标。");
             stock=inventory.Fresh();category=kind;buy=external;Data=p;Planet=planet;usePlanet=useExisting;
             requested=new HashSet<int>(basket.Keys);
@@ -134,8 +140,10 @@ namespace FactoryCompass {
                     minimum=Math.Min(stock.ShopParallel,Steps.Count(step=>step.Recipe.In.Contains(n.Id)));
                 if(stock.IntegratedMall&&n.Id==stock.ShopPairedStage)
                     minimum=Math.Max(minimum,stock.ShopPairedCount);
+                double goal=n.Rate;
+                if(installed!=null)goal=Math.Max(goal,PlantBalance.At(installed,n.Id)/copies);
                 double deliverable=0,originalDelivery=0;
-                while(deliverable+1e-7<n.Rate || n.Machines.Count<minimum){
+                while(deliverable+1e-7<goal || n.Machines.Count<minimum){
                     if(++allocated>budget)throw new MachineBudgetExceeded(budget);
                     int selected;
                     int machine=stock.MachineIds.TryGetValue(n.Id,out selected)&&stock.Tier==0&&Stock.Pools[n.Kind].Contains(selected)?
@@ -155,6 +163,7 @@ namespace FactoryCompass {
                     Power+=m.MW*n.Draw;
                     n.Machines.Add(new Request(n.Id,f.Id,n.Kind,f.In,f.Qty,machine));
                 }
+                if(goal>n.Rate+1e-7)n.InstalledMinimum=n.Machines.Count;
                 if(originalDelivery+1e-7<n.Rate)NeedsSorterTrial=true;
                 else if(n.NearestInputs){
                     // Rounding the mechanical production count up can leave
@@ -163,6 +172,49 @@ namespace FactoryCompass {
                     n.SorterLimit=n.OriginalSorterLimit;
                 }
             }
+            if(installed==null && !useExisting && stock.Factory && stock.Single &&
+                !stock.IntegratedMall && stock.Inlets==null && stock.Dock==0 && stock.Spray==0 && !stock.AutoSpray &&
+                (stock.Zone==null || stock.Zone.Index==0) &&
+                (stock.BeltTier==0 || stock.BeltTier==Stock.Belts.Length) &&
+                (stock.ArmTier==0 || stock.ArmTier==Stock.Arms.Length) &&
+                (stock.Limit==0 || stock.Limit>=LayoutLimits.SheetParts) &&
+                stock.SiteWidth==0 && stock.SiteHeight==0 &&
+                stock.StationStack==4 && stock.StackInput==4 && stock.StackOutput==4 &&
+                stock.Unlocked(GameIds.PLS) && stock.Unlocked(Stock.Belts.Last()) &&
+                Steps.Any(n=>n.Rate>stock.StationStack*ArmTransport.Belt(Stock.Belts.Last())))
+                ModuleTargets=SizeStationModules();
+        }
+
+        // Consumers precede their suppliers. Sum the input of the rounded rows
+        // before sizing a shared producer. Do not compound a flat safety factor
+        // down the tree, or promise the by-products of idle reserve machines.
+        internal Dictionary<int,double> SizeStationModules(Dictionary<int,double> selected=null){
+            var demand=new Dictionary<int,double>();
+            var targets=new Dictionary<int,double>();
+            var uses=Steps.SelectMany(n=>n.Recipe.In.Distinct()).ToLookup(id=>id);
+            if(!Steps.Any(n=>uses[n.Id].Count()>1))return null;
+            foreach(var n in Steps){
+                int banks=Math.Max(1,(int)Math.Ceiling(n.Rate/10000));
+                double goal=n.Rate;
+                if(!n.IsFinal){
+                    double floor=uses[n.Id].Count()>1 ? n.Rate*1.05 : n.Rate;
+                    goal=Math.Max(floor,PlantBalance.At(demand,n.Id)-n.Reused-n.Borrow);
+                    // A slow recipe may be rounded to one whole machine for
+                    // a trickle. Bound how far that propagates to a common feed.
+                    goal=Math.Min(goal,n.Rate*1.10);
+                }
+                targets[n.Id]=goal;
+                double one=Math.Min(n.SorterLimit,n.Capacity/n.Machines.Count);
+                // Earlier modules already know their real copy count and
+                // machine mix. A split into extra banks rounds each one up.
+                double installed;
+                if(selected==null || !selected.TryGetValue(n.Id,out installed))
+                    installed=banks*Math.Ceiling(goal/(banks*one)-1e-7)*one;
+                var f=n.Recipe;
+                double cycles=installed/(n.Gain*f.Amount(n.Id));
+                for(int j=0;j<f.In.Length;j++)Plan.Add(demand,f.In[j],cycles*f.Qty[j]);
+            }
+            return targets;
         }
         // An isolated, primed refinery row has one real stage. Only fresh
         // ingredients are infinite sources. The recycled ingredient is never

@@ -8,6 +8,8 @@ namespace FactoryCompass {
     // Implement just enter/exit so ScrollRect still receives wheel and drag events.
     public sealed class ItemHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler {
         internal Action<bool> Display;
+        // The same without the short wait, for a change on the spot.
+        internal Action<bool> Touch;
         Coroutine wait;
         System.Collections.IEnumerator Reveal(){
             yield return new WaitForSecondsRealtime(.2f);
@@ -15,9 +17,12 @@ namespace FactoryCompass {
             if(isActiveAndEnabled&&Display!=null)Display(true);
         }
         public void OnPointerEnter(PointerEventData e){
-            if(wait==null&&isActiveAndEnabled)wait=StartCoroutine(Reveal());
+            if(!isActiveAndEnabled)return;
+            if(Touch!=null)Touch(true);
+            if(wait==null)wait=StartCoroutine(Reveal());
         }
         void Clear(){
+            if(Touch!=null)Touch(false);
             if(wait!=null){StopCoroutine(wait);wait=null;}
             if(Display!=null)Display(false);
         }
@@ -25,44 +30,42 @@ namespace FactoryCompass {
         void OnDisable(){Clear();}
     }
     public sealed partial class Assistant {
-        // Body text, captions and headings have fixed roles at every screen scale.
+        // Captions, body text, card titles, section titles and page titles
+        // have fixed roles at every screen scale.
         static int TypeSize(int size){
-            return size<=12?size:size<18?13:size<22?14:17;
+            return size<=12?size:size<16?13:size<18?14:size<21?15:18;
         }
-        static Color RowTone(int index){return index%2==0?Panel:C(0x102036);}
+        // Rows are separate cards already. A light step keeps long lists readable.
+        static Color RowTone(int index){return index%2==0?Panel:C(0x132337,.98f);}
         bool MallGoals {get{return page==Page.Goals&&!lineUi.FactoryMode;}}
-        bool Broad {get{return MallGoals||page==Page.Calc||page==Page.Enlarge;}}
+        // The planner's own size, and the wide panel around it.
+        bool Roomy {get{return MallGoals||page==Page.Calc||page==Page.Structure;}}
+        bool Broad {get{return Roomy||page==Page.Enlarge;}}
         readonly Dictionary<string,float> offsets=new Dictionary<string,float>();
         void Top(string key){offsets.Remove(key);}
-        void Header(string title,string detail=""){
-            int width=MallGoals?WorkWidth:Broad?BenchW:W;
-            var back=Round(body,20,13,78,33,Strip,6);
+        // Every page goes back from the same place.
+        void BackKey(){
+            var back=Round(body,20,13,78,33,C(0x203650,.5f),6);
             ActionOn(back,Back);
             Arrow(back,17,16,Mute,true);
             Center(back,trail.Count>0&&trail.Peek()==Page.Home?"首页":"返回",26,0,46,33,13,Ice);
-            if(page==Page.Monitor){
-                Title(body,"工厂监测",114,5,208,25,19);
-                Label(body,detail,114,29,211,23,12,Mute);
-                TabStrip(body,331,8,445,47,new[]{"工厂诊断","星球供需","施工验收","科技建议"},(int)diagnosticsUi.Tab,SwitchMonitor);
+        }
+        void Header(string title,string detail=""){
+            int width=MallGoals?WorkWidth:Broad?BenchW:W;
+            BackKey();
+            Tile(body,24,56,width-48,1,LineC);
+            if(page==Page.Monitor||page==Page.Locate){
+                // Pages with tabs keep the title short and the tabs in one place.
+                bool find=page==Page.Locate;
+                Title(body,find?"查找":"工厂监测",114,8,170,42,23);
+                if(find)TabStrip(body,331,8,223,49,new[]{"查找物品","定位超市"},locatingShops?1:0,SwitchLocator);
+                else TabStrip(body,331,8,445,49,new[]{"工厂诊断","星球供需","施工验收","科技建议"},(int)diagnosticsUi.Tab,SwitchMonitor);
                 return;
             }
-            if(page==Page.Locate){
-                Title(body,"查找",114,detail==""?16:5,208,25,19);
-                Label(body,detail,114,29,211,23,12,Mute);
-                TabStrip(body,331,8,223,47,new[]{"查找物品","定位超市"},locatingShops?1:0,SwitchLocator);
-                return;
-            }
-            Title(body,MallGoals?"生产规划":title,115,8,MallGoals?220:412,42,23);
+            Title(body,MallGoals?"生产规划":title,114,8,MallGoals?137:412,42,23);
             if(detail!="")Right(body,detail,width-442,9,315,40,13,Mute);
-            Tile(body,20,57,width-40,1,LineC);
         }
-        void CompactSearch(InputField field,int x,int y,int w,int h){
-            bool has=field.text.Length>0;
-            ButtonAt(body,has?"清除":"搜索",x,y,w,h,delegate{
-                if(has)field.text="";
-                field.Select();field.ActivateInputField();
-            },has?0:1,13);
-        }
+
         // Only rows in or directly beside the viewport own GameObjects. Keep
         // independent pixel offsets so opening a detail and returning is cheap.
         void Rows(Transform parent,string key,int x,int y,int w,int h,int count,int pitch,
@@ -132,6 +135,31 @@ namespace FactoryCompass {
                     draw(Box(row,"Cell",left,0,span,pitch-2),n,span);
                 }
             },keyboard);
+        }
+        internal sealed class ItemGroup {
+            internal readonly string Name;
+            internal readonly int[] Items;
+            internal ItemGroup(string name,int[] items){Name=name;Items=items;}
+        }
+        // Cells in named groups. The names have a column of their own on the
+        // left, so they cost no rows. One group alone is an ordinary grid.
+        void Grid(Transform parent,string key,int x,int y,int width,int height,List<ItemGroup> groups,int columns,int pitch,
+            Action<RectTransform,int,int> draw){
+            int side=groups.Count<2?0:44;
+            var lines=new List<KeyValuePair<ItemGroup,int>>();
+            foreach(var g in groups)for(int i=0;i<g.Items.Length;i+=columns)lines.Add(new KeyValuePair<ItemGroup,int>(g,i));
+            Rows(parent,key,x,y,width,height,lines.Count,pitch,(row,k)=>{
+                var g=lines[k].Key;
+                int from=lines[k].Value,w=(int)row.sizeDelta.x-side;
+                if(side>0){
+                    if(from==0)Label(row,g.Name,0,0,side-10,pitch-4,13,Ice,TextAnchor.MiddleLeft,true);
+                    Tile(row,side-9,0,2,from+columns<g.Items.Length?pitch:pitch-3,LineC);
+                }
+                for(int j=0;j<columns&&from+j<g.Items.Length;j++){
+                    int left=j*(w+5)/columns,span=(j+1)*(w+5)/columns-left-5;
+                    draw(Box(row,"Cell",side+left,0,span,pitch-2),g.Items[from+j],span);
+                }
+            });
         }
     }
 }

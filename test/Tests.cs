@@ -79,6 +79,13 @@ class Check {
         Test(cut.CraftLevel(1303)==level&&cut.CraftLevel(1302)==dag.CraftLevel(1302)&&!cut.Items.ContainsKey(1105)&&cut.Items[1104].TotalRate==90,"supply cut keeps levels, removes unreachable line");
         tree.SetImport(1302,false,inside);
         Test(new CraftPlan(tree,tree.Calculate(1303,90),1303).Items.Count==dag.Items.Count,"restore material DAG");
+        Test(dag.Items.Keys.All(id=>tree.UsualLevel(id)==dag.CraftLevel(id)),"product groups follow the route levels");
+        var shelf=new Planner();
+        foreach(var r in new[]{new[]{1,1001,1101},new[]{2,1101,1201},new[]{3,1001,1201},new[]{4,1302,1301},new[]{5,1301,1302}})
+            shelf.Add(new Formula{Id=r[0],Type=1,Ticks=60,In=new[]{r[1]},Qty=new[]{1},Out=new[]{r[2]},Yield=new[]{1}});
+        shelf.SelectSource(1201,3);
+        Test(new CraftPlan(shelf,new Plan(),1201).CraftLevel(1201)==2&&shelf.UsualLevel(1201)==3&&shelf.UsualLevel(1101)==2&&shelf.UsualLevel(1001)==1,"recipe choices do not regroup products");
+        Test(shelf.UsualLevel(1301)>=2&&shelf.UsualLevel(1302)>=2,"recipe loops still get a group");
         foreach(int id in new[]{1003,1116,1117,1121}){
             int feed=id==1121?1120:1005;
             int recipe=id==1003?34:3000+id;

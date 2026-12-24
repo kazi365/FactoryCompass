@@ -220,7 +220,7 @@ namespace FactoryCompass {
                 foreach(var weights in new[]{stock.Weights}.Concat(cached?OptimizeWeights.Presets:Enumerable.Empty<OptimizeWeights>())){
                     AutoPlan m=null;AutoPlan.Result r=null;
                     if(!Select(Preview(stock,weights),0,0,(a,b)=>{m=a;r=b;}) || stock.RowPolicy!=5 && r.AlternativePages!=null ||
-                        !r.Pick.Single || r.Pick.IsMatrix || r.Pick.IsSeam || !seen.Add(r.Pick))continue;
+                        !r.Pick.Single || r.Pick.IsMatrix || r.Pick.IsSeam || !seen.Add(r.Pick) || !plain.Add(r.Pick))continue;
                     var page=r.Pick.MatrixBid(m,r.Equipment,stop,ref forecasts,stock.RowPolicy==5);
                     if(page==r.Pick)continue;
                     matrices.Add(r.Pick,page);

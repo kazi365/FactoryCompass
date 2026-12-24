@@ -97,6 +97,17 @@ class SpecTests {
                 throw new Exception("FC12 invalid option");
             }
         }
-        Console.WriteLine("Settings roundtrip, matrix mode, bounds, signature and non-overwrite checks OK");
+        // A plan made for one latitude names it in front of its usual text.
+        foreach(var plain in new[]{shop,factory,matrix}){
+            string body=plain.Encode();plain.Zone=2;
+            string placed=plain.Encode();var back=PlanSpec.Parse(placed);plain.Zone=0;
+            if(placed!="FC14|2|"+body||back.Zone!=2||back.Encode()!=placed||PlanSpec.Parse(body).Zone!=0||plain.Encode()!=body)
+                throw new Exception("FC14");
+            foreach(string invalid in new[]{"FC14|","FC14|2","FC14|0|"+body,"FC14|-1|"+body,"FC14|10|"+body,"FC14|x|"+body,"FC14|2|"+placed,"FC14|2||"+body}){
+                try{PlanSpec.Parse(invalid);}catch(InvalidDataException){continue;}
+                throw new Exception("FC14 accepted "+invalid.Substring(0,Math.Min(20,invalid.Length)));
+            }
+        }
+        Console.WriteLine("Settings roundtrip, matrix mode, latitude, bounds, signature and non-overwrite checks OK");
     }
 }

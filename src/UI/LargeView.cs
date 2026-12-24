@@ -14,7 +14,7 @@ namespace FactoryCompass {
         int At(Vector2 point,Camera cam){
             Vector2 p;
             if(!RectTransformUtility.ScreenPointToLocalPointInRectangle(Drawing.rectTransform,point,cam,out p))return -1;
-            float x=(p.x-Drawing.InsetX)/Drawing.Scale,y=(p.y+Drawing.InsetY)/Drawing.Scale;
+            var cell=Drawing.Cell(p);float x=cell.x,y=cell.y;
             int index=-1;float best=2.2f;
             foreach(var b in Drawing.Data.buildings){
                 if(b.recipeId>0&&b.localOffset_z>.1f)continue;
@@ -65,38 +65,42 @@ namespace FactoryCompass {
             }catch(Exception e){Alert(e.Message);}
         }
         string PartStatus(int index){
-            if(index<0)return "悬停看负载，点击设备或带路可改等级。拖动平移图纸。";
+            if(index<0)return "鼠标放上去看负载，点设备或传送带可以换等级，按住能拖动图纸。"+
+                (lineUi.HeatMap?"越红越接近满载。":"")+(lineUi.GridMap?"蓝圈是供电范围，按保守值画。":"");
             var b=lineUi.Enlarged.buildings[index];LoadInfo info;
             string name=World.Name(b.itemId);
-            if(!lineUi.Displayed.Pick.Trial.Load.TryGetValue(index,out info))return name+"    格点 "+Math.Round(b.localOffset_x)+" × "+Math.Round(b.localOffset_y);
-            return name+"    "+(info.Material>0?World.Name(info.Material):"")+"    "+Num(Math.Round(info.Rate,1))+" / "+Num(Math.Round(info.Limit,1))+" 每分    "+(info.Limit<=0?"":Math.Round(info.Rate*100/info.Limit)+"%")+(Stock.Belts.Contains(b.itemId)?"  整段估算":"");
+            if(!lineUi.Displayed.Pick.Trial.Load.TryGetValue(index,out info))return name+"    第 "+Math.Round(b.localOffset_x)+" 列，第 "+Math.Round(b.localOffset_y)+" 行";
+            return name+"    "+(info.Material>0?World.Name(info.Material)+"每分钟 ":"每分钟 ")+Num(Math.Round(info.Rate,1))+" 件"+
+                (info.Limit<=0?"":"，最多 "+Num(Math.Round(info.Limit,1))+" 件，占 "+Math.Round(info.Rate*100/info.Limit)+"%")+
+                (Stock.Belts.Contains(b.itemId)?"    按整条带估算":"");
         }
         void EditBar(){
             var q=lineUi.Displayed.Pick;
-            Label(body,"预计 "+Num(Math.Round(q.Trial.Rate[lineUi.Product],2))+" / "+lineUi.PreviewModel.PerMinute+" 每分    "+Num(Math.Round(q.Power,2))+" MW",110,10,270,39,13,q.Trial.Fulfilment<.99999?Gold:Teal);
-            ButtonAt(body,"满载",389,14,58,32,delegate{lineUi.HeatMap=!lineUi.HeatMap;lineUi.MaterialTrace=0;RefreshEditor();},lineUi.HeatMap?1:0,13);
-            ButtonAt(body,"供电",454,14,58,32,delegate{lineUi.GridMap=!lineUi.GridMap;RefreshEditor();},lineUi.GridMap?1:0,13);
-            ButtonAt(body,"撤销",519,14,67,32,lineUi.UndoLine.Count>0?(Action)(()=>ApplyChange(lineUi.UndoLine.Peek(),lineUi.RedoLine,lineUi.UndoLine)):null,lineUi.UndoLine.Count>0?0:4,13);
-            ButtonAt(body,"重做",592,14,67,32,lineUi.RedoLine.Count>0?(Action)(()=>ApplyChange(lineUi.RedoLine.Peek(),lineUi.UndoLine,lineUi.RedoLine)):null,lineUi.RedoLine.Count>0?0:4,13);
-            Tile(body,19,530,1072,1,LineC);
-            Right(body,lineUi.GridMap?"蓝圈为保守供电范围":lineUi.HeatMap?"红色为接近满载":"点击亮起的物料可追踪带路",770,535,319,31,12,Blue);
+            Title(body,"放大编辑",114,8,130,42,23);
+            HintOn(ButtonAt(body,"看负载",372,13,68,33,delegate{lineUi.HeatMap=!lineUi.HeatMap;lineUi.MaterialTrace=0;RefreshEditor();},lineUi.HeatMap?1:0,13),"给设备和传送带上色，越红越接近满载");
+            HintOn(ButtonAt(body,"看供电",446,13,68,33,delegate{lineUi.GridMap=!lineUi.GridMap;RefreshEditor();},lineUi.GridMap?1:0,13),"圈出电力设备能供电的范围");
+            ButtonAt(body,"撤销",532,13,58,33,lineUi.UndoLine.Count>0?(Action)(()=>ApplyChange(lineUi.UndoLine.Peek(),lineUi.RedoLine,lineUi.UndoLine)):null,lineUi.UndoLine.Count>0?0:4,13);
+            ButtonAt(body,"重做",596,13,58,33,lineUi.RedoLine.Count>0?(Action)(()=>ApplyChange(lineUi.RedoLine.Peek(),lineUi.UndoLine,lineUi.RedoLine)):null,lineUi.RedoLine.Count>0?0:4,13);
+            bool slow=q.Trial.Fulfilment<.99999;
+            Right(body,"预计每分钟 "+Num(Math.Round(q.Trial.Rate[lineUi.Product],2))+(slow?"，目标 "+lineUi.PreviewModel.PerMinute:"")+"    "+Num(Math.Round(q.Power,2))+" MW",800,533,290,31,13,slow?Gold:Teal);
             if(lineUi.PickedIndex<0){
-                int x=22;
-                foreach(var id in q.Layouts.Strips[0].Feeds.Take(15)){
+                int x=100;
+                HintOn(Label(body,"追踪材料",22,577,72,35,13,Mute).rectTransform,"点一种材料，图上只亮它走过的传送带");
+                foreach(var id in q.Layouts.Strips[0].Feeds.Take(13)){
                     int item=id;
                     var box=Round(body,x,577,38,35,item==lineUi.MaterialTrace?Selected:Strip,5);
                     Icon(box,item,7,5,25);HintOn(box,World.Name(item));
                     ActionOn(box,delegate{lineUi.MaterialTrace=lineUi.MaterialTrace==item?0:item;RefreshEditor();});x+=43;
                 }
-                Label(body,"局部编辑随蓝图保存，全局重排会重置。",686,578,278,34,12,Mute);
+                Right(body,"这里的改动会存进蓝图，重新规划会清掉",666,578,276,34,12,Ghost);
             }else{
                 var b=lineUi.Enlarged.buildings[lineUi.PickedIndex];
                 bool belt=Stock.Belts.Contains(b.itemId);
                 var pool=belt?Stock.Belts:Stock.Arms.Contains(b.itemId)?Stock.Arms:Stock.Pools.FirstOrDefault(t=>t.Contains(b.itemId));
                 Icon(body,b.itemId,23,579,30);
-                Label(body,World.Name(b.itemId),64,575,172,39,13,Ice);
+                Label(body,World.Name(b.itemId),62,575,160,39,14,Ice);
                 if(pool!=null&&pool.Length>1){
-                    Options(body,234,577,218,35,StepNames.Skip(1).Take(pool.Length).ToArray(),Array.IndexOf(pool,(int)b.itemId),k=>{
+                    Options(body,226,577,196,35,StepNames.Skip(1).Take(pool.Length).ToArray(),Array.IndexOf(pool,(int)b.itemId),k=>{
                         var next=new Dictionary<int,int>();LoadInfo d;
                         if(belt&&lineUi.WholeTrack&&q.Trial.Load.TryGetValue(b.index,out d)&&d.Line>=0){
                             foreach(var item in q.Trial.Load.Where(t=>t.Value.Line==d.Line))next[item.Key]=pool[k];
@@ -104,45 +108,62 @@ namespace FactoryCompass {
                         if(pool[k]!=b.itemId||next.Count>1)ApplyChange(next,lineUi.UndoLine);
                     },13);
                 }
-                if(belt)ButtonAt(body,lineUi.WholeTrack?"改整段":"改单格",464,577,92,35,delegate{lineUi.WholeTrack=!lineUi.WholeTrack;RefreshEditor();},1,12);
+                if(belt)Options(body,432,577,126,35,new[]{"整条","单格"},lineUi.WholeTrack?0:1,k=>{lineUi.WholeTrack=k==0;RefreshEditor();},13);
                 LoadInfo info;
                 if(q.Trial.Load.TryGetValue(b.index,out info)&&info.Material>0){
                     int id=info.Material;
-                    ButtonAt(body,lineUi.MaterialTrace==id?"取消追踪":"追踪 "+World.Name(id),563,577,157,35,delegate{lineUi.MaterialTrace=lineUi.MaterialTrace==id?0:id;RefreshEditor();},lineUi.MaterialTrace==id?1:0,12);
+                    ButtonAt(body,lineUi.MaterialTrace==id?"取消追踪":"追踪 "+World.Name(id),568,577,142,35,delegate{lineUi.MaterialTrace=lineUi.MaterialTrace==id?0:id;RefreshEditor();},lineUi.MaterialTrace==id?1:0,13);
                     if(id!=lineUi.Product&&!planner.SelectedSource(id).IsMining&&planner.Get(id)!=null&&id!=q.Drug){
                         bool outside=q.NetInlets.ContainsKey(id);
-                        ButtonAt(body,outside?"改为自制并重排":"改为外供并重排",726,577,147,35,delegate{
+                        HintOn(ButtonAt(body,outside?"改自制":"改外供",716,577,80,35,delegate{
                             Back();ToggleFeed(id,outside);
-                        },0,12);
+                        },0,13),"会回到规划页重新排布，这里的改动会清掉");
                     }
                 }
-                ButtonAt(body,"清选",881,577,73,35,delegate{lineUi.PickedIndex=-1;lineUi.MaterialTrace=0;RefreshEditor();},0,12);
+                ButtonAt(body,"取消选择",846,577,92,35,delegate{lineUi.PickedIndex=-1;lineUi.MaterialTrace=0;RefreshEditor();},5,13);
             }
-            ButtonAt(body,"保存蓝图",968,577,123,35,SaveLive,2,13);
+            ButtonAt(body,"保存蓝图",950,572,142,42,SaveLive,2,15);
         }
         void LargeView(){
             var bp=lineUi.Enlarged;if(bp==null){Back();return;}
             bool edit=CanEdit;
-            ButtonAt(body,"‹  返回",21,14,79,33,Back,0,14);
+            BackKey();
             if(edit)EditBar();
             else{
-                Title(body,bp.shortDesc,115,10,365,40,17);
-                Label(body,"按住图纸拖动",510,12,145,39,13,Mute);
+                Title(body,"放大查看",114,8,120,42,23);
+                Label(body,bp.shortDesc,240,10,300,40,14,Mute);
+                Right(body,"按住图纸能拖动",540,10,120,40,12,Ghost);
             }
-            Options(body,681,14,294,33,new[]{"整图","2 倍","4 倍","8 倍"},lineUi.ZoomIndex,k=>{lineUi.ZoomIndex=k;RefreshEditor();},13);
+            Options(body,676,13,306,33,new[]{"整图","2 倍","4 倍","8 倍"},lineUi.ZoomIndex,k=>{lineUi.ZoomIndex=k;RefreshEditor();},13);
             int height=edit?461:557;
             var viewport=Round(body,18,61,1076,height,Ink,9);
             viewport.GetComponent<Image>().raycastTarget=true;
             viewport.gameObject.AddComponent<RectMask2D>();
-            float grid=Mathf.Min(1068f/(bp.dragBoxSize_x+3f),(height-5f)/(bp.dragBoxSize_y+3.5f));
+            var site=SpotFor(bp);
+            float wide=site==null?1:(float)Math.Max(site.Ratio(0),site.Ratio(bp.dragBoxSize_y-1));
+            float across=(bp.dragBoxSize_x-1)*Mathf.Max(1,wide)+4f;
+            float grid=Mathf.Min(1068f/across,(height-5f)/(bp.dragBoxSize_y+3.5f));
             float size=Mathf.Min(24,grid*(1<<lineUi.ZoomIndex));
-            float w=Mathf.Max(1076,(bp.dragBoxSize_x+3f)*size+8);
+            float w=Mathf.Max(1076,across*size+8);
             float h=Mathf.Max(height,(bp.dragBoxSize_y+3.5f)*size+5);
             var sheet=Box(viewport,"Pan",-(w-1076)*Mathf.Clamp01(lineUi.SavedPan.x),-(h-height)*(1-Mathf.Clamp01(lineUi.SavedPan.y)),w,h);
-            PaintPlan(sheet,bp,0,0,w,h,false);
+            var icons=PaintPlan(sheet,bp,0,0,w,h,false);
             var pan=lineUi.EditorPan=viewport.gameObject.AddComponent<ScrollRect>();
             pan.viewport=viewport;pan.content=sheet;pan.inertia=false;pan.movementType=ScrollRect.MovementType.Clamped;
             pan.horizontal=w>1076;pan.vertical=h>height;
+            if(icons!=null){
+                // Icons for the part on screen and a little around it. They
+                // move along once the player has dragged the sheet that far.
+                RectTransform shown=null;var area=new Rect();
+                Action follow=()=>{
+                    float left=Mathf.Max(0,-sheet.anchoredPosition.x),top=Mathf.Max(0,sheet.anchoredPosition.y);
+                    if(shown!=null&&left>=area.xMin&&top>=area.yMin&&Mathf.Min(w,left+1076)<=area.xMax&&Mathf.Min(h,top+height)<=area.yMax)return;
+                    if(shown!=null)Destroy(shown.gameObject);
+                    area=new Rect(left-300,top-150,1076+600,height+300);
+                    shown=icons(area);
+                };
+                follow();pan.onValueChanged.AddListener(delegate{follow();});
+            }
             if(edit){
                 var text=Label(body,PartStatus(lineUi.PickedIndex),22,535,750,32,13,Ice);
                 var picker=viewport.gameObject.AddComponent<MapPick>();

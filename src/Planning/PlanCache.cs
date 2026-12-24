@@ -106,7 +106,7 @@ namespace FactoryCompass {
             // Packed pages belong to this front, never to the mutable
             // per-process probe bank. Cache hits only rank measured graphs.
             readonly Dictionary<Draft,ChainSheets> fitted = new Dictionary<Draft,ChainSheets>();
-            readonly Dictionary<ChainSheets,AutoPlan> pageOwners=new Dictionary<ChainSheets,AutoPlan>();
+            readonly Dictionary<ChainSheets,Option> pageOwners=new Dictionary<ChainSheets,Option>();
             readonly Dictionary<ChainSheets,ChainSheets> placements=new Dictionary<ChainSheets,ChainSheets>();
             ChainSheets compactSource,compactLayout;
             internal bool Contains(ChainSheets pick){
@@ -147,6 +147,11 @@ namespace FactoryCompass {
                 if(rows.Any(o=>o.Result.Pick.Planar))
                     foreach(var option in reference.Where(o=>o.Result.Pick.Single && o.Result.Pick.Coaters>0))
                         leaders.Add(option.Result.Pick.Layouts);
+                // Sheets are drawn loosely and folded afterwards. Fold the two
+                // best rivals of every preset as well. See SheetChoice.
+                foreach(var w in OptimizeWeights.Presets.Concat(floors.Keys))
+                    leaders.UnionWith(RivalSheets(Anchor(stock,w).Result.Pick,o=>o.Result.Pick,stock,w)
+                        .Take(2).Select(o=>o.Result.Pick.Layouts));
                 foreach(var option in rows.Concat(floors.Values)){
                     if(stop())throw new OperationCanceledException();
                     var before=option.Result.Pick;
@@ -180,10 +185,50 @@ namespace FactoryCompass {
                 }
                 RefineLeaders(stock,stop,ref count,samples);
                 ComposeConstruction(measured,search,stop,ref tested,ref count,samples);
-                PreparePages(stock,search.cache!=null,stop,ref tested,ref count);
-                PrepareFolds(stock,search.cache!=null,stop,ref count);
-                PrepareMatrices(stock,search.cache!=null,stop,ref count);
+                pending=search.cache!=null;
+                PreparePages(stock,false,stop,ref tested,ref count);
+                PrepareFolds(stock,false,stop,ref count);
+                PrepareMatrices(stock,false,stop,ref count);
                 return count;
+            }
+            // Merging the pages of every plan a slider could reach takes many
+            // times longer than the plan on screen. It runs after that plan is
+            // published, and only a completed front goes into the cache.
+            bool pending;
+            readonly HashSet<ChainSheets> merged=new HashSet<ChainSheets>(),unfolded=new HashSet<ChainSheets>(),
+                plain=new HashSet<ChainSheets>();
+            internal void Complete(Stock stock,Func<bool> stop){
+                if(!pending)return;
+                int tested=0,forecasts=0;
+                PreparePages(stock,true,stop,ref tested,ref forecasts);
+                PrepareFolds(stock,true,stop,ref forecasts);
+                PrepareMatrices(stock,true,stop,ref forecasts);
+                pageOwners.Clear();
+                pending=false;
+            }
+            // A mixed-inventory line may be slightly larger as loose pages,
+            // yet use far fewer interconnects after fitting. Compare one close
+            // rival using the same recipes and boundary, within the same cap.
+            readonly Dictionary<ChainSheets,MeasuredLayout> inventoryRivals=new Dictionary<ChainSheets,MeasuredLayout>();
+            void IncludeInventoryRival(HashSet<ChainSheets> winners,Stock stock){
+                if(!stock.InGame || stock.Tier!=0 || stock.Spray!=0 || stock.AutoSpray)return;
+                foreach(var q in winners.ToArray()){
+                    Option o;
+                    if(!pageOwners.TryGetValue(q,out o) || q.BeltCopies || o.Model.Stock.MachineIds.Count<=stock.MachineIds.Count)
+                        continue;
+                    var other=pageOwners.Where(x=>x.Key!=q && !x.Key.BeltCopies &&
+                        x.Value.Model.Stock.MachineIds.Count==stock.MachineIds.Count &&
+                        x.Key.Missing<=q.Missing && x.Key.Constraints.Count<=q.Constraints.Count &&
+                        x.Key.Parts<=q.Parts*1.08 && x.Key.Area<=q.Area*1.08 &&
+                        x.Value.Model.Outside.SetEquals(o.Model.Outside) &&
+                        Signature(x.Value.Model.Stock.RecipeIds)==Signature(o.Model.Stock.RecipeIds) &&
+                        x.Key.NetInlets.Count==q.NetInlets.Count &&
+                        x.Key.NetInlets.All(t=>Math.Abs(PlantBalance.At(q.NetInlets,t.Key)-t.Value)<1e-6))
+                        .OrderBy(x=>x.Key.Parts).ThenBy(x=>x.Key.Area).FirstOrDefault();
+                    if(other.Key==null)continue;
+                    winners.Add(other.Key);
+                    inventoryRivals[q]=new MeasuredLayout(other.Value,other.Key);
+                }
             }
             void PreparePages(Stock stock,bool cached,Func<bool> stop,ref int tested,ref int forecasts){
                 if(!fitted.Values.Any(q=>q.Modular))return;
@@ -191,20 +236,24 @@ namespace FactoryCompass {
                 // A cached front can later select a different winner on any
                 // slider position. Prepare those graphs on the worker as well.
                 if(cached)winners.UnionWith(costs.Keys.Where(q=>q.Modular));
-                Select(stock,0,0,(m,r)=>{if(r.Pick.Modular)winners.Add(r.Pick);});
+                Action<AutoPlan,AutoPlan.Result> add=(m,r)=>{if(r.Pick.Modular)winners.Add(r.Pick);};
+                Select(stock,0,0,add);
+                // Where size comes first, join the balanced plan as well.
+                if(!cached && stock.Weights.Area>=.42)Select(Preview(stock,OptimizeWeights.Balanced),0,0,add);
+                if(!cached)IncludeInventoryRival(winners,stock);
                 var mapping=new Dictionary<ConstructionCost,ConstructionCost>();
                 foreach(var q in winners){
-                    AutoPlan owner;
-                    if(!pageOwners.TryGetValue(q,out owner))continue;
-                    var next=q.ReducePages(owner,stop,ref tested,ref forecasts);
+                    Option owner;
+                    if(!pageOwners.TryGetValue(q,out owner) || !merged.Add(q))continue;
+                    var next=q.ReducePages(owner.Model,stop,ref tested,ref forecasts);
                     if(next==q)continue;
-                    placements.Add(q,next);
+                    placements.Add(q,next);joined.Add(new MeasuredLayout(owner,q));
                     ConstructionCost cost;
                     var actual=new ConstructionCost(next,rows[0].Model.Product,costs.TryGetValue(q,out cost)?cost.Preset:-1,stop);
                     costs.Add(next,actual);
                     if(cost!=null)mapping.Add(cost,actual);
                 }
-                pageOwners.Clear();
+                if(!pending)pageOwners.Clear();
                 if(mapping.Count>0 && alternatives!=null)
                     alternatives=alternatives.Select(c=>mapping.ContainsKey(c)?mapping[c]:c).ToList().AsReadOnly();
             }
@@ -298,6 +347,7 @@ namespace FactoryCompass {
                         return x.Single && x.PackedSupply && Buildable(x,stock) &&
                             x.Missing<=guard.Missing && x.Docks<=guard.Docks &&
                             x.Power<=guard.Power+1e-7 && x.Raw<=guard.Raw+1e-7 &&
+                            (w.Area<.42 || x.Area<=guard.Area) &&
                             (guard.Coaters==0 || x.Coaters>0);
                     }).OrderBy(o=>Page(o).Area).ThenBy(o=>Page(o).Parts).FirstOrDefault()??anchor;
                     guard=Page(anchor);
@@ -356,6 +406,27 @@ namespace FactoryCompass {
                 }
                 ChainSheets page;
                 if(finished.TryGetValue(pick,out page))pick=page;
+                var sheet=SheetChoice(pick,w);
+                if(sheet!=null){
+                    choice=sheet.Owner;
+                    pick=sheet.Sheets;
+                    if(pick.Coaters>0)coatedAlternative=0;
+                }
+                var built=JoinedChoice(pick,w,stock);
+                if(built!=null){choice=built.Owner;pick=built.Sheets;}
+                MeasuredLayout rival;
+                ChainSheets placed,alternate;
+                if(w.Construction==0 && inventoryRivals.TryGetValue(pick,out rival) &&
+                    placements.TryGetValue(pick,out placed) && placements.TryGetValue(rival.Sheets,out alternate) &&
+                    alternate.Level.Count<=placed.Level.Count && alternate.Missing<=placed.Missing &&
+                    alternate.Constraints.Count<=placed.Constraints.Count && alternate.Raw<=placed.Raw+1e-7 &&
+                    alternate.Area<=placed.Area && alternate.Parts<placed.Parts &&
+                    CanPublish(rival.Owner.Model,alternate,stock)){
+                    var min=Objective.Min(new[]{placed.Metrics,alternate.Metrics});
+                    if(alternate.Metrics.Score(w,min)<placed.Metrics.Score(w,min)-Gain){
+                        choice=rival.Owner;pick=rival.Sheets;
+                    }
+                }
                 return PublishChoice(choice,pick,stock,tested,forecasts,coatedAlternative,publish);
             }
             static bool CanPublish(AutoPlan m,ChainSheets pick,Stock stock){
@@ -378,7 +449,7 @@ namespace FactoryCompass {
                 ConstructionCost current;
                 costs.TryGetValue(pick,out current);
                 var result=new AutoPlan.Result{Pick=pick,Equipment=equipment,Complete=true,
-                    Current=current,Alternatives=alternatives,
+                    Current=current,Alternatives=pending?null:alternatives,Preparing=pending,
                     Tested=tested,Forecasts=forecasts,NoSprayRaw=r.NoSprayRaw,CoatedAlternativeRaw=coatedAlternative,SplitReason=pick.Single?"":r.SplitReason,
                     FractionatorCounts=r.FractionatorCounts==null?null:(int[])r.FractionatorCounts.Clone(),
                     AutomaticFeeds=new HashSet<int>(choice.Auto)};
@@ -487,13 +558,43 @@ namespace FactoryCompass {
                 }
                 // Publish only after the last probe. Never let an in-flight
                 // axis sample write to a graph already visible on the UI thread.
-                if(cache!=null){
-                    if(seed!=null)cache.Store(key,0,seed,epoch);
-                    if(axis!=0)cache.Store(key,axis,front,epoch);
-                }
                 FrontierCount=front.Count;
-                if(!front.Select(root.Stock,tested,forecasts,publish))
+                AutoPlan.Result shown=null;
+                if(!front.Select(root.Stock,tested,forecasts,(m,r)=>{shown=r;publish(m,r);}))
                     publish(root,new AutoPlan.Result{Complete=true,Problem="方案未通过产量或场地复核，请重新规划。"});
+                if(cache!=null)CompleteFronts(seed,axis!=0?front:null,axis,shown,stop);
+        }
+
+        internal Action Prepared {get;set;}
+        // The published plan is the player's from here on, so nothing below
+        // may write to it. A failure or a new request only costs the
+        // comparison. Saving or building it only costs the instant sliders:
+        // Store refuses a front whose plan was handed out meanwhile.
+        void CompleteFronts(Front seed,Front extension,int axis,AutoPlan.Result shown,Func<bool> stop){
+            var thread=System.Threading.Thread.CurrentThread;
+            var priority=thread.Priority;
+            Action ready=()=>{
+                if(shown==null || !shown.Preparing)return;
+                shown.Preparing=false;
+                if(Prepared!=null)Prepared();
+            };
+            try{
+                thread.Priority=System.Threading.ThreadPriority.BelowNormal;
+                // The front of the plan on screen comes first.
+                foreach(var front in new[]{extension,seed}){
+                    if(front==null)continue;
+                    front.Complete(root.Stock,stop);
+                    if(stop())return;
+                    cache.Store(key,front==seed?0:axis,front,epoch);
+                    if(shown!=null && shown.Preparing)
+                        front.Select(root.Stock,0,0,(m,r)=>shown.Alternatives=r.Alternatives);
+                    ready();
+                }
+            }catch(Exception){
+            }finally{
+                thread.Priority=priority;
+                ready();
+            }
         }
 
         Front MeasuredFront(List<Option> verified,Dictionary<OptimizeWeights,Option> floors,int previous){

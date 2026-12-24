@@ -11,7 +11,10 @@ namespace FactoryCompass {
             s.Reverse=lineUi.ReverseLine;s.SiteWidth=lineUi.SiteW;s.SiteHeight=lineUi.SiteH;
             s.Dock=lineUi.StationMode;s.DockSide=lineUi.StationMode==0?0:lineUi.DockSide;s.Trade=new Dictionary<int,int>(lineUi.Trades);
             int maxStack=MaxStationStack();
-            s.StationStack=lineUi.StationMode==0?1:lineUi.DockStack==0?(World.Playing?maxStack:1):Math.Min(maxStack,lineUi.DockStack);
+            // An automatic plan may use towers as well. They send out the
+            // stacks that the research allows, unless the player asks for less.
+            s.AutoStationStack=lineUi.DockStack==0;
+            s.StationStack=s.AutoStationStack?(World.Playing?maxStack:1):Math.Min(maxStack,lineUi.DockStack);
             s.DockWarper=lineUi.StationMode==2&&lineUi.DockWarper;
             // A previous winning recipe must not become the next search constraint.
             s.Fractionate=false;s.LoopRecipe=0;

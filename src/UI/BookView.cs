@@ -36,17 +36,16 @@ namespace FactoryCompass {
             return g==-3?"各阶段精选":g==-1?"当前阶段":Catalog.Group(g);
         }
         void GroupButton(RectTransform host,int y,string label,int count,bool on,Action select,int tall=32){
-            var cell=Round(host,0,y,host.sizeDelta.x,tall,on?Selected:Panel,5);
-            if(on)Tile(cell,0,4,3,tall-8,Teal);
+            var cell=Round(host,0,y,host.sizeDelta.x,tall,on?Selected:C(0x203650,.22f),6);
             string shortName=label.Length<=7?label:label.Substring(0,6)+"…";
-            Label(cell,shortName,10,0,host.sizeDelta.x-56,tall,13,on?Teal:Ice);
-            Right(cell,count.ToString(),host.sizeDelta.x-44,0,38,tall,12,on?Teal:Mute);
+            Label(cell,shortName,12,0,host.sizeDelta.x-58,tall,13,on?Teal:Ice);
+            Right(cell,count.ToString(),host.sizeDelta.x-48,0,38,tall,12,on?Teal:Ghost);
             if(shortName!=label)HintOn(cell,label);
             ActionOn(cell,select);
         }
         void LibraryFilters(int stage,bool searching){
             int[] shown=catalog.HasStages?GroupsShown:LocalGroups;
-            var side=Box(body,"Categories",20,115,151,458);
+            var side=Box(body,"Categories",24,72,151,500);
             for(int j=0;j<shown.Length;j++){
                 int g=shown[j],id=g==-1?stage:g;
                 int count=catalog.All.Count(e=>g==-2?stars.Contains(e.Key):g==-3?!e.Custom&&Basic.Contains(e.Id):g==0||e.Group==id);
@@ -55,9 +54,8 @@ namespace FactoryCompass {
             }
             if(catalog.HasStages||catalog.Folders.Count==0)return;
             var folders=catalog.Folders.ToArray();
-            Tile(side,0,108,151,1,LineC);
-            Label(side,"本地文件夹",6,115,142,28,12,Mute);
-            Rows(side,"book-folders",0,146,151,312,folders.Length,36,(row,i)=>{
+            Label(side,"本地文件夹",12,108,138,28,12,Ghost);
+            Rows(side,"book-folders",0,138,151,360,folders.Length,36,(row,i)=>{
                 string folder=folders[i].Key;
                 GroupButton(row,0,folder,folders[i].Value,!searching&&bookFolder==folder,()=>SelectGroup(0,folder));
             },false);
@@ -77,44 +75,44 @@ namespace FactoryCompass {
             var found=catalog.All.Where(e=>searching?World.Match(e.Query+" "+e.Title,query):Member(e,group,stage)).ToList();
             if(searching)found=found.OrderByDescending(e=>World.Match(e.Title,query)).ThenBy(e=>e.Group).ToList();
             else if(stageList)found=found.OrderByDescending(e=>Basic.Contains(e.Id)).ToList();
-            Header("蓝图库",found.Count+" / "+catalog.All.Count+" 张");
-            ButtonAt(body,"刷新",20,69,151,33,Refresh,0,13);
-            CompactSearch(bookSearch,502,69,62,33);
+            Header("蓝图库");
+            ButtonAt(body,"刷新",808,72,72,36,Refresh,5,13);
             if(stageList){
-                Options(body,677,69,207,33,new[]{"精选","本阶段全部"},slim?0:1,k=>{slim=k==0;Top("books");Dirty();},13);
-            }else Right(body,searching?"全部分类中搜索":bookFolder!=""?bookFolder:GroupName(group),576,69,308,33,13,Blue);
-            Tile(body,182,68,1,505,LineC);
+                Options(body,660,72,140,36,new[]{"精选","全部"},slim?0:1,k=>{slim=k==0;Top("books");Dirty();},13);
+            }else if(searching)Right(body,"找到 "+found.Count+" 张",660,72,136,36,13,Mute);
             LibraryFilters(stage,searching);
             bool intro=stageList&&found.Count<=9;
             if(intro){
-                Label(body,Catalog.Group(current)+"   ·   "+Catalog.Tips[current],196,111,688,38,13,Blue);
+                Label(body,Catalog.Group(current)+"  ·  "+Catalog.Tips[current],196,114,684,34,13,Mute);
             }
-            int columns=intro?1:2,pitch=intro?51:34;
-            Grid(body,"books",194,intro?156:115,690,intro?417:458,found.Count,columns,pitch,(slot,i,w)=>{
-                Entry e=found[i];int h=pitch-3;
-                var r=Round(slot,0,0,w,h,e==pick?Selected:RowTone(i/columns),5);
+            int columns=intro?1:2,pitch=intro?51:42;
+            Grid(body,"books",196,intro?154:122,684,intro?417:450,found.Count,columns,pitch,(slot,i,w)=>{
+                Entry e=found[i];int h=pitch-4;
+                var r=Round(slot,0,0,w,h,e==pick?Selected:Panel,6);
                 ActionOn(r,()=>GoToBook(e));
                 int icon=e.Product>0?e.Product:e.Parts.Count>0?e.Parts[0].Key:GameIds.SmallStorage;
-                int size=intro?26:23;
-                Icon(r,icon,6,(h-size)/2,size);
-                string status=World.Playing?e.Status():e.Count>0?e.Count+" 件":"本地蓝图";
+                int size=intro?26:24;
+                Icon(r,icon,8,(h-size)/2,size);
+                // Files are read when opened. Until then there is nothing to report.
+                string status=e.Count<=0?"":World.Playing?e.Status():e.Count+" 件";
                 if(intro){
                     Title(r,e.Title,43,2,w-203,23,15);
                     Label(r,string.IsNullOrWhiteSpace(e.Hint)?e.Role:e.Hint,43,24,w-203,21,12,Mute);
-                }else Label(r,e.Title,35,0,w-124,h,13,stars.Contains(e.Key)?Teal:Ice);
-                Right(r,status,w-(intro?164:87),0,intro?123:81,h,12,!World.Playing?Mute:status=="建筑已齐"?Teal:Gold);
-                if(intro)Arrow(r,w-17,h*.5f,Blue);
+                }else Label(r,e.Title,40,0,w-132,h,13,stars.Contains(e.Key)?Teal:Ice);
+                Right(r,status,w-(intro?164:92),0,intro?150:82,h,12,!World.Playing?Mute:status=="建筑已齐"?Teal:Gold);
             });
             if(found.Count==0){
                 if(!searching&&group==0&&catalog.All.Count==0){
-                    Center(body,"还没有本地蓝图",194,215,690,45,18,Ice,true);
-                    Center(body,"可在产线规划中保存蓝图，或把蓝图文本放入游戏的蓝图目录后点击刷新。",194,267,690,43,14,Mute);
+                    Icon(body,GameIds.ILS,512,196,56);
+                    Center(body,"还没有本地蓝图",196,262,684,40,18,Ice,true);
+                    Center(body,"在生产规划里保存蓝图，或把蓝图文件放进游戏的蓝图目录再点「刷新」",196,302,684,34,13,Mute);
+                    ButtonAt(body,"去规划产线",458,352,160,40,OpenProduction,2,14);
                     return;
                 }
                 string hint=group==-2&&!searching?"在蓝图详情中点「收藏」就能在这里看到。":group==99&&!searching?
                     "在产线规划或建筑超市里保存蓝图后，就能在这里找到。":"没有匹配的蓝图";
-                Center(body,hint,194,227,690,69,15,Mute);
-                ButtonAt(body,intro&&slim?"查看本阶段全部":"浏览全部",450,305,177,35,delegate{if(intro&&slim){slim=false;Top("books");Dirty();}else SelectGroup(0);},1,13);
+                Center(body,hint,196,227,684,69,14,Mute);
+                ButtonAt(body,intro&&slim?"查看本阶段全部":"浏览全部",458,305,160,36,delegate{if(intro&&slim){slim=false;Top("books");Dirty();}else SelectGroup(0);},0,13);
             }
         }
         int ProductOf(Entry e) {
@@ -129,57 +127,61 @@ namespace FactoryCompass {
             Section("蓝图详情");
             Entry e=pick;
             if(e==null || error!="") {
-                Center(body,error!=""?error:"请重新选择蓝图",32,228,840,104,18,Gold);
-                ButtonAt(body,"返回",366,367,172,49,Back,2,16);return;
+                Center(body,error!=""?error:"请重新选择蓝图",24,238,856,84,16,Gold);return;
             }
             int icon=e.Product>0?e.Product:e.Parts.Count>0?e.Parts[0].Key:GameIds.SmallStorage;
-            Icon(body,icon,28,76,34);
-            Title(body,e.Title,77,65,467,31,19);
-            ButtonAt(body,"批量替换设备档位",553,78,184,34,OpenUpgrade,1,13);
-            Label(body,e.Folder+"  /  "+System.IO.Path.GetFileName(e.Rel),77,97,467,23,12,Mute);
-            ButtonAt(body,stars.Contains(e.Key)?"已收藏":"收藏",751,78,125,34,delegate{ToggleStar(e);},stars.Contains(e.Key)?1:0,13);
-            var panel=Round(body,26,133,852,110,Panel,7);
-            string hint=e.Hint!=""?(e.Role=="供电"?"准备    ":"接入    ")+e.Hint:"共 "+e.Count+" 件建筑，"+e.Parts.Count+" 种设备";
-            Label(panel,hint,14,4,821,31,15,Teal,TextAnchor.MiddleLeft,true);
-            string note=string.IsNullOrWhiteSpace(e.Note)?"放置前先在游戏预览里核对占地和接口。":e.Note;
-            if(note.Length>245)note=note.Substring(0,242)+"…";
-            Label(panel,note,14,38,821,67,13,Ice,TextAnchor.UpperLeft);
+            MapIcon(Round(body,24,72,46,46,Panel,9),icon,8,8,30);
+            Title(body,e.Title,82,70,510,28,18);
+            Label(body,e.Folder+"  /  "+System.IO.Path.GetFileName(e.Rel),82,97,510,22,12,Ghost);
+            ButtonAt(body,"批量替换设备档位",620,78,160,34,OpenUpgrade,0,13);
+            ButtonAt(body,stars.Contains(e.Key)?"已收藏":"收藏",790,78,90,34,delegate{ToggleStar(e);},stars.Contains(e.Key)?1:0,13);
             var locked=e.Locked();
             int missing=World.Playing?e.Missing:0;
             double limit=e.Capacity(planner);
-            string advice=!World.Playing?(limit>0?"末道理论产量   "+Num(limit)+" / 分    ·    满速不喷涂":"进入存档后可检查背包和预览放置。"):
-                World.Limit==0?"尚未解锁批量建造":!World.Fits(e.Count)?"需 "+e.Count+" 件，当前上限 "+World.Limit:
-                locked.Count>0?"待解锁   "+string.Join("、",locked.Take(3).ToArray())+(locked.Count>3?" 等 "+locked.Count+" 项":""):
-                missing==0?"所需建筑已备齐":"还缺 "+missing+" 件建筑，清单里已把缺件排在前面。";
-            Label(body,advice,30,247,843,32,13,!World.Playing?Mute:missing==0&&locked.Count==0&&World.Fits(e.Count)?Teal:Gold);
+            string advice=!World.Playing?(limit>0?"满速时每分钟产 "+Num(limit):"进入存档后可以建造"):
+                World.Limit==0?"还没有解锁蓝图科技":!World.Fits(e.Count)?"共 "+e.Count+" 件，超过当前蓝图上限 "+World.Limit:
+                locked.Count>0?"还没解锁："+string.Join("、",locked.Take(3).ToArray())+(locked.Count>3?" 等 "+locked.Count+" 项":""):
+                missing==0?"建筑已备齐，可以放置":"还缺 "+missing+" 件建筑";
+            // Status first, then how to connect it, then the author's own note.
+            var panel=Round(body,24,130,856,112,Panel,8);
+            Label(panel,advice,14,7,828,26,15,!World.Playing?Ice:missing==0&&locked.Count==0&&World.Fits(e.Count)?Teal:Gold,TextAnchor.MiddleLeft,true);
+            string note=string.IsNullOrWhiteSpace(e.Note)?"没有备注。建造前先看清进料口和朝向。":e.Note;
+            if(note.Length>245)note=note.Substring(0,242)+"…";
+            if(e.Hint!="")Label(panel,(e.Role=="供电"?"准备：":"接入：")+e.Hint,14,34,828,22,13,Ice);
+            Label(panel,note,14,e.Hint!=""?58:36,828,e.Hint!=""?48:70,13,Mute,TextAnchor.UpperLeft);
             var parts=e.Parts.OrderByDescending(x=>World.Playing?Math.Max(0,x.Value-World.Have(x.Key)):x.Value).ToList();
-            Title(body,"建筑清单    "+parts.Count+" 种    "+e.Count+" 件",29,283,381,27,15);
-            Right(body,World.Playing?"点建筑试算    ·    背包 / 需要":"点建筑试算    ·    需要数量",455,283,416,27,12,Mute);
-            Grid(body,"parts",26,315,852,180,parts.Count,3,30,(slot,n,w)=>{
+            Title(body,"建筑清单",24,250,90,28,15);
+            Label(body,parts.Count+" 种  ·  "+e.Count+" 件",118,250,240,28,13,Mute);
+            Right(body,World.Playing?"背包 / 需要":"需要数量",560,250,320,28,12,Ghost);
+            Grid(body,"parts",24,282,856,222,parts.Count,3,37,(slot,n,w)=>{
                 int id=parts[n].Key,have=World.Have(id),need=parts[n].Value;
-                var row=Round(slot,0,0,w,28,RowTone(n/3),5);
-                if(planner.Recipes.ContainsKey(id))ActionOn(row,()=>ToProduct(id));
-                Icon(row,id,5,3,22);Label(row,World.Name(id),32,0,w-137,28,13,Ice);
-                Right(row,(World.Playing?have+" / ":"")+need,w-102,0,94,28,13,World.Playing&&have<need?Gold:Teal);
+                var row=Round(slot,0,0,w,33,Panel,6);
+                if(planner.Recipes.ContainsKey(id)){ActionOn(row,()=>ToProduct(id));HintOn(row,World.Name(id)+"  ·  点击规划产线");}
+                Icon(row,id,8,5,23);Label(row,World.Name(id),39,0,w-148,33,13,Ice);
+                Right(row,(World.Playing?have+" / ":"")+need,w-106,0,96,33,13,World.Playing&&have<need?Gold:Mute);
             });
-            Tile(body,24,507,W-48,1,LineC);
-            ButtonAt(body,"返回",32,526,133,38,Back,0,13);
             int target=ProductOf(e);
             bool custom=e.Custom&&e.Group==Entry.GeneratedGroup;
             bool can=PasteBlock(e)=="";
+            int at=24;
+            Action<string,int,string,Action> more=(caption,w,tip,act)=>{
+                HintOn(ButtonAt(body,caption,at,522,w,42,act,0,14),tip);at+=w+8;
+            };
             if(custom&&HasSpec(e)){
-                ButtonAt(body,"整套选型",can?388:439,526,can?121:163,38,delegate{LoadSeries(e);},1,16);
-                ButtonAt(body,"继续原图",can?520:260,526,can?125:164,38,delegate{ReadOriginal(e);},1,16);
+                more("继续原图",110,"按保存时的图样和进度继续建造",delegate{ReadOriginal(e);});
+                more("整套重新规划",140,"按现在的科技和背包，把整套产线重新算一遍",delegate{LoadSeries(e);});
             }
-            if(custom || target>0)ButtonAt(body,custom?(HasSpec(e)?"仅选此页":"重新选型"):"计算产量",can?260:666,526,can?(custom&&HasSpec(e)?118:164):206,38,delegate{
+            if(custom || target>0)more(custom?(HasSpec(e)?"只重算这张":"重新规划"):"规划产线",120,custom?"按现在的科技和背包，只重算这一张":"用这张图的产品和产量打开生产规划",delegate{
                 if(custom){Reopen(e);return;}
                 ToProduct(target);
                 if(page==Page.Calc&&limit>0) {
                     lineUi.Seconds=false;rateField.text=RateInput.Show(limit,false);
-                    Alert("已带入蓝图末道理论产量，设备和配方沿用当前选择。");
+                    Alert("已带入这张蓝图的满速产量，设备和配方沿用当前选择。");
                 }
-            },can?0:2,17);
-            if(can)ButtonAt(body,"预览放置",666,526,206,38,delegate{Preview(e);},2,17);
+            });
+            if(!can)return;
+            HintOn(ButtonAt(body,"自己选位置",586,522,96,42,delegate{Preview(e);},0,14),HandTip);
+            ButtonAt(body,"建造",690,522,190,42,delegate{BuildEntry(e);},2,16);
         }
     }
 }

@@ -157,7 +157,7 @@ namespace FactoryCompass {
                 int blocked=DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,a.recipeType);
                 if(blocked>0){
                     rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,blocked);
-                    Flag(3,a.entityId,blocked,product,"出料堵机","检查该物品的出料口、下游和仓储",kind:Fault.Blocked);
+                    Flag(3,a.entityId,blocked,product,"出料口堵住了","看看出料的传送带、下游和箱子是不是满了",kind:Fault.Blocked);
                     continue;
                 }
                 if(a.served==null)continue;
@@ -179,7 +179,7 @@ namespace FactoryCompass {
                     int blocked=DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,ERecipeType.Research,a.speedOverride);
                     if(blocked>0){
                         rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,blocked);
-                        Flag(3,a.entityId,blocked,product,"研究站出料堵机","检查矩阵出口和下游消耗",kind:Fault.Blocked);
+                        Flag(3,a.entityId,blocked,product,"研究站出料口堵住了","看看矩阵有没有及时取走",kind:Fault.Blocked);
                         continue;
                     }
                     if(a.served==null)continue;
@@ -193,7 +193,7 @@ namespace FactoryCompass {
                     if(Brownout(a.entityId,a.pcId,GameIds.MatrixLab))continue;
                     if(a.replicating||a.matrixServed==null)continue;
                     foreach(int m in DiagnosticClosedLoop.MissingMatrices(LabComponent.matrixIds,LabComponent.matrixPoints,a.matrixServed))
-                        Flag(2,a.entityId,m,GameIds.MatrixLab,"科研缺矩阵","检查对应矩阵供料和研究站堆叠",kind:Fault.Matrix);
+                        Flag(2,a.entityId,m,GameIds.MatrixLab,"科研缺矩阵","检查这种矩阵的供料",kind:Fault.Matrix);
                 }
             }
             if(sys.fractionatorPool!=null)for(int i=1;i<sys.fractionatorCursor;i++){
@@ -204,9 +204,9 @@ namespace FactoryCompass {
                 if(Brownout(fr.entityId,fr.pcId,GameIds.Deuterium))continue;
                 if(fr.isWorking)continue;
                 if(fr.productOutputCount>=fr.productOutputMax){
-                    Flag(3,fr.entityId,GameIds.Deuterium,GameIds.Deuterium,"分馏重氢堵口","检查重氢出料带和成品仓",kind:Fault.Blocked);
+                    Flag(3,fr.entityId,GameIds.Deuterium,GameIds.Deuterium,"分馏塔的重氢送不出去","检查重氢出料带和成品仓",kind:Fault.Blocked);
                 }else if(fr.fluidInputCount==0){
-                    Flag(2,fr.entityId,GameIds.Hydrogen,GameIds.Deuterium,"分馏缺氢","检查氢进料带和回流循环",kind:Fault.Input);
+                    Flag(2,fr.entityId,GameIds.Hydrogen,GameIds.Deuterium,"分馏塔缺氢","检查氢的进料带和回流带",kind:Fault.Input);
                 }
             }
             var ps=f.powerSystem;
@@ -221,7 +221,7 @@ namespace FactoryCompass {
                     int proto=g.entityId>0&&g.entityId<f.entityCursor?f.entityPool[g.entityId].protoId:GameIds.ThermalPlant;
                     int fuel=FuelTarget(g,ItemProto.fuelNeeds);
                     if(fuel<=0)fuel=proto;
-                    Flag(1,g.entityId,fuel,proto,"发电机缺燃料","检查燃料进料带、分拣器或上游燃料供应",kind:Fault.GeneratorFuel);
+                    Flag(1,g.entityId,fuel,proto,"发电机缺燃料","检查燃料的进料带、分拣器和上游供应",kind:Fault.GeneratorFuel);
                 }
             }
             var tr=f.transport;
@@ -254,14 +254,14 @@ namespace FactoryCompass {
                 if(!s.isVeinCollector&&s.storage!=null)foreach(var bin in s.storage){
                     int angle,range,supplier;
                     if(flights.OutOfRange(s,bin,out angle,out range,out supplier))
-                        Flag(4,s.entityId,bin.itemId,proto,"本地航程不足","有货供需塔相距 "+angle+"°，有机端上限 "+range+"°",angle,Fault.Range,supplier);
+                        Flag(4,s.entityId,bin.itemId,proto,"运输机飞不到","两座塔相距 "+angle+"°，运输机最远飞 "+range+"°",angle,Fault.Range,supplier);
                 }
                 foreach(var missing in DiagnosticClosedLoop.Station(s,localDroneSenders,remoteShipSenders)){
                     if(missing.Kind==Fault.Warper)
-                        Flag(4,s.entityId,missing.Item,proto,"星际塔缺翘曲器","补充空间翘曲器或设本地翘曲器需求槽",kind:missing.Kind);
+                        Flag(4,s.entityId,missing.Item,proto,"星际塔缺翘曲器","放入空间翘曲器，或给塔加一格翘曲器的本地需求",kind:missing.Kind);
                     else if(missing.Kind==Fault.Drone)
-                        Flag(4,s.entityId,missing.Item,proto,"两端未见运输机","在需求塔或本地供货塔放入运输机",kind:missing.Kind);
-                    else Flag(4,s.entityId,missing.Item,proto,"两端未见运输船","在需求塔或星际供货塔放入运输船",kind:missing.Kind);
+                        Flag(4,s.entityId,missing.Item,proto,"两端都没有运输机","在需求塔或本地供货塔放入运输机",kind:missing.Kind);
+                    else Flag(4,s.entityId,missing.Item,proto,"两端都没有运输船","在需求塔或星际供货塔放入运输船",kind:missing.Kind);
                 }
             }
             var senders=new HashSet<int>();
@@ -276,10 +276,10 @@ namespace FactoryCompass {
                 Boxes++;
                 if(!Brownout(d.entityId,d.pcId,d.filter)){
                     if(d.storage.GetItemCount(d.filter)>0)continue;
-                    if(d.pairCount==0)Flag(4,d.entityId,d.filter,d.filter,"没有配对","核对供货模式、物品和配送距离",kind:Fault.Delivery);
+                    if(d.pairCount==0)Flag(4,d.entityId,d.filter,d.filter,"没有供货的箱子","检查供货箱的模式、物品和距离",kind:Fault.Delivery);
                     else if(d.workCourierCount+d.idleCourierCount==0&&!senders.Contains(d.filter))
-                        Flag(4,d.entityId,d.filter,d.filter,"两端未见运输机","选一端放入运输机",kind:Fault.Delivery);
-                    else Flag(4,d.entityId,d.filter,d.filter,"需求箱常空","核对在途和上游库存，也可能到货即取",d.workCourierCount);
+                        Flag(4,d.entityId,d.filter,d.filter,"两端都没有运输机","选一端放入配送运输机",kind:Fault.Delivery);
+                    else Flag(4,d.entityId,d.filter,d.filter,"需求箱总是空的","可能还在路上，也可能一到货就被取走",d.workCourierCount);
                 }
             }
             var t=f.cargoTraffic;

@@ -29,12 +29,12 @@ namespace FactoryCompass {
                 moduleChecks.Sum(m=>m.Copies)!=Level.Count)return this;
             if(BeltCopies)return PlaceModules(s,model.Product,stop);
             if(s.PreferHistory || s.KeepOrder || s.KeepLanes || s.DockSide!=0 ||
-                s.Outlet!=0 || s.Feed!=0 || s.Routing>1 || !MaySplit(s))return this;
+                s.Outlet!=0 || s.Feed!=0 || s.Routing>1 || !MaySplit(s))return JoinSheets(s,model.Product,stop);
             var search=new PageSearch(this,model,stop);
             var result=search.Run();
             tested+=search.Tested;
             forecasts+=search.Forecasts;
-            return result;
+            return result.JoinSheets(s,model.Product,stop);
         }
 
         sealed class PageSearch {
@@ -301,7 +301,9 @@ namespace FactoryCompass {
                     !Layout.WithinPageBudget(original.Area,next.Area) || !SameRates(original.NetInlets,next.NetInlets) ||
                     !SameRates(original.Surplus,next.Surplus) || !SameRates(original.Reuse,next.Reuse) ||
                     next.Units.Count!=original.Units.Count || next.Units.Any(p=>!original.Units.ContainsKey(p.Key) ||
-                    p.Value.Count>original.Units[p.Key].Count) ||
+                    p.Value.Count>original.Units[p.Key].Count ||
+                    (plan.ModuleTargets!=null && p.Value.Count<original.Units[p.Key].Count)) ||
+                    (plan.ModuleTargets!=null && original.Capacity.Any(p=>PlantBalance.At(next.Capacity,p.Key)+1e-6<p.Value)) ||
                     !AutoPlan.Verified(next) || PlantBalance.At(next.Trial.Rate,model.Product)<model.PerMinute*FlowResult.Target ||
                     next.Layouts.Pages.Any(p=>!FitsPage(p,requested)))return false;
                 next.Raw=RawValuation.Total(plan.Data,next.NetInlets);

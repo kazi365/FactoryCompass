@@ -62,7 +62,7 @@ namespace FactoryCompass {
         }
 
         struct Plant {
-            internal int Id,Missing;
+            internal int Id,Count;
             internal double Area,Parts,MW;
             internal double Cost(OptimizeWeights w,Objective lower){
                 return Area*w.Area/lower.Area+Parts*w.Parts/lower.Parts+MW*w.Power/Math.Max(1e-9,lower.Power);
@@ -131,6 +131,15 @@ namespace FactoryCompass {
         // Pre-layout area and parts are estimates. Count integral machines,
         // sorter arms, input and output lanes, row ends, and coater positions.
         // The final ranking reads only measured pages, bill and net inlets.
+        // During the estimate the demand nodes are shared by several options.
+        // Do not record a trial machine's lane order on the shared recipe.
+        internal static int EstimateUnits(Need n,Stock s,Machine m){
+            var f=n.Recipe;
+            double mechanical=n.Gain*n.Speed*m.Speed*3600*f.Amount(n.Id)/f.Ticks;
+            var row=new Need{Id=n.Id,Kind=n.Kind,Rate=n.Rate,Gain=n.Gain,Recipe=f};
+            double rate=Math.Min(mechanical,ArmTransport.RowLimit(s,row,mechanical));
+            return Math.Max(Math.Max(1,n.MinCount),(int)Math.Ceiling((n.Rate-1e-7)/rate));
+        }
         static Plant[] Choices(Need n,SupplyChain chain,Stock s,bool reference){
             var f=n.Recipe;
             int pinned;
@@ -144,7 +153,7 @@ namespace FactoryCompass {
             int depth=n.Kind<2?4+lanes:n.Kind==2?6+lanes:7+lanes;
             foreach(var m in chain.Data.Machines[f.Type]){
                 if(m.Speed<=0||pinned!=0&&m.Id!=pinned||!pool.Contains(m.Id)||!s.Unlocked(m.Id))continue;
-                int count=Math.Max(1,(int)Math.Ceiling(work/m.Speed-1e-9));
+                int count=reference ? Math.Max(1,(int)Math.Ceiling(work/m.Speed-1e-9)) : EstimateUnits(n,s,m);
                 int floor=n.Kind==2?ArmTransport.LabHeight(s,n,m):1;
                 int bases=(count+floor-1)/floor,run=Math.Max(1,width/pitch),rows=(bases+run-1)/run;
                 int sprayed=s.Applies(f)?rows:0;
@@ -158,7 +167,7 @@ namespace FactoryCompass {
                 choices.Add(new Plant{Id=m.Id,MW=m.MW*n.Draw*count,
                     Area=(pitch*bases+rows*6)*depth+extraArea,
                     Parts=count+bases*lanes+(pitch*(bases-rows)+rows*7)*lanes+extraParts,
-                    Missing=s.InGame?Math.Max(0,count-s.Bag(m.Id)):0});
+                    Count=count});
             }
             return choices.ToArray();
         }
@@ -311,9 +320,9 @@ namespace FactoryCompass {
         }
 
         // Fixing the recipes, boundary and spray mask fixes the exact rates.
-        // With additive cost estimates the sum of each stage's lower bound
-        // is a global lower bound for that objective. A linear scalarization
-        // can then be minimized independently over the integer stage choices.
+        // The component-wise minima normalize a weighted estimate. Reserve
+        // the actual units across stages; different products can compete for
+        // the same assemblers or labs. This is a heuristic, not an optimum.
         // Three directions sample the non-dominated equipment combinations
         // without enumerating every combination of tiers in a long chain.
         void Equipment(Option o,List<Option> dest,bool reference=false){
@@ -342,16 +351,29 @@ namespace FactoryCompass {
                 area=parts=mw=0;
                 int missing=0;
                 var ids=new int[stages.Length];
-                for(int i=0;i<stages.Length;i++){
+                var used=new Dictionary<int,int>();
+                // A pinned choice must have its stock before flexible stages.
+                // Keep the original order for the reference candidate.
+                IEnumerable<int> order=Enumerable.Range(0,stages.Length);
+                if(s.InGame && !reference)order=order.OrderBy(i=>choices[i].Length);
+                foreach(int i in order){
                     Plant best=choices[i][0];
-                    for(int j=1;j<choices[i].Length;j++){
-                        var m=choices[i][j];
-                        if(m.Missing>best.Missing)continue;
+                    int shortage=int.MaxValue;
+                    foreach(var m in choices[i]){
+                        int reserved;
+                        used.TryGetValue(m.Id,out reserved);
+                        int gap=s.InGame?Math.Max(0,m.Count-Math.Max(0,s.Bag(m.Id)-reserved)):0;
+                        if(gap>shortage)continue;
                         double delta=m.Cost(w,lower)-best.Cost(w,lower);
-                        if(m.Missing<best.Missing||delta<0||delta==0&&
-                            (m.MW<best.MW||m.MW==best.MW&&m.Area<best.Area))best=m;
+                        if(gap<shortage||delta<0||delta==0&&
+                            (m.MW<best.MW||m.MW==best.MW&&m.Area<best.Area)){
+                            best=m;shortage=gap;
+                        }
                     }
-                    ids[i]=best.Id;area+=best.Area;parts+=best.Parts;mw+=best.MW;missing+=best.Missing;
+                    int before;
+                    used.TryGetValue(best.Id,out before);
+                    if(!reference)used[best.Id]=before+best.Count;
+                    ids[i]=best.Id;area+=best.Area;parts+=best.Parts;mw+=best.MW;missing+=shortage;
                 }
                 if(visited.Any(t=>t.SequenceEqual(ids)))continue;
                 visited.Add(ids);

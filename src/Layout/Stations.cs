@@ -23,6 +23,17 @@ namespace FactoryCompass {
         internal static string TowerHint(BlueprintData bp){
             return CompactTowers(bp)?EquatorAdvice+"。":"";
         }
+        // A plan made for a zone names it, its towers already keep their distance there.
+        internal static string TowerHint(BlueprintData bp,Stock s){
+            return s.Zone==null?TowerHint(bp):"按南北纬 "+s.Zone.Name+" 排布。";
+        }
+        // For a sheet whose stages feed each other through towers.
+        internal static string FactoryHint(BlueprintData bp,Stock s){
+            return TowerHint(bp,s)+"塔的供需已经设好。接通电网，给塔放好运输机。原料要有别的塔供货，副产物要一直取走。";
+        }
+        internal static string SiteHint(BlueprintData bp,Stock s){
+            return (s.Zone==null?ChainSheets.Latitude(bp.dragBoxSize_y)+"。":"")+TowerHint(bp,s);
+        }
         sealed class TowerLane {
             public BlueprintBuilding End,Station;
             public int Material,Order,Origin,Slot,Target,Face;
@@ -41,6 +52,26 @@ namespace FactoryCompass {
             else if(port>=3&&port<=5){ex=-2.148;ey=(4-port)*.999;}
             else if(port>=6&&port<=8){ex=(port-7)*.999;ey=-2.147;}
             else {ex=2.148;ey=(port-10)*.999;}
+        }
+        // A single setting feeds every outgoing belt. Use the busiest port,
+        // preserving the player's cap and a 20% allowance for bursts. Missing
+        // port measurements retain the full researched stack. Do this before
+        // flow simulation, including when a compact alternative is rebuilt.
+        internal static void SizeOutputStacks(BlueprintData page,double peak){
+            var outlets=page.buildings.Where(b=>Stock.IsBelt(b.itemId) && b.inputObj!=null &&
+                b.inputObj.itemId==GameIds.PLS);
+            foreach(var ports in outlets.GroupBy(b=>b.inputObj)){
+                var a=ports.Key.parameters;
+                int layers=1;
+                foreach(var b in ports){
+                    if(b.parameters==null || b.parameters.Length<2 || b.parameters[1]<=0){
+                        layers=a[328];break;
+                    }
+                    double flow=peak*b.parameters[1]/(.8*ArmTransport.Belt(b.itemId));
+                    layers=Math.Max(layers,(int)Math.Ceiling(flow-1e-7));
+                }
+                a[328]=Math.Min(a[328],layers);
+            }
         }
         BlueprintBuilding TowerAt(int x,int y){
             int id=s.Dock==1?GameIds.PLS:GameIds.ILS;
@@ -175,7 +206,7 @@ namespace FactoryCompass {
                     throw new InvalidDataException("同侧进出带重叠");
                 var packs=PackTowers(lanes);
                 if(s.InGame&&s.Left(tower)<packs.Count)
-                    one.NoteTowerStock(s.Name(tower)+" 需 "+packs.Count+" 座，库存不足，可改用纯带");
+                    one.NoteTowerStock("要 "+packs.Count+" 座"+s.Name(tower)+"，背包里不够，也可以改用传送带进料");
                 Mount(lanes,packs,west,-1);
                 return;
             }
@@ -183,7 +214,7 @@ namespace FactoryCompass {
             var outPacks=s.DockSide==1?new List<List<TowerLane>>():PackTowers(outputs);
             if(s.InGame){
                 int need=inPacks.Count+outPacks.Count;
-                if(s.Left(tower)<need)one.NoteTowerStock(s.Name(tower)+" 需 "+need+" 座，库存不足，可改用纯带");
+                if(s.Left(tower)<need)one.NoteTowerStock("要 "+need+" 座"+s.Name(tower)+"，背包里不够，也可以改用传送带进料");
             }
             // Small module pages can turn just beyond the two-cell port stub.
             // Keep the full approach for the collider's extended body.
@@ -313,6 +344,20 @@ namespace FactoryCompass {
             }
         }
 
+        // The foot of a tower is a cross. Three cells from its middle a turning
+        // lane only touches the arm, two rows to either side. The game lets the
+        // first three cells of a lane lie under the docks of its own tower: the
+        // port, the cell in front and one more. On a side port that is the
+        // first step after the bend.
+        static bool PassesFoot(TowerLane l,BlueprintBuilding station){
+            int y=(int)Math.Round(station.localOffset_y),step=Math.Sign(l.Target-l.Origin);
+            int first=station!=l.Station?0:l.Face==0?2:1;
+            for(int row=l.Origin+first*step;(l.Target-row)*step>=0;row+=step)
+                if(Math.Abs(row-y)<=2)return true;
+            return false;
+        }
+        // How far a passing belt keeps from the middle of a tower, in metres.
+        const double TowerFoot=4+LatitudePair.Ball+.02;
         bool shortDock;
         int DockMargin(int lanes){
             if(shortDock)return lanes+3;
@@ -327,27 +372,41 @@ namespace FactoryCompass {
             // plus up to 3 north/south wrap ports per tower keep strictly monotonic Y.
             // The normal station bank must be usable outside the equatorial
             // strip. Only an explicit narrow-site request can shrink it.
-            bool wide=s.WestBank ? !s.Narrow : s.Narrow||s.SiteWidth>0||s.SiteHeight>0;
+            bool feed=side<0,bus=feed&&s.IntegratedMall;
+            // A shop stacks its stations from south to north, where a row has
+            // the same height at every latitude.
+            bool wide=s.WestBank ? !s.Narrow : s.Narrow||s.SiteWidth>0||s.SiteHeight>0&&!bus;
             int pitch=TowerPitch(s.Dock==2,wide),last=-999;
-            bool feed=side<0;
             // One straight connection needs no wrapping corridor. The
             // station still owns its fractional port stub and one full cell.
             int x=edge+side*DockMargin(lanes.Length);
-            bool shop=feed&&s.IntegratedMall;
+            bool shop=bus;
             // Preserve the original spare cell for two-shop banks.
-            if(shop&&!wide&&packs.Count==2)pitch++;
+            if(shop&&!wide&&packs.Count==2&&s.SiteHeight<=0)pitch++;
             int firstY=lanes[lanes.Length/2].Target;
             if(s.WestBank){
                 var origins=packs.Select((p,i)=>p[p.Count/2].Target-i*pitch).ToArray();
                 firstY=(int)Math.Round(origins.Average());
             }
             int? straight=s.WestBank && packs.Count==1 ? StraightWest(lanes) : null;
+            // Interstellar stations stand 24 rows or more apart. A column of
+            // three or more only fits near the equator, so every second one
+            // moves out and the bank needs half the height.
+            // The same helps on a low site, with a step that leaves the outer
+            // station a free row past its neighbours.
+            bool low=shop&&!s.WestBank&&s.SiteHeight>0&&(packs.Count-1)*pitch+3>s.SiteHeight;
+            bool zigzag=shop&&!s.WestBank&&(s.Dock==2&&packs.Count>2||low&&packs.Count>1);
+            int rise=!zigzag?pitch:low&&s.Dock==1?7:pitch/2,outside=26;
+            if(low){
+                double apart=s.Dock==2?29.1:15.1,up=rise*Latitude.Row;
+                outside=(int)Math.Ceiling(Math.Sqrt(apart*apart-up*up)/(s.Zone==null?Latitude.Row:s.Zone.Narrowest));
+            }
             int bank=0;
             int orderIndex=0;
             foreach(var pack in packs){
                 int y=Math.Max(last+pitch,pack[pack.Count/2].Target);
                 bool centered=shop&&packs.Count>1;
-                if(centered)y=(int)Math.Floor((shopTop-pitch*(packs.Count-1))*.5)+bank*pitch;
+                if(centered)y=(int)Math.Floor((shopTop-rise*(packs.Count-1))*.5)+bank*rise;
                 if(s.WestBank)y=Math.Max(last+pitch,Math.Min(y,firstY+bank*pitch));
                 if(straight.HasValue)y=straight.Value;
                 last=y;
@@ -408,41 +467,48 @@ namespace FactoryCompass {
             }
             if(s.WestBank){WestPorts(lanes,edge);return;}
             int[] turns=null;
+            int exit=2;
             if(shop){
                 turns=ShopTurns(lanes.Select(l=>l.Origin).ToArray(),lanes.Select(l=>l.Target).ToArray());
-                // Two tiles for the station port and a straight exit.
-                x=edge-3-turns.Max();
-                foreach(var t in lanes.Select(l=>l.Station).Distinct())t.localOffset_x=t.localOffset_x2=x;
+                // Two tiles for the station port and a straight exit. A lane
+                // that turns beside a station has to pass its foot.
+                foreach(var l in lanes.Where(l=>l.Origin!=l.Target))
+                    if(lanes.Any(o=>PassesFoot(l,o.Station)))
+                        exit=Math.Max(exit,(int)Math.Ceiling(TowerFoot/(s.Zone==null?Latitude.Row:s.Zone.Narrowest))-turns[l.Order]);
+                x=edge-1-exit-turns.Max();
+                int column=0;
+                foreach(var t in lanes.Select(l=>l.Station).Distinct())
+                    t.localOffset_x=t.localOffset_x2=zigzag&&column++%2==1?x-outside:x;
             }
             foreach(var l in lanes){
                 int originY=l.Origin;
-                int bend=shop?x+2+turns[l.Order]:x-side*((shortDock?3:5)+(l.Target>originY?lanes.Length-1-l.Order:l.Order));
+                int bend=shop?x+exit+turns[l.Order]:x-side*((shortDock?3:5)+(l.Target>originY?lanes.Length-1-l.Order:l.Order));
                 var t=l.Station;
-                int ty=(int)Math.Round(t.localOffset_y);
+                int ty=(int)Math.Round(t.localOffset_y),tx=(int)Math.Round(t.localOffset_x);
                 double ex,ey;
                 ExpectedPortOffset(l.Slot,out ex,out ey);
                 float stubYaw=l.Face==0?90:l.Face>0?(feed?0:180):(feed?180:0);
-                var stub=Piece(s.Take(Stock.Belts),x+(float)ex,ty+(float)ey,stubYaw);
+                var stub=Piece(s.Take(Stock.Belts),tx+(float)ex,ty+(float)ey,stubYaw);
                 stub.inputToSlot=1;
                 BlueprintBuilding tip=feed?stub:l.End;
                 if(feed){
                     stub.inputObj=t;stub.tempInputObjIdx=t.index;stub.inputFromSlot=l.Slot;
                     if(l.Face!=0){
                         int dirY=l.Face;
-                        int portX=x+(int)Math.Round(ex);
+                        int portX=tx+(int)Math.Round(ex);
                         var step=Piece(s.Take(Stock.Belts),portX,ty+3*dirY,dirY>0?0:180);
                         step.inputToSlot=1;
                         Wire(stub,step);
                         tip=step;
                         if(originY!=ty+3*dirY)tip=FeedCell(tip,portX,originY);
-                        for(int px=portX+1;px<=x+2;px++)tip=FeedCell(tip,px,originY);
+                        for(int px=portX+1;px<=tx+2;px++)tip=FeedCell(tip,px,originY);
                     }
                 }
                 int row=feed?originY:l.Target,dest=feed?l.Target:originY;
                 if(shop){
                     int finish=(int)l.End.localOffset_x;
-                    if(x+3<finish){
-                        var start=ShopBelt(x+3,row,90);Wire(tip,start);tip=start;
+                    if(tx+3<finish){
+                        var start=ShopBelt(tx+3,row,90);Wire(tip,start);tip=start;
                     }else{
                         Wire(tip,l.End);stub.parameters=l.End.parameters;l.End.parameters=new int[0];continue;
                     }

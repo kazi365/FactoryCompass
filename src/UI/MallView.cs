@@ -26,51 +26,46 @@ namespace FactoryCompass {
             }
         }
         void Choose() {
-            Header("批量选择建筑","已选 "+mallUi.Basket.Count+" 种建筑");
+            Header("批量选择建筑");
             bool query=mallSearch.text.Trim().Length!=0;
-            CompactSearch(mallSearch,307,68,60,33);
-            Options(body,382,68,502,33,new[]{"常用","物流","生产","供电","全部","已选 "+mallUi.Basket.Count},query?-1:mallUi.MallGroup,
+            Options(body,380,72,500,36,new[]{"常用","物流","生产","供电","全部","已选 "+mallUi.Basket.Count},query?-1:mallUi.MallGroup,
                 delegate(int k){mallSearch.text="";mallUi.MallGroup=k;Top("choose");Dirty();},13);
             string[] titles={"开局四件","共线七件","基础工厂","物流升级","黄带与分拣器","开局三件"};
-            Label(body,"快捷组合",21,111,113,25,14,Ice,UnityEngine.TextAnchor.MiddleLeft,true);
-            Label(body,"替换勾选",21,136,113,21,12,Mute);
             int at=0;
             foreach(int ix in new[]{4,5,0,1,2,3}){
                 int k=ix;int[] set=PresetItems[k];
                 bool possible=set.Any(id=>IsBuilding(id)&&Available(id));
-                var cell=Round(body,126+127*at++,111,123,51,possible?Strip:Ink,6);
-                Label(cell,titles[k],9,1,110,24,13,possible?Ice:Ghost);
-                int step=Math.Min(20,111/set.Length);
-                for(int j=0;j<set.Length;j++)Icon(cell,set[j],6+j*step,25+(20-step)/2,step);
-                HintOn(cell,string.Join("、",set.Select(id=>World.Name(id)).ToArray()));
+                var cell=Round(body,24+144*at++,122,136,54,possible?Strip:C(0x1a2c41,.45f),7);
+                Label(cell,titles[k],10,3,120,22,13,possible?Ice:Ghost);
+                int step=Math.Min(21,120/set.Length);
+                for(int j=0;j<set.Length;j++)Icon(cell,set[j],8+j*step,27+(21-step)/2,step);
+                HintOn(cell,"一键换成这组：    ·    "+string.Join("、",set.Select(id=>World.Name(id)).ToArray()));
                 if(possible)ActionOn(cell,delegate{
                     PickSet(k);mallSearch.text="";mallUi.MallGroup=4;Top("choose");Dirty();
                 });
             }
-            var all=Common.Concat(planner.Recipes.Keys.OrderBy(x=>x)).Distinct()
-                .Where(x=>IsBuilding(x)&&Category(x)).OrderByDescending(x=>Available(x)).ToList();
-            const int cols=5;
-            Grid(body,"choose",20,174,864,345,all.Count,cols,33,(slot,i,w)=>{
-                int id=all[i];bool on=mallUi.Basket.ContainsKey(id),can=Available(id);
-                var card=Round(slot,0,0,w,31,on?Selected:can?RowTone(i/cols):Ink,5);
+            var all=planner.Recipes.Keys.Where(x=>IsBuilding(x)&&Category(x))
+                .OrderByDescending(x=>Available(x)).ThenBy(x=>x).ToList();
+            Grid(body,"choose",24,190,856,318,ByUse(all),5,37,(slot,id,w)=>{
+                bool on=mallUi.Basket.ContainsKey(id),can=Available(id);
+                var card=Round(slot,0,0,w,34,on?Selected:can?Panel:C(0x132337,.6f),6);
                 ActionOn(card,delegate{ToggleBuilding(id);});
-                Icon(card,id,5,4,23);
-                if(on){
-                    Tile(card,0,4,3,23,Teal);
-                    Tick(card,w-22,15,Teal);
-                }else if(can)Border(card,w-25,8,15,15,Side,C(0x62839b),4);
-                else Right(card,"锁定",w-44,0,37,31,12,Gold);
+                Icon(card,id,5,5,24);
                 string name=World.Name(id);
-                Label(card,name,30,0,w-(on||can?60:78),31,name.Length>=10?12:13,on?Teal:can?Ice:Ghost);
+                if(on)Tick(Round(card,w-24,9,16,16,Teal,4),8,8,Ink);
+                else if(can)Border(card,w-24,9,16,16,Ink,C(0x4d6d88),4);
+                else{
+                    Border(card,w-19,9,7,10,C(0x122235),Ghost,3);Round(card,w-21,16,11,9,Ghost,2);
+                    HintOn(card,name+"    ·    尚未解锁");
+                }
+                Label(card,name,33,6,w-59,22,name.Length>=8?12:13,on?Teal:can?Ice:Ghost);
             });
-            if(all.Count==0)Center(body,mallUi.MallGroup==5&&!query?"暂未勾选建筑，可切换到「全部」选择":"没找到建筑，换个名字试试",30,279,844,89,16,Mute);
-            Tile(body,20,526,864,1,LineC);
-            ButtonAt(body,"清空勾选",20,538,94,34,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();},0,13);
-            Label(body,"每种建筑勾选一次，生产设备按目标自动安排",130,538,310,34,13,Mute);
-            if(choosingShelves||mallUi.Basket.Count>0){
-                Right(body,"一张图，自动接好内部传送带",445,537,240,36,13,Teal);
-                ButtonAt(body,"确认库存清单",697,537,187,36,ConfirmShelfPicker,2,14);
-            }else Right(body,"请至少勾选一种建筑",555,538,329,34,13,Mute);
+            if(all.Count==0)Center(body,mallUi.MallGroup==5&&!query?"还没有勾选建筑，切到「全部」挑选":"没有找到这个建筑，换个名称再试",24,300,856,60,14,Mute);
+            int picked=mallUi.Basket.Count;
+            if(picked>0)ButtonAt(body,"清空勾选",24,526,110,42,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();},0,13);
+            Label(body,picked>0?"所选建筑会排进同一张超市蓝图，内部传送带自动接好":"勾选要量产的建筑，或直接点上面的组合",picked>0?150:24,526,520,42,13,Mute);
+            bool ready=choosingShelves||picked>0;
+            ButtonAt(body,picked>0?"规划超市   "+picked+" 种":"规划超市",690,526,190,42,ready?(Action)ConfirmShelfPicker:null,ready?2:4,14);
         }
         void Setup() {
             Section("调整设备与供料");
@@ -107,14 +102,14 @@ namespace FactoryCompass {
             string choice=mallUi.MallTier==0?(mallUi.LineMachine>0?"沿用计算器选定的"+World.Name(mallUi.LineMachine):World.Playing?"优先用已解锁且背包够用的设备，必要时混用等级。":"主菜单用基础设备试排，进存档后核对科技和背包。"):"同类设备档位不足时使用最高档。传送带和分拣器随档位调整。";
             Label(body,choice,38,y+89,827,35,15,Mute);
             Rule();
-            ButtonAt(body,"应用设置",661,516,211,52,delegate{Replan(); Back();},2,17);
+            ButtonAt(body,"应用",690,522,190,42,delegate{Replan(); Back();},2,16);
         }
         void LayoutView() {
             if(mallUi.MallDirty) SolveBasket();
-            Section(mallUi.LineProduct>0?"产线布局":"超市布局",mallUi.LineProduct>0?"只生成最后一道工序":(World.Playing?"第 2 步    看布局":"第 2 步    主菜单试排"));
+            Section(mallUi.LineProduct>0?"产线布局":"超市布局",mallUi.LineProduct>0?"只做最后一道工序":"");
             if(mallUi.Draft==null) {
                 Center(body,mallUi.MallError==""?"请先选择建筑":mallUi.MallError,62,155,W-124,88,20,Gold);
-                if(mallUi.LineProduct==0&&mallUi.Basket.Count>0)ButtonAt(body,"生产规划",345,385,216,48,OpenPlanning,1,17);
+                if(mallUi.LineProduct==0&&mallUi.Basket.Count>0)ButtonAt(body,"生产规划",345,385,216,48,OpenPlanning,0,17);
                 if(mallUi.MallFeed==1)ButtonAt(body,"改用统一零件",236,315,210,50,delegate{mallUi.MallFeed=2;Replan();},0,17);
                 else ButtonAt(body,"调整设备与供料",236,315,210,50,delegate{Go(Page.Equipment);},0,17);
                 ButtonAt(body,mallUi.Transient?"返回":"重新选建筑",462,315,206,50,Back,2,17);
@@ -127,47 +122,48 @@ namespace FactoryCompass {
             var models=producers.Select(b=>(int)b.itemId).Distinct().ToList();
             string desc=models.Count>1?"混合机型":World.Name(models[0]);
             bool changeFeed=strip!=null && (mallUi.MallFeed!=0 || strip.Ore || Layout.CanSmelt(mallUi.Draft.Strips.SelectMany(t=>t.Orders),Snapshot(mallUi.MallMode,mallUi.MallTier)));
-            if(changeFeed)Options(body,32,96,255,41,new[]{"自动","原矿","零件"},mallUi.MallFeed,delegate(int k){if(k!=2&&mallUi.MallShape>=2)mallUi.MallShape=0;mallUi.MallFeed=k;Replan();},16);
-            else Title(body,desc+"  × "+producers.Length,33,94,261,46,19);
+            if(changeFeed)Options(body,24,66,255,34,new[]{"自动","原矿","零件"},mallUi.MallFeed,delegate(int k){if(k!=2&&mallUi.MallShape>=2)mallUi.MallShape=0;mallUi.MallFeed=k;Replan();},16);
+            else Title(body,desc+" "+producers.Length+" 台",28,66,261,34,17);
             string mode=strip!=null?(strip.Form==5?"双侧直连":strip.Ore?"原矿共线":strip.Form==3?"五带续接":strip.Form==2?"双排共线":"单排共线"):(bots?"配送器":"传送带")+"供料";
-            Label(body,mode+"    ·    "+bp.buildings.Length+" 件    ·    "+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",310,94,359,46,16,Ice);
-            if(mallUi.Draft.Pages.Count>1) Pager(body,mallUi.DraftPage,mallUi.Draft.Pages.Count,679,99,193,delegate(int k){mallUi.DraftPage=k;Top("bill");Top("feed");Dirty();});
+            Label(body,mode+"    "+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格    "+bp.buildings.Length+" 件",310,66,340,34,13,Mute);
+            if(mallUi.Draft.Pages.Count>1) Pager(body,mallUi.DraftPage,mallUi.Draft.Pages.Count,684,65,196,delegate(int k){mallUi.DraftPage=k;Top("bill");Top("feed");Dirty();});
             else if(strip!=null && !strip.Ore && strip.Form!=3 && producers.Length>1) {
-                Options(body,653,96,220,41,new[]{"优选","单排","双排"},mallUi.MallShape,delegate(int k){mallUi.MallShape=k;mallUi.MallFeed=2;Replan();},15);
+                Options(body,660,66,220,34,new[]{"自动","单排","双排"},mallUi.MallShape,delegate(int k){mallUi.MallShape=k;mallUi.MallFeed=2;Replan();},15);
             }
-            else Right(body,strip==null?(World.Playing?"共 1 张蓝图":"主菜单试排"):producers.Length+" 台成品"+(strip.Upstream>0?"  +  "+strip.Upstream+" 台上游":""),653,97,217,40,15,Blue);
+            else if(strip!=null&&strip.Upstream>0)Right(body,"含 "+strip.Upstream+" 台做零件的设备",653,66,227,34,13,Mute);
             DrawMap(bp);
             string hint=bots?"外接供货箱和配送运输机，再接通电网。":"原料从左往右送入，接通电网后成品自动入箱。";
             if(strip!=null)hint=(bots?"集中配送":"左端进料")+"（从上到下）   "+string.Join("、",strip.Feeds.Select(World.Name).ToArray());
-            Label(body,hint,34,401,624,41,17,Ice);
-            string status=!World.Playing?"进入存档后可核对科技和背包，预览放置位置。":mallUi.Draft.Short>0?"整批还缺 "+mallUi.Draft.Short+" 件，点「建筑清单」查看。":"图内清单已备齐";
+            Label(body,hint,28,366,680,28,14,Ice);
+            string status=!World.Playing?"进入存档后可以核对科技和背包，再建造。":mallUi.Draft.Short>0?"整批还缺 "+mallUi.Draft.Short+" 件，点「建筑清单」查看。":"图内清单已备齐";
             if(strip!=null && (!World.Playing||mallUi.Draft.Short==0)){
                 string take=strip.Form==5?"从右侧取货。":strip.Form==2?"从上下两侧取货。":"从下方取货。";
-                status=strip.Form==3?"续接时将新图左端五条带叠到前一段的最后一格。":bots?(mallUi.ExternalSender?"从图外供货端派机。":"每个需求箱建议放 "+Snapshot(mallUi.MallMode,mallUi.MallTier).Startup(false)+" 架运输机。")+take:desc+"   ·   接通电网，"+take;
+                status=strip.Form==3?"续接时将新图左端五条带叠到前一段的最后一格。":bots?(mallUi.ExternalSender?"从图外供货端派机。":"每个需求箱建议放 "+Snapshot(mallUi.MallMode,mallUi.MallTier).Startup(false)+" 架运输机。")+take:desc+"  ·  接通电网，"+take;
                 if(mallUi.MallShape==2&&strip.Form==1)status="这组材料无法双排共用，已改成单排。";
             }
             if(mallUi.Draft.Pages.Count>1 && mallUi.Draft.Short==0)status="原料种类、行长或建筑上限需要分成 "+mallUi.Draft.Pages.Count+" 张，箭头切换。";
-            Label(body,status,34,440,615,34,15,mallUi.Draft.Short>0?Gold:Mute);
-            ButtonAt(body,"调整设备与供料",681,415,191,46,delegate{Go(Page.Equipment);},0,16);
+            Label(body,status,28,394,680,40,13,mallUi.Draft.Short>0?Gold:Mute,TextAnchor.UpperLeft,false,true);
+            ButtonAt(body,"调整设备与供料",724,370,156,38,delegate{Go(Page.Equipment);},0,14);
             Rule();
-            ButtonAt(body,"建筑清单",32,519,127,46,delegate{Top("bill");Go(Page.Bill);},0,16);
-            ButtonAt(body,"需要的原料",171,519,143,46,delegate{Top("feed");Go(Page.Feed);},0,16);
-            if(mallUi.LineProduct==0)ButtonAt(body,"生产规划",326,519,145,46,OpenPlanning,1,16);
+            ButtonAt(body,"建筑清单",24,522,104,42,delegate{Top("bill");Go(Page.Bill);},0,14);
+            ButtonAt(body,"需要的原料",136,522,112,42,delegate{Top("feed");Go(Page.Feed);},0,14);
+            if(mallUi.LineProduct==0)ButtonAt(body,"生产规划",256,522,104,42,OpenPlanning,0,14);
             string block=PasteBlock(new Entry{Count=bp.buildings.Length});
             string save=mallUi.Draft.Pages.Count>1?"保存这张":"保存蓝图";
             if(block=="") {
-                ButtonAt(body,save,508,519,142,46,delegate{SavePage(bp);},0,16);
-                ButtonAt(body,"预览放置",662,516,210,52,delegate{PreviewPage(bp);},2,18);
+                ButtonAt(body,save,474,522,104,42,delegate{SavePage(bp);},0,14);
+                HintOn(ButtonAt(body,"自己选位置",586,522,96,42,delegate{PreviewPage(bp);},0,14),HandTip);
+                ButtonAt(body,"建造",690,522,190,42,delegate{BuildHere(World.Name(bp.icon0)+"产线",new[]{bp});},2,16);
             } else {
-                if(World.Playing) Right(body,block,mallUi.LineProduct==0?476:349,517,mallUi.LineProduct==0?178:289,50,15,Gold);
-                ButtonAt(body,save,662,516,210,52,delegate{SavePage(bp);},2,18);
+                if(World.Playing) Right(body,block,368,522,310,42,13,Gold);
+                ButtonAt(body,save,690,522,190,42,delegate{SavePage(bp);},2,16);
             }
         }
         void DrawMap(BlueprintData bp) {
-            DrawMap(bp,mallUi.Draft.Delivery[mallUi.DraftPage],mallUi.Draft.Strips.Count>0);
+            DrawMap(bp,mallUi.Draft.Delivery[mallUi.DraftPage],mallUi.Draft.Strips.Count>0,112);
         }
-        void DrawMap(BlueprintData bp,bool bots,bool strips) {
-            var map=Border(body,32,148,840,240,Ink,LineC,12);
+        void DrawMap(BlueprintData bp,bool bots,bool strips,int mapY=148) {
+            var map=Border(body,32,mapY,840,240,Ink,LineC,6);
             for(int k=1;k<=26;k++)Tile(map,k*31,8,1,222,C(0x172b40));
             for(int k=1;k<=7;k++)Tile(map,8,k*30,822,1,C(0x172b40));
             float scale=Mathf.Min(807f/(bp.dragBoxSize_x+3),215f/(bp.dragBoxSize_y+2));
@@ -205,35 +201,36 @@ namespace FactoryCompass {
         }
         void ListBasket() {
             bool parts=page==Page.Bill||page==Page.SuiteBill;
-            Section(parts?"建筑清单":"需要的原料",parts?(page==Page.SuiteBill?(sheets.Bots?"含建议运输机":"整套蓝图"):mallUi.Draft.Bill.ContainsKey(GameIds.LogisticsBot)?"含建议运输机":"整批蓝图"):"第 "+(mallUi.DraftPage+1)+" 张");
+            var bill=(page==Page.SuiteBill?sheets.Layouts:mallUi.Draft).Bill;
+            Section(page==Page.SuiteBill?"材料明细":parts?"建筑清单":"需要的原料",!parts?"第 "+(mallUi.DraftPage+1)+" 张":bill.ContainsKey(GameIds.LogisticsBot)?"含建议放的运输机":"");
             List<KeyValuePair<int,int>> rows;
-            if(parts)rows=(page==Page.SuiteBill?sheets.Layouts:mallUi.Draft).Bill.OrderByDescending(p=>World.Playing?Math.Max(0,p.Value-World.Have(p.Key)):p.Value).ToList();
+            if(parts)rows=bill.OrderByDescending(p=>World.Playing?Math.Max(0,p.Value-World.Have(p.Key)):p.Value).ToList();
             else if(mallUi.Draft.Strips.Count>0)rows=mallUi.Draft.Strips[mallUi.DraftPage].Feeds.Select((id,index)=>new KeyValuePair<int,int>(id,index+1)).ToList();
             else {
                 var inputs=mallUi.Draft.Pages[mallUi.DraftPage].buildings.Where(b=>b.recipeId>0).Select(b=>LDB.recipes.Select(b.recipeId));
                 rows=inputs.SelectMany(q=>q.Items).GroupBy(id=>id).Select(x=>new KeyValuePair<int,int>(x.Key,x.Count())).OrderByDescending(p=>p.Value).ToList();
             }
-            string left=parts?"建造所需设备":"接入原料";
-            string right=parts?(World.Playing?"背包   /   需要":"需要"):mallUi.Draft!=null&&mallUi.Draft.Strips.Count>0?"从上到下":"使用台数";
-            for(int j=0;j<2;j++){
-                Label(body,left,32+j*430,67,187,29,13,Mute);
-                Right(body,right,245+j*430,67,172,29,13,Mute);
+            string right=parts?(World.Playing?"背包 / 需要":"需要"):mallUi.Draft!=null&&mallUi.Draft.Strips.Count>0?"从上到下":"使用台数";
+            for(int j=0;j<Math.Min(2,rows.Count);j++){
+                Label(body,parts?"设备":"原料",64+j*430,66,187,26,12,Ghost);
+                Right(body,right,240+j*430,66,196,26,12,Ghost);
             }
             string key=parts?"bill":"feed";
-            Grid(body,key,26,102,852,407,rows.Count,2,37,(slot,i,w)=>{
+            Grid(body,key,24,94,856,426,rows.Count,2,38,(slot,i,w)=>{
                 int id=rows[i].Key,n=rows[i].Value;
-                var row=Round(slot,0,0,w,35,RowTone(i/2),5);
-                Icon(row,id,7,5,25);
-                Label(row,World.Name(id),40,0,w-187,35,13,Ice);
+                var row=Round(slot,0,0,w,35,C(0x203650,.45f),6);
+                Icon(row,id,8,5,25);
+                Label(row,World.Name(id),41,0,w-187,35,14,Ice);
                 if(parts){
                     int have=World.Have(id);
-                    Right(row,(World.Playing?have+"   /   ":"")+n,w-154,0,140,35,13,World.Playing&&have<n?Gold:Teal,true);
-                }else Right(row,mallUi.Draft.Strips.Count>0?"入口 "+n:n+" 台",w-145,0,131,35,13,Teal);
+                    bool lacking=World.Playing&&have<n;
+                    Right(row,(World.Playing?have+" / ":"")+n,w-154,0,142,35,14,lacking?Gold:Ice,lacking);
+                    if(lacking){ActionOn(row,()=>FindItem(id));HintOn(row,"还缺 "+(n-have)+" 件，点击看哪里有货");}
+                }else Right(row,mallUi.Draft.Strips.Count>0?"第 "+n+" 条带":n+" 台",w-145,0,133,35,14,Ice);
             });
             if(rows.Count==0)Center(body,"还没选建筑，返回后点选要生产的建筑",32,245,W-64,66,15,Mute);
-            Tile(body,24,518,W-48,1,LineC);
-            Label(body,"共 "+rows.Count+" 种",28,533,205,35,13,Mute);
-            ButtonAt(body,"返回布局",715,533,163,35,Back,2,14);
+            int missing=parts&&World.Playing?rows.Sum(p=>Math.Max(0,p.Value-World.Have(p.Key))):0;
+            Label(body,"共 "+rows.Count+" 种"+(missing>0?"，还缺 "+missing+" 件。点缺的那一行，看哪里有货。":parts&&World.Playing?"，已备齐。":"。"),28,536,848,30,13,missing>0?Gold:Mute);
         }
     }
 }

@@ -80,7 +80,7 @@ namespace FactoryCompass {
         }
         internal sealed class Sheet {
             internal BlueprintData Data;
-            internal int Copies,Units,Feeds;
+            internal int Copies,Units,Feeds,Outlets;
         }
         internal readonly List<Sheet> Sheets=new List<Sheet>();
         internal readonly Spec Plant;
@@ -91,6 +91,7 @@ namespace FactoryCompass {
         internal double Rated {get{return Count*UnitMW;}}
         internal int Copies {get{return Sheets.Sum(p=>p.Copies);}}
         internal int Feeds {get{return Sheets.Sum(p=>p.Feeds*p.Copies);}}
+        internal int Outlets {get{return Sheets.Sum(p=>p.Outlets*p.Copies);}}
         internal int Parts {get{return Sheets.Sum(p=>p.Data.buildings.Length*p.Copies);}}
         internal PowerPlant(int kind,int fuel,double target,Sun sun){
             if(kind<0||kind>=Types.Length||!Fuels[kind].Contains(fuel))
@@ -140,40 +141,39 @@ namespace FactoryCompass {
                 perLane=(int)Math.Floor(capacity*Count/FuelRate+1e-9);
             }
             if(perLane<1)throw new InvalidOperationException("单机燃料吞吐超出带宽");
-            var pages=Arrange(s,cap,new Layout.PowerPattern(this,s,perLane,false));
-            bool fits=pages.All(p=>ChainSheets.FitsPage(p.Data,s))&&pages.Sum(p=>p.Copies)<=LayoutLimits.Pages;
-            if(!fits || pages.Sum(p=>p.Copies)>1){
-                // Build the complete array on a fresh grid. Keep the smaller
-                // templates when a join would undo an existing layout gain.
-                try{
-                    var joined=Arrange(s,cap,new Layout.PowerPattern(this,s,perLane,true));
-                    if(!fits || joined.Sum(p=>p.Copies)<pages.Sum(p=>p.Copies) &&
-                        joined.Sum(p=>p.Feeds*p.Copies)<=pages.Sum(p=>p.Feeds*p.Copies) &&
-                        joined.Sum(p=>p.Data.buildings.Length*p.Copies)<=pages.Sum(p=>p.Data.buildings.Length*p.Copies) &&
-                        joined.Sum(p=>Area(p))<=pages.Sum(p=>Area(p)))pages=joined;
-                }catch(InvalidOperationException){if(!fits)throw;}
-                 catch(InvalidDataException){if(!fits)throw;}
-            }
+            var pages=Arrange(s,cap,perLane);
             if(pages.Sum(p=>p.Copies)>LayoutLimits.Pages)throw new InvalidOperationException("蓝图页数过多，请分区规划");
             Sheets.AddRange(pages);
         }
-        static long Area(Sheet p){return (long)p.Data.dragBoxSize_x*p.Data.dragBoxSize_y*p.Copies;}
-        List<Sheet> Arrange(Stock s,int cap,Layout.PowerPattern pattern){
+        List<Sheet> Arrange(Stock s,int cap,int perFeed){
             var pages=new List<Sheet>();
-            int max=Math.Min(cap,pattern.Limit);
-            int left=Count;
+            var fuel=Receiver?null:new Layout.PowerShape(this,s,perFeed);
+            var ray=Receiver?new Layout.RayShape(this,s):null;
+            Func<int,bool> fits=n=>ray!=null?ray.Choose(n):fuel.Choose(n);
+            var zone=s.Zone??Latitude.Zones(Latitude.Stock)[0];
+            int max=cap,left=Count;
             while(left>0){
                 int n=Math.Min(max,left);
-                Sheet page;
-                while(true){
-                    var layout=new Layout(s.Fresh());
-                    page=layout.PowerArray(this,n,pattern);
+                Sheet page=null;
+                while(n>0){
+                    if(!fits(n)){
+                        // The largest array the site or one latitude band takes.
+                        int low=0,high=n;
+                        while(high-low>1){int mid=(low+high)/2;if(fits(mid))low=mid;else high=mid;}
+                        n=low;
+                        if(n<1)break;
+                        fits(n);
+                    }
+                    page=new Layout(s.Fresh()).PowerArray(this,n,fuel,ray);
                     int parts=page.Data.buildings.Length;
-                    if(parts<=cap&&page.Data.dragBoxSize_y<=pattern.Height&&page.Data.dragBoxSize_x<=pattern.Width)break;
-                    if(n==1)throw new InvalidOperationException("单台连同进料及供电设施超过蓝图件数或场地上限");
-                    int fit=Math.Min(n*pattern.Width/page.Data.dragBoxSize_x,n*pattern.Height/page.Data.dragBoxSize_y);
-                    n=Math.Max(1,Math.Min(n-1,Math.Min(fit,n*cap/parts)));
+                    if(parts>cap)n=Math.Min(n-1,(int)((long)n*cap/parts));
+                    // Bodies may touch in the outer rows, where cells are
+                    // narrow. Then take another number of rows.
+                    else if(LatitudeFit.Fits(page.Data,zone))break;
+                    else if(ray!=null)ray.Refused.Add(ray.Columns);
+                    else fuel.Refused.Add(fuel.Rows);
                 }
+                if(n<1)throw new InvalidOperationException("单台连同进料及供电设施超过蓝图件数或场地上限");
                 page.Copies=left/n;
                 left-=page.Copies*n;
                 pages.Add(page);
@@ -193,7 +193,7 @@ namespace FactoryCompass {
             }
             return t;
         }
-        BlueprintBuilding FeedNode(int x,float y,int direction,BlueprintBuilding prev){
+        BlueprintBuilding FeedNode(float x,float y,int direction,BlueprintBuilding prev){
             var b=Piece(s.Take(Stock.Belts),x,y,direction>0?0:180);
             b.inputToSlot=1;
             if(prev!=null)Wire(prev,b);
@@ -214,119 +214,285 @@ namespace FactoryCompass {
             b.parameters=new[]{fuel,(int)Math.Ceiling(rate-1e-8)};
             return b;
         }
-        internal sealed class PowerPattern {
-            internal readonly bool Join;
-            internal readonly int StepX,StepY,Group,Limit,Start,Lead,Width,Height;
-            readonly int rows,columns;
-            internal PowerPattern(PowerPlant plan,Stock stock,int perLane,bool join){
-                Join=join;
-                bool dock=stock.Dock!=0;
-                Width=join&&stock.SiteWidth>0?Math.Min(950,stock.SiteWidth):950;
-                Height=join&&stock.SiteHeight>0?Math.Min(156,stock.SiteHeight):156;
+        // One belt runs between two lines of plants and turns back and forth
+        // through several of them, so a whole array needs very few inlets.
+        // Every generator is a power node of its own (11.75 m or more), so
+        // neighbours link up and power the sorters beside them without poles.
+        static int WidestPage(Stock s){
+            int width=s.Zone==null?950:Math.Min(950,s.Zone.Columns);
+            return s.SiteWidth>0?Math.Min(width,s.SiteWidth):width;
+        }
+        internal sealed class PowerShape {
+            // Plants stand Side cells from the belt, lines of rows are Pitch
+            // cells apart and belts turn Turn cells beyond the last plant.
+            // Across the belt the plants are one row further on: the game
+            // does not take two sorters that face each other on one cell.
+            internal readonly int Side,Pitch,Turn,First,PerFeed,Width,Height;
+            internal readonly int TowerGap;
+            internal int Rows;
+            // Numbers of rows that turned out to have no place at the latitude.
+            internal readonly HashSet<int> Refused=new HashSet<int>();
+            internal const int Row=7;
+            internal PowerShape(PowerPlant plan,Stock stock,int perFeed){
                 bool star=plan.Plant.Building==GameIds.ArtificialStar;
-                StepX=dock?TowerPitch(stock.Dock==2,true):plan.Receiver?12:star?(join?10:11):8;
-                columns=1+(Width-1)/StepX;
-                if(plan.Receiver){
-                    Group=dock?2:1;
-                    Start=dock?(join?9:10):6;
-                    Lead=join?5:6;
-                    // Reserve both ends of each pair and four grid steps
-                    // between adjacent photon outlets. Keep wide tower pitch.
-                    StepY=dock?(join?(plan.Photon?32:28):38):(join&&!plan.Photon?12:16);
-                    int span=(Start+(plan.Photon?Lead:0))*Group+1;
-                    rows=1+Math.Max(0,Height-span)/StepY;
-                    Limit=join?columns*rows*Group:(dock?16:36);
-                }else{
-                    Start=dock?10:3;
-                    // Stock generator colliders extend 4.15 m north/south
-                    // (4.3 m for stars); leave over a metre between bodies.
-                    StepY=join?(star?9:8):10;
-                    rows=Math.Min(perLane,join?1+Math.Max(0,Height-Start-2)/StepY:12);
-                    Limit=rows*(join?columns:5);
+                // Two nodes need 3.5 m between them, three narrow cells are less.
+                bool narrow=stock.Zone!=null&&3*stock.Zone.Narrowest<3.5;
+                Side=star?4:3;Pitch=star?16:narrow?10:9;Turn=star?3:4;PerFeed=perFeed;
+                First=stock.Dock==0?Turn:9;
+                TowerGap=stock.Dock==0?0:(TowerPitch(stock.Dock==2,true)+Pitch-1)/Pitch;
+                Width=WidestPage(stock);
+                Height=stock.SiteHeight>0?Math.Min(156,stock.SiteHeight):156;
+            }
+            internal int Lines(int units){return (units+2*Rows-1)/(2*Rows);}
+            // Belts before the last one always carry a full load.
+            internal void Size(int units,out int width,out int height){
+                int lines=0;bool turns=false;
+                for(int left=units;left>0;left-=PerFeed){
+                    int n=Lines(Math.Min(left,PerFeed));
+                    if(n>1)turns=true;
+                    lines+=left>PerFeed?Math.Max(n,TowerGap):n;
                 }
+                width=Pitch*(lines-1)+2*Side+1;
+                height=First+Row*(Rows-1)+(units>1?1:0)+(turns?Turn:0)+1;
             }
-            internal int Columns(int units){
-                if(Group==0)return (units+rows-1)/rows;
-                int pairs=(units+Group-1)/Group;
-                if(!Join)return (int)Math.Ceiling(Math.Sqrt(pairs));
-                // Prefer complete rows. For equivalent partitions keep the
-                // outline close to square even with widely spaced stations.
-                return Enumerable.Range(1,Math.Min(rows,pairs)).Select(r=>(pairs+r-1)/r)
-                    .Where(c=>c<=columns).OrderBy(c=>c*((pairs+c-1)/c))
-                    .ThenBy(c=>Math.Abs(c*StepX-((pairs+c-1)/c)*StepY)).First();
-            }
-            internal int InColumn(int units,int column,int count){
-                return Join?(units+count-1-column)/count:Math.Min(units-rows*column,rows);
+            internal bool Choose(int units){
+                double best=double.PositiveInfinity;int rows=0,w,h;
+                for(Rows=1;Rows<=(units+1)/2;Rows++){
+                    if(Refused.Contains(Rows))continue;
+                    Size(units,out w,out h);
+                    if(h>Height)break;
+                    if(w>Width)continue;
+                    // The bodies reach a few cells past the outer belts.
+                    double across=w+3,along=h+5,ratio=Math.Max(across/along,along/across);
+                    double score=across*along*(1+.12*ratio);
+                    if(score<best-1e-9){best=score;rows=Rows;}
+                }
+                Rows=rows;return rows>0;
             }
         }
-        void FuelColumn(PowerPlant plan,int x,int n,PowerPattern pattern){
-            var spec=plan.Plant;
-            int start=pattern.Start;
-            int offset=spec.Building==GameIds.ArtificialStar?4:3;
+        int FuelArray(PowerPlant plan,int units,PowerShape shape){
+            int feeds=0,line=0;
+            for(int left=units;left>0;left-=shape.PerFeed,feeds++){
+                int n=Math.Min(left,shape.PerFeed),x=line*shape.Pitch;
+                if(feeds>0)Bridge(x-shape.Side,shape.First);
+                FuelLine(plan,x,n,shape);
+                line+=Math.Max(shape.Lines(n),shape.TowerGap);
+            }
+            return feeds;
+        }
+        // Stations keep the belts of an array apart, sometimes further than
+        // plants link. Poles 17 cells or less apart join the two groups.
+        void Bridge(int x,int y){
+            int from=(int)parts.Where(b=>powerNodes.Contains(b.itemId)&&Math.Abs(b.localOffset_y-y)<1.5f).Max(b=>b.localOffset_x);
+            double wide=s.Zone==null?0:s.Zone.Widest;
+            int near=wide==0?8:(int)(11.7/wide),far=wide==0?17:(int)(22.4/wide);
+            int gap=x-from,steps=gap<=near?1:Math.Max(2,(gap+far-1)/far);
+            for(int i=1;i<steps;i++)Pole(from+gap*i/steps,y,0,0);
+        }
+        static readonly int[] powerNodes={GameIds.ThermalPlant,GameIds.FusionPlant,GameIds.ArtificialStar};
+        void FuelLine(PowerPlant plan,int x,int units,PowerShape shape){
             double rate=plan.FuelRate/plan.Count;
+            int top=shape.First+PowerShape.Row*(shape.Rows-1);
             var tower=s.Dock==0?null:FuelTower(x,0,plan.Fuel);
-            var belt=FeedStart(tower,x,0,1,plan.Fuel,n*rate);
-            for(int y=tower==null?1:3;y<=start+pattern.StepY*(n-1)+1;y++){
-                belt=FeedNode(x,y,1,belt);
-                if(y<start||(y-start)%pattern.StepY!=0)continue;
-                var plant=Piece(s.Take(new[]{spec.Building}),x+offset,y);
-                var port=new End{B=plant,Slot=spec.Slot,Y=y,
-                    X=plant.localOffset_x-(float)(spec.Reach/PowerPlant.GridMetres)};
-                Arm(new End(belt,x),port,plan.Fuel);
-                if(ArmTransport.Rate(s,parts.Last())+1e-7<rate)
-                    throw new InvalidOperationException("分拣器运力不足，请提升档位");
+            if(tower!=null)Pole(x+4,5,x+6,4);
+            var belt=FeedStart(tower,x,0,1,plan.Fuel,units*rate);
+            int y=tower==null?0:2;
+            for(int line=0;units>0;line++,x+=shape.Pitch){
+                int way=line%2==0?1:-1;
+                if(line>0){
+                    int end=way>0?shape.First-shape.Turn:top+1+shape.Turn;
+                    while(y!=end)belt=FeedNode(x-shape.Pitch,y+=-way,-way,belt);
+                    for(int k=shape.Pitch-1;k>=0;k--)belt=FeedNode(x-k,y,way,belt);
+                }
+                int rows=Math.Min(shape.Rows,(units+1)/2);
+                for(int i=0;i<rows;i++){
+                    int row=way>0?shape.First+PowerShape.Row*i:top-PowerShape.Row*i;
+                    if(way<0)row++;
+                    // A last single plant stands on the side of the line before.
+                    int first=line==0?1:-1;
+                    for(int k=0;k<2&&units>0;k++,units--,row+=way){
+                        while(y!=row)belt=FeedNode(x,y+=way,way,belt);
+                        Fuel(plan,belt,x,y,(k==0?first:-first)*shape.Side,rate);
+                    }
+                }
+                // A star reaches 5 m, its sorters pick up 4 cells away.
+                if(plan.Plant.Building==GameIds.ArtificialStar)
+                    for(int i=0;i<rows;i+=2){
+                        int row=way>0?shape.First+PowerShape.Row*i:top-PowerShape.Row*(i+1<rows?i+1:i);
+                        Pole(x+way,row+(i+1<rows?4:-3),0,0);
+                    }
             }
         }
-
-        // The receiver is a two-port belt device. It has no sorter slots.
-        // Two receivers can draw lenses from opposite ports of one station.
-        void ReceiverPair(PowerPlant plan,int x,int y,int n,PowerPattern pattern){
-            var tower=s.Dock==0?null:FuelTower(x,y,plan.Fuel);
-            for(int i=0;i<n;i++){
-                int dir=i==0?1:-1;
-                int ry=y+pattern.Start*dir;
-                float offset=dir*(float)(plan.Plant.Reach/PowerPlant.GridMetres);
-                var receiver=Piece(s.Take(new[]{plan.Plant.Building}),x,ry);
-                receiver.parameters=new[]{plan.Photon?GameIds.Photon:0};
-                if(plan.Fuel!=0){
-                    var end=FeedStart(tower,x,y,dir,plan.Fuel,PowerPlant.LensPerMinute);
-                    for(int k=tower==null?1:3;k<=Math.Abs(ry-y)-2;k++)
-                        end=FeedNode(x,y+dir*k,dir,end);
-                    end=FeedNode(x,ry-offset,dir,end);
-                    Wire(end,receiver,dir>0?1:0);
+        void Fuel(PowerPlant plan,BlueprintBuilding belt,int x,int y,int offset,double rate){
+            var spec=plan.Plant;
+            var plant=Piece(s.Take(new[]{spec.Building}),x+offset,y,offset>0?0:180);
+            var port=new End{B=plant,Slot=spec.Slot,Y=y,
+                X=plant.localOffset_x-Math.Sign(offset)*(float)(spec.Reach/PowerPlant.GridMetres)};
+            Arm(new End(belt,x),port,plan.Fuel);
+            if(ArmTransport.Rate(s,parts.Last())+1e-7<rate)
+                throw new InvalidOperationException("分拣器运力不足，请提升档位");
+        }
+        void Pole(int x,int y,int wideX,int wideY){
+            if(s.Unlocked(GameIds.TeslaTower))Piece(s.Take(new[]{GameIds.TeslaTower}),x,y);
+            else if(wideX>0&&s.Unlocked(GameIds.SatelliteSubstation))Piece(s.Take(new[]{GameIds.SatelliteSubstation}),wideX,wideY);
+            else throw new InvalidOperationException("需要解锁电力感应塔或卫星配电站");
+        }
+        // Receivers have belt ports at both ends and no sorter slots. Rows
+        // stand 8 cells apart; the gaps between them carry lenses and photons
+        // in turn. Sorters move both between the shared belts and the short
+        // ones at the ports, so an array has one inlet and one outlet.
+        internal sealed class RayShape {
+            internal const int Row=8;
+            internal readonly int Column;
+            internal readonly bool Lens,Photon;
+            internal readonly int Width,Height;
+            readonly bool dock;
+            internal int Columns;
+            internal readonly HashSet<int> Refused=new HashSet<int>();
+            internal RayShape(PowerPlant plan,Stock stock){
+                Lens=plan.Fuel!=0;Photon=plan.Photon;dock=stock.Dock!=0;
+                Column=stock.Zone==null?9:Math.Max(9,stock.Zone.Cells(4.7,2.7));
+                Width=WidestPage(stock);
+                Height=stock.SiteHeight>0?Math.Min(156,stock.SiteHeight):156;
+            }
+            internal int Rows(int units){return (units+Columns-1)/Columns;}
+            // Gap g lies south of row g, the last one north of the top row.
+            internal static int GapY(int g){return Row*g-Row/2;}
+            internal int[] Gaps(bool lens,int units){
+                if(!(lens?Lens:Photon))return new int[0];
+                int odd=lens&&Photon?0:1;
+                return Enumerable.Range(0,Rows(units)+1).Where(g=>g%2==odd).ToArray();
+            }
+            internal void Size(int units,out int width,out int height){
+                int[] lens=Gaps(true,units),photon=Gaps(false,units);
+                int rows=Rows(units),low=0,high=Row*(rows-1);
+                foreach(int g in lens.Concat(photon)){low=Math.Min(low,GapY(g));high=Math.Max(high,GapY(g));}
+                height=high-low+1;
+                width=Column*(Math.Min(units,Columns)-1)+1+(rows>1?1:0)+(!Lens?0:dock?10:lens.Length>1?4:2)+
+                    (!Photon?0:photon.Length>1?4:2);
+            }
+            internal bool Choose(int units){
+                double best=double.PositiveInfinity;int columns=0,w,h;
+                for(Columns=1;Columns<=units;Columns++){
+                    if(Refused.Contains(Columns))continue;
+                    Size(units,out w,out h);
+                    if(w>Width)break;
+                    if(h>Height)continue;
+                    double across=w+7,along=h+7,ratio=Math.Max(across/along,along/across);
+                    double score=across*along*(1+.12*ratio);
+                    if(score<best-1e-9){best=score;columns=Columns;}
                 }
-                if(plan.Photon){
-                    var outlet=FeedNode(x,ry+offset,dir,null);
-                    outlet.inputObj=receiver;outlet.tempInputObjIdx=receiver.index;
-                    outlet.inputFromSlot=dir>0?0:1;
-                    for(int k=2;k<=pattern.Lead;k++)outlet=FeedNode(x,ry+dir*k,dir,outlet);
-                    outlet.parameters=new[]{GameIds.Photon,(int)Math.Ceiling(plan.Photons/plan.Count)};
+                Columns=columns;return columns>0;
+            }
+        }
+        int RayArray(PowerPlant plan,int units,RayShape shape,out int outlets){
+            // Every second row stands one cell further east. The sorters of two
+            // rows then take from different cells of the belt between them.
+            int rows=shape.Rows(units),last=shape.Column*(Math.Min(units,shape.Columns)-1)+(rows>1?1:0);
+            int[] lens=shape.Gaps(true,units),photon=shape.Gaps(false,units);
+            var rays=new List<BlueprintBuilding>();
+            // A short top row stands next to the belt that serves it alone.
+            int shift=lens.Contains(rows)?rows*shape.Columns-units:0;
+            for(int i=0;i<units;i++){
+                int row=i/shape.Columns,column=i%shape.Columns+(row==rows-1?shift:0);
+                var ray=Piece(s.Take(new[]{plan.Plant.Building}),column*shape.Column+row%2,row*RayShape.Row);
+                ray.parameters=new[]{plan.Photon?GameIds.Photon:0};rays.Add(ray);
+            }
+            if(lens.Length>0)Lenses(plan,rays,lens,last);
+            outlets=photon.Length==0?0:Photons(plan,rays,photon);
+            return lens.Length==0?0:1;
+        }
+        // 1 for a receiver just north of this gap, -1 for one just south.
+        static int Beside(BlueprintBuilding ray,int gap){
+            int row=(int)Math.Round(ray.localOffset_y)/RayShape.Row;
+            return row==gap?1:row==gap-1?-1:0;
+        }
+        // Lay a belt along a line, keep its cells by position.
+        BlueprintBuilding Lay(BlueprintBuilding belt,int x,int y,int toX,int toY,Dictionary<int,BlueprintBuilding> cells){
+            cells[GridKey(x,y)]=belt;
+            while(x!=toX||y!=toY){
+                x+=Math.Sign(toX-x);y+=Math.Sign(toY-y);
+                cells[GridKey(x,y)]=belt=FeedNode(x,y,1,belt);
+            }
+            return belt;
+        }
+        void Pass(BlueprintBuilding from,BlueprintBuilding to,int item,double rate){
+            Arm(new End(from,from.localOffset_x),new End(to,to.localOffset_x),item);
+            if(ArmTransport.Rate(s,parts.Last())+1e-7<rate)
+                throw new InvalidOperationException("分拣器运力不足，请提升档位");
+        }
+        void Lenses(PowerPlant plan,List<BlueprintBuilding> rays,int[] gaps,int last){
+            var cells=new Dictionary<int,BlueprintBuilding>();
+            double all=PowerPlant.LensPerMinute*rays.Count;
+            int low=RayShape.GapY(gaps[0]),high=RayShape.GapY(gaps[gaps.Length-1]);
+            int main=last+(gaps.Length>1?4:2);
+            BlueprintBuilding head;
+            if(s.Dock==0)head=FeedStart(null,main,low,1,plan.Fuel,all);
+            else{
+                var tower=FuelTower(last+10,low,plan.Fuel);
+                head=FeedNode(last+10-2.148f,low,1,null);
+                head.inputObj=tower;head.tempInputObjIdx=tower.index;head.inputFromSlot=4;
+                tower.parameters[192+4*4]=1;tower.parameters[193+4*4]=1;
+                head.parameters=new[]{plan.Fuel,(int)Math.Ceiling(all-1e-8)};
+                head=Lay(FeedNode(last+7,low,1,head),last+7,low,main,low,cells);
+                Pole(last+6,0,last+6,0);
+            }
+            if(gaps.Length>1)Lay(head,main,low,main,high,cells);
+            foreach(int gap in gaps){
+                int y=RayShape.GapY(gap);
+                var near=rays.Where(r=>Beside(r,gap)!=0).ToArray();
+                int end=(int)Math.Round(near.Min(r=>r.localOffset_x));
+                if(gaps.Length>1){
+                    var branch=FeedNode(main-2,y,1,null);
+                    Pass(cells[GridKey(main,y)],branch,plan.Fuel,PowerPlant.LensPerMinute*near.Length);
+                    Lay(branch,main-2,y,end,y,cells);
+                }else Lay(head,main,y,end,y,cells);
+                foreach(var ray in near){
+                    int side=Beside(ray,gap),x=(int)Math.Round(ray.localOffset_x);
+                    var stub=FeedNode(x,y+1.5f*side,side,null);
+                    Pass(cells[GridKey(x,y)],stub,plan.Fuel,PowerPlant.LensPerMinute);
+                    var port=FeedNode(x,ray.localOffset_y-side*PortY(plan),side,stub);
+                    Wire(port,ray,side>0?1:0);
                 }
             }
         }
+        static float PortY(PowerPlant plan){return (float)(plan.Plant.Reach/PowerPlant.GridMetres);}
+        int Photons(PowerPlant plan,List<BlueprintBuilding> rays,int[] gaps){
+            double each=plan.Photons/plan.Count,all=each*rays.Count;
+            var ends=new List<BlueprintBuilding>();var loads=new List<double>();
+            foreach(int gap in gaps){
+                var cells=new Dictionary<int,BlueprintBuilding>();
+                int y=RayShape.GapY(gap);
+                var near=rays.Where(r=>Beside(r,gap)!=0).ToArray();
+                int start=(int)Math.Round(near.Max(r=>r.localOffset_x));
+                ends.Add(Lay(FeedNode(start,y,1,null),start,y,-2,y,cells));loads.Add(each*near.Length);
+                foreach(var ray in near){
+                    int side=Beside(ray,gap),x=(int)Math.Round(ray.localOffset_x);
+                    var port=FeedNode(x,ray.localOffset_y-side*PortY(plan),-side,null);
+                    port.inputObj=ray;port.tempInputObjIdx=ray.index;port.inputFromSlot=side>0?1:0;
+                    Pass(FeedNode(x,y+1.5f*side,-side,port),cells[GridKey(x,y)],GameIds.Photon,each);
+                }
+            }
+            double belt=ArmTransport.Belt(ends[0].itemId);
+            if(loads.Max()>belt+1e-7)throw new InvalidOperationException("光子产量超出带宽");
+            // Join the rows when one belt and one sorter per row can take it.
+            var most=loads.Max();
+            if(ends.Count>1&&all<=belt+1e-7&&ArmTransport.Rate(s,parts.Last(b=>Stock.IsArm(b.itemId)).itemId,2,true)+1e-7>=most){
+                var cells=new Dictionary<int,BlueprintBuilding>();
+                int low=RayShape.GapY(gaps[0]),high=RayShape.GapY(gaps[gaps.Length-1]);
+                var exit=Lay(FeedNode(-4,high,-1,null),-4,high,-4,low,cells);
+                for(int i=0;i<ends.Count;i++)Pass(ends[i],cells[GridKey(-4,RayShape.GapY(gaps[i]))],GameIds.Photon,loads[i]);
+                ends.Clear();loads.Clear();ends.Add(exit);loads.Add(all);
+            }
+            for(int i=0;i<ends.Count;i++)ends[i].parameters=new[]{GameIds.Photon,(int)Math.Ceiling(loads[i]-1e-8)};
+            return ends.Count;
+        }
 
-        internal PowerPlant.Sheet PowerArray(PowerPlant plan,int units,PowerPattern pattern){
+        internal PowerPlant.Sheet PowerArray(PowerPlant plan,int units,PowerShape fuel,RayShape ray){
             one=new ChainSheets(s.Facilities);
             var spec=plan.Plant;
-            int feeds=0;
-            int width=pattern.Columns(units);
-            if(plan.Receiver){
-                int group=pattern.Group;
-                for(int i=0;i<units;i+=group){
-                    int x=(i/group%width)*pattern.StepX;
-                    int y=(i/group/width)*pattern.StepY;
-                    ReceiverPair(plan,x,y,Math.Min(units-i,group),pattern);
-                }
-                if(plan.Fuel!=0)feeds=units;
-            }else{
-                feeds=width;
-                for(int i=0;i<feeds;i++)FuelColumn(plan,i*pattern.StepX,pattern.InColumn(units,i,feeds),pattern);
-            }
-            // Large joins can reach the latitude at which three longitude
-            // cells no longer clear a pair of Tesla poles. Use the same
-            // latitude-aware placement as a compact multi-module page.
-            if(pattern.Join)Fit=RowFit.Flush;
-            GridPower(spec.Building,spec.PadX,spec.PadY);
+            int outlets=0;
+            int feeds=ray!=null?RayArray(plan,units,ray,out outlets):FuelArray(plan,units,fuel);
             var bp=FinishIds(new[]{spec.Building},false,units);
             bp.time=new DateTime(2026,1,1);
             bp.shortDesc=s.Name(spec.Building)+" ×"+units+(plan.Photon?" · 临界光子":"");
@@ -335,11 +501,10 @@ namespace FactoryCompass {
                 (plan.Photon?"接出临界光子，不并网发电。":"并入目标电网，启动时请外接电源。")+
                 (plan.Receiver?"实际接收量随日照与球功率变化。":"");
             ValidatePowerClearance(bp);
-            var copy=new BlueprintData();
-            if(copy.FromBase64String(bp.ToBase64String())!=BlueprintDataIOError.OK||copy.buildings.Length!=bp.buildings.Length)
-                throw new InvalidDataException("发电蓝图往返校验失败");
+            var copy=BlueprintCopy.Of(bp);
+            if(copy==null)throw new InvalidDataException("发电蓝图往返校验失败");
             Validate(copy);ValidatePowerClearance(copy);
-            return new PowerPlant.Sheet{Data=copy,Units=units,Feeds=feeds};
+            return new PowerPlant.Sheet{Data=copy,Units=units,Feeds=feeds,Outlets=outlets};
         }
     }
 }

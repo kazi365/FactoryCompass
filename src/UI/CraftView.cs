@@ -28,7 +28,7 @@ namespace FactoryCompass {
             Schedule();
         }
         static string PortShort(InletKind kind){
-            return kind==InletKind.Box?"箱":kind==InletKind.Station?"塔":kind==InletKind.Belt?"带":"自";
+            return kind==InletKind.Box?"箱":kind==InletKind.Station?"塔":kind==InletKind.Belt?"带":"自动";
         }
         InletKind RequestedPort(int id){
             int kind;
@@ -36,9 +36,9 @@ namespace FactoryCompass {
         }
         string PortSummary(){
             var q=lineUi.Ports;
-            if(!q.ContainsValue(2))return "逐项指定 "+q.Count+" 种，点入口材料旁的小按钮切换";
-            string count=HasLayout && !lineUi.SenderDispatch?" × "+lineUi.Displayed.Pick.Couriers:"";
-            return "同星配送约 "+lineUi.DeliveryMetres+" 米 · "+(lineUi.SenderDispatch?"供货端派机":"需求端配机"+count);
+            if(!q.ContainsValue(2))return "点右边材料旁的按钮可以逐项更换";
+            string count=HasLayout && !lineUi.SenderDispatch?" "+lineUi.Displayed.Pick.Couriers+" 架":"";
+            return "同星配送约 "+lineUi.DeliveryMetres+" 米，"+(lineUi.SenderDispatch?"运输机放在供货端":"需求端放运输机"+count);
         }
         bool CanUseBoxes(){
             return (!World.Playing||GameMain.history.dispenserUnlocked)&&World.Item(GameIds.SmallStorage)&&
@@ -92,13 +92,19 @@ namespace FactoryCompass {
                 lineUi.StationMode=lineUi.DockSide=0;lineUi.BeltOnly=false;lineUi.Ports=choices;
             });
         }
+        // Names what the displayed plan really uses, in the shop page's words.
+        string LineInlet(){
+            if(!HasLayout||!lineUi.Displayed.Complete)return "进料方式";
+            var q=lineUi.Displayed.Pick;
+            return q.Docks>0&&q.TowerIn?(lineUi.Displayed.Equipment.Dock==1?"行星塔":"星际塔")+" × "+q.Docks:q.Bots?"配送箱":"带头";
+        }
         void TransportSelector(Transform host,int x,int y,int width,int height,bool detail){
             int mode=lineUi.StationMode;
             bool mixed=lineUi.Ports.Count>0;
             string label=mode==0?(lineUi.BeltOnly?"传送带":"自动"):mode==1?"行星塔":"星际塔";
-            if(mode>0&&lineUi.DockSide==2)label=detail?"带进料 · 塔收成品":"带进塔出";
-            if(AtWorkspace)label=detail?"逐项指定与配送":"混接";
-            if(mixed)label=(detail?"逐项指定 ":"混接 ")+lineUi.Ports.Count;
+            if(mode>0&&lineUi.DockSide==2)label=detail?"带进料，成品进塔":"带进塔出";
+            if(AtWorkspace)label=detail?"跟随供料预设":LineInlet();
+            if(mixed)label=(detail?"逐项指定 ":"混接 ")+lineUi.Ports.Count+(detail?" 种":"");
             var selector=Selector(host,x,y,width,height,label,delegate{
                 var menu=new List<MenuEntry>();
                 if(AtWorkspace)menu.Add(new MenuEntry("整体方式在左侧供料预设，这里可逐项指定",null));
@@ -123,29 +129,30 @@ namespace FactoryCompass {
                         !mixed&&mode==i,id,known?"":"未解锁"));
                 }
                 }
-                menu.Add(new MenuEntry("智能混接 · 少量用箱，多种大宗用塔",()=>AssignInlets(true)));
-                menu.Add(new MenuEntry("配送派机端 · "+(lineUi.SenderDispatch?"图外供货端":"图内需求端"),
+                menu.Add(new MenuEntry("自动混接 · 量少用配送箱，量大种类多用塔",()=>AssignInlets(true)));
+                menu.Add(new MenuEntry("运输机放在 · "+(lineUi.SenderDispatch?"图外供货端":"图内需求端"),
                     ()=>EditPorts(()=>lineUi.SenderDispatch=!lineUi.SenderDispatch)));
                 foreach(int d in new[]{15,30,60,120,300,600}){
                     int metres=d;
-                    menu.Add(new MenuEntry("预估同星单程 "+d+" 米",()=>EditPorts(()=>lineUi.DeliveryMetres=metres),lineUi.DeliveryMetres==metres));
+                    menu.Add(new MenuEntry("供货点距离约 "+d+" 米",()=>EditPorts(()=>lineUi.DeliveryMetres=metres),lineUi.DeliveryMetres==metres));
                 }
                 menu.Add(new MenuEntry("撤销上一次入口调整",lineUi.UndoPorts==null?null:(Action)delegate{
                     lineUi.UndoPorts();lineUi.UndoPorts=null;Schedule();
                 }));
                 return menu;
             },0,330);
-            HintOn(selector,"点材料旁的 自 / 带 / 箱 / 塔 切换。配送箱需同星供货端，实际距离和可用运输机影响到货。");
+            HintOn(selector,"也可以点材料旁的按钮，单独选传送带、配送箱或物流塔。配送箱只能送同星的货。");
         }
 
         bool CanSelectSource(int id){
             return planner.Sources(id).Skip(1).Any();
         }
+        const string PlainMining="采矿直采";
         static string GatherName(int id){
             if(id==GameIds.SulfuricAcid)return "硫酸海直抽";
             if(id==GameIds.OrganicCrystal)return "有机晶体矿直采";
             if(id==GameIds.Deuterium||id==GameIds.Hydrogen)return "巨星直采";
-            return "采矿直采";
+            return PlainMining;
         }
         List<MenuEntry> SourceMenu(CraftRow row){
             int id=row.Item,pin=planner.SourceChoice(id);
@@ -247,18 +254,18 @@ namespace FactoryCompass {
             foreach(var item in inputs){
                 var row=item;
                 int id=row.Item;
-                var chip=new RouteChip{Item=id,Level=row.Level,Quantity=CompactRate(row.InletRate)+"/m",
-                    Tip=World.Name(id)+" · L"+row.Level+" · "+Num(row.InletRate)+" / 分 · 点击定位消耗方",
+                var chip=new RouteChip{Item=id,Level=row.Level,Quantity=CompactRate(row.InletRate)+"/分",
+                    Tip=World.Name(id)+"    ·    每分钟 "+Num(row.InletRate)+" 件    ·    点击看哪些工序在用",
                     Focus=()=>FocusMaterial(craft,lines,id)};
                 if(row.Level==1&&!FixedChain(plan)&&CanSelectSource(id))chip.Source=b=>OpenLineSource(b,row,true);
                 else if(row.Level>1&&Changeable(row,plan))chip.Cancel=()=>ToggleFeed(id,true);
                 chip.Transport=(parent,x)=>{
                     var via=RequestedPort(id);
-                    var button=ButtonAt(parent,PortShort(via),x,1,22,19,()=>CyclePort(id),via==InletKind.Auto?0:3,12);
+                    var button=ButtonAt(parent,PortShort(via),x,1,32,19,()=>CyclePort(id),via==InletKind.Auto?3:0,11);
                     BoxSupply flight;
                     string tip=via==InletKind.Box&&HasLayout&&lineUi.Displayed.Pick.BoxSupplies.TryGetValue(id,out flight)
-                        ?" · "+(lineUi.SenderDispatch?"图外派机":"需求端每箱 "+flight.Count+" 架")+"，单程约 "+lineUi.DeliveryMetres+" 米":"";
-                    HintOn(button,World.Name(id)+" · "+InletPolicy.Name(via)+tip+"，点击循环切换自动、传送带、配送箱和物流塔");
+                        ?"，"+(lineUi.SenderDispatch?"运输机放在图外供货端":"每箱放 "+flight.Count+" 架运输机")+"，单程约 "+lineUi.DeliveryMetres+" 米":"";
+                    HintOn(button,"怎么送进来："+InletPolicy.Name(via)+tip+"    ·    点击依次换成传送带、配送箱、物流塔");
                 };
                 chips.Add(chip);
             }
@@ -269,8 +276,16 @@ namespace FactoryCompass {
                 k=>{lineUi.RecipeTreeMode=k==1;Top("route");Dirty();},
                 ()=>{lineUi.HighFirst=!lineUi.HighFirst;Top("route");Dirty();},
                 ()=>{lineUi.Folded.Clear();Top("route");Dirty();},
-                lineUi.RouteScale==2?"/秒":"/分",()=>{lineUi.RouteScale=lineUi.RouteScale==2?1:2;Dirty();},
+                lineUi.RouteScale==2?"每秒":"每分钟",()=>{lineUi.RouteScale=lineUi.RouteScale==2?1:2;Dirty();},
                 FixedChain(plan)?null:(Action<int>)(cutoff=>ApplyLevelPreset(craft,cutoff)));
+        }
+        // Most recipes share the name of their product. Only name the others.
+        static string RouteUse(int id,string recipe,int[] uses){
+            string name=World.Name(id);
+            string use=uses.Length==0?"":"用于 "+string.Join("、",uses.Take(3).Select(World.Name).ToArray())+
+                (uses.Length>3?" 等 "+uses.Length+" 种":"");
+            // The row's own tag already says 直采, so ordinary mining is not named twice.
+            return recipe==""||recipe==name||recipe==PlainMining?use:use==""?recipe:recipe+"  ·  "+use;
         }
         void DrawMaterial(RectTransform host,MaterialLine item,CraftPlan craft,Plan plan){
             int w=(int)host.sizeDelta.x;
@@ -302,31 +317,28 @@ namespace FactoryCompass {
             double unit=lineUi.RouteScale==2?60:1;
             bool wide=w>540&&!recycle;
             bool showTotal=edge!=null&&!recycle&&Math.Abs(rate-row.TotalRate)>1e-6&&!(wide&&row.IsInput&&!row.Made);
-            string caption="L"+row.Level+"  "+CompactRate(rate/unit)+(unit==1?"/分":"/秒");
-            if(row.Made&&!recycle&&!showTotal)caption+="  ·  "+row.MachineCount+" 台";
+            // The level list has headings. The tree names the level where it has room.
+            string caption=(edge!=null&&w>300?row.Level+"级  ·  ":"")+CompactRate(rate/unit)+(unit==1?"/分":"/秒");
+            if(row.Made&&!recycle&&!showTotal&&!wide)caption+="  ·  "+row.MachineCount+" 台";
             entry.Caption=caption;
-            if(showTotal&&!wide)entry.Total="(共 "+CompactRate(row.TotalRate/unit)+")";
+            if(showTotal&&!wide)entry.Total="全线共 "+CompactRate(row.TotalRate/unit);
             var cell=RouteRow(host,entry);
             RouteCard(cell,plan,row,edge,state,choices);
             if(wide){
-                string detail=row.Source.IsMining?GatherName(id):World.RecipeName(row.Source.Id);
-                if(row.Consumers.Count>0){
-                    var uses=row.Consumers.OrderBy(n=>n).Select(World.Name).ToArray();
-                    detail+="   →   "+string.Join("、",uses.Take(3).ToArray())+(uses.Length>3?" 等 "+uses.Length+" 项":"");
-                }
-                Label(cell,detail,w/3,0,w*5/12-44,38,13,Mute);
+                Label(cell,RouteUse(id,row.Source.IsMining?GatherName(id):World.RecipeName(row.Source.Id),
+                    row.Consumers.OrderBy(n=>n).ToArray()),w/3,0,w*5/12-44,38,13,Mute);
                 if(row.Made){
                     var line=plan.Steps[id];
                     Right(cell,World.Name(line.Machine.Id)+" × "+row.MachineCount,w*3/4-36,showTotal?2:0,w/4-55,showTotal?20:38,13,Ice);
                     if(showTotal)Right(cell,"全线共 "+CompactRate(row.TotalRate/unit)+(unit==1?"/分":"/秒"),w*3/4-36,20,w/4-55,18,12,Ghost);
-                }else if(row.IsInput)Right(cell,"净入口  "+CompactRate(row.InletRate/unit)+(unit==1?"/分":"/秒"),w*3/4-36,0,w/4-55,38,13,outside?Gold:Blue);
+                }else if(row.IsInput)Right(cell,"需送入  "+CompactRate(row.InletRate/unit)+(unit==1?"/分":"/秒"),w*3/4-36,0,w/4-55,38,13,Ice);
             }
         }
 
         void RecipeTree(Plan plan){
             int x=lineUi.WideRoute&&lineUi.RouteTab==0?RouteExpandedLeft:RouteLeft;
             int width=WorkWidth-x-20;
-            var tree=Border(body,x,66,width,597,Panel,LineC,6);
+            var tree=Border(body,x,66,width,597,Panel,NoEdge,8);
             TabStrip(tree,6,4,width-14,33,new[]{"合成路线","本星产能"},lineUi.RouteTab,SupplyTab);
             if(lineUi.RouteTab==1){LocalSupplies(tree);return;}
             if(plan.FromLayout&&!FixedChain(plan))

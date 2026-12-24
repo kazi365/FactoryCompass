@@ -123,10 +123,10 @@ namespace FactoryCompass {
         }
         // Place upstream workshops first, then pair similar end products.
         // No consumer may precede the last producer feeding its trunk.
-        List<ShopCell> ShopCells(SupplyChain plan){
+        List<ShopCell> ShopCells(ShopBlock block){
             var cells=new List<ShopCell>();
             double twoTiles=s.RecipeIds.Count==0?double.MaxValue:ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2);
-            var pending=plan.Steps.ToList();
+            var pending=block.Steps.ToList();
             var prior=new Need[2];
             while(pending.Count>0){
                 int side=cells.Count%2;
@@ -136,9 +136,10 @@ namespace FactoryCompass {
                     .ThenByDescending(n=>n.Level).ThenBy(n=>n.Id).First();
                 // A chosen recipe can turn a light input into the busiest one.
                 // Favor the near lane when a two-tile sorter would throttle it.
+                var jobs=block.Jobs(next);
                 double cycles=s.RecipeIds.ContainsKey(next.Id)?
-                    next.Rate/(next.Machines.Count*next.Gain*next.Recipe.Amount(next.Id)):0;
-                foreach(var job in next.Machines){
+                    next.Rate*block.Share(next.Id)/(jobs.Count*next.Gain*next.Recipe.Amount(next.Id)):0;
+                foreach(var job in jobs){
                     side=cells.Count%2;
                     var cell=new ShopCell{Item=next,Job=job};
                     for(int i=0;i<job.Input.Length;i++)
@@ -188,6 +189,10 @@ namespace FactoryCompass {
             }
         }
         int shopTop;
+        bool sideShelves;
+        // Columns from a machine to a belt at its side. Two are too close
+        // where the cells of a latitude are narrow.
+        int flank=2;
         int DistanceToLane(ShopTap p,int y){return p.Cell.Side==0?y:shopTop-y;}
         // Reuse a corridor once the previous material's last tap has passed.
         Dictionary<int,ShopLane> ShopLanes(List<ShopCell> cells){
@@ -220,7 +225,7 @@ namespace FactoryCompass {
             // A dedicated ingredient used on just one side fits under the
             // output arm, in the gap between that row and its filtered bins.
             var outside=new List<ShopLane>[4];
-            for(int edge=0;!chemicalShop&&edge<4&&rows.Count>3;edge++){
+            for(int edge=0;!chemicalShop&&!sideShelves&&edge<4&&rows.Count>3;edge++){
                 int side=edge%2;
                 var row=rows.Where(r=>r.SelectMany(l=>l.Ports).All(t=>t.Cell.Side==side))
                     .OrderByDescending(r=>r.Sum(l=>l.Ports.Count)).FirstOrDefault();
@@ -253,12 +258,11 @@ namespace FactoryCompass {
             int dir=p.Cell.Side==0?1:-1;
             int d=DistanceToLane(p,lanes[p.Id].Y);
             if(d<0){
-                p.Offset=lanes[p.Id].West?-2:d==-4?-1:1;
+                p.Offset=lanes[p.Id].West?-flank:d==-4?-1:1;
                 return FitPorts(ports,index+1,lanes,used);
             }
-            foreach(int side in new[]{0,-1,1,-2,2}){
-                if(p.Cell.Chemical&&side==-2)continue;
-                if(side==-2&&(p.Cell.West||p.Cell.Ports.Any(t=>lanes[t.Id].West))||side==2&&p.Cell.East)continue;
+            foreach(int side in p.Cell.Chemical?new[]{0,-1,1,2}:new[]{0,-1,1,-flank,flank}){
+                if(side==-flank&&(p.Cell.West||p.Cell.Ports.Any(t=>lanes[t.Id].West))||side>1&&p.Cell.East)continue;
                 // A sorter cannot take from upstream of the producer.
                 if(ports.Take(index).Any(t=>p.Id==t.Id&&t.Supply!=p.Supply&&
                     (p.Supply?p.Cell.X+side>=t.X:p.Cell.X+side<=t.X)))continue;
@@ -278,6 +282,7 @@ namespace FactoryCompass {
         }
         void ArrangeShop(List<ShopCell> cells,Dictionary<int,ShopLane> lanes){
             int x=chemicalShop?2:0;
+            int room=1;
             for(int i=0;i<cells.Count;i+=2){
                 var pair=cells.Skip(i).Take(2).ToList();
                 var taps=pair.SelectMany(c=>c.Ports).OrderByDescending(t=>DistanceToLane(t,lanes[t.Id].Y)).ToList();
@@ -289,18 +294,32 @@ namespace FactoryCompass {
                     if(FitPorts(taps,0,lanes,new HashSet<int>()))break;
                 }
                 if(shift>5)throw new InvalidOperationException("超市分拣端口不足");
+                if(flank>2&&taps.Any(t=>t.Offset==-flank)){
+                    // Only a column with a belt on its west side needs more
+                    // room, so the others stay as close as usual.
+                    x+=room;
+                    foreach(var c in pair)c.X+=room;
+                }
                 // Four-grid pitch when the east flank is free. The next
                 // column can then use its own west tap without overlap.
-                int pitch=taps.Any(t=>t.Offset==2)?5:4;
-                if(chemicalShop)pitch=pair.Any(c=>c.Chemical)?7:6;
+                bool east=taps.Any(t=>t.Offset>1);
+                int pitch=east?flank*2-(flank>2?0:-1):4;
+                room=east?1:2;
+                if(chemicalShop)pitch=ChemicalPitch(pair.Any(c=>c.Chemical));
+                if(sideShelves&&pair.Any(c=>c.Item.IsFinal)){pitch=chemicalShop?10:8;room=1;}
                 x+=shift+pitch;
             }
-            if(s.FitShop)PackShopColumns(cells);
+            if(s.FitShop&&!sideShelves&&flank==2)PackShopColumns(cells);
+        }
+        // From one chemical plant to the next, or to a smaller machine.
+        int ChemicalPitch(bool both){
+            int cells=both?7:6;
+            return s.Zone==null?cells:Math.Max(cells,s.Zone.Cells(both?4.154:3.033,2.2));
         }
         // A chemical plant widens its own row only. The opposite machine
         // may be much narrower. Slide each facing pair as a unit, keeping
         // the exact tap order and a free column wherever a side stub runs.
-        static void PackShopColumns(List<ShopCell> cells){
+        void PackShopColumns(List<ShopCell> cells){
             int edge=-3;
             for(int i=0;i<cells.Count;i+=2){
                 var pair=cells.Skip(i).Take(2).ToArray();
@@ -311,7 +330,7 @@ namespace FactoryCompass {
                     if(c.Chemical&&i==0)next=Math.Max(next,2-inset);
                     if(i>0){
                         var prior=cells[c.Side+i-2];
-                        int pitch=c.Chemical&&prior.Chemical?7:c.Chemical||prior.Chemical?6:
+                        int pitch=c.Chemical||prior.Chemical?ChemicalPitch(c.Chemical&&prior.Chemical):
                             c.Item.Kind==1&&prior.Item.Kind==1&&!prior.East&&!c.West?3:4;
                         next=Math.Max(next,prior.X+pitch-inset);
                         foreach(var t in c.Ports)next=Math.Max(next,edge+1-inset-t.Offset);
@@ -683,14 +702,43 @@ namespace FactoryCompass {
         internal Draft ShopBus(SupplyChain plan,ChainSheets sheets,int limit,Func<bool> stop){
             if(s.Spray!=0||plan.Steps.Any(n=>!ShopPlanner.OnBus(n)))
                 throw new InvalidOperationException("超市仅支持单产物制造、熔炼和化工中间品");
-            var starter=s.FitShop||s.Inlets!=null?null:ShelfRows(plan,sheets,limit,stop)??FastStarter(plan,sheets);
+            var starter=ShopStarter(plan,sheets,limit,stop);
             if(starter!=null)return starter;
-            var cells=ShopCells(plan);
+            var targets=new Dictionary<int,int>(s.Limits);
+            foreach(var n in plan.Steps.Where(n=>n.IsFinal)){
+                int target;
+                if(targets.TryGetValue(n.Id,out target))
+                    targets[n.Id]=Math.Max(n.Machines.Count*s.Stack(n.Id),target);
+            }
+            var demand=new ShopDemand(plan,targets);
+            var record=new StripInfo{Form=demand.Batch?8:9,Orders=new List<Request>(),Delivery=s.Mode==2,Ore=ShopPlanner.IsOre(plan)};
+            var blocks=ShopBlocks(plan,demand);
+            if(blocks.Count==1)DrawShop(blocks[0],plan,sheets,record);
+            else JoinBlocks(blocks,plan,sheets,record);
+            if(!new HashSet<int>(record.Feeds).SetEquals(demand.Incoming.Keys))
+                throw new InvalidOperationException("超市总线与需求不一致");
+            if(parts.Count>LayoutLimits.PageParts)
+                throw new InvalidOperationException("一体超市过大，请减少建筑种类或调低目标。");
+            record.Delivery=sheets.Bots;
+            GridPower(compactEnds:s.FitShop&&s.Inlets==null);
+            var bp=Finish(record.Orders,sheets.Bots);
+            if(blocks.Count>1&&!ShopEnds(bp))throw new InvalidOperationException("超市入口受阻，请更换进料方式");
+            var draft=new Draft{Bill=s.Used,Short=s.Miss};
+            draft.Pages.Add(bp);draft.Strips.Add(record);draft.Delivery.Add(sheets.Bots);
+            return draft;
+        }
+        // One bus with the machines on both sides, their shelves and inlets.
+        void DrawShop(ShopBlock block,SupplyChain plan,ChainSheets sheets,StripInfo record){
+            var cells=ShopCells(block);
             chemicalShop=cells.Any(c=>c.Chemical);
+            flank=s.Zone!=null&&s.Zone.Narrowest<1.075?3:2;
+            sideShelves=block.SideShelves;
+            // A shelf beside its machine takes the place of the flank tap.
+            if(sideShelves)foreach(var c in cells)c.East=c.Item.IsFinal;
             bool divided=s.ShopPattern==Stock.SplitBranches;
             var branch=divided?ShopPlanner.SharedStage(plan):null;
             if(divided)DivideBranches(cells,branch);
-            westShop=!divided&&!chemicalShop&&s.ShopPattern!=Stock.StraightShop&&plan.Active.Count(n=>n.Import>1e-7)>6&&cells.Count>=4;
+            westShop=!divided&&!chemicalShop&&s.ShopPattern!=Stock.StraightShop&&block.Imports>6&&cells.Count>=4;
             if(westShop){
                 var visits=cells.SelectMany(c=>c.Job.Input).ToLookup(i=>i);
                 var first=cells.Where(c=>c.Job.Input.All(id=>plan.Nodes[id].Recipe==null))
@@ -728,16 +776,16 @@ namespace FactoryCompass {
             }else ArrangeShop(cells,lanes);
             FoldShopLanes(lanes);
             CompressShop(lanes);
-            var orders=new List<Request>();
-            var targets=new Dictionary<int,int>(s.Limits);
             foreach(var c in cells){
                 int y=c.Side==0?(c.Chemical?-3:-2):shopTop+2;
                 c.Unit=Machine(c.Job,c.X,y);
                 if(!c.Item.IsFinal)continue;
-                orders.Add(c.Job);
-                int target;
-                if(targets.TryGetValue(c.Item.Id,out target))
-                    targets[c.Item.Id]=Math.Max(c.Item.Machines.Count*s.Stack(c.Item.Id),target);
+                record.Orders.Add(c.Job);
+                if(sideShelves){
+                    var shelf=Store(c.X+4,y,c.Item.Id,false,false);
+                    Arm(new End(c.Unit,1,0),new End(shelf,3,0),c.Item.Id);
+                    continue;
+                }
                 int side=c.Side==0?2:0;
                 int step=lanes.Values.Any(l=>l.Y==(c.Side==0?-5:shopTop+5))?5:4;
                 var box=Store(c.X,y+(c.Side==0?-step:step),c.Item.Id,false,false);
@@ -748,8 +796,6 @@ namespace FactoryCompass {
                 var b=l.Ports.First(t=>!t.Supply).Cell.Unit;
                 Arm(new End(a,1,0),new End(b,3,0),l.Id);
             }
-            var demand=new ShopDemand(plan,targets);
-            var record=new StripInfo{Form=demand.Batch?8:9,Orders=orders,Delivery=s.Mode==2,Ore=ShopPlanner.IsOre(plan)};
             var heads=new List<BlueprintBuilding>();
             IEnumerable<ShopLane> routed=lanes.Values;
             if(divided)routed=BranchSegments(routed,branch).ToList();
@@ -765,8 +811,7 @@ namespace FactoryCompass {
                     var b=ShopBelt(x,l.Y,90);
                     if(last!=null)Wire(last,b);
                     else if(l.Import){
-                        double qty=demand.Incoming[l.Id];
-                        record.InletQuantities.Add(qty);
+                        double qty=block.Incoming[l.Id];
                         b.parameters=new[]{l.Id,(int)Math.Min(int.MaxValue,Math.Ceiling(qty-1e-7))};
                         heads.Add(b);
                     }
@@ -778,21 +823,13 @@ namespace FactoryCompass {
                     }
                 }
             }
-            record.Feeds=heads.Select(b=>b.parameters[0]).ToArray();
-            if(!new HashSet<int>(record.Feeds).SetEquals(demand.Incoming.Keys))
-                throw new InvalidOperationException("超市总线与需求不一致");
+            record.AddInlets(heads.Select(b=>b.parameters[0]),block.Incoming);
             if(s.Inlets!=null)ShopInlets(heads,plan,sheets);
             else if(s.Dock>0)ShopStations(heads,sheets);
             else if(s.Mode==2)ShopDepots(heads,lanes);
             else shortShop=true;
-            if(parts.Count>LayoutLimits.PageParts||cells.Max(c=>c.X)>950)
+            if(cells.Max(c=>c.X)>950)
                 throw new InvalidOperationException("一体超市过大，请减少建筑种类或调低目标。");
-            record.Delivery=sheets.Bots;
-            GridPower(compactEnds:s.FitShop&&s.Inlets==null);
-            var bp=Finish(orders,sheets.Bots);
-            var draft=new Draft{Bill=s.Used,Short=s.Miss};
-            draft.Pages.Add(bp);draft.Strips.Add(record);draft.Delivery.Add(sheets.Bots);
-            return draft;
         }
         void ShopStations(List<BlueprintBuilding> heads,ChainSheets sheets){
             int id=s.Dock==1?GameIds.PLS:GameIds.ILS;
@@ -810,8 +847,8 @@ namespace FactoryCompass {
                 if(joint.Count<packs.Count)packs=joint;
                 else s.WestBank=prior;
             }
-            if(packs.Count>ShopPlanner.TowerLimit)
-                throw new InvalidOperationException("进料超过三塔货槽上限。"+ShopPlanner.GroupAdvice);
+            if(packs.Count>s.StationLimit)
+                throw new InvalidOperationException("进料超过 "+s.StationLimit+" 座塔的货槽上限。"+ShopPlanner.GroupAdvice);
             one=sheets;
             try{Mount(lanes,packs,-3,-1);}
             finally{s.WestBank=prior;}
@@ -850,7 +887,7 @@ namespace FactoryCompass {
             var boost=demand.Select(count=>fast&&count>=5).ToArray();
             // Rear belts must pass at their original y through the gap
             // between front boxes. Move their box one tile instead.
-            int gap=3;
+            int gap=s.Zone!=null&&s.Zone.Narrowest<1.07?4:3;
             var exits=(int[])rows.Clone();
             for(int i=0;i<n;i++)if(boost[i]){
                 if(i%2==rear){rows[i]--;gap=4;}

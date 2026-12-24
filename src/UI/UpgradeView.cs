@@ -51,60 +51,59 @@ namespace FactoryCompass {
         }
 
         void UpgradePanel(){
-            Section("批量替换设备档位","蓝图库  /  保留原文件");
+            Section("批量替换设备档位");
             if(upgrade==null||pick==null){
-                Center(body,"请重新选择蓝图",26,205,852,50,16,Gold);return;
+                Center(body,"请重新选择蓝图",24,205,856,50,16,Gold);return;
             }
             var preview=upgrade.Review();
             bool playing=World.Playing;
-            Title(body,Path.GetFileNameWithoutExtension(pick.Full),26,70,396,32,16);
-            ButtonAt(body,"套用当前已解锁最高档",429,69,215,34,playing?(Action)(()=>AutoUpgrade(false)):null,playing?1:4,13);
-            ButtonAt(body,"套用当前背包充足档",655,69,223,34,playing?(Action)(()=>AutoUpgrade(true)):null,playing?1:4,13);
-            Label(body,playing?"手选档位可包含未解锁设备。背包模式会保留整类库存不足的设备。":
-                "可手动选择档位。进入存档后可按科技、背包自动选择并核对缺件。",27,109,850,26,13,Mute);
+            Title(body,Path.GetFileNameWithoutExtension(pick.Full),24,72,430,36,16);
+            if(playing){
+                HintOn(ButtonAt(body,"全部用最高档",596,72,138,36,()=>AutoUpgrade(false),0,13),"每类设备都换成当前科技已解锁的最高档");
+                HintOn(ButtonAt(body,"按背包选档",742,72,138,36,()=>AutoUpgrade(true),0,13),"只换成背包里数量足够的档位，不够的保留原样");
+            }else Right(body,"进入存档后可按科技和背包自动选档",470,72,410,36,13,Mute);
 
-            var controls=Round(body,25,147,480,317,Panel,8);
-            Title(controls,"设备类别    /    件数",14,4,280,32,14);
-            ButtonAt(controls,"恢复原档",365,6,102,27,delegate{
+            var controls=Round(body,24,124,482,324,Panel,8);
+            Title(controls,"设备类别",16,8,200,32,14);
+            if(upgrade.Targets.Any(t=>t!=0))ButtonAt(controls,"恢复原档",370,9,98,30,delegate{
                 Array.Clear(upgrade.Targets,0,upgrade.Targets.Length);
                 Top("upgrade-list");Dirty();
-            },0,12);
+            },0,13);
             for(int i=0;i<BlueprintUpgrade.Groups.Length;i++){
-                int group=i,need=upgrade.Count(i),y=42+i*45;
-                Label(controls,UpgradeFamilies[i]+"  "+need,14,y,108,33,13,need==0?Mute:Ice);
-                if(need==0){Label(controls,"本图未使用",130,y,328,33,12,Mute);continue;}
+                int group=i,need=upgrade.Count(i),y=50+i*45;
+                Label(controls,UpgradeFamilies[i],16,y,60,34,13,need==0?Ghost:Ice);
+                if(need==0){Label(controls,"这张蓝图没有用到",122,y,328,34,12,Ghost);continue;}
+                Right(controls,need+" 件",56,y,54,34,12,Mute);
                 var ids=BlueprintUpgrade.Groups[i];
-                Options(controls,119,y,347,33,UpgradeTiers[i],Array.IndexOf(ids,upgrade.Targets[i])+1,k=>{
+                Options(controls,122,y,346,34,UpgradeTiers[i],Array.IndexOf(ids,upgrade.Targets[i])+1,k=>{
                     upgrade.Targets[group]=k==0?0:ids[k-1];
                     Top("upgrade-list");Dirty();
                 },13);
             }
-            var list=Round(body,517,147,361,317,Panel,8);
-            Title(list,"建筑变化",12,4,132,32,14);
-            Right(list,"原图  →  副本",158,4,112,32,12,Mute);
-            Right(list,"缺件",276,4,55,32,12,Mute);
+            var list=Round(body,518,124,362,324,Panel,8);
+            Title(list,"建筑变化",14,8,132,32,14);
+            Right(list,"原来  →  换后",158,8,112,32,12,Ghost);
+            if(playing)Right(list,"还缺",276,8,55,32,12,Ghost);
             var items=upgrade.Before.Keys.Union(preview.After.Keys)
                 .OrderByDescending(id=>UpgradeCount(preview.After,id)!=UpgradeCount(upgrade.Before,id))
                 .ThenBy(id=>id).ToArray();
-            Rows(list,"upgrade-list",10,42,341,265,items.Length,30,(row,i)=>{
+            Rows(list,"upgrade-list",10,48,342,268,items.Length,32,(row,i)=>{
                 int id=items[i],before=UpgradeCount(upgrade.Before,id),after=UpgradeCount(preview.After,id);
                 bool locked=playing&&after>0&&!World.Item(id);
                 int missing=playing?Math.Max(0,after-World.Have(id)):0;
                 Icon(row,id,1,4,22);
-                Label(row,World.Name(id),29,0,123,29,12,locked?Gold:Ice);
-                Right(row,before+" → "+after,149,0,108,29,12,before!=after?Teal:Mute);
-                Right(row,playing?missing.ToString():"—",261,0,59,29,12,missing>0?Gold:Mute);
+                Label(row,World.Name(id),32,0,122,31,12,locked?Gold:Ice);
+                Right(row,before==after?after.ToString():before+" → "+after,149,0,108,31,12,before!=after?Teal:Mute);
+                if(missing>0)Right(row,missing.ToString(),261,0,59,31,12,Gold);
             });
             int unavailable=playing?preview.After.Keys.Count(id=>!World.Item(id)):0;
-            string amounts="替换 "+preview.Changed+" 件"+(playing?"    ·    预计缺 "+preview.Missing(World.Have)+" 件":"");
-            Label(body,amounts,27,471,393,32,14,Teal);
-            Right(body,(unavailable>0?unavailable+" 种设备未解锁    ·    ":"")+"保留原布局及参数，产能和用电可能改变。",
-                419,471,457,32,12,unavailable>0?Gold:Mute);
-            Tile(body,24,507,W-48,1,LineC);
+            int lack=playing?preview.Missing(World.Have):0;
             bool ok=preview.Changed>0;
-            ButtonAt(body,"返回详情",27,526,134,38,Back,0,13);
-            ButtonAt(body,"确认复制到剪贴板",459,526,197,38,ok?(Action)(()=>ExportUpgrade(true)):null,ok?1:4,14);
-            ButtonAt(body,"确认另存副本",666,526,212,38,ok?(Action)(()=>ExportUpgrade(false)):null,ok?2:4,14);
+            Label(body,!ok?"选好档位后，另存一份新蓝图":"替换 "+preview.Changed+" 件"+(lack>0?"  ·  还缺 "+lack+" 件":"")+(unavailable>0?"  ·  "+unavailable+" 种设备未解锁":""),
+                24,460,856,28,14,!ok?Mute:lack>0||unavailable>0?Gold:Teal);
+            Label(body,"原文件不会改动。布局和参数照旧，产能和用电会随档位变化。",24,522,460,42,12,Ghost);
+            ButtonAt(body,"复制到剪贴板",542,522,140,42,ok?(Action)(()=>ExportUpgrade(true)):null,ok?0:4,14);
+            ButtonAt(body,"另存副本",690,522,190,42,ok?(Action)(()=>ExportUpgrade(false)):null,ok?2:4,15);
         }
         static int UpgradeCount(System.Collections.Generic.Dictionary<int,int> counts,int item){
             int n;return counts.TryGetValue(item,out n)?n:0;

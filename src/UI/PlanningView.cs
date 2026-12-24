@@ -54,7 +54,8 @@ namespace FactoryCompass {
             if(!lineUi.FactoryMode){
                 // Restore material choices for integrated shops only. Recheck
                 // local availability and unlocked recipes in the current save.
-                ResetFactory();mallUi.MallMode=1;mallUi.MallShape=mallUi.MallFeed=0;
+                ResetFactory();lineUi.LineSpec.Zone=restored==null?ZoneHere().Index:restored.Zone;
+                mallUi.MallMode=1;mallUi.MallShape=mallUi.MallFeed=0;
                 mallUi.ExternalSender=false;
                 mallUi.Refill=true;mallUi.RateTargets=new Dictionary<int,double>();
                 borrowLocal=false;mallUi.Confirmed.Clear();
@@ -95,7 +96,7 @@ namespace FactoryCompass {
                 CheckPlace();
                 if(!AtWorkspace&&(refresh||local==null||!lineUi.FactoryMode))local=ReadPlanet();
                 var s=Snapshot(mallUi.MallMode,mallUi.MallTier);
-                ConfigureFactory(s);
+                ConfigureFactory(s);PlaceStock(s);
                 FreezeStock(s);
                 s.Shape=mallUi.MallShape;s.Feed=mallUi.MallFeed;
                 if(!lineUi.FactoryMode){
@@ -244,132 +245,178 @@ namespace FactoryCompass {
             var bp=sheets.Layouts.Pages[stagePage];
             var heads=bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId)&&
                 b.parameters!=null&&b.parameters.Length>1&&b.parameters[0]>0)
-                .OrderByDescending(b=>b.localOffset_y).ToArray();
-            bool old=sheets.ShopPorts.Count==0&&!sheets.TowerIn&&!sheets.Bots&&heads.Length>row.Feeds.Length;
-            int count=old?heads.Length:row.Feeds.Length;
-            bool exact=count==row.InletQuantities.Count;
-            string channel=sheets.TowerIn?"需求槽":sheets.Bots?"需求箱":"入口";
-            string unit=batch?" 件":" / 分";
-            bool rawBatch=batch&&!old&&shopResult!=null&&shopResult.Layout==sheets&&row.Feeds.Any(ShopPlanner.Raw);
-            Section("进料明细",batch?"按本批备货量":"按每分钟目标");
-            string note=ShopMixed?ShopPortSummary()+"    按各行标注接料，配送箱需同星供货，物流塔需配置运输。":old?"旧图保留原有带头，重新规划可合并入口":sheets.TowerIn?
-                "物流塔已设为需求，在供货端设置供应并配备运输机":sheets.Bots?
-                "每种材料一个配送箱，需同星供货并配备配送运输机":"按带头图标接入，每种原料只有一个入口";
-            Label(body,note,33,70,805,34,14,Blue);
-            Rows(body,"ports",32,113,840,335,count,33,(host,i)=>{
-                int id=old?heads[i].parameters[0]:row.Feeds[i];
-                var port=old?heads[i]:heads.FirstOrDefault(h=>h.parameters[0]==id);
-                double qty=exact?row.InletQuantities[i]:batch&&port!=null?port.parameters[1]:PlantBalance.At(row.InputRates,id);
-                var line=Round(host,0,0,host.sizeDelta.x,30,RowTone(i),6);
-                Label(line,ShopMixed?ShopChannel(id):channel+" "+(i+1),12,0,90,30,13,Mute);
-                Icon(line,id,106,4,22);Label(line,World.Name(id),137,0,221,30,14,Ice);
-                if(rawBatch&&port!=null){
-                    string side="";
-                    if(port.outputObj!=null&&port.localOffset_x!=port.outputObj.localOffset_x)
-                        side=port.outputObj.localOffset_x<port.localOffset_x?"右端 · ":"左端 · ";
-                    double draw=sheets.ShopDraw(shopResult.Chain,id);
-                    Label(line,side+"满负荷 "+Num(draw)+" / 分",360,0,237,30,13,Blue);
-                }
-                Right(line,(rawBatch?"本批 ":"")+Num(qty)+unit,600,0,196,30,14,Teal,true);
+                .OrderBy(b=>b.localOffset_x).ThenByDescending(b=>b.localOffset_y).ToLookup(b=>b.parameters[0]);
+            // A shop in blocks takes one material in at several places.
+            bool several=row.Feeds.Any(id=>heads[id].Count()>1),exact=row.Feeds.Length==row.InletQuantities.Count;
+            string channel=sheets.TowerIn?"需求槽":sheets.Bots?"需求箱":"带头";
+            bool rawBatch=batch&&shopResult!=null&&shopResult.Layout==sheets&&row.Feeds.Any(ShopPlanner.Raw);
+            Section("进料明细");
+            string note=ShopMixed?ShopPortSummary()+"。配送箱只收同一颗星球的货，物流塔要配运输机。":
+                sheets.TowerIn?"物流塔已经设为需求。把供货那边的塔设为供应，并放好运输机。":
+                sheets.Bots?"每种材料一个配送箱，要由同一颗星球供货，并放好配送运输机。":several?"按带头上的图标送料。同一种材料有几个带头时，按带头上的数字分。":"按带头上的图标送料，每种材料只有一个入口。";
+            Label(body,note,28,66,848,26,13,Mute);
+            Label(body,"入口",36,98,100,24,12,Ghost);Label(body,"材料",146,98,200,24,12,Ghost);
+            if(rawBatch)Right(body,"设备全开 / 分",470,98,160,24,12,Ghost);
+            Right(body,batch?"做一批要 / 件":"每分钟要 / 件",690,98,178,24,12,Ghost);
+            Rows(body,"ports",24,124,856,372,row.Feeds.Length,37,(host,i)=>{
+                int id=row.Feeds[i];
+                var ports=heads[id].ToArray();var port=ports.FirstOrDefault();
+                double qty=exact?row.InletQuantities[i]:batch&&port!=null?ports.Sum(p=>p.parameters[1]):PlantBalance.At(row.InputRates,id);
+                float w=host.sizeDelta.x;
+                var line=Round(host,0,0,w,34,C(0x203650,.45f),6);
+                string side="";
+                if(rawBatch&&!several&&port!=null&&port.outputObj!=null&&port.localOffset_x!=port.outputObj.localOffset_x)
+                    side=port.outputObj.localOffset_x<port.localOffset_x?"，右端":"，左端";
+                Label(line,(ShopMixed?ShopChannel(id):several?channel:channel+" "+(i+1))+(ports.Length>1?" × "+ports.Length:"")+side,12,0,106,34,13,Mute);
+                Icon(line,id,122,5,24);Label(line,World.Name(id),153,0,150,34,14,Ice);
+                if(ports.Length>1)Label(line,"从左到右 "+string.Join(" / ",ports.Select(p=>Num(p.parameters[1])).ToArray()),306,0,250,34,12,Ghost);
+                if(rawBatch&&port!=null)Right(line,Num(sheets.ShopDraw(shopResult.Chain,id)),446,0,160,34,13,Ice);
+                Right(line,Num(qty),w-190,0,178,34,14,Ice,true);
             });
-            Label(body,rawBatch?"满负荷按图内设备计算。矿机或进料带供料不足时，后排出货会变慢。请预留周转量。":batch?"按单批生产计算，实际还需预留设备和运输的周转量。":"按目标产量计算，同种进料的消耗已合并。",34,450,828,35,14,Mute);
-            Rule();ButtonAt(body,trail.Count>0&&trail.Peek()==Page.Goals?"返回超市":"返回建造",662,516,210,52,Back,2,17);
+            Label(body,rawBatch?"「设备全开」是图里机器都在转时的用量，送料跟不上，后面的成品会出得慢。":batch?"按做一批算，路上和机器里还会占一些，请多备一点。":"按目标产量算，同种材料已经合并。",28,506,848,40,12,Ghost);
         }
         void PortsPage(){
             var current=sheets.Layouts.Strips[stagePage];
             if(sheets.IntegratedMall&&(current.Form==8||current.Form==9)){ShopInlets(current);return;}
-            Section("本页接线表","第 "+(stagePage+1)+" / "+sheets.Level.Count+" 张");
             var rows=sheets.Layouts.Strips;var row=rows[stagePage];
+            bool many=rows.Count>1;
+            Section("接线表");
+            int listHeight=many?344:372;
+            string foot;
             var wires=sheets.ModuleWires(stagePage+1);
             if(wires!=null){
-                Label(body,"供方 → 需方，每分钟建议量。塔号与配船页一致，槽位和带口从 1 起计。",34,71,830,33,13,Blue);
-                Rows(body,"ports",32,116,840,330,wires.Count,33,(host,n)=>{
+                Label(body,"塔的编号和「功耗与配船」里一致，槽位和塔口都从 1 数起。",28,66,848,26,13,Mute);
+                Label(body,"材料",60,98,150,24,12,Ghost);Label(body,"从",244,98,190,24,12,Ghost);
+                Label(body,"到",470,98,190,24,12,Ghost);Right(body,"每分钟 / 件",690,98,178,24,12,Ghost);
+                Rows(body,"ports",24,124,856,listHeight,wires.Count,37,(host,n)=>{
                     var wire=wires[n];
-                    var line=Round(host,0,0,host.sizeDelta.x,30,RowTone(n),5);
-                    Icon(line,wire.Item,7,4,22);Label(line,World.Name(wire.Item),38,0,183,30,13,Ice);
-                    string from=wire.From==null?"外部输入":wire.From.ToString();
-                    string to=wire.To==null?(sheets.Surplus.ContainsKey(wire.Item)?"取走副产物":"成品出货"):wire.To.ToString();
-                    Label(line,from+"  →  "+to,224,0,438,30,13,Mute);
-                    Right(line,Num(wire.Rate)+" / 分",664,0,146,30,13,Teal);
+                    float w=host.sizeDelta.x;
+                    var line=Round(host,0,0,w,34,C(0x203650,.45f),6);
+                    Icon(line,wire.Item,8,5,24);Label(line,World.Name(wire.Item),40,0,172,34,13,Ice);
+                    Label(line,wire.From==null?"外面送来":wire.From.ToString(),220,0,218,34,13,wire.From==null?Gold:Mute);
+                    Label(line,wire.To==null?(sheets.Surplus.ContainsKey(wire.Item)?"副产物，要取走":"成品，送出去"):wire.To.ToString(),446,0,218,34,13,wire.To==null?Teal:Mute);
+                    Right(line,Num(wire.Rate),w-190,0,178,34,14,Ice,true);
                 });
-                Label(body,"同料多口按带头标注比例分摊，实际调度由物流塔决定。请接电、补运输机并取走副产物。",34,451,832,36,14,Mute);
-                Rule();Pager(body,stagePage,rows.Count,345,522,212,i=>SetPage(i));
-                ButtonAt(body,"返回建造",662,516,210,52,Back,2,17);
-                return;
+                foot="同一种材料有几个口时，按带头标的数字分配，实际由物流塔调度。记得通电、放运输机、取走副产物。";
+            }else{
+                Label(body,sheets.BeltCopies?"每张都是一条完整的产线，下面是这一张每分钟要送的量。":
+                    sheets.Modular?"核对这一张的物流塔，别张做的材料由同星运输机送来。":
+                    sheets.Bots?"依次核对需求箱、供货箱和配送范围。":"按带头上的图标送料，同种材料有分支时按数字分配。",28,66,848,26,13,Mute);
+                bool shared=rows.Count>1;
+                Label(body,"材料",60,98,150,24,12,Ghost);
+                if(shared)Label(body,"从哪来",300,98,190,24,12,Ghost);
+                if(shared)Right(body,"占整套",520,98,120,24,12,Ghost);
+                Right(body,"每分钟 / 件",690,98,178,24,12,Ghost);
+                Rows(body,"ports",24,124,856,listHeight,row.Feeds.Length,37,(host,n)=>{
+                    int id=row.Feeds[n];
+                    float w=host.sizeDelta.x;
+                    var line=Round(host,0,0,w,34,C(0x203650,.45f),6);
+                    Icon(line,id,8,5,24);Label(line,World.Name(id),40,0,226,34,14,Ice);
+                    double rate;bool found=row.InputRates.TryGetValue(id,out rate);
+                    if(shared){
+                        var suppliers=sheets.BeltCopies?new List<int>():Enumerable.Range(0,rows.Count).Where(i=>i!=stagePage&&(sheets.Modular?sheets.Layouts.Pages[i].buildings.Any(b=>Stock.Belts.Contains(b.itemId)&&b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)&&b.parameters[0]==id):rows[i].Orders.Any(q=>q.Product==id))).ToList();
+                        Label(line,suppliers.Count==0?"外面送来":"第 "+string.Join("、",suppliers.Take(5).Select(i=>(i+1).ToString()).ToArray())+(suppliers.Count>5?" 等":"")+" 张",276,0,214,34,13,suppliers.Count==0?Gold:Mute);
+                        double all=rows.Sum(r=>PlantBalance.At(r.InputRates,id));
+                        Right(line,found&&all>0?(100*rate/all).ToString("0.#")+"%":"",496,0,120,34,13,Mute);
+                    }
+                    Right(line,found?Num(rate):"旧图没有记录",w-190,0,178,34,14,found?Ice:Ghost,found);
+                });
+                foot=sheets.BeltCopies?"每条线各自送料、出货，按带头标的数字供料。":
+                    sheets.Modular?"还要接通每张的电网，配好对面的物流塔和运输机，并一直取走副产物。":
+                    "先把每条支路都铺满料，产量才会稳定。用本星现有的材料，也要接到对应的入口。";
             }
-            Label(body,sheets.BeltCopies?"每张都是完整产线。下表为本页每分钟的外接需求。":sheets.Modular?"按本页需求核对物流塔，来自其他页的物料由同星物流运输。":sheets.Bots?"依次核对需求箱、供货箱和配送范围":"按带头图标接料，同种材料的分支按每分钟流量分配",34,71,830,33,13,Blue);
-            Rows(body,"ports",32,116,840,330,row.Feeds.Length,33,(host,n)=>{
-                int id=row.Feeds[n];
-                var line=Round(host,0,0,host.sizeDelta.x,30,RowTone(n),5);
-                Icon(line,id,7,4,22);Label(line,World.Name(id),38,0,188,30,13,Ice);
-                double rate;bool found=row.InputRates.TryGetValue(id,out rate);
-                Label(line,found?Num(rate)+" / 分":"旧图未记用量",244,0,176,30,13,Teal);
-                var suppliers=sheets.BeltCopies?new List<int>():Enumerable.Range(0,rows.Count).Where(i=>i!=stagePage&&(sheets.Modular?sheets.Layouts.Pages[i].buildings.Any(b=>Stock.Belts.Contains(b.itemId)&&b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)&&b.parameters[0]==id):rows[i].Orders.Any(q=>q.Product==id))).ToList();
-                string via=suppliers.Count==0?"外部输入":"来自第 "+string.Join("、",suppliers.Take(5).Select(i=>(i+1).ToString()).ToArray())+(suppliers.Count>5?" 等":"")+" 张";
-                Label(line,via,429,0,229,30,13,Mute);
-                double all=rows.Sum(r=>PlantBalance.At(r.InputRates,id));
-                Right(line,found&&all>rate+.001?"本页用 "+(100*rate/all).ToString("0.#")+"%":"",659,0,151,30,13,Gold);
-            });
-            Label(body,sheets.BeltCopies?"每条并行线分别进料、出货，按本页合计和各带首标注供料。":sheets.Modular?"还需接通各页电网、配置对端物流塔和运输机，并持续消耗塔中的副产物。":"按目标平均分配。先让各支路都有料，预留缓冲和回堵空间。外借余量也要接到相应入口。",34,451,832,36,15,Mute);
-            Rule();Pager(body,stagePage,rows.Count,345,522,212,i=>SetPage(i));
-            ButtonAt(body,"返回建造",662,516,210,52,Back,2,17);
+            Label(body,foot,28,many?474:506,848,40,12,Ghost);
+            if(many)Pager(body,stagePage,rows.Count,346,528,212,i=>SetPage(i));
         }
         void StageView(){
             var d=sheets.Layouts;
             var bp=d.Pages[stagePage];var row=d.Strips[stagePage];
-            bool mall=sheets.IntegratedMall;
-            var goods=mall?"一体超市    "+row.Orders.Select(q=>q.Product).Distinct().Count()+" 种建筑":sheets.Single||sheets.Grouped?World.Name(bp.icon0):string.Join("、",row.Orders.Select(q=>q.Product).Distinct().Select(World.Name).ToArray());
+            bool mall=sheets.IntegratedMall,many=d.Pages.Count>1,done=marked.Contains(stagePage);
+            var names=row.Orders.Select(q=>q.Product).Distinct().ToArray();
+            var goods=mall?"建筑超市":sheets.Single||sheets.Grouped?World.Name(bp.icon0):string.Join("、",names.Select(World.Name).ToArray());
             Section("建造");
-            Selector(body,652,13,109,33,"更多",delegate{
+            Selector(body,674,13,105,33,"更多",delegate{
                 var choices=new List<MenuEntry>();
-                if(World.Playing){
-                    choices.Add(new MenuEntry("找空地",()=>OpenTerrain(bp)));
-                    choices.Add(new MenuEntry("验收",OpenMonitor));
-                }
                 choices.Add(new MenuEntry(mall?"进料明细":"接线表",delegate{Top("ports");Go(Page.Ports);}));
+                choices.Add(new MenuEntry("材料明细",delegate{Top("bill");Go(Page.SuiteBill);}));
                 choices.Add(new MenuEntry("功耗与配船",delegate{Top("facility");Go(Page.Facilities);}));
+                if(World.Playing&&many)choices.Add(new MenuEntry("只建这一张",BuildOnePage));
+                if(World.Playing)choices.Add(new MenuEntry("施工验收",OpenMonitor));
                 if(trail.Count>0&&trail.Peek()!=Page.Goals)
                     choices.Add(new MenuEntry("调整目标",delegate{StartHome();RestoreIntent(PlanSpec.Parse(job.Spec),true);}));
-                if(mall){
-                    choices.Add(new MenuEntry("材料明细",delegate{Top("bill");Go(Page.SuiteBill);}));
-                    choices.Add(new MenuEntry("保存蓝图",SaveSeries));
-                }else if(!sheets.Single){
-                    choices.Add(new MenuEntry("材料明细",delegate{Top("bill");Go(Page.SuiteBill);}));
-                    choices.Add(new MenuEntry("保存整套",SaveSeries));
-                }
+                if(mall||!sheets.Single)choices.Add(new MenuEntry(mall?"保存蓝图":"保存整套",SaveSeries));
                 return choices;
             },0,164);
-            Title(body,(marked.Contains(stagePage)?"已完成   ":"")+goods,34,92,415,49,18);
-            Label(body,bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格    ·    "+bp.buildings.Length+" 件",465,93,208,48,15,Mute);
-            if(sheets.OnePlacement)ButtonAt(body,"放大",755,98,114,38,delegate{OpenLarge(bp);},1,15);
-            else if(d.Pages.Count==1)Right(body,"可一次铺设",678,98,194,38,15,Teal);
-            else Pager(body,stagePage,d.Pages.Count,678,98,194,delegate(int k){SetPage(k);});
-            if(sheets.OnePlacement||sheets.Modular)PaintPlan(body,bp,42,153,820,237,false);else DrawMap(bp,sheets.Bots,true);
-            bool whole=sheets.Grouped&&d.Pages.Count==1;
-            Label(body,mall&&ShopMixed?ShopPortSummary()+"    请按进料明细逐项接入":sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标 ×0 的箱子由上游送货，这里不用放运输机。":"接好电网，供货箱需同星、同物品，并在配送范围内。"):(whole?"外部进料    ":sheets.OnePlacement||sheets.Modular?(sheets.TowerIn?"物流塔需求    ":"按带头图标进料    "):"从上到下    ")+string.Join("、",(whole?sheets.NetInlets.Keys.AsEnumerable():row.Feeds).Select(World.Name).ToArray()),34,399,836,39,16,Ice);
-            string status=mall?(sheets.TowerIn?"对端物流塔设为供应并配好运输机。通电后从两侧成品箱取货。":
-                sheets.Bots?"给需求箱配好配送运输机。通电后从两侧成品箱取货。":
-                (row.Form==5?"左上接铁矿，左下接铜矿。":sheets.StonePorts>1?"旧图石矿需接 "+sheets.StonePorts+" 处。":"")+"接通电网后从成品箱取货。"):sheets.Bots?"运输机建议    "+sheets.Flights[stagePage]:
-                row.Form==5?"左侧上方接铁矿，下方接铜矿。从右侧的两个箱子取货。":
-                sheets.BeltCopies?"并行生产 "+goods+"。各带首分别进料，全部接电出货后达到总目标。":
-                sheets.Grouped?"按接线表配置同星物流塔并补充运输机，接通电网，持续取走副产物。":
-                sheets.Modular?"本页塔供应 "+goods+"。接通电网并给同星对端配好运输机，副产物需持续取走。":
+            Title(body,goods+(mall?"，"+names.Length+" 种":""),28,66,396,34,17);
+            Right(body,(done?"已完成    ":"")+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格    "+bp.buildings.Length+" 件",430,66,234,34,13,done?Teal:Mute);
+            if(many)Pager(body,stagePage,d.Pages.Count,684,65,196,delegate(int k){SetPage(k);});
+            else if(sheets.OnePlacement)ButtonAt(body,"放大查看",786,66,94,32,delegate{OpenLarge(bp);},0,13);
+            if(sheets.OnePlacement||sheets.Modular)PaintPlan(Border(body,24,106,856,292,Ink,LineC,6),bp,6,6,842,278,false);
+            else DrawMap(bp,sheets.Bots,true,130);
+            bool whole=sheets.Grouped&&!many;
+            string feeds=string.Join("、",(whole?sheets.NetInlets.Keys.AsEnumerable():row.Feeds).Select(World.Name).ToArray());
+            Label(body,mall&&ShopMixed?ShopPortSummary()+"，每种怎么接见「进料明细」":
+                sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标着 ×0 的箱子由上游送货，不用放运输机":"供货箱要在同一颗星球、放同一种物品，并在配送范围内"):
+                (whole?"要送进来：":sheets.OnePlacement||sheets.Modular?(sheets.TowerIn?"物流塔要的材料：":"从带头送进来："):"从上到下依次送：")+feeds,28,406,848,28,14,Ice);
+            string status=mall?(sheets.TowerIn?"对面的物流塔设为供应，放好运输机。通电以后，成品到两侧的箱子里取。":
+                sheets.Bots?"给需求箱放好配送运输机。通电以后，成品到两侧的箱子里取。":
+                (row.Form==5?"左上接铁矿，左下接铜矿。":sheets.StonePorts>1?"旧图的石矿要接 "+sheets.StonePorts+" 处。":"")+"接上电网，成品到箱子里取。"):
+                sheets.Bots?"建议放的运输机："+sheets.Flights[stagePage]:
+                row.Form==5?"左边上面接铁矿，下面接铜矿。成品在右边的两个箱子里。":
+                sheets.BeltCopies?"每张都是完整的产线，各自送料、出货，全部建好才到总产量。":
+                sheets.Grouped?"塔的供需已经设好。接上电网，给塔放好运输机。原料要有别的塔供货，副产物要一直取走。":
+                sheets.Modular?"这张的物流塔供应"+goods+"。接上电网，给同星的对面塔放好运输机，副产物要一直取走。":
                 sheets.Single?sheets.ConnectionHint:
-                sheets.Joined?"从左侧接入原矿，通电后从下方取货。":
-                sheets.Level[stagePage]==0?"接好上游和外部原料，成品从箱子取。":"将出料带接到后续页的同名入口，侧出料箱另接分拣器。";
-            Label(body,status,34,439,830,38,15,Mute);
-            Rule();
-            if(World.Playing&&!sheets.OnePlacement)ButtonAt(body,marked.Contains(stagePage)?"撤销本页完成":stagePage+1<d.Pages.Count?"完成本页，下一张":"标记本页完成",32,519,207,46,MarkPage,marked.Contains(stagePage)?1:0,16);
-            if(!World.Playing){
-                Label(body,"主菜单预览",34,517,206,50,14,Mute);
-                Right(body,"进入存档后即可建造",451,517,416,50,15,Blue);
-                return;
-            }
-            string block=PasteBlock(new Entry{Count=bp.buildings.Length});
-            if(mall&&World.Limit>0&&bp.buildings.Length>World.Limit)block="需要 "+bp.buildings.Length+" 件，当前上限 "+World.Limit+" 件";
-            if(sheets.OnePlacement)Label(body,sheets.Missing>0?"背包还缺 "+sheets.Missing+" 件":"在星球上选择位置并确认",34,517,459,50,14,sheets.Missing>0?Gold:Mute);
-            if(block=="")ButtonAt(body,"建造",662,516,210,52,delegate{PreviewPage(bp);},2,18);
-            else Right(body,block,551,517,316,50,15,Gold);
+                sheets.Joined?"从左边接原矿，通电以后在下面取货。":
+                sheets.Level[stagePage]==0?"接好原料，成品到箱子里取。":"把出料带接到后面那张的同名入口，侧面的出料箱要另接分拣器。";
+            Label(body,status,28,434,848,40,13,Mute,TextAnchor.UpperLeft,false,true);
+            Tile(body,24,490,856,1,LineC);
+            string block=World.Playing?PasteBlock(new Entry{Count=bp.buildings.Length}):"";
+            if(mall&&World.Playing&&World.Limit>0&&bp.buildings.Length>World.Limit)block="这张要 "+bp.buildings.Length+" 件，超过蓝图上限 "+World.Limit+" 件";
+            bool step=World.Playing&&!sheets.OnePlacement;
+            int left=step?198:28;
+            if(step)ButtonAt(body,done?"撤销完成":stagePage+1<d.Pages.Count?"完成，下一张":"标记完成",24,522,160,42,MarkPage,0,14);
+            BuildStatus(sheets,left,518,594-left);
+            int rest=d.Pages.Count-marked.Count;
+            string plan=many&&rest>1?"剩下的 "+rest+" 张依次找空地，可以撤销":"自动在附近找空地，可以撤销";
+            Label(body,block!=""?block:World.Playing?plan:"",left,544,(World.Playing?582:686)-left,20,12,block!=""?Gold:Ghost);
+            bool ready=World.Playing&&block=="";
+            if(World.Playing)HintOn(ButtonAt(body,"自己选位置",586,522,96,42,ready?(Action)delegate{PreviewPage(bp);}:null,ready?0:4,14),HandTip);
+            ButtonAt(body,!many?"建造":rest<1?"再建一套":rest<d.Pages.Count?"建完剩下的":"建造整套",690,522,190,42,ready?(Action)BuildJob:null,ready?2:4,16);
+        }
+        // The same first line on every page that can build. The shortfall is
+        // the last thing in the way, so it opens the list of what is missing.
+        void BuildStatus(ChainSheets q,int x,int y,int width){
+            bool lacking=World.Playing&&q.Missing>0;
+            string text=!World.Playing?"进入存档后可以建造":lacking?"背包还缺 "+q.Missing+" 件":"建造用料已备齐";
+            Label(body,text,x,y,Math.Min(width,150),24,14,lacking?Gold:World.Playing?Teal:Ice);
+            if(!lacking)return;
+            RectTransform link=null;
+            link=ButtonAt(body,"看缺什么",x+14+text.Sum(c=>c>127?14:8),y-1,72,25,()=>ShowMissing(link,q.Layouts.Bill),5,12);
+            HintOn(link,"列出还缺的设备，点一下就能查哪里有货");
+        }
+        void ShowMissing(RectTransform anchor,Dictionary<int,int> bill){
+            var lacking=bill.Where(p=>World.Have(p.Key)<p.Value).OrderByDescending(p=>p.Value-World.Have(p.Key)).ToArray();
+            if(lacking.Length==0){Alert("背包里已经够了，可以直接建造。");return;}
+            CloseFlyout();ClearHint();
+            int shown=Math.Min(lacking.Length,9);
+            float w=340,h=86+34*shown;
+            flyout=Box(window,"Missing",0,0,window.rect.width,window.rect.height);
+            Fill(flyout,C(0,0),true);ActionOn(flyout,()=>CloseFlyout());
+            var layer=Box(flyout,"List",0,0,w,h);
+            PlaceNear(anchor,layer,false);
+            var card=FloatCard(layer,w,h);
+            Title(card,"还缺 "+lacking.Length+" 种设备",16,8,180,30,14);
+            Right(card,"背包 / 需要",190,8,134,30,12,Mute);
+            Rows(card,"missing",10,42,(int)w-20,34*shown,lacking.Length,34,(host,i)=>{
+                int id=lacking[i].Key,need=lacking[i].Value;
+                float width=host.sizeDelta.x;
+                var line=Round(host,0,0,width,31,C(0x203650,.5f),5);
+                Icon(line,id,7,4,23);Label(line,World.Name(id),37,0,width-150,31,13,Ice);
+                Right(line,World.Have(id)+" / "+need,width-112,0,102,31,13,Gold,true);
+                ActionOn(line,delegate{CloseFlyout();FindItem(id);});
+            });
+            Label(card,"点一种，看哪里有货、哪里在生产",16,h-38,w-32,28,12,Ghost);
         }
     }
 }

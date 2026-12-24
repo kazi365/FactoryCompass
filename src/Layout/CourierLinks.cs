@@ -118,7 +118,7 @@ namespace FactoryCompass {
                 if(!parts.Any(p=>{
                     if(p.itemId!=GameIds.TeslaTower&&p.itemId!=GameIds.SatelliteSubstation)return false;
                     double x=p.localOffset_x-d.localOffset_x,y=p.localOffset_y-d.localOffset_y;
-                    double r=p.itemId==GameIds.TeslaTower?7.35:19.4;
+                    double r=p.itemId==GameIds.TeslaTower?Layout.PoleReach:Layout.SatelliteReach;
                     return x*x+y*y<=r*r;
                 }))throw new InvalidDataException("配送器缺少电网覆盖");
             }

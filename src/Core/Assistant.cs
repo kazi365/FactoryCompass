@@ -60,7 +60,7 @@ namespace FactoryCompass {
                 }
                 CheckPlanSession();
                 if(visible&&playingAtOpen==World.Playing)WorkspaceTick();
-                LocationTick();
+                LocationTick();BuildTick();BarTick();
                 PollLine();
                 if(historyPending&&lineUi.LikeHistory&&visible&&page==Page.Calc&&Time.frameCount%2==0)ReadHistory();
                 if(!visible) { if(!resumeScan&&diagnosticsUi.Scan!=null)diagnosticsUi.Scan=null;return; }
@@ -70,7 +70,7 @@ namespace FactoryCompass {
                 if(Input.GetKeyDown(KeyCode.Escape)) { VFInput.UseEscape(); Back(); return; }
                 if(resX!=Screen.width || resY!=Screen.height) Resize();
                 if(notice!="" && Time.unscaledTime>noticeEnd) { notice=""; Footer(); }
-                LiveTick();AssistTick();
+                LiveTick();AssistTick();PowerTick();ReachTick();
                 if(ViewingMonitor(MonitorTab.Diagnostics)&&!diagnosticCamera.Dragging&&Time.unscaledTime>=diagnosticsUi.ScanTime)ReadScan();
                 if(dirty) Redraw();
                 if(Time.unscaledTime-openAt>0.35f && EventSystem.current!=null && (EventSystem.current.currentSelectedGameObject==null||EventSystem.current.currentSelectedGameObject.GetComponent<InputField>()==null) &&
@@ -82,6 +82,10 @@ namespace FactoryCompass {
         }
         void Init() {
             planner=World.CreatePlanner();
+            try{
+                var other=Latitude.Learn(BuildBoxes);
+                Logger.LogInfo("Building sizes read from the game."+(other.Length==0?"":" Changed since 0.10.35: "+string.Join(",",other.Select(i=>i.ToString()).ToArray())));
+            }catch(Exception ex){Logger.LogWarning("Building sizes not readable, using the table: "+ex.Message);}
             lineUi.Product=RecentProducts().DefaultIfEmpty(lineUi.Product).First();
             catalog.Scan();historyPending=catalog.All.Count>0;
             Logger.LogInfo("Database: "+planner.Recipes.Count+" craftable outputs. Blueprint files: "+catalog.All.Count+" / absent: "+catalog.Missing+".");
@@ -131,7 +135,7 @@ namespace FactoryCompass {
         }
         void OnDestroy() {
             RemoveSiteHooks();
-            CloseMarker();
+            CloseMarker();CloseBar();
             StopWatchingBuild();
             FlushPendingUpdate();
             DropPreview();CancelGoalSearch();

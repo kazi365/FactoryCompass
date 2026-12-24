@@ -67,17 +67,23 @@ namespace FactoryCompass {
         SupplyChain full;
         ShopPlan best,compact;
         string error="";
-        // A three-tower layout cannot be offered as an oversized preview.
+        // A layout of three or more towers cannot be offered as an oversized preview.
         // Keep this distinct from an impossible recipe or a missing port.
         internal sealed class PageLimit : InvalidOperationException {
             internal PageLimit(string message):base(message){}
         }
         PageLimit overLimit;
-        internal const int TowerLimit=3;
+        // Every later try takes in more parts from outside. When none is low
+        // enough for the site, the last one names what really is in the way.
+        string narrow="";
+        // Stations stand 12 or 24 rows apart, so six of them still fit the
+        // equator band. A shop that may buy more parts makes fewer on site:
+        // it is smaller and fills its first shelf in seconds, not in an hour.
+        internal const int TowerLimit=6,PreviewTowers=2;
         const int RefillWindow=6*60*60;
         internal const string GroupAdvice="请把共用零件的建筑分到同一组，分组生成超市。";
         internal static int FeedLimit(Stock s){
-            return TowerLimit*(s.Dock==2&&!s.DockWarper?5:4);
+            return s.StationLimit*(s.Dock==2&&!s.DockWarper?5:4);
         }
         bool NeedsTowerSlot(int id){
             return InletPolicy.TowerFeed(stock,id)&&(stock.Dock!=2||!stock.DockWarper||id!=GameIds.SpaceWarper);
@@ -347,6 +353,7 @@ namespace FactoryCompass {
                 if(ore!=null&&(preferOre||Fits(ore)&&!local&&
                     (stock.Limits.Count==0?ore.Service==null||ore.Service.Fulfilment>=.999:ore.Layout.Balanced&&Prompt(ore))))return Accelerate(ore);
             }
+            if(preferOre&&narrow!="")throw new SiteTooSmall(narrow);
             if(preferOre)throw new InvalidOperationException(error!=""?error:"无法按原矿优先接通这组配方，请调整外接材料。");
             // Simulate cuts at the actual recipes. Common single-step parts
             // can be made at the head of the bus to avoid extra inputs.
@@ -376,11 +383,12 @@ namespace FactoryCompass {
             }
             if(tower&&best==null&&known.Count==0&&stock.Limits.Count>0)FitTowerSlots(edited);
             if(best==null&&overLimit!=null)throw overLimit;
+            if(best==null&&narrow!="")throw new SiteTooSmall(narrow);
             if(best==null)throw new InvalidOperationException(error!=""?error:
-                tower?"三塔最多接入 "+FeedLimit(stock)+" 种材料。"+GroupAdvice:"这组配方无法接通，请调整材料或恢复自动。");
+                tower?stock.StationLimit+" 座塔最多接入 "+FeedLimit(stock)+" 种材料。"+GroupAdvice:"这组配方无法接通，请调整材料或恢复自动。");
             var chosen=Accelerate(best);
             // Large candidates skip per-preset simulation. Check the winner
-            // before accepting a long three-tower bus on geometry alone.
+            // before accepting a long bus of several towers on geometry alone.
             if(tower&&stock.Limits.Count>0&&Fits(chosen)){
                 if(chosen.Service==null)chosen.Service=chosen.Layout.Forecast(chosen.Chain,chosen.Stock,canceled);
                 if(!Restocked(chosen)){
@@ -604,6 +612,7 @@ namespace FactoryCompass {
                 if(best==null||Better(option,best))best=option;
                 return option;
             }catch(PageLimit ex){overLimit=ex;}
+            catch(SiteTooSmall ex){narrow=ex.Message;}
             catch(InvalidOperationException ex){if(error=="")error=ex.Message;}
             catch(System.IO.InvalidDataException ex){if(error=="")error=ex.Message;}
             return null;
@@ -633,9 +642,9 @@ namespace FactoryCompass {
         bool Better(ShopPlan a,ShopPlan b){
             if(Fits(a)!=Fits(b))return Fits(a);
             if(!Fits(a))return a.Layout.Parts<b.Layout.Parts;
-            // A third tower is useful for more inputs or a materially faster
-            // refill. Avoid spending a whole tower on one rounding interval.
-            if(a.Layout.Docks!=b.Layout.Docks&&Math.Max(a.Layout.Docks,b.Layout.Docks)==TowerLimit&&
+            // A third or later tower is useful for more inputs or a materially
+            // faster refill. Avoid spending one on a single rounding interval.
+            if(a.Layout.Docks!=b.Layout.Docks&&Math.Max(a.Layout.Docks,b.Layout.Docks)>PreviewTowers&&
                 Prompt(a)&&Prompt(b)&&Math.Abs(a.Service.Seconds-b.Service.Seconds)<=30&&
                 Math.Abs(a.Service.First.Values.DefaultIfEmpty(0).Max()-b.Service.First.Values.DefaultIfEmpty(0).Max())<10){
                 var smaller=a.Layout.Docks<b.Layout.Docks?a:b;

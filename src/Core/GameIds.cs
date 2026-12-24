@@ -3,6 +3,7 @@ namespace FactoryCompass {
         // Count buildings on individual blueprints separately from the
         // number of pages in a saved, tower-connected production plan.
         internal const int PageParts = 12500;
+        internal const int SheetParts = 60000;
         internal const int Pages = 2048;
         internal const int LabLevels = 15;
     }
@@ -100,6 +101,8 @@ namespace FactoryCompass {
         internal const int MatrixLab = 2901;
         internal const int SelfEvolutionLab = 2902;
         internal const int AnalysisBase = 3009;
+        internal const int LogisticsDrone = 5001;
+        internal const int LogisticsVessel = 5002;
         internal const int LogisticsBot = 5003;
 
         internal const int DarkFogMatrix = 5201;

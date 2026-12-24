@@ -35,7 +35,7 @@ namespace FactoryCompass {
         internal double Observed,Starved,Blocked,Unpowered;
         internal readonly Dictionary<int,double> WaitingFor=new Dictionary<int,double>();
         internal bool Complete {get{return !ambiguous&&Total>0&&Count==Total;}}
-        public string Status {get{return (nearby?"附近同配方":"建造后新增")+"  "+Count+" / "+Total+" 台"+(ambiguous?"  ·  同类过多，请靠近厂区重新选取":"");}}
+        public string Status {get{return (nearby?"附近的同配方设备 ":"建造后新增的设备 ")+Count+" / "+Total+" 台"+(ambiguous?"  ·  同类太多，请靠近厂区点「就近选取」":"");}}
         public Dictionary<int,double> Rates=new Dictionary<int,double>();
         internal readonly Dictionary<int,double> Consumed=new Dictionary<int,double>();
         public Acceptance(PlanetFactory f,ChainSheets pages){
@@ -246,65 +246,81 @@ namespace FactoryCompass {
             if(amount>10000)Alert("所需 "+Num(amount)+" / 分，已填入单线目标上限 10000 / 分。");
         }
         string StopSummary(Acceptance line){
-            if(!line.Complete)return "设备未完整匹配，暂不计算本线实产、配方耗用或停等。";
-            if(line.Observed<=0)return "等候连续采样。同一设备连续两次出现相同信号才累计停等。";
+            if(!line.Complete||line.Observed<=0)return "";
+            // Machine-seconds mean little to a reader. Give the share of time lost.
+            double total=line.Observed*Math.Max(1,line.Total);
             var worst=line.WaitingFor.OrderByDescending(x=>x.Value).ThenBy(x=>x.Key).FirstOrDefault();
-            string material=worst.Key==0?"":"（最多等 "+World.Name(worst.Key)+" "+Num(Math.Round(worst.Value,1))+"）";
-            return "连续停等抽样 "+Num(Math.Round(line.Observed,1))+" 秒    ·    累计台秒    等料 "+
-                Num(Math.Round(line.Starved,1))+material+"    出口堵塞 "+Num(Math.Round(line.Blocked,1))+
-                "    供电不足 "+Num(Math.Round(line.Unpowered,1));
+            Func<string,double,string> part=(name,lost)=>lost/total<.005?"":name+" "+(100*lost/total).ToString("0")+"%";
+            string[] parts=new[]{part(worst.Key==0?"等料":"等料（主要是"+World.Name(worst.Key)+"）",line.Starved),
+                part("出口堵塞",line.Blocked),part("供电不足",line.Unpowered)}.Where(s=>s!="").ToArray();
+            return parts.Length==0?"设备几乎没有停过":"停机时间占比   "+string.Join("  ·  ",parts);
         }
         void PlantMonitor(PlanSpec intent){
             nextRead=0;PollLine();
             var a=liveLine;
-            if(a==null||diagnosticsUi.WatchList.Count==0){Label(body,"等待读取本地生产设备…",32,94,756,50,14,Mute);Rule();return;}
+            if(a==null||diagnosticsUi.WatchList.Count==0){Center(body,"正在读取本地生产设备…",24,250,856,50,18,Teal);return;}
             var r=diagnosticsUi.WatchList[0];int id=r.Item;double target;
             if(!intent.Rates.TryGetValue(id,out target))target=intent.Orders[id];
             double actual=0;bool valid=a.Rates.TryGetValue(id,out actual);
             double model=0;bool simulated=job.Pages.Trial!=null&&job.Pages.Trial.Rate.TryGetValue(id,out model);
-            Icon(body,id,36,82,33);Title(body,World.Name(id),79,80,237,36,17);
-            Right(body,a.Status,320,80,546,36,13,a.Complete?Teal:Gold);
-            var card=Round(body,33,125,839,83,Panel,8);
+            Icon(body,id,24,72,32);Title(body,World.Name(id),66,70,250,36,18);
+            Right(body,a.Status,330,70,550,36,13,a.Complete?Mute:Gold);
             bool ready=valid&&a.Seconds>=60&&a.Complete;
-            double change=DiagnosticClosedLoop.Deviation(actual,target);
-            string[] titles={"规划目标 / 分","本线近 1 分钟实产","偏差","本星近 1 分钟产 / 耗"};
-            string[] values={Num(target),ready?Num(actual):!a.Complete?"匹配未齐":"采样中",
-                ready?change.ToString("+0.0%;-0.0%;0.0%"):"—",r.Make+" / "+r.Use};
-            for(int k=0;k<4;k++){Label(card,titles[k],17+202*k,7,190,26,12,Mute);Title(card,values[k],17+202*k,34,191,37,18);}
-            string conclusion=a.Count==0?"待建造或就近选取已有产线":a.Count<a.Total?"仅匹配部分设备，请核对建造进度":
-                !ready?"预热采样中":actual>=target*FlowResult.Target?"本线实产达标":"每分钟差 "+Num(target-actual);
-            Label(body,conclusion+"    ·    窗口 "+(int)a.Seconds+" 秒，按周期净产计，边界插值，含增产"+
-                (simulated?"    ·    满供试算 "+Num(model)+" / 分":""),36,213,834,35,13,Blue);
             bool gap=ready&&actual<target*FlowResult.Target;
+            double change=DiagnosticClosedLoop.Deviation(actual,target);
+            string[] titles={"目标 / 分","实际 / 分","差距","本星每分钟产出 / 消耗"};
+            string[] values={Num(target),ready?Num(actual):a.Complete?"还需 "+Math.Max(1,60-(int)a.Seconds)+" 秒":"—",
+                ready?change.ToString("+0.0%;-0.0%;0.0%"):"—",r.Make.ToString("N0")+" / "+r.Use.ToString("N0")};
+            for(int k=0;k<4;k++){
+                var tile=Round(body,24+216*k,114,208,72,Panel,8);
+                Label(tile,titles[k],14,8,184,20,12,Mute);
+                Label(tile,values[k],14,30,184,34,21,k!=1&&k!=2||!ready?Ice:gap?Gold:Teal,TextAnchor.MiddleLeft,true);
+            }
+            string conclusion=a.Count==0?"还没找到这条产线。建好后会自动识别，已有的产线请靠近后点「就近选取」。":
+                a.Count<a.Total?"只找到一部分设备，建完或靠近厂区后再看":
+                !ready?"正在统计，满 1 分钟后给出结论":gap?"每分钟少 "+Num(target-actual):"实际产量已达标";
+            // The design can fall short even with full inlets. Say so only then.
+            if(ready&&simulated&&model<target*FlowResult.Target)conclusion+="。这套方案进料充足时也只有 "+Num(model)+" / 分";
+            Label(body,conclusion,24,194,600,28,14,gap?Gold:ready?Teal:Ice);
+            Right(body,StopSummary(a),520,194,360,28,12,Mute);
             var cause=!a.Complete||ready&&!gap?null:LineCause(a);
-            DiagnosisBar(cause,250,!a.Complete?"请靠近厂区选取同配方设备，核对是否包含周边厂区。":
-                ready&&!gap?"本线已达标。其他设备可查工厂诊断。":"尚未发现连续两次的停机信号，请检查进料、转运与出货。",true);
+            // A line that meets its target needs no cause, so the table moves up.
+            int y=234;
+            if(cause!=null||gap||!a.Complete){
+                DiagnosisBar(cause,228,!a.Complete?"选取时只认同配方设备，旁边的同类产线也可能被算进来。":
+                    "还没发现停机原因，请检查进料、转运和出货。",true);
+                y=280;
+            }
             var raw=job.Pages.NetInlets.ToArray();
-            Rows(body,"incoming90",32,289,841,116,raw.Length,29,(host,i)=>{
+            if(raw.Length>0){
+                Title(body,"进料",24,y,160,26,14);
+                Label(body,ready?"每分钟用量 / 需要":"每分钟需要",224,y,190,26,12,Ghost);
+                Label(body,"本星余缺",444,y,150,26,12,Ghost);
+                Right(body,"本星供应塔",604,y,264,26,12,Ghost);
+            }
+            Rows(body,"incoming90",24,y+28,856,480-y-28,raw.Length,34,(host,i)=>{
                 var e=raw[i];int site;long num;int n=SupplySlots(e.Key,out site,out num);
                 var info=Measure(GameMain.localPlanet.factory,e.Key);
                 // An ingredient also produced inside the line may be recycled.
                 // Gross machine consumption cannot be compared to net imports.
                 double used=0;
                 bool comparable=ready&&!a.Rates.ContainsKey(e.Key)&&a.Consumed.TryGetValue(e.Key,out used);
-                string amount=comparable?CompactRate(used):ready?"不可比":"—";
-                Icon(host,e.Key,4,3,22);Label(host,World.Name(e.Key),34,0,128,27,13,Ice);
-                Label(host,"配方耗用 "+amount+"   目标 "+CompactRate(e.Value)+" / 分",166,0,253,27,13,Ice);
-                Label(host,"本星净产 "+(info.Make-info.Use),425,0,166,27,13,Blue);
-                Label(host,n>0?"供应塔 "+n+" 座    库存 "+num:"未发现本地供应塔",595,0,232,27,12,Mute);
+                var row=Round(host,0,0,host.sizeDelta.x,31,RowTone(i),6);
+                Icon(row,e.Key,8,4,23);Label(row,World.Name(e.Key),40,0,150,31,13,Ice);
+                Label(row,(!ready?"":comparable?CompactRate(used)+" / ":"—  / ")+CompactRate(e.Value),200,0,210,31,13,comparable&&used<e.Value*FlowResult.Target?Gold:Ice);
+                long net=info.Make-info.Use;
+                Label(row,info.Make+info.Use==0?"—":net<0?"缺 "+(-net).ToString("N0"):net>0?"余 "+net.ToString("N0"):"持平",420,0,150,31,13,net<0?Gold:Mute);
+                Right(row,n>0?n+" 座，有 "+num.ToString("N0"):"没有",580,0,row.sizeDelta.x-592,31,13,n>0?Mute:Ghost);
             });
-            Label(body,StopSummary(a),36,408,834,28,13,Blue);
-            Label(body,"按本线普通完成周期折算耗用，未测带头流入。耗用偏低也可能因分拣、堵塞或缺电。回用或非配方用料不直接对比。",36,436,834,26,12,Mute);
-            Label(body,"就近匹配可能包含邻厂。本星数据含其他产线，补产前请检查进料带与库存。",36,462,615,30,12,Mute);
+            Label(body,"每 3 秒统计一次最近 1 分钟。用量按已完成的生产周期折算，不是传送带流量；本星余缺包含其他产线。",24,488,856,24,12,Ghost);
+            HintOn(ButtonAt(body,"就近选取",24,522,104,42,()=>{a.Nearby(GameMain.mainPlayer.position);RefreshMonitor();},0,13),"把离你最近的同配方设备当作这条产线来统计");
+            HintOn(ButtonAt(body,"重新采样",136,522,104,42,()=>{a.Reset();RefreshMonitor();},0,13),"清空已有统计，重新计满 1 分钟");
+            int left=248;
+            if(gap){ButtonAt(body,"规划补产",left,522,104,42,()=>Gap(id,target-actual),0,13);left+=112;}
             int loc;long count;
             if(cause!=null&&cause.Item>0&&cause.Kind!=Fault.Blocked&&SupplySlots(cause.Item,out loc,out count)>0&&loc>0)
-                ButtonAt(body,"定位供应塔  "+count,665,462,205,34,()=>MarkEntity(GameMain.localPlanet.factory,loc),1,13);
-            Rule();
-            ButtonAt(body,"就近选取",32,519,134,44,()=>{a.Nearby(GameMain.mainPlayer.position);RefreshMonitor();},0,13);
-            ButtonAt(body,"重新采样",175,519,127,44,()=>{a.Reset();RefreshMonitor();},0,13);
-            ButtonAt(body,"工厂诊断",310,519,125,44,OpenScan,0,13);
-            ButtonAt(body,"规划补产",445,519,135,44,gap?(Action)(()=>Gap(id,target-actual)):null,gap?1:4,14);
-            ButtonAt(body,"返回建造",675,516,196,49,ResumeJob,2,15);
+                ButtonAt(body,"定位供应塔",left,522,116,42,()=>MarkEntity(GameMain.localPlanet.factory,loc),0,13);
+            ButtonAt(body,"返回建造",690,522,190,42,ResumeJob,2,14);
         }
     }
 }
