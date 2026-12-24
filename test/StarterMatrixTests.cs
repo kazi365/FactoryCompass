@@ -56,6 +56,42 @@ public static partial class ChainTests {
         Console.WriteLine(name+" pages=1 "+bp.dragBoxSize_x+"x"+bp.dragBoxSize_y+" parts="+q.Parts+
             " labs="+labs.Length+" bases="+bases+" rate="+q.Trial.Rate[6001].ToString("0.###"));
     }
+    // Two furnaces of each metal and one lab column used to miss the
+    // 150-piece cut even though every lane fits at the selected grades.
+    static void BlueColumn(Planner p,Stock source,int goal,int assembler,int furnace,int lab,int height,int belt,int arm,string folder,int columns=1){
+        var s=EarlyMatrixStock(source,150,height);
+        var early=s.Unlocked;
+        s.Unlocked=i=>early(i)||i==assembler||i==furnace||i==lab||
+            Stock.Belts.Take(belt).Contains(i)||Stock.Arms.Take(arm).Contains(i);
+        s.BeltTier=belt;s.ArmTier=arm;
+        s.MachineIds=new Dictionary<int,int>{{1202,assembler},{1301,assembler},{6001,lab}};
+        var task=new AutoPlan{Recipes=p,Product=6001,PerMinute=goal,Stock=s,Family=i=>i,Outside=new HashSet<int>()};
+        AutoPlan owner=null;AutoPlan.Result result=null;
+        new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
+            ()=>false,(m,r)=>{if(r.Complete){owner=m;result=r;}});
+        string key=columns==1?"blue-column-"+goal+"-"+lab:"blue-start-"+goal;
+        A(result!=null&&result.Pick!=null,key+" "+(result==null?"no result":result.Problem));
+        var q=result.Pick;
+        A(AutoPlan.Verified(q)&&q.Single&&q.Docks==0&&q.Parts<=150,key+" verified single page");
+        var bp=RoundTrip(q.Layouts.Pages.Single());
+        Layout.ValidatePowerClearance(bp);GridCheck(bp);TransportGraph(bp,q);
+        A(Layout.PasteClearance(bp)&&ChainSheets.FitsPage(bp,s),key+" placement");
+        var labs=bp.buildings.Where(b=>b.recipeId==9).ToArray();
+        A(labs.Count(b=>b.inputObj==null)==columns&&labs.All(b=>b.itemId==lab&&b.localOffset_z<height*3),key+" lab stack");
+        A(bp.buildings.Count(b=>b.itemId==assembler)==2*columns&&bp.buildings.All(b=>s.Unlocked(b.itemId)),key+" machines");
+        if(columns>1){
+            var marks=bp.buildings.Where(b=>Stock.IsBelt(b.itemId)&&b.parameters.Length>=2).ToArray();
+            A(q.Discharge.Count==columns&&marks.Count(b=>b.parameters[0]==6001)==columns,key+" split outlets");
+            foreach(int ore in new[]{1001,1002})
+                A(marks.Count(b=>b.parameters[0]==ore&&b.parameters[1]==q.NetInlets[ore]/columns)==columns,key+" split feeds");
+        }
+        A(q.NetInlets.Count==2&&q.NetInlets[1001]==2*goal&&q.NetInlets[1002]==goal,key+" exact ore");
+        var flow=q.ForecastSupply(owner.Chain,result.Equipment,q.NetInlets,()=>false,3600,false,1800);
+        A(AutoPlan.Safe(flow)&&flow.Rate[6001]>=goal*FactoryCompass.FlowResult.Target,key+" finite feed");
+        if(folder!="")File.WriteAllText(Path.Combine(folder,key+".txt"),bp.ToBase64String());
+        Console.WriteLine(key+" parts="+q.Parts+" labs="+labs.Length+" net="+flow.Rate[6001].ToString("0.###"));
+    }
+
     public static void StarterMatrixChecks(string fixture,string folder){
         Stock s;var p=Vanilla(fixture,out s);
         foreach(int cu in new[]{1104,1002})
@@ -70,6 +106,13 @@ public static partial class ChainTests {
         A(SearchBlue(p,tiny,45,1104).Pick==null,"must not bypass the piece cap");
         var flat=EarlyMatrixStock(s,150,1);flat.SiteHeight=3;flat.SiteWidth=3;
         A(SearchBlue(p,flat,45,1104).Pick==null,"must not bypass the site cap");
-        Console.WriteLine("PASS 13 early matrix pages, technology, throughput, inputs, clearance and cap rejection");
+        BlueColumn(p,s,100,2304,2302,2901,6,1,2,folder);
+        BlueColumn(p,s,120,2304,2302,2901,6,1,2,folder);
+        BlueColumn(p,s,180,2305,2315,2901,9,1,2,folder);
+        BlueColumn(p,s,180,2305,2315,2902,3,1,2,folder);
+        BlueColumn(p,s,360,2318,2319,2902,6,2,3,folder);
+        BlueColumn(p,s,100,2303,2302,2901,3,1,1,folder,2);
+        BlueColumn(p,s,120,2303,2302,2901,3,1,1,folder,2);
+        Console.WriteLine("PASS 13 early matrix pages, 5 high-rate columns, 2 paired banks, technology, throughput, inputs, clearance and cap rejection");
     }
 }

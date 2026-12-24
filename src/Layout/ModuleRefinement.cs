@@ -217,7 +217,7 @@ namespace FactoryCompass {
                     if(belts){
                         if(!Layout.AccessibleEnds(bp) || !Layout.Approaches(bp).Fits(Layout.Approaches(original)))continue;
                     }else{
-                        CapModuleSlots(plan,bp,page.Exports,next.NetInlets);
+                        CapModuleSlots(plan,trial,bp,page.Exports,next.NetInlets);
                         if(!next.IntakeNetwork || !next.TowerOut || !SamePortLoads(original,bp) ||
                             next.Facilities.Warnings>old.Facilities.Warnings ||
                             Layout.CompactTowers(bp) && !Layout.CompactTowers(original) ||

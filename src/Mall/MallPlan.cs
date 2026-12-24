@@ -21,6 +21,7 @@ namespace FactoryCompass {
         // New-game defaults are also used for menu previews.
         public int StackInput=2,StackOutput=1,LegacyStack=1;
         public bool Bidirectional;
+        internal bool AutoStationStack=false,SizeModulePorts;
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
         internal bool MixedBelts,ShortDock,PlanMissingTrunks;

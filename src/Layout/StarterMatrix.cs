@@ -10,8 +10,9 @@ namespace FactoryCompass {
             if(stock.Spray!=0||stock.Dock!=0||stock.IntegratedMall||stock.Outlet!=0||
                 stock.Routing>1||stock.RowPolicy==1||stock.RowPolicy==2||stock.AirBridge)return false;
             Need labs;
-            if(!plan.Nodes.TryGetValue(GameIds.BlueMatrix,out labs)||!labs.IsFinal||
-                labs.Rate>90||labs.Machines.Any(m=>m.FixedMachine!=GameIds.MatrixLab))return false;
+            if(!plan.Nodes.TryGetValue(GameIds.BlueMatrix,out labs)||!labs.IsFinal||labs.Machines.Count==0)return false;
+            int lab=labs.Machines[0].FixedMachine;
+            if(!Stock.Pools[2].Contains(lab)||labs.Machines.Any(m=>m.FixedMachine!=lab))return false;
             // Bound the two smelting banks and require the exact vanilla
             // intermediate products. The stations use the same LDB footprint
             // across assembler and smelter tiers.
@@ -22,9 +23,27 @@ namespace FactoryCompass {
                 !BlueStage(plan,Magnet,2,IronOre))return false;
             if(copper.Recipe!=null&&(!plan.Nodes.ContainsKey(CopperOre)||!BlueStage(plan,Copper,3,CopperOre)))return false;
             if(plan.Steps.Count()!=(copper.Recipe==null?5:6))return false;
-            return plan.Nodes[Board].Machines.Count==1&&plan.Nodes[Coil].Machines.Count==1&&
-                plan.Nodes[Iron].Machines.Count<=2&&plan.Nodes[Copper].Machines.Count<=2&&
-                plan.Nodes[Magnet].Machines.Count<=(labs.Rate<=60?2:3);
+            if(plan.Nodes[Board].Machines.Count!=1||plan.Nodes[Coil].Machines.Count!=1||
+                plan.Nodes[Iron].Machines.Count>2||copper.Machines.Count>2||
+                plan.Nodes[Magnet].Machines.Count>(labs.Rate<=60?2:3))return false;
+            if(labs.Rate<=90&&lab==GameIds.MatrixLab)return true;
+
+            // A single column also fits between two full smelting banks with
+            // faster sorters. Leave smaller banks to the planar layout.
+            if(labs.Rate<=60||copper.Machines.Count!=2||plan.Nodes[Iron].Machines.Count!=2)return false;
+            var gear=stock.Fresh();
+            int arm=gear.Take(Stock.Arms);
+            double belt=ArmTransport.Belt(gear.Take(Stock.Belts));
+            // One board output, two longer coil outputs, one iron ore lane.
+            return plan.Nodes[IronOre].Import<=belt+1e-7&&
+                labs.Rate<=ArmTransport.Rate(stock,arm,1,true)+1e-7&&
+                labs.Rate<=2*ArmTransport.Rate(stock,arm,2,true)+1e-7&&
+                labs.Machines.Count<=BlueDepth(plan,stock,labs);
+        }
+
+        static int BlueDepth(SupplyChain plan,Stock stock,Need labs){
+            var machine=plan.Data.Machines[labs.Recipe.Type].Single(m=>m.Id==labs.Machines[0].FixedMachine);
+            return ArmTransport.LabHeight(stock,labs,machine);
         }
 
         static bool BlueStage(SupplyChain plan,int product,int recipe,params int[] inputs){
@@ -81,12 +100,70 @@ namespace FactoryCompass {
             }
         }
 
+        // Only retry an over-budget belt line. Two direct banks each need
+        // their own ore inlets and output, but share one footprint and grid.
+        internal static bool TryBluePair(SupplyChain plan,Stock stock,AutoPlan.Result result,Func<bool> stop){
+            Need board,coil;
+            if(!ChainSheets.MayRepeat(stock)||stock.Inlets!=null||stock.Routing!=0||
+                stock.RowPolicy!=0||stock.Spray!=0||stock.Outlet!=0||stock.AirBridge||
+                !plan.Nodes.TryGetValue(Board,out board)||board.Machines.Count!=2||
+                !plan.Nodes.TryGetValue(Coil,out coil)||coil.Machines.Count!=2||
+                plan.Nodes[GameIds.BlueMatrix].Rate/2>60||
+                plan.Steps.Any(n=>n.Machines.Any(m=>m.FixedMachine!=n.Machines[0].FixedMachine)))return false;
+            try{
+                if(stop())throw new OperationCanceledException();
+                result.Tested++;
+                var page=ChainSheets.AssembleOne(plan,stock.Fresh(),true);
+                if(page.TransportBound<.999999||!ChainSheets.FitsPage(page.Layouts.Pages[0],stock))return false;
+                result.Forecasts++;
+                page.Trial=page.Forecast(plan,stock,stop);
+                if(!AutoPlan.Verified(page))return false;
+                result.Forecasts++;
+                if(!page.PassSupply(plan,stock,page.NetInlets,stop,GameIds.BlueMatrix,plan.Nodes[GameIds.BlueMatrix].Rate))return false;
+                page.Raw=RawValuation.Total(plan.Data,page.NetInlets);
+                result.Pick=page;result.Equipment=stock.Fresh();result.Problem="";result.Complete=true;
+                return true;
+            }catch(InvalidOperationException){return false;}
+             catch(System.IO.InvalidDataException){return false;}
+        }
+
         internal Draft BlueLine(SupplyChain plan,ChainSheets set){
             one=set;
+            var full=plan.Nodes[GameIds.BlueMatrix];
+            var bank=plan;
+            int copies=plan.Nodes[Board].Machines.Count;
+            if(copies>1){
+                var local=s.Fresh();
+                local.Rates=new Dictionary<int,double>();
+                local.RecipeIds=plan.Steps.ToDictionary(n=>n.Id,n=>n.Recipe.Id);
+                local.MachineIds=plan.Steps.ToDictionary(n=>n.Id,n=>n.Machines[0].FixedMachine);
+                var raw=new HashSet<int>(plan.Active.Where(n=>n.Recipe==null).Select(n=>n.Id));
+                bank=new SupplyChain(plan.Data,local,k=>plan.Steps.First(n=>n.Recipe.Type==k).Kind,
+                    new Dictionary<int,int>{{full.Id,1}},full.Rate/copies,raw,new PlantBalance(),false);
+                if(!CanPackBlue(bank,local))throw new InvalidOperationException("每组无法用紧凑排布");
+            }
+            var feeds=new List<Circuit>();
+            var jobs=new List<Request>();
+            for(int i=0;i<copies;i++){
+                int start=parts.Count;
+                BlueBank(bank,feeds);
+                jobs.AddRange(bank.Nodes[full.Id].Machines);
+                if(i==0)continue;
+                // Leave a free row between the output and the next ore belt.
+                float dy=parts.Take(start).Min(b=>b.localOffset_y)-parts.Skip(start).Max(b=>b.localOffset_y)-2;
+                foreach(var b in parts.Skip(start)){b.localOffset_y+=dy;b.localOffset_y2+=dy;}
+            }
+            StretchLines();
+            shortShop=true;
+            GridPower();
+            return FinishLine(jobs,full,feeds);
+        }
+
+        void BlueBank(SupplyChain plan,List<Circuit> feeds){
             var lab=plan.Nodes[GameIds.BlueMatrix];
             var cu=plan.Nodes[Copper];
             bool direct=lab.Rate<=60;
-            int depth=ArmTransport.LabHeight(s,lab,plan.Data.Machines[lab.Recipe.Type].Single(m=>m.Id==GameIds.MatrixLab));
+            int depth=BlueDepth(plan,s,lab);
             int groups=(lab.Machines.Count+depth-1)/depth;
             int workY=direct?-4:-5;
             // The two production rows are aligned for direct hand-off at
@@ -143,15 +220,10 @@ namespace FactoryCompass {
                 }
                 below=unit;
             }
-            one.RawOutlets=1;
+            one.RawOutlets++;
             SendOut(output[tail],lab.Id,lab.Rate);
-            StretchLines();
-            shortShop=true;
-            GridPower();
-            return FinishLine(lab.Machines,lab,new List<Circuit>{
-                new Circuit{Id=IronOre,Rate=iron.Import},
-                new Circuit{Id=supply.Id,Rate=supply.Import}
-            });
+            feeds.Add(new Circuit{Id=IronOre,Rate=iron.Import});
+            feeds.Add(new Circuit{Id=supply.Id,Rate=supply.Import});
         }
     }
 }

@@ -53,6 +53,26 @@ namespace FactoryCompass {
             else if(port>=6&&port<=8){ex=(port-7)*.999;ey=-2.147;}
             else {ex=2.148;ey=(port-10)*.999;}
         }
+        // A single setting feeds every outgoing belt. Use the busiest port,
+        // preserving the player's cap and a 20% allowance for bursts. Missing
+        // port measurements retain the full researched stack. Do this before
+        // flow simulation, including when a compact alternative is rebuilt.
+        internal static void SizeOutputStacks(BlueprintData page,double peak){
+            var outlets=page.buildings.Where(b=>Stock.IsBelt(b.itemId) && b.inputObj!=null &&
+                b.inputObj.itemId==GameIds.PLS);
+            foreach(var ports in outlets.GroupBy(b=>b.inputObj)){
+                var a=ports.Key.parameters;
+                int layers=1;
+                foreach(var b in ports){
+                    if(b.parameters==null || b.parameters.Length<2 || b.parameters[1]<=0){
+                        layers=a[328];break;
+                    }
+                    double flow=peak*b.parameters[1]/(.8*ArmTransport.Belt(b.itemId));
+                    layers=Math.Max(layers,(int)Math.Ceiling(flow-1e-7));
+                }
+                a[328]=Math.Min(a[328],layers);
+            }
+        }
         BlueprintBuilding TowerAt(int x,int y){
             int id=s.Dock==1?GameIds.PLS:GameIds.ILS;
             var t=Piece(s.Take(new[]{id}),x,y);

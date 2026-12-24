@@ -414,9 +414,76 @@ public static partial class ChainTests {
             original.Level.Count,whole.Level.Count,limited.Level.Count,whole.Docks);
     }
 
+    // Keep the factory mass balance independent of reserve machines.
+    // The search must export the real per-station settings, not just a
+    // forecast with infinite intermediate stock.
+    static void HighFlowStations(Planner p,Stock basic){
+        var s=basic.Fresh();
+        s.Factory=s.Single=true;s.Mode=1;s.LabDepth=15;s.BoxDepth=8;
+        s.StackInput=s.StackOutput=s.LegacyStack=s.StationStack=4;
+        s.Bidirectional=s.AutoStationStack=s.CanDeliver=s.InGame=true;
+        s.Limit=LayoutLimits.SheetParts;s.Dock=s.Spray=0;
+        s.Weights=OptimizeWeights.Presets[0];
+        var bag=new HashSet<int>{2003,2014,2201,2319,2318,2317,2902,2308,2310,2103};
+        s.Bag=id=>bag.Contains(id)?100000:0;
+        var third=s.Fresh();third.ArmTier=3;third.LegacyStack=1;
+        var stage=new Need{Id=100,Kind=0,Rate=360,Recipe=new Formula{
+            Id=200,Type=0,Ticks=60,In=new[]{1,2},Qty=new[]{3,3},Out=new[]{100},Yield=new[]{1}}};
+        var fast=new Machine(2318,3,1);
+        Eq(3,RecipeSearch.EstimateUnits(stage,third,fast));
+        Eq(2,RecipeSearch.EstimateUnits(stage,s,fast));
+        Eq(8,RecipeSearch.EstimateUnits(stage,s,new Machine(2303,.75,1)));
+        A(double.IsPositiveInfinity(stage.OriginalSorterLimit),"estimates must not mutate routing");
+        var slow=new FacilityProfile(8,25);
+        Eq(300,ChainSheets.ModuleBuffer(slow,270,false));
+        Eq(600,ChainSheets.ModuleBuffer(slow,510,true));
+        Eq(700,ChainSheets.ModuleBuffer(slow,720,false));
+        Eq(200,ChainSheets.ModuleBuffer(new FacilityProfile(60,25),720,false));
+        Eq(600,ChainSheets.ModuleBuffer(new FacilityProfile(60,200),720,true));
+        Eq(5000,ChainSheets.ModuleBuffer(slow,30000,true));
+        var outside=new HashSet<int>{1120,1121,1208};
+        Func<Stock,int,SupplyChain> chain=(equipment,rate)=>new SupplyChain(p,equipment.Fresh(),
+            i=>i,new Dictionary<int,int>{{6006,1}},rate,outside,new PlantBalance(),false);
+        A(chain(s,60).ModuleTargets==null,"small chain");
+        var limited=s.Fresh();limited.Limit=300;
+        bool rejected=false;
+        try{chain(limited,1000);}catch(MachineBudgetExceeded){rejected=true;}
+        A(rejected,"machine budget still enforced");
+        foreach(Action<Stock> change in new Action<Stock>[]{
+            x=>x.Dock=2,x=>x.Limit=45000,x=>x.StackOutput=1,x=>x.AutoSpray=true,
+            x=>x.SiteHeight=110,x=>x.ArmTier=3,x=>x.BeltTier=2}){
+            var manual=s.Fresh();change(manual);
+            A(chain(manual,1000).ModuleTargets==null,"constrained chain");
+        }
+        var high=chain(s,1000);
+        A(high.ModuleTargets!=null,"multi-consumer reserve");
+        Eq(1000,high.ModuleTargets[6006]);
+        var task=new AutoPlan{Recipes=p,Stock=s,Product=6006,PerMinute=1000,Family=i=>i,Outside=outside};
+        AutoPlan.Result winner=null;
+        new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>())
+            .Run(()=>false,(m,r)=>{if(r.Complete)winner=r;});
+        A(winner!=null && winner.Pick!=null && winner.Pick.Layouts.Pages.Count==1,"large single sheet");
+        var q=winner.Pick;
+        Eq(4375,q.NetInlets[1120]);
+        var copy=new BlueprintData();
+        A(copy.FromBase64String(q.Layouts.Pages[0].ToBase64String())==BlueprintDataIOError.OK,"station round trip");
+        var parts=copy.buildings;
+        var towers=parts.Where(b=>b.itemId==GameIds.PLS).ToArray();
+        A(towers.Length>0 && towers.All(t=>t.parameters[320]==1000000 && t.parameters[326]==10),
+            "charging power and dispatch threshold");
+        A(towers.Any(t=>t.parameters[328]<4) && towers.Any(t=>t.parameters[328]==4),"size ports independently");
+        A(parts.Count(b=>b.recipeId==75)==84,"final labs");
+        A(parts.Count(b=>b.recipeId==99)*45>=parts.Count(b=>b.recipeId==104)*15,
+            "rounded particle container capacity");
+        foreach(var b in parts.Where(b=>Stock.IsBelt(b.itemId) && b.inputObj!=null && b.inputObj.itemId==GameIds.PLS))
+            A(b.parameters[1]<=ArmTransport.Belt(b.itemId)*b.inputObj.parameters[328]+1e-6,"stack width");
+        Console.WriteLine("PASS high flow station round trip, {0} parts, {1} towers",parts.Length,towers.Length);
+    }
+
     public static void ModuleSupplyChecks(string file){
         Stock basic;
         var p=Vanilla(file,out basic);
+        HighFlowStations(p,basic);
         PlacementChecks(p,basic);
         RefineBanks(p,basic);
         ModuleRowFit(p,basic,true);

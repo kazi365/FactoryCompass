@@ -206,6 +206,30 @@ namespace FactoryCompass {
                 pageOwners.Clear();
                 pending=false;
             }
+            // A mixed-inventory line may be slightly larger as loose pages,
+            // yet use far fewer interconnects after fitting. Compare one close
+            // rival using the same recipes and boundary, within the same cap.
+            readonly Dictionary<ChainSheets,MeasuredLayout> inventoryRivals=new Dictionary<ChainSheets,MeasuredLayout>();
+            void IncludeInventoryRival(HashSet<ChainSheets> winners,Stock stock){
+                if(!stock.InGame || stock.Tier!=0 || stock.Spray!=0 || stock.AutoSpray)return;
+                foreach(var q in winners.ToArray()){
+                    Option o;
+                    if(!pageOwners.TryGetValue(q,out o) || q.BeltCopies || o.Model.Stock.MachineIds.Count<=stock.MachineIds.Count)
+                        continue;
+                    var other=pageOwners.Where(x=>x.Key!=q && !x.Key.BeltCopies &&
+                        x.Value.Model.Stock.MachineIds.Count==stock.MachineIds.Count &&
+                        x.Key.Missing<=q.Missing && x.Key.Constraints.Count<=q.Constraints.Count &&
+                        x.Key.Parts<=q.Parts*1.08 && x.Key.Area<=q.Area*1.08 &&
+                        x.Value.Model.Outside.SetEquals(o.Model.Outside) &&
+                        Signature(x.Value.Model.Stock.RecipeIds)==Signature(o.Model.Stock.RecipeIds) &&
+                        x.Key.NetInlets.Count==q.NetInlets.Count &&
+                        x.Key.NetInlets.All(t=>Math.Abs(PlantBalance.At(q.NetInlets,t.Key)-t.Value)<1e-6))
+                        .OrderBy(x=>x.Key.Parts).ThenBy(x=>x.Key.Area).FirstOrDefault();
+                    if(other.Key==null)continue;
+                    winners.Add(other.Key);
+                    inventoryRivals[q]=new MeasuredLayout(other.Value,other.Key);
+                }
+            }
             void PreparePages(Stock stock,bool cached,Func<bool> stop,ref int tested,ref int forecasts){
                 if(!fitted.Values.Any(q=>q.Modular))return;
                 var winners=new HashSet<ChainSheets>();
@@ -216,6 +240,7 @@ namespace FactoryCompass {
                 Select(stock,0,0,add);
                 // Where size comes first, join the balanced plan as well.
                 if(!cached && stock.Weights.Area>=.42)Select(Preview(stock,OptimizeWeights.Balanced),0,0,add);
+                if(!cached)IncludeInventoryRival(winners,stock);
                 var mapping=new Dictionary<ConstructionCost,ConstructionCost>();
                 foreach(var q in winners){
                     Option owner;
@@ -389,6 +414,19 @@ namespace FactoryCompass {
                 }
                 var built=JoinedChoice(pick,w,stock);
                 if(built!=null){choice=built.Owner;pick=built.Sheets;}
+                MeasuredLayout rival;
+                ChainSheets placed,alternate;
+                if(w.Construction==0 && inventoryRivals.TryGetValue(pick,out rival) &&
+                    placements.TryGetValue(pick,out placed) && placements.TryGetValue(rival.Sheets,out alternate) &&
+                    alternate.Level.Count<=placed.Level.Count && alternate.Missing<=placed.Missing &&
+                    alternate.Constraints.Count<=placed.Constraints.Count && alternate.Raw<=placed.Raw+1e-7 &&
+                    alternate.Area<=placed.Area && alternate.Parts<placed.Parts &&
+                    CanPublish(rival.Owner.Model,alternate,stock)){
+                    var min=Objective.Min(new[]{placed.Metrics,alternate.Metrics});
+                    if(alternate.Metrics.Score(w,min)<placed.Metrics.Score(w,min)-Gain){
+                        choice=rival.Owner;pick=rival.Sheets;
+                    }
+                }
                 return PublishChoice(choice,pick,stock,tested,forecasts,coatedAlternative,publish);
             }
             static bool CanPublish(AutoPlan m,ChainSheets pick,Stock stock){

@@ -13,7 +13,8 @@ namespace FactoryCompass {
             int maxStack=MaxStationStack();
             // An automatic plan may use towers as well. They send out the
             // stacks that the research allows, unless the player asks for less.
-            s.StationStack=lineUi.DockStack==0?(World.Playing?maxStack:1):Math.Min(maxStack,lineUi.DockStack);
+            s.AutoStationStack=lineUi.DockStack==0;
+            s.StationStack=s.AutoStationStack?(World.Playing?maxStack:1):Math.Min(maxStack,lineUi.DockStack);
             s.DockWarper=lineUi.StationMode==2&&lineUi.DockWarper;
             // A previous winning recipe must not become the next search constraint.
             s.Fractionate=false;s.LoopRecipe=0;

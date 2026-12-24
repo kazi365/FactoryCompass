@@ -65,7 +65,7 @@ namespace FactoryCompass {
                 w.Write(s.Compact);w.Write(s.SupplyOutputs);w.Write(s.BeltOutputs);w.Write(s.Suite);
                 w.Write(s.ExternalSender);w.Write(s.Balanced);w.Write(s.AirBridge);
                 w.Write(s.StackInput);w.Write(s.StackOutput);w.Write(s.LegacyStack);w.Write(s.Bidirectional);
-                w.Write(s.Dock);w.Write(s.DockSide);w.Write(s.StationStack);w.Write(s.DockWarper);
+                w.Write(s.Dock);w.Write(s.DockSide);w.Write(s.StationStack);w.Write(s.AutoStationStack);w.Write(s.DockWarper);
                 w.Write(s.Fractionate);w.Write(s.LoopRecipe);w.Write(s.RowPolicy);w.Write(s.RowSpan);
                 w.Write(s.SiteWidth);w.Write(s.SiteHeight);w.Write(s.Cluster);w.Write(s.Reverse);
                 w.Write(s.Zone==null?-1:s.Zone.Index);w.Write(s.Zone==null?0:s.Zone.Segments);

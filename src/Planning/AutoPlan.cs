@@ -1049,7 +1049,10 @@ namespace FactoryCompass
                     if(regular!=null&&regular.Pick!=null){
                         var page=regular.Pick.Layouts.Pages[0];
                         if(ChainSheets.SiteProblem(page,Stock)!=null)splitReason="场地宽高受限";
-                        else if(Stock.Limit>0&&page.buildings.Length>Stock.Limit)splitReason="单页件数超限";
+                        else if(Stock.Limit>0&&page.buildings.Length>Stock.Limit){
+                            if(Product==GameIds.BlueMatrix&&Layout.TryBluePair(Chain,Stock,regular,canceled)){output(regular);return;}
+                            splitReason="单页件数超限";
+                        }
                         else if(page.dragBoxSize_y>156)splitReason="单页高度超限";
                         else if(regular.Pick.TransportBound<.999999)splitReason="单页运力不足";
                     }

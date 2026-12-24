@@ -124,6 +124,9 @@ namespace FactoryCompass {
             int stacks=(count+levels-1)/levels,lanes=f.In.Length+f.Out.Length;
             bool lateral=kind==2&&lanes==7;
             double cycles=stage.Rate/(stage.Gain*f.Amount(stage.Id))/stacks;
+            // Reserve machines draw real cargo when starting together. Keep
+            // their peak separate from the nominal rates used for conservation.
+            if(stage.InstalledMinimum>0)cycles*=stage.Capacity/stage.Rate;
             double feed=cycles*f.Qty.Max()/(bandwidth*Math.Max(1,s.StationStack));
             double drain=cycles*Math.Max(stage.Gain,1)*f.Yield.Max()/(bandwidth*ArmTransport.Layers(s,arm));
             if(lateral)lanes--;
@@ -220,6 +223,7 @@ namespace FactoryCompass {
             int levels=kind==2?ArmTransport.LabHeight(s,stage,plan.Data.Machines[f.Type].First(m=>m.Id==jobs[0].FixedMachine)):1;
             int stacks=(jobs.Count+levels-1)/levels,columns=(stacks+form.Rows-1)/form.Rows;
             double cycles=stage.Rate/(stage.Gain*f.Amount(stage.Id))/stacks;
+            double peak=stage.InstalledMinimum>0 ? Math.Max(1,stage.Capacity/stage.Rate) : 1;
             var lanes=new List<DenseLane>();
             for(int j=0;j<f.In.Length;j++)lanes.Add(new DenseLane{Item=f.In[j],PerMachine=cycles*f.Qty[j]});
             for(int j=0;j<f.Out.Length;j++)lanes.Add(new DenseLane{Item=f.Out[j],Out=true,Side=f.Out[j]!=stage.Id,
@@ -314,7 +318,7 @@ namespace FactoryCompass {
                     if(ends.Count==0)continue;
                     int start=east?far:-2,last=east?ends.Min(e=>(int)Math.Round(e.X)):ends.Max(e=>(int)Math.Round(e.X));
                     int step=start<last?1:-1;
-                    if(rate>bandwidth*(lane.Out?ArmTransport.Layers(s,arm):Math.Max(1,s.StationStack))+1e-6)
+                    if(rate*peak>bandwidth*(lane.Out?ArmTransport.Layers(s,arm):Math.Max(1,s.StationStack))+1e-6)
                         throw new InvalidOperationException("单条带运力不足");
                     var cells=new Dictionary<int,BlueprintBuilding>();
                     BlueprintBuilding belt=null;
@@ -339,7 +343,7 @@ namespace FactoryCompass {
             CheckRoom();
             GridPower(compactEnds:true);
             var feeds=lanes.Where(l=>!l.Out).Select(l=>new Circuit{Id=l.Item,Rate=l.PerMachine*stacks,External=true}).ToList();
-            return FinishLine(jobs,stage,feeds);
+            return FinishLine(jobs,stage,feeds,peak);
         }
     }
     public sealed partial class ChainSheets {

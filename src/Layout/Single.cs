@@ -480,6 +480,8 @@ namespace FactoryCompass
                     {
                         int requested = s.IntegratedMall && path.Finish && path==lines.Last()
                             ? Math.Max(0,stage.MinCount-storedMachines) : 0;
+                        if(stage.InstalledMinimum>0 && path==lines.Last())
+                            requested=Math.Max(requested,stage.InstalledMinimum-cursor);
                         int model = stage.Machines[Math.Min(cursor, stage.Machines.Count - 1)].FixedMachine;
                         int layers = stage.Kind == 2 ? heights[model] : 1;
                         int limit = columns * layers;
@@ -499,10 +501,8 @@ namespace FactoryCompass
                         }
 
                         double amount = Math.Min(remain, Math.Min(groupCapacity, bandwidth / ratio));
-                        if(s.IntegratedMall && path.Finish){
-                            if(requested>units.Count)amount=Math.Min(amount,remain*units.Count/requested);
-                            storedMachines+=units.Count;
-                        }
+                        if(requested>units.Count)amount=Math.Min(amount,remain*units.Count/requested);
+                        if(s.IntegratedMall && path.Finish)storedMachines+=units.Count;
                         if (amount < 1e-7 || rows.Count > 160 || cursor > LayoutLimits.PageParts)
                             throw new InvalidOperationException("一体图过大，请多选几种外接料");
                         AddBand(stage, units, path, amount, layers);
@@ -1130,10 +1130,14 @@ namespace FactoryCompass
                 .OrderByDescending(c => c.Segments[0].Y).ToList());
         }
 
-        Draft FinishLine(List<Request> jobs, Need finalStage, List<Circuit> feeds)
+        Draft FinishLine(List<Request> jobs, Need finalStage, List<Circuit> feeds, double peak=1)
         {
             var blueprint = Finish(jobs, false);
             OrientLine(blueprint);
+            if(s.SizeModulePorts){
+                if(finalStage.InstalledMinimum>0)peak=Math.Max(peak,finalStage.Capacity/finalStage.Rate);
+                SizeOutputStacks(blueprint,peak);
+            }
             var record = new StripInfo
             {
                 Orders = jobs,
