@@ -29,10 +29,13 @@ public struct Mat {
 public static class UnityEngine_Collider {
     public static bool get_isTrigger(Collider c)=>((Shape)Host.Of(c).Data).Trigger;
     public static bool get_enabled(Collider c)=>!Host.Of(c).Off;
+    public static void set_enabled(Collider c,bool v)=>Host.Of(c).Off=!v;
 }
 public static class UnityEngine_BoxCollider {
     public static void get_center_Injected(BoxCollider c,out Vector3 r)=>r=((Shape)Host.Of(c).Data).Center;
     public static void get_size_Injected(BoxCollider c,out Vector3 r)=>r=((Shape)Host.Of(c).Data).Size;
+    public static void set_center_Injected(BoxCollider c,ref Vector3 v)=>((Shape)Host.Of(c).Data).Center=v;
+    public static void set_size_Injected(BoxCollider c,ref Vector3 v)=>((Shape)Host.Of(c).Data).Size=v;
 }
 public static class UnityEngine_SphereCollider {
     public static void get_center_Injected(SphereCollider c,out Vector3 r)=>r=((Shape)Host.Of(c).Data).Center;

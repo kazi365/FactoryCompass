@@ -6,7 +6,7 @@ $names='netstandard','System.Runtime','System.Collections','System.Linq','System
 $null=New-Item -ItemType Directory -Force "$Out\run"
 $dll="$Out\run\FakeUnity.dll"
 if(Test-Path -LiteralPath $dll){Remove-Item -LiteralPath $dll}
-Add-Type -Path @(Get-ChildItem "$Source\Fake*.cs"|ForEach-Object FullName) -ReferencedAssemblies ($refs+$names) -OutputAssembly $dll -CompilerOptions '-unsafe','-nowarn:CS0436;CS8632;CS1701;CS1702;CS0108;CS8019','-langversion:latest'
+Add-Type -Path @(Get-ChildItem "$Source\Fake*.cs"|ForEach-Object FullName) -ReferencedAssemblies ($refs+$names) -OutputAssembly $dll -CompilerOptions '-unsafe','-optimize+','-nowarn:CS0436;CS8632;CS1701;CS1702;CS0108;CS8019','-langversion:latest'
 $dir="$Out\ref"
 [AppDomain]::CurrentDomain.add_AssemblyResolve({param($s,$e) $n=[Reflection.AssemblyName]::new($e.Name).Name;if([IO.File]::Exists("$dir\$n.dll")){[Reflection.Assembly]::LoadFrom("$dir\$n.dll")}}.GetNewClosure())
 $a=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
