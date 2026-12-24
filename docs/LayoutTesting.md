@@ -52,7 +52,7 @@ v0.3.1 的单页搜索用 [SearchOption](../src/Planning/AutoPlan.cs) 分别记�
 
 ### 固定布局和几何
 
-`verify.ps1` 会运行 [NetworkTests.cs](../test/checks/NetworkTests.cs) 的 `StableLayouts`。对 8 张图统一时间戳，执行蓝图往返、供电与连通性检查，再组合蓝图编码、模拟速率及稳态副产物堵塞计数计算 SHA-256。两版指纹均为 `2D2B82034404CCF1AF3131980791D3FB748E524318DD1B2CCC50E020F145AC79`。另有原排位与原走带、无喷涂子集和未启用自产增产剂子集的独立断言。指纹变化时应先定位具体页面与模拟差异。
+`verify.ps1` 会运行 [NetworkTests.cs](../test/checks/NetworkTests.cs) 的 `StableLayouts`。对 8 张图统一时间戳，执行蓝图往返、供电与连通性检查，再组合蓝图编码、模拟速率及稳态副产物堵塞计数计算 SHA-256。指纹为 `17D83A478CFCC7D61DD65A476FEBD110EE81E03A6F9F0EBF72AA8E1A52DACD99`，`package-public.py` 打包时也核对它，要一起改。计算前先清掉物流塔的货格上限、起飞量和充电功率，这三样由 `TripRules` 单独检查。0.4.4 及更早没有这一步，指纹为 `2D2B82034404CCF1AF3131980791D3FB748E524318DD1B2CCC50E020F145AC79`。另有原排位与原走带、无喷涂子集和未启用自产增产剂子集的独立断言。指纹变化时应先定位具体页面与模拟差异。
 
 [GeometryChecks.ps1](../test/checks/GeometryChecks.ps1) 导出 4 张几何样图、2 张集装干线与立体走廊共存样图、6 张集装样图。重点检查 39/40 型分流器的槽位和高度、坡度、1.5 格直带间距，以及分支与其他带层的净空。共存用例分别为 2030 每分钟 240 件和 2302 每分钟 300 件。
 

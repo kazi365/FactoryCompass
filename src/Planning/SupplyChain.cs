@@ -64,6 +64,9 @@ namespace FactoryCompass {
         // Only large automatic local-station chains use the extra capacity.
         // Keep small layouts, explicit transport, limited pages and spray unchanged.
         internal Dictionary<int,double> ModuleTargets { get; private set; }
+        // What some ore stages make with one machine more, or null. Only for
+        // stages whose goods leave by drone.
+        internal Dictionary<int,double> Spares { get; private set; }
         internal bool Imported(int id){return buy.Contains(id)&&!requested.Contains(id);}
         readonly bool usePlanet;
         readonly HashSet<int> path=new HashSet<int>();
@@ -183,6 +186,33 @@ namespace FactoryCompass {
                 stock.Unlocked(GameIds.PLS) && stock.Unlocked(Stock.Belts.Last()) &&
                 Steps.Any(n=>n.Rate>stock.StationStack*ArmTransport.Belt(Stock.Belts.Last())))
                 ModuleTargets=SizeStationModules();
+            if(installed==null && !useExisting && stock.Factory && stock.Single && !stock.IntegratedMall && ModuleTargets==null)
+                Spares=FullOres();
+        }
+
+        // An ore stage that runs full never makes up for what the belts and
+        // stores below it take while a line fills. The tower that loses the
+        // race for the rest halts the product for minutes, at any time in the
+        // first hours. One more machine settles that. Only ores behind many
+        // goods need it: a short line is full before it matters.
+        const int SharedBy=9,LongRow=6;
+        Dictionary<int,double> FullOres(){
+            var above=new Dictionary<int,HashSet<int>>();
+            var made=new Dictionary<int,double>();
+            // Order runs from products to ingredients.
+            foreach(var n in Steps){
+                HashSet<int> goods;
+                if(!above.TryGetValue(n.Id,out goods))goods=new HashSet<int>();
+                foreach(int id in n.Recipe.In){
+                    HashSet<int> more;
+                    if(!above.TryGetValue(id,out more))above.Add(id,more=new HashSet<int>());
+                    more.UnionWith(goods);more.Add(n.Id);
+                }
+                int count=n.Machines.Count;
+                if(!n.IsFinal && n.Kind==1 && goods.Count>=SharedBy && count>=LongRow && n.Load>=.95 &&
+                    n.Recipe.In.All(id=>Nodes[id].Recipe==null))made.Add(n.Id,n.Capacity*(count+1)/count);
+            }
+            return made.Count==0?null:made;
         }
 
         // Consumers precede their suppliers. Sum the input of the rounded rows

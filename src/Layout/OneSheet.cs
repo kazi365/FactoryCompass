@@ -472,6 +472,8 @@ namespace FactoryCompass {
                         int groups;
                         var page=new Layout(stock.Fresh()).MountGrids(plan,r.Band,rows,product,stop,out groups);
                         if(groups>1||page.buildings.Length>SheetBudget(stock)||page.dragBoxSize_y>rows)continue;
+                        // The way between two modules is known only now.
+                        TowerTrips.Fit(page.buildings,stock.Facilities);
                         var sheet=RoundTripModule(page,false,stock.Inlets);
                         if(LatitudeFit.Fits(sheet,zone))return sheet;
                     }catch(InvalidDataException){}

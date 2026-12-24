@@ -441,10 +441,25 @@ public static partial class ChainTests {
         Eq(200,ChainSheets.ModuleBuffer(new FacilityProfile(60,25),720,false));
         Eq(600,ChainSheets.ModuleBuffer(new FacilityProfile(60,200),720,true));
         Eq(5000,ChainSheets.ModuleBuffer(slow,30000,true));
+        // a trickle needs no room for full loads
+        Eq(100,ChainSheets.ModuleBuffer(new FacilityProfile(78.4,200),60,true));
+        Eq(200,ChainSheets.ModuleBuffer(new FacilityProfile(78.4,200),300,true));
         var outside=new HashSet<int>{1120,1121,1208};
         Func<Stock,int,SupplyChain> chain=(equipment,rate)=>new SupplyChain(p,equipment.Fresh(),
             i=>i,new Dictionary<int,int>{{6006,1}},rate,outside,new PlantBalance(),false);
         A(chain(s,60).ModuleTargets==null,"small chain");
+        // Iron runs full and stands behind many goods: its tower module gets
+        // one spare furnace. The plan itself and a short chain stay as they are.
+        var shared=chain(s,60);
+        A(shared.Spares!=null && shared.Spares.ContainsKey(1101),"spare furnaces");
+        A(shared.Steps.All(n=>n.InstalledMinimum==0),"plan without spare furnaces");
+        var iron=shared.Nodes[1101];
+        Eq(iron.Capacity/iron.Machines.Count*(iron.Machines.Count+1),shared.Spares[1101]);
+        AutoPlan.Result steady=null;
+        new RecipeSearch(new AutoPlan{Recipes=p,Stock=s,Product=6006,PerMinute=60,Family=i=>i,Outside=outside},
+            new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(()=>false,(m,r)=>{if(r.Complete)steady=r;});
+        A(steady!=null && PlantBalance.At(steady.Pick.Capacity,1101)>=1.05*iron.Rate,"spare furnace on the sheet");
+        A(new SupplyChain(p,s.Fresh(),i=>i,new Dictionary<int,int>{{1303,1}},600,outside,new PlantBalance(),false).Spares==null,"short chain");
         var limited=s.Fresh();limited.Limit=300;
         bool rejected=false;
         try{chain(limited,1000);}catch(MachineBudgetExceeded){rejected=true;}
@@ -480,7 +495,42 @@ public static partial class ChainTests {
         Console.WriteLine("PASS high flow station round trip, {0} parts, {1} towers",parts.Length,towers.Length);
     }
 
+    // A trip costs 0.8 MJ and 40 kJ a metre for both ways, paid by the tower
+    // that sends the drone: most of all the one that wants the goods.
+    static void TripRules(){
+        var drones=new FacilityProfile(78.4,100);
+        Func<int,int,int,int,BlueprintBuilding[]> tower=(id,x,way,rate)=>{
+            var t=new BlueprintBuilding{itemId=(short)id,localOffset_x=x,parameters=new int[2048]};
+            var a=t.parameters;
+            a[0]=1101;a[1]=way;a[3]=100;a[193]=1;a[320]=id==GameIds.PLS?100000:1000000;a[326]=50;
+            var belt=new BlueprintBuilding{itemId=2003,localOffset_x=x,parameters=new[]{1101,rate}};
+            if(way==1)belt.outputObj=t;else belt.inputObj=t;
+            return new[]{t,belt};
+        };
+        Action<BlueprintBuilding[],int,int> expect=(t,charge,room)=>{
+            Eq(charge,t[0].parameters[320]);Eq(room,t[0].parameters[3]);Eq(10,t[0].parameters[326]);
+        };
+        // 126 m apart: small flows keep the lowest setting of the slider
+        var from=tower(GameIds.PLS,0,1,3000);var to=tower(GameIds.PLS,100,2,3000);
+        TowerTrips.Fit(from.Concat(to),drones);
+        expect(from,100000,800);expect(to,100000,700);
+        from=tower(GameIds.PLS,0,1,12000);to=tower(GameIds.PLS,100,2,12000);
+        TowerTrips.Fit(from.Concat(to),drones);
+        expect(from,100000,2500);expect(to,250000,2400);
+        // six a minute need too long for a tenth of a load, so they go at once
+        from=tower(GameIds.PLS,0,1,6);to=tower(GameIds.PLS,100,2,6);
+        TowerTrips.Fit(from.Concat(to),drones);
+        Eq(1,from[0].parameters[326]);Eq(10,to[0].parameters[326]);
+        // no partner on the sheet, an interstellar tower, and one that was set before
+        to=tower(GameIds.PLS,0,2,12000);TowerTrips.Fit(to,drones);Eq(450000,to[0].parameters[320]);
+        to=tower(GameIds.ILS,0,2,12000);TowerTrips.Fit(to,drones);Eq(1000000,to[0].parameters[320]);
+        to=tower(GameIds.PLS,0,2,300);to[0].parameters[320]=1000000;to[0].parameters[3]=3000;
+        TowerTrips.Fit(to,drones);expect(to,1000000,3000);
+        Console.WriteLine("PASS tower charge and stores follow the trips");
+    }
+
     public static void ModuleSupplyChecks(string file){
+        TripRules();
         Stock basic;
         var p=Vanilla(file,out basic);
         HighFlowStations(p,basic);

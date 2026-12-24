@@ -1138,6 +1138,8 @@ namespace FactoryCompass
                 if(finalStage.InstalledMinimum>0)peak=Math.Max(peak,finalStage.Capacity/finalStage.Rate);
                 SizeOutputStacks(blueprint,peak);
             }
+            // The belts of a shop are labelled with quantities, not rates.
+            if(!s.IntegratedMall)TowerTrips.Fit(blueprint.buildings,s.Facilities);
             var record = new StripInfo
             {
                 Orders = jobs,

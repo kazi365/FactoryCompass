@@ -364,6 +364,15 @@ public static partial class ChainTests {
         A(capped.Layouts.Pages[0].dragBoxSize_y<=shortHeight,"explicit Y limit");
         Console.WriteLine("Loop balance, 9 byproduct circuits, 6 spray supply networks, slots, collision, electrical and latitude tests OK");
     }
+    // Room, load and charge of a tower follow the drones and are checked by
+    // TripRules. The fingerprints are about the place of every part.
+    static string Places(BlueprintData page){
+        foreach(var t in page.buildings.Where(b=>Layout.Tower(b.itemId))){
+            for(int i=0;i<5;i++)t.parameters[6*i+3]=0;
+            t.parameters[320]=t.parameters[326]=0;
+        }
+        return page.ToBase64String();
+    }
     static void StableLayouts(){
         var p=Warper();
         var encodings=new List<string>();
@@ -382,14 +391,14 @@ public static partial class ChainTests {
             var copy=RoundTrip(bp);Layout.Validate(copy);Layout.ValidatePowerClearance(copy);
             GridCheck(copy);TransportGraph(copy,q);
             var flow=q.Forecast(c,s);
-            encodings.Add(bp.ToBase64String()+"|"+flow.Rate[product].ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+flow.SteadySideBlocked);
+            encodings.Add(Places(bp)+"|"+flow.Rate[product].ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+flow.SteadySideBlocked);
             var original=s.Fresh();original.KeepLanes=original.KeepOrder=true;
             var legacy=ChainSheets.One(c,original);
             var page=legacy.Layouts.Pages.Single();
             page.time=bp.time;
             var read=RoundTrip(page);Layout.Validate(read);Layout.ValidatePowerClearance(read);
             GridCheck(read);TransportGraph(read,legacy);
-            fallback.Add(page.ToBase64String());
+            fallback.Add(Places(page));
         }
         using(var sha=System.Security.Cryptography.SHA256.Create()){
             var fingerprint=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",encodings.ToArray())))).Replace("-","");
@@ -400,13 +409,13 @@ public static partial class ChainTests {
             // so only the new-layout fingerprints include the simulated rate.
             var uncoated=string.Join("\n",fallback.Where((v,i)=>i!=3&&i!=5).ToArray());
             var old=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(uncoated))).Replace("-","");
-            A(old=="2277BB9C7579065EBC96957FBCB9D0BFA05100D1D9AE1CDD2D091D846FFC9A52","d53814a fallback geometry changed");
+            A(old=="4DBF9DFBCAAA2BA63C2278A0692560E4BCF138CDFB4A195AD6801EAEFB0906A6","d53814a fallback geometry changed");
             var allFallback=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",fallback.ToArray())))).Replace("-","");
-            A(allFallback=="D07FFC2CD0DF90BCCBA6646DF20B419AA261B60EAAD85FDD10FBF831E803CDE8","fallback with new coater clearance");
+            A(allFallback=="0CF9CD0C864E08CD26F4BFD285D41F72B0023B7BD9419A48F3B833998226AE71","fallback with new coater clearance");
             var untouched=string.Join("\n",encodings.Where((v,i)=>i!=5).ToArray());
             var seven=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(untouched))).Replace("-","");
-            A(seven=="8DAA5C87EFA607FC9088BC8B437C0D99D2F08AF464479777E3A1AAB576E4AD8A","seven compact layouts changed");
-            A(fingerprint=="2D2B82034404CCF1AF3131980791D3FB748E524318DD1B2CCC50E020F145AC79","compact layouts including self-spray");
+            A(seven=="8AD4E3727CB6D39E37D39F034E08D0A8BB074D44B1A67B4656BF18381241A81E","seven compact layouts changed");
+            A(fingerprint=="17D83A478CFCC7D61DD65A476FEBD110EE81E03A6F9F0EBF72AA8E1A52DACD99","compact layouts including self-spray");
         }
     }
 

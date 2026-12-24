@@ -181,6 +181,13 @@ namespace FactoryCompass {
                 }
             }
 
+            // A merged page keeps the spare machines its modules had. It must
+            // not ask for more of them than those did.
+            Dictionary<int,double> Spares(){
+                return plan.Spares==null ? null : plan.Spares.ToDictionary(p=>p.Key,
+                    p=>Math.Min(p.Value,PlantBalance.At(original.Capacity,p.Key)));
+            }
+
             // Use the actual material net of the selected recipe graph. Only
             // residual products cross a cut. Never synthesize a partial batch
             // by adding a second demand for an intermediate consumed locally.
@@ -204,7 +211,7 @@ namespace FactoryCompass {
                     setup.Rates=ModuleRates(group,1,out inputs);
                     if(setup.Rates.Count==0)return null;
                     sub=new SupplyChain(plan.Data,setup,k=>group.First(n=>n.Recipe.Type==k).Kind,
-                        setup.Rates.Keys.ToDictionary(id=>id,id=>1),setup.Rates.Values.First(),inputs,new PlantBalance(),false);
+                        setup.Rates.Keys.ToDictionary(id=>id,id=>1),setup.Rates.Values.First(),inputs,new PlantBalance(),false,false,Spares());
                     if(sub.Steps.Count()!=group.Length || group.Any(n=>!sub.Nodes.ContainsKey(n.Id) ||
                         sub.Nodes[n.Id].Recipe!=n.Recipe || Math.Abs(sub.Nodes[n.Id].Rate-n.Rate)>1e-5))return null;
                 }

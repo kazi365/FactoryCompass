@@ -1,16 +1,16 @@
 {
- "version": "v0.4.4（150bd06）",
+ "version": "2db911b 加上未提交的改动",
  "orders": {
   "white-60": {
-   "ok": false,
-   "steady": 55.6,
+   "ok": true,
+   "steady": 60,
    "goal": 60,
-   "reach": 23,
-   "towers": 25,
-   "mw": 398.6,
+   "reach": 26,
+   "towers": 24,
+   "mw": 411.6,
    "sheets": 1.0,
-   "cells": 11564.0,
-   "parts": 3119.0
+   "cells": 11760.0,
+   "parts": 3295.0
   },
   "blue-120": {
    "ok": true,
@@ -69,44 +69,44 @@
   },
   "white-1000": {
    "ok": true,
-   "steady": 986,
+   "steady": 987.6,
    "goal": 1000,
-   "reach": 32,
+   "reach": 19,
    "towers": 55,
-   "mw": 7199.7,
+   "mw": 7223.7,
    "sheets": 1.0,
    "cells": 109288.0,
    "parts": 40492.0
   },
   "green-1000": {
    "ok": true,
-   "steady": 989.6,
+   "steady": 987.2,
    "goal": 1000,
-   "reach": 14,
+   "reach": 9,
    "towers": 34,
-   "mw": 4080.2,
+   "mw": 4145.7,
    "sheets": 1.0,
    "cells": 49275.0,
    "parts": 18908.0
   },
   "purple-1000": {
    "ok": true,
-   "steady": 988.4,
+   "steady": 990,
    "goal": 1000,
-   "reach": 10,
+   "reach": 8,
    "towers": 17,
-   "mw": 1702.6,
+   "mw": 1709.8,
    "sheets": 1.0,
    "cells": 23232.0,
    "parts": 9317.0
   },
   "yellow-1000": {
    "ok": true,
-   "steady": 986.2,
+   "steady": 986.8,
    "goal": 1000,
-   "reach": 10,
+   "reach": 4,
    "towers": 8,
-   "mw": 774.7,
+   "mw": 779.3,
    "sheets": 1.0,
    "cells": 16093.0,
    "parts": 5835.0
@@ -123,48 +123,70 @@
    "parts": 2414.0
   },
   "rocket-60": {
-   "ok": false,
-   "steady": 58,
+   "ok": true,
+   "steady": 59.2,
    "goal": 60,
-   "reach": 13,
-   "towers": 29,
-   "mw": 1224.4,
+   "reach": 8,
+   "towers": 30,
+   "mw": 1238.6,
    "sheets": 1.0,
-   "cells": 26091.0,
-   "parts": 9148.0
+   "cells": 26322.0,
+   "parts": 9210.0
   },
   "purple-1000-z1": {
-   "ok": false,
-   "steady": 662.6,
+   "ok": true,
+   "steady": 989,
    "goal": 1000,
-   "reach": 0,
+   "reach": 9,
    "towers": 17,
-   "mw": 1175.4,
+   "mw": 1696.8,
    "sheets": 1.0,
    "cells": 25245.0,
    "parts": 9105.0
   },
   "green-1000-z1": {
-   "ok": false,
-   "steady": 486.8,
+   "ok": true,
+   "steady": 992.8,
    "goal": 1000,
-   "reach": 0,
+   "reach": 11,
    "towers": 33,
-   "mw": 2532.4,
+   "mw": 4125.9,
    "sheets": 2.0,
-   "cells": 54086.0,
-   "parts": 18579.0
+   "cells": 54038.0,
+   "parts": 18599.0
   },
   "purple-1000-z2": {
-   "ok": false,
-   "steady": 689.2,
+   "ok": true,
+   "steady": 988.4,
    "goal": 1000,
-   "reach": 0,
+   "reach": 9,
    "towers": 20,
-   "mw": 1221.9,
+   "mw": 1717.5,
    "sheets": 3.0,
    "cells": 27594.0,
    "parts": 9221.0
+  },
+  "white-60-fixed": {
+   "ok": true,
+   "steady": 60,
+   "goal": 60,
+   "reach": 13,
+   "towers": 24,
+   "mw": 396.6,
+   "sheets": 1.0,
+   "cells": 11760.0,
+   "parts": 3295.0
+  },
+  "purple-500-mid": {
+   "ok": true,
+   "steady": 494.6,
+   "goal": 500,
+   "reach": 9,
+   "towers": 16,
+   "mw": 821.5,
+   "sheets": 1.0,
+   "cells": 13350.0,
+   "parts": 4985.0
   }
  }
 }

@@ -375,7 +375,7 @@ namespace FactoryCompass {
             try{
                 sub=new SupplyChain(plan.Data,local,k=>group.First(n=>n.Recipe.Type==k).Kind,
                     local.Rates.Keys.ToDictionary(id=>id,id=>1),local.Rates.Values.First(),external,new PlantBalance(),false,false,
-                    belts || plan.ModuleTargets==null ? null : plan.SizeStationModules(set.Capacity),banks);
+                    belts ? null : plan.ModuleTargets==null ? plan.Spares : plan.SizeStationModules(set.Capacity),banks);
             }catch(InvalidOperationException ex){
                 if((belts||group.Length==1)&&!(ex is MachineBudgetExceeded))throw;
                 failure=ex.Message;return null;
@@ -507,22 +507,16 @@ namespace FactoryCompass {
             return s;
         }
 
-        // Normal planetary modules keep their original charger. At low
-        // research a 25-item drone at 8 m/s has a very different round trip
-        // from a 200-item drone at 78 m/s. At 8 m/s, 200 oil in transit
-        // starved a 270/min consumer across a ~160 m gap. Cover two 180 m
-        // legs plus 8 s for pickup and dispatch.
         static bool LocalBuffers(Stock s){
             return s.AutoStationStack && s.Dock==1 && s.Inlets==null && s.Spray==0 &&
                 !s.AutoSpray && !s.IntegratedMall;
         }
+        // At low research a 25-item drone at 8 m/s has a very different round
+        // trip from a 200-item drone at 78 m/s. At 8 m/s, 200 oil in transit
+        // starved a 270/min consumer across a ~160 m gap. Cover two 180 m
+        // legs plus 8 s for pickup and dispatch.
         internal static int ModuleBuffer(FacilityProfile profile,double rate,bool supply){
-            double roundTrip=360/Math.Max(1,profile.DroneSpeed)+8;
-            int cargo=Math.Max(1,profile.DroneCarry);
-            // Keep room for a full inbound delivery. The exporting station
-            // must be able to serve two consumers before the first returns.
-            double quantity=(supply?2:1)*cargo+rate*roundTrip/60;
-            return 100*Math.Min(50,Math.Max(1,(int)Math.Ceiling(quantity/100)));
+            return TowerTrips.Room(profile,rate,180,supply);
         }
         static void CapModuleSlots(SupplyChain plan,Stock s,BlueprintData paper,Dictionary<int,double> exports,
             Dictionary<int,double> inputs){
@@ -563,10 +557,7 @@ namespace FactoryCompass {
                     if(!plan.Nodes.TryGetValue(id,out internalStage)||internalStage.IsFinal||internalStage.Recipe==null)continue;
                     double rate=Math.Max(PlantBalance.At(exports,id),PlantBalance.At(inputs,id));
                     if(rate<=0)continue;
-                    if(t.itemId==GameIds.PLS && LocalBuffers(s)){
-                        a[326]=10;
-                        a[slot*6+3]=ModuleBuffer(s.Facilities,rate,a[slot*6+1]==1);
-                    }else a[slot*6+3]=Math.Min(a[slot*6+3],100*Math.Max(1,(int)Math.Ceiling(rate/300)));
+                    a[slot*6+3]=ModuleBuffer(s.Facilities,rate,a[slot*6+1]==1);
                 }
             }
         }
