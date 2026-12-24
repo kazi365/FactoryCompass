@@ -81,14 +81,18 @@ public static class UnityEngine_Application {
     public static string get_persistentDataPath()=>AppContext.BaseDirectory;
 }
 public static class UnityEngine_DebugLogHandler {
-    public static void Internal_Log(LogType t,LogOption o,string m,Obj c)=>Console.WriteLine("unity "+t+" "+m);
+    public static void Internal_Log(LogType t,LogOption o,string m,Obj c){if(!Host.Quiet)Write(t,m);}
+    static void Write(LogType t,string m)=>Console.WriteLine("unity "+t+" "+m);
     public static void Internal_LogException(Exception e,Obj c)=>Console.WriteLine("unity exception "+e);
 }
 public static class UnityEngine_Resources {
     public static Obj GetBuiltinResource(Type t,string p)=>null;
 }
 public static class UnityEngine_ResourcesAPIInternal {
-    public static Obj Load(string path,Type t)=>null;
+    public static Obj Load(string path,Type t)=>Host.Loader?.Invoke(path,t);
+}
+public static class UnityEngine_TextAsset {
+    public static byte[] get_bytes(TextAsset a)=>Host.Of(a)?.Data as byte[];
 }
 public static class UnityEngine_ScriptableObject {
     public static void CreateScriptableObject(ScriptableObject o)=>Host.Register(o);

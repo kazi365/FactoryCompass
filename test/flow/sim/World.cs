@@ -9,9 +9,12 @@ public partial class World {
         throw new Exception("no field "+f);
     }
     static T New<T>() where T:class=>Load.Raw<T>();
+    readonly Cosmos sky;
+    /// <summary>To build on a real planet of a whole new game.</summary>
+    public World(Cosmos c,PlanetFactory f){sky=c;D=c.D;G=c.G;F=f;}
     public World(int carry,float scale,int stack){
         DeepProfiler.watchEnabled=false;Put(typeof(GameMain),"instance",New<GameMain>());GameMain.instance._running=true;
-        var cfg=New<Configs>();cfg.m_freeMode=new ModeConfig();Host.Register(cfg.m_freeMode);Put(typeof(Configs),"instance",cfg);
+        if(Load.Files==null){var cfg=New<Configs>();cfg.m_freeMode=new ModeConfig();Host.Register(cfg.m_freeMode);Put(typeof(Configs),"instance",cfg);} // the real settings are there when the game files are
         D=GameMain.data=new GameData();D.gameDesc=New<GameDesc>();D.gameDesc.galaxySeed=1;D.gameDesc.resourceMultiplier=1;
         var h=D.history=New<GameHistoryData>();h.gameData=D;h.recipeUnlocked=new HashSet<int>(LDB.recipes.dataArray.Select(r=>r.ID));h.enemyDropItemUnlocked=new();h.featureKeys=new();h.featureValues=new();h.techStates=new();h.tutorialUnlocked=new();h.pinnedPlanets=new();
         h.labLevel=15;h.storageLevel=8;h.stationPilerLevel=stack;h.inserterStackInput=stack;h.inserterStackOutput=stack;h.inserterStackCountObsolete=8;h.inserterBidirectional=true;h.beltVerticalConstruction=true;h.blueprintLimit=1048576;
@@ -85,6 +88,7 @@ public partial class World {
         return n;
     }
     public void Step(){
+        if(sky!=null){sky.Step();T=sky.T;return;}
         G.timei=T;GameMain.instance.timei=T;var st=D.statistics.production.factoryStatPool[0];
         if(G.factoryCount>1)D.galacticTransport.GameTick(T); // sends the ships off
         G.FactoryPowerSystemGameTick();G.FactoryStationInput();G.FactorySystemFacilityGameTick();G.FactoryTransportGameTick();G.FactorySystemLabOutputToNext();G.FactorySystemInserterGameTick();

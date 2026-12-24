@@ -1,8 +1,8 @@
 # Compile the Unity stand-in and list which engine calls it covers.
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference='Stop'
-$refs=@('UnityEngine.CoreModule','UnityEngine.UIModule','UnityEngine.TextRenderingModule','UnityEngine.InputLegacyModule')|ForEach-Object{"$Out\ref\$_.dll"}
-$names='netstandard','System.Runtime','System.Collections','System.Linq','System.Console','System.Runtime.InteropServices','System.Runtime.CompilerServices.Unsafe','System.Threading','System.Memory'
+$refs=@('UnityEngine.CoreModule','UnityEngine.UIModule','UnityEngine.TextRenderingModule','UnityEngine.InputLegacyModule','UnityEngine.PhysicsModule')|ForEach-Object{"$Out\ref\$_.dll"}
+$names='netstandard','System.Runtime','System.Collections','System.Linq','System.Console','System.Runtime.InteropServices','System.Runtime.CompilerServices.Unsafe','System.Threading','System.Memory','System.Collections.Concurrent'
 $null=New-Item -ItemType Directory -Force "$Out\run"
 $dll="$Out\run\FakeUnity.dll"
 if(Test-Path -LiteralPath $dll){Remove-Item -LiteralPath $dll}

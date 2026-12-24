@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
-$env:SIM_DATA=$Data
+$env:SIM_DATA=$Data;$env:SIM_ENGINE=$Engine;$env:SIM_GAME=Split-Path -Parent $Managed
 Add-Type -TypeDefinition @'
 using System;using System.IO;using System.Reflection;
 public static class Find { public static string[] Dirs;
@@ -25,9 +25,9 @@ if(!(Test-Path -LiteralPath $dll)){
     $gate=[Threading.Mutex]::new($false,"flow-sim-$key");$null=$gate.WaitOne()
     try{
         if(!(Test-Path -LiteralPath $dll)){
-            $names='netstandard','System.Runtime','System.Collections','System.Linq','System.Console','System.Threading','System.Threading.Thread','System.Threading.Tasks.Parallel','System.Collections.Concurrent','System.Threading.Tasks','System.Text.Json','System.Runtime.Extensions','System.Memory','System.Text.RegularExpressions','System.Text.Encoding.Extensions','System.Text.Encodings.Web','mscorlib','System.Core','System.Runtime.InteropServices'
+            $names='netstandard','System.IO.MemoryMappedFiles','System.Reflection.Metadata','System.Collections.Immutable','System.Runtime','System.Collections','System.Linq','System.Console','System.Threading','System.Threading.Thread','System.Threading.Tasks.Parallel','System.Collections.Concurrent','System.Threading.Tasks','System.Text.Json','System.Runtime.Extensions','System.Memory','System.Text.RegularExpressions','System.Text.Encoding.Extensions','System.Text.Encodings.Web','mscorlib','System.Core','System.Runtime.InteropServices'
             $bad=$null;$part="$dll.$PID"
-            try{Add-Type -Path $src -OutputAssembly $part -ReferencedAssemblies ($refs+$names) -CompilerOptions '-unsafe','-optimize+','-debug:embedded','-nowarn:CS0436;CS8632;CS1701;CS1702;CS0108;CS8019;CS0219','-langversion:latest' -ErrorVariable bad -ErrorAction SilentlyContinue}catch{}
+            try{Add-Type -Path $src -OutputAssembly $part -ReferencedAssemblies ($refs+$names) -CompilerOptions '-unsafe','-optimize+','-debug:embedded','-nowarn:CS0436;CS8632;CS1701;CS1702;CS0108;CS8019;CS0219;SYSLIB0050','-langversion:latest' -ErrorVariable bad -ErrorAction SilentlyContinue}catch{}
             if($bad){$bad|ForEach-Object{"$($_.Exception.Message)"}|Select-Object -First 12;exit 1}
             Move-Item -Force $part $dll
         }

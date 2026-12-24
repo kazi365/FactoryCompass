@@ -10,6 +10,8 @@ public static class UnityEngine_Object {
     public static void Destroy(Obj o,float t)=>Host.Kill(o);
     public static void DestroyImmediate(Obj o,bool assets)=>Host.Kill(o);
     public static void DontDestroyOnLoad(Obj o){}
+    // only for things that are not part of a tree, such as materials
+    public static Obj Internal_CloneSingle(Obj o){var i=Host.Of(o);if(i==null||i.Node!=null)return null;var c=(Obj)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(o.GetType());Host.Register(c,i.Name,null,i.Data);return c;}
     public static string GetName(Obj o){var i=Host.Of(o);return i==null?"":i.Node!=null&&o is Component?Host.Of(i.Node.Go).Name:i.Name;}
     public static void SetName(Obj o,string v){var i=Host.Of(o);if(i!=null){if(i.Node!=null&&o is Component)Host.Of(i.Node.Go).Name=v;else i.Name=v;}}
     public static int GetOffsetOfInstanceIDInCPlusPlusObject()=>8;
@@ -32,7 +34,7 @@ public static class UnityEngine_GameObject {
     public static Component GetComponentInParent(GameObject o,Type t,bool all)=>Host.Up(Host.N(o),t,all);
     public static Array GetComponentsInternal(GameObject o,Type t,bool typed,bool deep,bool all,bool up,object list)=>Host.Many(Host.N(o),t,typed,deep,all,up,list);
     public static Transform get_transform(GameObject o)=>Host.N(o)?.Tr;
-    public static int get_layer(GameObject o)=>5;
+    public static int get_layer(GameObject o)=>Host.N(o)?.Layer??5;
     public static void set_layer(GameObject o,int v){}
     public static void SetActive(GameObject o,bool v)=>Host.N(o).Active=v;
     public static bool get_active(GameObject o)=>Host.N(o).Shown;
@@ -81,7 +83,7 @@ public static class UnityEngine_Transform {
         var n=N(t);foreach(var part in path.Split('/')){n=n?.Kids.FirstOrDefault(k=>Host.Of(k.Go).Name==part);}return n?.Tr;}
     public static bool get_hasChanged(Transform t)=>false;
     public static void set_hasChanged(Transform t,bool v){}
-    public static void get_position_Injected(Transform t,out Vector3 r){var m=N(t).World;r=new Vector3((float)m[2],(float)m[5],N(t).Z);}
+    public static void get_position_Injected(Transform t,out Vector3 r){if(N(t).Solid){r=Mat.Of(N(t)).Point(Vector3.zero);return;}var m=N(t).World;r=new Vector3((float)m[2],(float)m[5],N(t).Z);}
     public static void set_position_Injected(Transform t,ref Vector3 v){var n=N(t);var q=n.Parent==null?new double[]{1,0,0,0,1,0}:Node.Inv(n.Parent.World);
         var l=n.Local;n.Pos+=new Vector2((float)(q[0]*v.x+q[1]*v.y+q[2])-l.x,(float)(q[3]*v.x+q[4]*v.y+q[5])-l.y);n.Z=v.z;}
     public static void get_localPosition_Injected(Transform t,out Vector3 r){var l=N(t).Local;r=new Vector3(l.x,l.y,N(t).Z);}
@@ -97,9 +99,11 @@ public static class UnityEngine_Transform {
     public static Quaternion Turn(float z){double a=z*Math.PI/360;return new Quaternion(0,0,(float)Math.Sin(a),(float)Math.Cos(a));}
     public static void get_lossyScale_Injected(Transform t,out Vector3 r){r=Vector3.one;for(var n=N(t);n!=null;n=n.Parent)r=new Vector3(r.x*n.Scale.x,r.y*n.Scale.y,r.z*n.Scale.z);}
     static Vector3 By(double[] m,Vector3 v)=>new((float)(m[0]*v.x+m[1]*v.y+m[2]),(float)(m[3]*v.x+m[4]*v.y+m[5]),v.z);
-    public static void TransformPoint_Injected(Transform t,ref Vector3 v,out Vector3 r)=>r=By(N(t).World,v);
-    public static void InverseTransformPoint_Injected(Transform t,ref Vector3 v,out Vector3 r)=>r=By(Node.Inv(N(t).World),v);
-    public static void get_localToWorldMatrix_Injected(Transform t,out Matrix4x4 r){var m=N(t).World;r=Matrix4x4.identity;
+    public static void TransformPoint_Injected(Transform t,ref Vector3 v,out Vector3 r)=>r=N(t).Solid?Mat.Of(N(t)).Point(v):By(N(t).World,v);
+    public static void TransformVector_Injected(Transform t,ref Vector3 v,out Vector3 r)=>r=Mat.Of(N(t)).Way(v);
+    public static void TransformDirection_Injected(Transform t,ref Vector3 v,out Vector3 r){get_rotation_Injected(t,out var q);r=q*v;}
+    public static void InverseTransformPoint_Injected(Transform t,ref Vector3 v,out Vector3 r)=>r=N(t).Solid?Mat.Of(N(t)).Back(v):By(Node.Inv(N(t).World),v);
+    public static void get_localToWorldMatrix_Injected(Transform t,out Matrix4x4 r){if(N(t).Solid){r=Mat.Of(N(t)).Whole();return;}var m=N(t).World;r=Matrix4x4.identity;
         r.m00=(float)m[0];r.m01=(float)m[1];r.m03=(float)m[2];r.m10=(float)m[3];r.m11=(float)m[4];r.m13=(float)m[5];}
 }
 public static class UnityEngine_RectTransform {
@@ -132,8 +136,9 @@ public static class UnityEngine_Quaternion {
         if(t>0){double s=Math.Sqrt(t+1)*2;r=new Quaternion((float)((y.z-z.y)/s),(float)((z.x-x.z)/s),(float)((x.y-y.x)/s),(float)(s/4));}
         else if(x.x>y.y&&x.x>z.z){double s=Math.Sqrt(1+x.x-y.y-z.z)*2;r=new Quaternion((float)(s/4),(float)((y.x+x.y)/s),(float)((z.x+x.z)/s),(float)((y.z-z.y)/s));}
         else if(y.y>z.z){double s=Math.Sqrt(1+y.y-x.x-z.z)*2;r=new Quaternion((float)((y.x+x.y)/s),(float)(s/4),(float)((z.y+y.z)/s),(float)((z.x-x.z)/s));}
-        else{double s=Math.Sqrt(1+z.z-x.x-y.y)*2;r=new Quaternion((float)((z.x+x.z)/s),(float)((z.y+y.z)/s),(float)(s/4),(float)((x.y-y.x)/s));}}
-    public static void Slerp_Injected(ref Quaternion a,ref Quaternion b,float t,out Quaternion r)=>r=Quaternion.LerpUnclamped(a,b,Mathf.Clamp01(t));
+        else{double s=Math.Sqrt(1+z.z-x.x-y.y)*2;r=new Quaternion((float)((z.x+x.z)/s),(float)((z.y+y.z)/s),(float)(s/4),(float)((x.y-y.x)/s));}}
+    public static void SlerpUnclamped_Injected(ref Quaternion a,ref Quaternion b,float t,out Quaternion r){double d=a.x*(double)b.x+a.y*(double)b.y+a.z*(double)b.z+a.w*(double)b.w,k=d<0?-1:1;d=Math.Min(1,Math.Abs(d));double w=Math.Acos(d),p=1-t,q=t;if(w>1e-4){p=Math.Sin((1-t)*w)/Math.Sin(w);q=Math.Sin(t*w)/Math.Sin(w);}q*=k;double x=a.x*p+b.x*q,y=a.y*p+b.y*q,z=a.z*p+b.z*q,v=a.w*p+b.w*q,n=Math.Sqrt(x*x+y*y+z*z+v*v);r=new Quaternion((float)(x/n),(float)(y/n),(float)(z/n),(float)(v/n));}
+    public static void Slerp_Injected(ref Quaternion a,ref Quaternion b,float t,out Quaternion r)=>SlerpUnclamped_Injected(ref a,ref b,Mathf.Clamp01(t),out r);
     public static void LerpUnclamped_Injected(ref Quaternion a,ref Quaternion b,float t,out Quaternion r){
         float s=Quaternion.Dot(a,b)<0?-1:1;var q=new Vector4(a.x+(b.x*s-a.x)*t,a.y+(b.y*s-a.y)*t,a.z+(b.z*s-a.z)*t,a.w+(b.w*s-a.w)*t);q/=q.magnitude;r=new Quaternion(q.x,q.y,q.z,q.w);}
 }

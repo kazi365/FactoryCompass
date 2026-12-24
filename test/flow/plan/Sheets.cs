@@ -2,11 +2,15 @@ using System;using System.Collections.Generic;using System.Globalization;using S
 // Plans one order the way the panel does and saves every sheet as product-rate-number.txt.
 public static partial class ChainTests {
     static string Setting(string name){return Environment.GetEnvironmentVariable(name)??"";}
+    static double Setting(string name,double other){double v;return double.TryParse(Setting(name),NumberStyles.Float,CultureInfo.InvariantCulture,out v)?v:other;}
     public static void Sheets(string fixture,string order,string folder){
         var part=order.Split(',');int id=int.Parse(part[0]);double rate=double.Parse(part[1],CultureInfo.InvariantCulture);
         Stock basic;var recipes=Vanilla(fixture,out basic);var s=basic.Fresh();
         // late research: labs 15 high, towers and sorters stacking four
         if(Setting("FC_LATE")=="1"){s.LabDepth=15;s.StationStack=4;s.StackInput=4;s.StackOutput=4;s.LegacyStack=6;}
+        // as the panel does: towers pick their own stacks, the drones are those of the research
+        s.AutoStationStack=Setting("FC_STACK")!="fixed";
+        s.Facilities=new FacilityProfile(Setting("SIM_SPEED",78.4),(int)Setting("SIM_CARRY",200),warpDrive:true);
         int zone;if(int.TryParse(Setting("FC_ZONE"),out zone)&&zone>0){s.Zone=Latitude.Zones(200)[zone];s.SiteHeight=s.Zone.Rows;}
         int spray;if(int.TryParse(Setting("FC_SPRAY"),out spray)&&spray>0){s.Spray=spray;recipes.Spray=spray;}
         var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};

@@ -42,8 +42,37 @@ public static class Load {
             for(int j=0;j<32;j++){ref var e=ref map[k*32+j];if(j<l.Count){e.bucketIndex=(short)l[j].Item2;e.dist=(short)(Math.Max(0,l[j].Item1)*100);}else e.dist=short.MaxValue;}});
         HashSystem.bucketCount=n;HashSystem.cellSize=cell;HashSystem.bucketMap=map;
     }
+    public static GameFiles Files;
+    static void Try(string n,Action a){try{a();}catch(Exception x){Odd.Add(n+": "+x.GetType().Name+" "+x.Message+(Environment.GetEnvironmentVariable("SIM_TRACE")=="1"?"\n"+x.StackTrace:""));}}
+    /// <summary>Everything from the game's own data files, prepared by the game's own code in the order it uses at start.</summary>
+    static void FromGame(){
+        // most ruins are drawn only and stay unread, about which the game would complain
+        Host.Loader=Files.Give;Host.Quiet=true;var c=Raw<Configs>();World.Put(typeof(Configs),"instance",c);
+        T Set<T>(string n) where T:ScriptableObject{T v=null;Try(n+" config",()=>v=Resources.Load<T>("configs/"+n+" config"));return v;}
+        c.m_global=Set<GlobalConfig>("global");c.m_factory=Set<FactoryConfig>("factory");c.m_gpgpu=Set<GPGPUConfig>("gpgpu");c.m_builtin=Set<BuiltinConfig>("builtin");
+        c.m_freeMode=Set<ModeConfig>("free mode");c.m_combat=Set<CombatConfig>("combat");c.m_environment=Set<EnvironmentConfig>("environment");
+        ThemeProto.themeIds=LDB.themes.dataArray.Select(t=>t.ID).ToArray();
+        foreach(var m in LDB.models.dataArray)Try("model "+m.ID,m.Preload);
+        foreach(var v in LDB.veges.dataArray)Try("plant "+v.ID,v.Preload);
+        foreach(var v in LDB.veins.dataArray)Try("vein "+v.ID,v.Preload);
+        ItemProto.itemProtoById=new ItemProto[12000];int n=0;
+        foreach(var i in LDB.items.dataArray)Try("item "+i.ID,()=>i.Preload(n++));
+        foreach(var e in LDB.enemies.dataArray)Try("enemy "+e.ID,e.Preload);
+        foreach(var f in LDB.fleets.dataArray)Try("fleet "+f.ID,f.Preload);
+        n=0;foreach(var r in LDB.recipes.dataArray)Try("recipe "+r.ID,()=>r.Preload(n++));
+        foreach(var t in LDB.techs.dataArray)Try("tech "+t.ID,t.Preload);
+        Try("chance",RandomTable.Init);Try("space prefabs",SpaceSector.InitPrefabDescArray);Try("ground",PlanetModelingManager.PrepareWorks);Try("drops",ItemProto.InitEnemyDropTables);Try("constructable",ItemProto.InitConstructableItems);Try("fighters",ItemProto.InitFighterIndices);
+        Odd.AddRange(Files.Odd);Host.Quiet=false;
+    }
     public static void Protos(string d){
-        Buckets();
+        Buckets();Files=GameFiles.In(Environment.GetEnvironmentVariable("SIM_GAME")??"");
+        if(Files!=null)FromGame();else FromExport(d);
+        Try("fuel",ItemProto.InitFuelNeeds);Try("catalyst",ItemProto.InitCatalystNeeds);Try("catalyst2",ItemProto.InitCatalystAbilityById);Try("turret",ItemProto.InitTurretNeeds);Try("fluids",ItemProto.InitFluids);Try("turrets",ItemProto.InitTurrets);
+        Try("ids",ItemProto.InitItemIds);Try("indices",ItemProto.InitItemIndices);Try("power",ItemProto.InitPowerFacilityIndices);Try("mask",ItemProto.InitProductionMask);
+        Try("maxmodel",ModelProto.InitMaxModelIndex);Try("modelidx",ModelProto.InitModelIndices);Try("modelorder",ModelProto.InitModelOrders);
+        Try("recipes",RecipeProto.InitRecipeItems);Try("fraction",RecipeProto.InitFractionatorNeeds);Try("prefabs",PlanetFactory.InitPrefabDescArray);
+    }
+    static void FromExport(string d){
         var desc=new Dictionary<int,PrefabDesc>();
         PrefabDesc At(int m){
             if(desc.TryGetValue(m,out var p))return p;p=Raw<PrefabDesc>();p.modelIndex=m;
@@ -69,10 +98,5 @@ public static class Load {
         LDB._recipes=Set<RecipeProtoSet,RecipeProto>(recipes.ToArray());
         foreach(var r in recipes){foreach(int i in r.Results){var p=LDB.items.Select(i);if(p==null){Odd.Add("recipe "+r.ID+" makes unknown "+i);continue;}p.recipes.Add(r);p.maincraft??=r;}foreach(int i in r.Items)LDB.items.Select(i)?.makes.Add(r);}
         LDB._techs=Set<TechProtoSet,TechProto>(new TechProto[0]);LDB._themes=Set<ThemeProtoSet,ThemeProto>(new ThemeProto[0]);LDB._veins=Set<VeinProtoSet,VeinProto>(new VeinProto[0]);LDB._signals=Set<SignalProtoSet,SignalProto>(new SignalProto[0]);
-        void Try(string n,Action a){try{a();}catch(Exception x){Odd.Add(n+": "+x.GetType().Name+" "+x.Message);}}
-        Try("fuel",ItemProto.InitFuelNeeds);Try("catalyst",ItemProto.InitCatalystNeeds);Try("catalyst2",ItemProto.InitCatalystAbilityById);Try("turret",ItemProto.InitTurretNeeds);Try("fluids",ItemProto.InitFluids);Try("turrets",ItemProto.InitTurrets);
-        Try("ids",ItemProto.InitItemIds);Try("indices",ItemProto.InitItemIndices);Try("power",ItemProto.InitPowerFacilityIndices);Try("mask",ItemProto.InitProductionMask);
-        Try("maxmodel",ModelProto.InitMaxModelIndex);Try("modelidx",ModelProto.InitModelIndices);Try("modelorder",ModelProto.InitModelOrders);
-        Try("recipes",RecipeProto.InitRecipeItems);Try("fraction",RecipeProto.InitFractionatorNeeds);Try("prefabs",PlanetFactory.InitPrefabDescArray);
     }
 }

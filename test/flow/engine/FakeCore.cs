@@ -11,7 +11,7 @@ using Obj=UnityEngine.Object;
 
 public class Info { public string Name=""; public Node Node; public object Data; public bool Off; }
 public class Node {
-    public GameObject Go; public Transform Tr; public Node Parent; public bool Active=true,Dead;
+    public GameObject Go; public Transform Tr; public Node Parent; public bool Active=true,Dead,Solid; public int Layer=5;
     public readonly List<Component> Parts=new(); public readonly List<Node> Kids=new();
     public Vector2 Min=new(.5f,.5f),Max=new(.5f,.5f),Pivot=new(.5f,.5f),Pos,Size=new(100,100);
     public float Z; public Quaternion Rot=Quaternion.identity; public Vector3 Scale=Vector3.one;
@@ -35,6 +35,7 @@ public static class Host {
     public static readonly Dictionary<int,int> Hit=new();
     public static readonly Dictionary<IntPtr,Info> All=new();
     public static float Now=1000; public static int Frame=100,Width=1920,Height=1080,Serial=1000;
+    public static bool Quiet;public static Func<string,Type,Obj> Loader; // where Resources.Load finds things
     public static Vector3 Mouse; public static readonly HashSet<KeyCode> Down=new();
     public static readonly List<(MonoBehaviour,IEnumerator)> Routines=new();
     public static void Missing(int id){lock(Hit){Hit.TryGetValue(id,out var n);Hit[id]=n+1;}}

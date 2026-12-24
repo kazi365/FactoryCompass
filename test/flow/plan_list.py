@@ -74,12 +74,13 @@ ROWS = {1: {'FC_ZONE': '1', 'SIM_ROW': '81', 'SIM_ROWTOP': '129'}, 2: {'FC_ZONE'
 ZONES = {0: '0–29°', 1: '29–47°', 2: '47–65°'}
 
 
-def order(name, item, rate, late, zone=0, drone=None, minutes=60, whole=False):
+def order(name, item, rate, late, zone=0, drone=None, minutes=60, whole=False, note='', more=None):
     env = dict(LATE if late else EARLY)
     env.update(ROWS.get(zone, {}))
     if drone:
         env['SIM_CARRY'] = str(drone)
-    return {'id': name, 'item': item, 'rate': rate, 'late': late, 'zone': zone, 'minutes': minutes, 'whole': whole, 'env': env}
+    env.update(more or {})
+    return {'id': name, 'item': item, 'rate': rate, 'late': late, 'zone': zone, 'minutes': minutes, 'whole': whole, 'note': note, 'env': env}
 
 
 # id, item, per minute, late research, latitude zone, goods per drone
@@ -91,13 +92,15 @@ QUICK_ORDERS = [
     order('green-60', 6005, 60, False),
 ]
 LONG_ORDERS = [
-    order('white-60', 6006, 60, True, minutes=180, whole=True),  # reaches its goal, then falls behind after two hours
+    order('white-60', 6006, 60, True, minutes=180, whole=True),  # every step just meets its rate, so a pause shows for hours
+    order('white-60-fixed', 6006, 60, True, minutes=180, whole=True, note='固定堆叠', more={'FC_STACK': 'fixed'}),
     order('white-1000', 6006, 1000, True),
     order('green-1000', 6005, 1000, True),
     order('purple-1000', 6004, 1000, True),
     order('yellow-1000', 6003, 1000, True),
     order('chip-60', 1305, 60, True),
     order('rocket-60', 1503, 60, True),
+    order('purple-500-mid', 6004, 500, True, drone=50, note='中期运输机', more={'SIM_SPEED': '22.4'}),
     order('purple-1000-z1', 6004, 1000, True, 1, 100),
     order('green-1000-z1', 6005, 1000, True, 1, 100),
     order('purple-1000-z2', 6004, 1000, True, 2, 100),

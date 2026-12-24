@@ -127,7 +127,7 @@ class Pe:
         struct.pack_into('<I',d,s.opt+56,(va+rs+pad+al-1)//al*al)
         struct.pack_into('<II',d,s.clr+8,base+len(code),len(md))
         return bytes(d)
-def patch(path,out,impl,modid,names,publicize=True):
+def patch(path,out,impl,modid,names,publicize=True,blank=()):
     p=Pe(open(path,'rb').read());md=p.t.get(6,[]);td=p.t[2];owner=[0]*(len(md)+1)
     for i,r in enumerate(td):
         end=td[i+1][5]-1 if i+1<len(td) else len(md)
@@ -172,6 +172,13 @@ def patch(path,out,impl,modid,names,publicize=True):
                 else:loc=0x11000000|p.add(0x11,[p.addb(b'\x07\x01'+sg[rs:re])]);il+=b'\x06\x2a'
             bodies.append((i,struct.pack('<HHII',0x3013,max(8,n+1),len(il),loc)+il))
             m[1]&=~0x1000;m[2]&=~0x2000
+    for i,m in enumerate(md):
+        if not m[0] or not (full(owner[i])+'|*' in blank or full(owner[i])+'|'+p.str(m[3]) in blank):continue
+        sg=p.sig(m[4]);q=1
+        if sg[0]&0x10:_,q=cint(sg,q)
+        cnt,q=cint(sg,q);void=sg[q]==1;il=b'\x2a' if void else b'\x06\x2a'
+        loc=0 if void else 0x11000000|p.add(0x11,[p.addb(b'\x07\x01'+sg[q:skip(sg,q)])])
+        bodies.append((i,struct.pack('<HHII',0x3013,8,len(il),loc)+il))
     def make(base):
         c=bytearray()
         for i,b in bodies:
@@ -187,7 +194,8 @@ if __name__=='__main__':
     for f in sorted(os.listdir(src)):
         if f.startswith('UnityEngine') and f.endswith('.dll'):
             n=patch(os.path.join(src,f),os.path.join(dst,f),impl,0,names)
-    for f in extra:patch(f,os.path.join(dst,os.path.basename(f)),{},0,names)
+    blank=[l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'skip.txt'),encoding='utf-8') if l.strip() and l[0]!='#']
+    for f in extra:patch(f,os.path.join(dst,os.path.basename(f)),{},0,names,blank=set(blank))
     open(os.path.join(dst,'missing.txt'),'w',encoding='utf-8').write('\n'.join(names))
     print('engine calls without a body',len(names),'| implemented',sum(1 for v in impl.values() if v),'of',len(impl))
     bad=[k for k,v in impl.items() if not v]

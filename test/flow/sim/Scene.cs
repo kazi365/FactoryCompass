@@ -67,8 +67,10 @@ public static partial class Scene {
         Console.WriteLine("built "+parts+" parts on "+files.Length+" sheets in "+t.ElapsedMilliseconds+" ms, towers "+towers.Count+", machines "+boxes.Sum(b=>b.Ids.Count));
 
         var fed=new SortedDictionary<int,long>();var taken=new SortedDictionary<int,long>();void Add(SortedDictionary<int,long> d,int k,long v){d.TryGetValue(k,out var a);d[k]=a+v;}
-        long end=(long)(double.Parse(minutes,CultureInfo.InvariantCulture)*3600);bool whole=Env("SIM_WHOLE",0)>0;const int say=1800;double begun=-1;var made=new List<long>{0};var rate=new List<double>();string stop="limit";
-        t.Restart();using var o=new StreamWriter(Path.Combine(to,"live.jsonl"));var miss=new SortedDictionary<int,int>();var shares=new List<long[][]>();var fedAt=new List<Dictionary<int,long>>();var takenAt=new List<Dictionary<int,long>>();int seen=0;
+        long end=(long)(double.Parse(minutes,CultureInfo.InvariantCulture)*3600);bool whole=Env("SIM_WHOLE",0)>0;const int say=1800;double begun=-1;double pause=0,still=0;var made=new List<long>{0};var rate=new List<double>();string stop="limit";
+        var trips=Env("SIM_TRIPS",0)>0?new Dictionary<(int from,int to,int item),(int n,long load,int empty,float metres)>():null;
+        var ledger=trips!=null?new List<string>():null;
+        t.Restart();using var o=new StreamWriter(Path.Combine(to,"live.jsonl"));var miss=new SortedDictionary<int,int>();var shares=new List<long[][]>();var fedAt=new List<Dictionary<int,long>>();var takenAt=new List<Dictionary<int,long>>();int seen=0;var draw=new double[towers.Count];var dry=new long[towers.Count];var drawAt=new List<double[]>();
         while(w.T<end){
             if(w.T%4==0)foreach(var s in towers)for(int k=0;k<s.storage.Length;k++){ref var q=ref s.storage[k];if(q.itemId==0)continue;
                 if(q.itemId==1120){if(q.localLogic==ELogisticStorage.Demand&&q.count<12){q.count+=24;Add(fed,1120,24);}else if(q.localLogic!=ELogisticStorage.Demand&&q.count>=q.max*9/10){Add(taken,1120,q.count-q.max/2);q.count=q.max/2;}}
@@ -77,6 +79,7 @@ public static partial class Scene {
             foreach(var m in w.In){byte pile=(byte)(m.rate>1800?4:1);if(w.F.cargoTraffic.TryInsertItemAtHead(m.belt,m.item,pile,0))Add(fed,m.item,pile);}
             foreach(var m in w.Out){int got=w.F.cargoTraffic.TryPickItemAtRear(m.belt,0,null,out byte pile,out byte _);if(got>0)Add(taken,got,pile);}
             w.Step();if(begun<0&&w.Made[product]>0)begun=w.T/60.0;
+            if(trips!=null)foreach(var s in towers)for(int i=0;i<s.workDroneCount;i++){ref var d=ref s.workDroneDatas[i];if(d.gene!=s._tmp_iter_local||d.direction<=0||d.t>-1.4f)continue;var key=(s.id,d.endId,d.itemId);trips.TryGetValue(key,out var v);trips[key]=(v.n+1,v.load+d.itemCount,v.empty+(d.itemCount==0?1:0),d.maxt);}
             if(w.T%60==0){
                 foreach(var b in boxes)foreach(int i in b.Ids){
                     bool on,full;int recipe;int[] have,need;
@@ -85,18 +88,19 @@ public static partial class Scene {
                     if(on){b.On++;continue;}if(full){b.Full++;continue;}b.Lack++;
                     if(need!=null&&have!=null)for(int k=0;k<need.Length&&k<have.Length;k++)if(have[k]<need[k]){int item=LDB.recipes.Select(recipe).Items[k];miss.TryGetValue(item,out int a);miss[item]=a+1;}
                 }
-                foreach(var s in towers)if(s.energy<800000)lowPower++;
+                for(int i=0;i<towers.Count;i++){var s=towers[i];if(s.energy<800000){lowPower++;dry[i]++;}draw[i]+=s.energyPerTick*60/1e6;}
                 seen++;
             }
             if(w.T%say!=0)continue;
-            made.Add(w.Made[product]);double now=made.Count>2?made[^1]-made[^3]:(made[^1]-made[0])*(3600.0/w.T);bool minute=w.T%3600==0;if(minute)rate.Add(made[^1]-made[^3]);
+            made.Add(w.Made[product]);still=made[^2]>0&&made[^1]==made[^2]?still+.5:0;pause=Math.Max(pause,still);double now=made.Count>2?made[^1]-made[^3]:(made[^1]-made[0])*(3600.0/w.T);bool minute=w.T%3600==0;if(minute)rate.Add(made[^1]-made[^3]);
             // one letter per box: a-j how much of the time it ran when it waited for goods, A-J when its output was full
             var state=string.Create(boxes.Count,boxes,(span,all)=>{for(int i=0;i<all.Count;i++){var b=all[i];int n=Math.Max(1,b.On+b.Lack+b.Full);span[i]=(char)((b.Full>b.Lack?'A':'a')+Math.Min(9,b.On*10/n));}});
             var share=kinds.Select(k=>{long a=0,l=0,f=0;foreach(var b in boxes)if(b.Recipe==k){a+=b.On;l+=b.Lack;f+=b.Full;}long n=Math.Max(1,a+l+f);return new[]{100*a/n,100*l/n,100*f/n};}).ToArray();shares.Add(share);fedAt.Add(new(fed));takenAt.Add(new(taken));
-            foreach(var b in boxes)b.On=b.Lack=b.Full=0;
+            foreach(var b in boxes)b.On=b.Lack=b.Full=0;drawAt.Add(draw.Select(x=>x/Math.Max(1,seen)).ToArray());Array.Clear(draw);
             power=0;var ps=w.F.powerSystem;for(int i=1;i<ps.netCursor;i++)if(ps.netPool[i]!=null&&ps.netPool[i].id==i)power+=ps.netPool[i].energyRequired*60/1e6;
             var stock=goods.Select(g=>{int a=0,am=0,d=0,dm=0,none=0,n=0;foreach(var s in towers)foreach(var q in s.storage){if(q.itemId!=g)continue;if(q.localLogic==ELogisticStorage.Supply){a+=q.count;am+=q.max;}else if(q.localLogic==ELogisticStorage.Demand){d+=q.count;dm+=q.max;n++;if(q.count<1)none++;}}return new[]{a,am,d,dm,none,n};}).ToArray();
             o.WriteLine(JsonSerializer.Serialize(new{t=w.T/60,rate=now,made=made[^1],fly=towers.Sum(s=>s.workDroneCount),mw=Math.Round(power,1),ms=Math.Round(t.ElapsedMilliseconds/(double)w.T,3),state,share,stock,miss=miss.OrderByDescending(p=>p.Value).Take(6).Select(p=>new object[]{Name(p.Key),Math.Round(p.Value/(double)Math.Max(1,seen),1)})},Plain));o.Flush();miss.Clear();seen=0;
+            if(ledger!=null&&w.T%36000==0)foreach(int g in Enumerable.Range(1,11999))if(w.Made[g]+w.Used[g]>0)ledger.Add($"{w.T/3600}\t{g}\t{Name(g)}\t{w.Made[g]}\t{w.Used[g]}");
             if(whole||!minute)continue;
             // enough when five minutes in a row reach the goal, or when the rate has stood still below it for a long time
             int n5=rate.Count;if(goal>0&&n5>=6&&rate.Skip(n5-5).Average()>=goal*.985&&rate.Skip(n5-5).Min()>=goal*.9){stop="settled";break;}
@@ -106,10 +110,16 @@ public static partial class Scene {
         // what went in and out per minute, and which recipes stood still, over the same last minutes
         int back=Math.Min(shares.Count-1,last*2);object[] Flow(List<Dictionary<int,long>> at)=>at.Count<2?new object[0]:at[^1].Select(p=>new object[]{Name(p.Key),Math.Round((p.Value-at[^(back+1)].GetValueOrDefault(p.Key))/(back/2.0),1)}).ToArray();
         long Mean(int k,int i)=>shares.Count==0?0:(long)shares.Skip(shares.Count-Math.Max(1,back)).Average(x=>x[k][i]);
-        Save(Path.Combine(to,"result.json"),new{ok=goal<=0||steady>=goal*.97,product,name=Name(product),goal,steady=Math.Round(steady,1),over=last,stop,minutes=w.T/3600.0,first=Math.Round(begun),reach=rate.FindIndex(r=>r>=goal*.95)+1,
+        // A line that reaches its goal in the end may still have kept the player waiting: ten minutes for the first product, five for a pause.
+        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>5?$"中途停产 {pause:0} 分钟":null;
+        Save(Path.Combine(to,"result.json"),new{ok=goal<=0||steady>=goal*.97&&slow==null,slow,pause,product,name=Name(product),goal,steady=Math.Round(steady,1),over=last,stop,minutes=w.T/3600.0,first=Math.Round(begun),reach=rate.FindIndex(r=>r>=goal*.95)+1,
             parts,sheets=files.Length,towers=towers.Count,machines=boxes.Sum(b=>b.Ids.Count),mw=Math.Round(power,1),lowPower=Math.Round(lowPower/Math.Max(1,towers.Count*(w.T/60.0))*100,2),ms=Math.Round(t.ElapsedMilliseconds/(double)w.T,3),seconds=Math.Round(t.ElapsedMilliseconds/1000.0,1),
             rate,fed=Flow(fedAt),taken=Flow(takenAt),
+            // per tower: what it may charge, what it drew over the last minutes (both MW), and how many seconds it had no power to send a drone
+            charge=towers.Select((s,i)=>new object[]{Math.Round(w.F.powerSystem.consumerPool[s.pcId].workEnergyPerTick*60/1e6,1),drawAt.Count==0?0:Math.Round(drawAt.Skip(drawAt.Count-Math.Max(1,back)).Average(x=>x[i]),2),dry[i]}),
             worst=kinds.Select((r,k)=>(r,on:Mean(k,0),lack:Mean(k,1),full:Mean(k,2))).OrderByDescending(p=>p.lack).Take(5).Select(p=>new object[]{LDB.recipes.Select(p.r).name,p.on,p.lack,p.full})});
+        if(trips!=null)File.WriteAllLines(Path.Combine(to,"trips.tsv"),trips.OrderByDescending(p=>p.Value.n).Select(p=>$"{p.Key.from}\t{p.Key.to}\t{p.Key.item}\t{Name(p.Key.item)}\t{p.Value.n/(w.T/3600.0):0.0}\t{p.Value.load/(double)p.Value.n:0.0}\t{p.Value.empty/(w.T/3600.0):0.0}\t{p.Value.metres:0}"));
+        if(ledger!=null)File.WriteAllLines(Path.Combine(to,"ledger.tsv"),ledger);
         Console.WriteLine("RESULT "+product+" goal "+goal+" steady "+steady.ToString("0.0",CultureInfo.InvariantCulture)+" after "+w.T/3600+" min ("+stop+"), "+(t.ElapsedMilliseconds/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+" s");
     }
 }

@@ -349,7 +349,7 @@ def build(run, mode):
 
     def sheets(o):
         def work(job):
-            env = {k: v for k, v in o['env'].items() if k.startswith('FC_')}
+            env = o['env']  # the planner has to know the same drones as the simulation
             code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
                                   '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'sheets' / o['id'], env=env)
             m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts (\S+) MW (\S+) s', text)
@@ -372,7 +372,7 @@ def build(run, mode):
                 return False, tail(text)
             if r.get('why'):
                 return False, '放不下：' + r['why']
-            note = f"每分钟 {r['steady']:g} / {r['goal']:g}"
+            note = f"每分钟 {r['steady']:g} / {r['goal']:g}" + (f"，{r['slow']}" if r.get('slow') else '')
             base = t.baseline.get(o['id'])
             if r['ok']:
                 return True, note
@@ -391,7 +391,7 @@ def build(run, mode):
         add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['plugin'] if name == 'UpdateFile' else ['source'], 2 if name.startswith(('Sorter', 'Early', 'Module', 'Parallel')) else 1)
     for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if mode == 'full' else []):
         o = run.orders[o['id']] = dict(o)
-        title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '')
+        title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '') + (f" · {o['note']}" if o['note'] else '')
         add('plan-' + o['id'], '出图', title, sheets(o), ['planner'], 3 if o['late'] else 1, order=o['id'])
         add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'])
     if mode == 'full':

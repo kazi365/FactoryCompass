@@ -1,0 +1,24 @@
+# Parts of the game that only draw. Their methods do nothing here. One "Class|Method" a line, * for all of a class.
+LogisticShipRenderer|*
+LogisticShipUIRenderer|*
+LogisticDroneRenderer|*
+LogisticCourierRenderer|*
+MarkerStarmapRenderer|*
+DataPoolRenderer_1|InitRenderer
+GenericRenderer_1|Init
+GenericRenderer_1|Render
+VFTrailRenderer|InitRenderer
+VFTrailRenderer|Render
+DataPoolRendererMultiMat_1|InitRenderer
+DataPoolRendererMultiMat_1|Render
+LocalCannonadeHitRenderer|InitRenderer
+LocalCannonadeHitRenderer|Render
+EnemyDFGroundRenderer|*
+EnemyDFHiveRenderer|*
+EnemyFormationRenderer|*
+EnemyFormationUIRenderer|*
+SectorModel|*
+SectorPhysics|*
+SSGPUInstancingManager|*
+StarmapGPUInstancingManager|*
+GPUInstancingManager|*
