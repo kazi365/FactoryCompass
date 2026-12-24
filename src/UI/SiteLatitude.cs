@@ -172,6 +172,18 @@ namespace FactoryCompass {
         }
         SiteReach reach;
         string ReachText(List<BlueprintData> pages){
+            // Production plans have already been checked on the worker.
+            // Display the current drawing's centre, not the union of zones
+            // where the pages might fit at different rows or headings.
+            if(page==Page.Calc&&HasLayout){
+                var pick=lineUi.Displayed.Pick;
+                if(pick.Layouts.Pages==pages&&pages.Count>0){
+                    int index=pick.Modular?Math.Min(modulePage,pages.Count-1):0;
+                    string centre=pick.SuggestedCentre(index);
+                    if(centre!=null)return "中心"+centre+"，不旋转";
+                    return "";
+                }
+            }
             int segments=GridSegments();
             if(reach==null||reach.Segments!=segments||!reach.Pages.SequenceEqual(pages)){
                 reach=new SiteReach(pages,segments);

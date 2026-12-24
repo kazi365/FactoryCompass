@@ -406,16 +406,30 @@ namespace FactoryCompass {
             for(int row=band.Low;row+Rows-1<=band.High;row++)if(At(band,row)||At(band,row,true))n++;
             return n;
         }
-        // Both hemispheres are alike, since a plan may stand on its head.
-        internal bool Fits(LatitudeZone zone){return zone.Bands.All(Stands);}
-        // Most plans stand in the middle of a band if they fit at all.
-        bool Stands(LatitudeBand band){
-            int last=band.High+1-Rows,middle=(band.Low+last)/2;
-            for(int away=0;away<=band.Rows;away++){
-                if(At(band,middle+away)||At(band,middle+away,true))return true;
-                if(away>0&&(At(band,middle-away)||At(band,middle-away,true)))return true;
+        // At already mirrors a half-turn to the opposite hemisphere. Check
+        // both roundings of the midpoint, including the band over the equator.
+        // If the centre is a single row, require room to nudge the plan too.
+        internal bool Fits(LatitudeZone zone){
+            foreach(var band in zone.Bands){
+                int free=band.Rows-Rows;
+                if(free<0)return false;
+                int lo=band.Low+free/2,hi=band.Low+(free+1)/2;
+                if(lo==hi&&free>=2){lo--;hi++;}
+                for(int row=lo;row<=hi;row++)
+                    if(!At(band,row)||!At(band,row,true))return false;
             }
-            return false;
+            return true;
+        }
+        // Only score final sheets that passed Fits. Spare rows beyond the
+        // two central roundings make manual placement more forgiving.
+        internal bool HasMargin(LatitudeZone zone){
+            foreach(var band in zone.Bands){
+                int free=band.Rows-Rows;
+                if(free<2)return false;
+                int lo=band.Low+free/2-1,hi=band.Low+(free+1)/2+1;
+                if(!At(band,lo)||!At(band,hi)||!At(band,lo,true)||!At(band,hi,true))return false;
+            }
+            return true;
         }
         internal static bool Fits(BlueprintData page,LatitudeZone zone){
             return page.dragBoxSize_y<=zone.Rows&&new LatitudeFit(page,false,zone.Segments).Fits(zone);

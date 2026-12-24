@@ -68,7 +68,11 @@ python test/flow/flow.py baseline                   # 把最近一次完整测�
 pwsh -NoProfile -File test/flow/sim/sim.ps1 -Managed "$game/DSPGAME_Data/Managed" -Engine build/flow/engine -Data $game -Bin build/flow/bin -Call Mining -Arg1 12345678 -Arg2 64 -Arg3 10
 ```
 
+中高纬出图会同时写入同名的 `.rows` 文件。其中记录蓝图签名和通过几何检查的起行及朝向，仅供离线台使用。模拟先核对签名，再在两半球尝试可用起行、0° 与 180° 朝向，多页会回溯选址。南半球镜像起行为 `-(北半球起行 + 高度 - 1)`。预览逐件核对且所有页都能摆放后才建造。纬度检查还会对两种矩阵复核两半球中间行的摆放。
+
 没有接上：
+
+- Unity 的完整碰撞查询。刷新原版预览、检查几何间距仍无法替代在游戏内对固定位置逐件执行建造条件检查。
 
 - 把图纸建在真实地形上：一键测试用的是没有水面和起伏的空星球。
 - 电力不足：模拟里始终供电充足。

@@ -461,12 +461,35 @@ namespace FactoryCompass {
                 if(blocks.All(b=>all.From[b.Index]<=all.To[b.Index]||all.From[b.Index+half]<=all.To[b.Index+half]))shared.Add(all);
             }
             if(shared.Count>0)ranges=shared;
+            // Near the equator tall joined sheets can be squeezed between
+            // two separately valid modules. Keep the modules three rows
+            // inside their reach (rounding, trimming and a manual offset).
+            // Retry the full ranges before adding space between modules.
+            RowRanges inset=null;
+            if(zone.Middle){
+                var r=ranges[0];
+                inset=new RowRanges{Band=r.Band,From=(int[])r.From.Clone(),To=(int[])r.To.Clone()};
+                foreach(var b in blocks)for(int way=0;way<2;way++){
+                    int k=b.Index+way*half;
+                    int keep=Math.Min(3,(r.To[k]-r.From[k])/2);
+                    if(keep<1)continue;
+                    inset.From[k]+=keep;inset.To[k]-=keep;
+                }
+            }
+            BlueprintData centred=null;
+            int centredTrials=0;
             int moves=Math.Max(200,Math.Min(60*n*n,40000/n));
             // Far from the equator the cells are narrow. Where no plan fits,
             // leave one more column between the modules.
-            for(int spare=0;spare<2;spare++){
+            // Try a one-row buffer before filling the ring. A very tall
+            // module or a full sheet can still use every available row.
+            bool buffer=!zone.Middle&&rows==zone.Rows&&blocks.All(b=>b.SourcePage.dragBoxSize_y<=rows-2)
+                &&blocks.Sum(b=>(double)b.Area)<=(rows-2)*longest;
+            for(int pass=buffer||inset!=null?-1:0;pass<2;pass++){
+                int spare=Math.Max(0,pass),height=pass<0&&buffer?rows-2:rows;
+                var search=pass<0&&inset!=null?new List<RowRanges>{inset}:ranges;
                 var set=spare==0?blocks:blocks.Select(b=>Print(b.SourcePage,b.Index,stock,spare)).ToArray();
-                foreach(var r in ranges)foreach(var plan in Layout.CentreTries(set,zone,r.Band,r.From,r.To,rows,longest,moves,stop).Take(16)){
+                foreach(var r in search)foreach(var plan in Layout.CentreTries(set,zone,r.Band,r.From,r.To,height,longest,moves,stop).Take(16)){
                     if(stop())throw new OperationCanceledException();
                     try{
                         int groups;
@@ -475,12 +498,16 @@ namespace FactoryCompass {
                         // The way between two modules is known only now.
                         TowerTrips.Fit(page.buildings,stock.Facilities);
                         var sheet=RoundTripModule(page,false,stock.Inlets);
-                        if(LatitudeFit.Fits(sheet,zone))return sheet;
+                        var finalFit=new LatitudeFit(sheet,false,zone.Segments);
+                        if(!finalFit.Fits(zone))continue;
+                        if(finalFit.HasMargin(zone))return sheet;
+                        if(centred==null)centred=sheet;
+                        if(++centredTrials>=4)return centred;
                     }catch(InvalidDataException){}
                      catch(InvalidOperationException){}
                 }
             }
-            return null;
+            return centred;
         }
     }
 }

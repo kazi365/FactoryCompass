@@ -3,6 +3,38 @@ using System;using System.Collections.Generic;using System.Globalization;using S
 public static partial class ChainTests {
     static string Setting(string name){return Environment.GetEnvironmentVariable(name)??"";}
     static double Setting(string name,double other){double v;return double.TryParse(Setting(name),NumberStyles.Float,CultureInfo.InvariantCulture,out v)?v:other;}
+    // The simulator has the game's assemblies but no planner. Carry the
+    // admissible lower rows with the sheet, bound to its export signature.
+    static void SaveRows(string path,string text,LatitudeZone zone){
+        var page=new BlueprintData();
+        if(page.FromBase64String(text)!=BlueprintDataIOError.OK)throw new InvalidDataException("sheet not readable");
+        var fit=new LatitudeFit(page,false,zone.Segments);
+        var rows=new List<string>{text.Substring(text.LastIndexOf('"')+1)};
+        // Keep every legal lower row. Try the centre of each band first,
+        // breaking half-row ties towards the equator on either hemisphere.
+        var bands=Latitude.Bands(zone.Segments).Where(b=>zone.Holds(b.Low)&&zone.Holds(b.High));
+        foreach(var band in bands.OrderBy(b=>b.High<0).ThenBy(b=>b.Near)){
+            int free=band.Rows-fit.Rows;
+            string label=Path.GetFileName(path)+" band "+band.Low+".."+band.High;
+            if(free<0)throw new InvalidDataException(label+" too tall: "+fit.Rows);
+            var sites=Enumerable.Range(band.Low,free+1)
+                .Select(r=>new{Row=r,Forward=fit.At(band,r),Back=fit.At(band,r,true),Offset=Math.Abs(2*(r-band.Low)-free)})
+                .Where(p=>p.Forward||p.Back).ToArray();
+            string span=sites.Length==0?"none":sites.First().Row+".."+sites.Last().Row;
+            // Count both headings at each distinct central row. Offset is
+            // twice the distance to the exact centre, also for negative rows.
+            int hits=sites.Where(p=>p.Offset<=1).Sum(p=>(p.Forward?1:0)+(p.Back?1:0));
+            int required=free%2==0?2:4;
+            Console.WriteLine("ROWS "+label+" starts "+sites.Length+" range "+span+
+                " yaw0 "+sites.Count(p=>p.Forward)+" yaw180 "+sites.Count(p=>p.Back)+" centre "+hits+"/"+required);
+            if(hits!=required)throw new InvalidDataException(label+" centre placements "+hits+"/"+required);
+            foreach(var p in sites.OrderBy(p=>p.Offset).ThenBy(p=>Math.Abs(2*p.Row+fit.Rows-1))){
+                if(p.Forward)rows.Add(p.Row+":0");
+                if(p.Back)rows.Add(p.Row+":180");
+            }
+        }
+        File.WriteAllLines(Path.ChangeExtension(path,".rows"),rows);
+    }
     public static void Sheets(string fixture,string order,string folder){
         var part=order.Split(',');int id=int.Parse(part[0]);double rate=double.Parse(part[1],CultureInfo.InvariantCulture);
         Stock basic;var recipes=Vanilla(fixture,out basic);var s=basic.Fresh();
@@ -20,7 +52,11 @@ public static partial class ChainTests {
         if(best==null||best.Pick==null){Console.WriteLine("PLAN none "+took+" s");return;}
         Directory.CreateDirectory(folder);foreach(var old in Directory.GetFiles(folder,"*.txt"))File.Delete(old);
         var pages=best.Pick.Layouts.Pages;int n=0;
-        foreach(var b in pages)File.WriteAllText(Path.Combine(folder,part[0]+"-"+part[1]+"-"+(++n).ToString("00")+".txt"),b.ToBase64String());
+        foreach(var b in pages){
+            string path=Path.Combine(folder,part[0]+"-"+part[1]+"-"+(++n).ToString("00")+".txt"),text=b.ToBase64String();
+            File.WriteAllText(path,text);
+            SaveRows(path,text,s.Zone??Latitude.Zones(Latitude.Stock)[0]);
+        }
         Console.WriteLine("PLAN "+n+" sheets "+best.Pick.Area+" cells "+best.Pick.Parts+" parts "+best.Pick.Power.ToString("0.0",CultureInfo.InvariantCulture)+" MW "+took+" s");
     }
 }

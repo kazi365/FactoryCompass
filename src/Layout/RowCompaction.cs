@@ -257,7 +257,23 @@ namespace FactoryCompass
             Func<BlueprintBuilding,int> lane=b=>TrackCoordinate(b,!horizontal);
             // Allow for body overhang at the edge of the blueprint.
             int min=parts.Min(axis),max=parts.Max(axis);
-            var grid=new TrackSpace(parts.Count,min-6,max+6,
+            // Only a repeated machine row needs its full longitudinal pitch.
+            // Isolated machines can interlock with adjacent tracks, and levels
+            // in the same stack must not count as neighbouring columns.
+            int overhang=6;
+            int[] margins=null;
+            if(horizontal&&s.Zone!=null&&!s.Zone.Middle){
+                margins=new int[parts.Count];
+                foreach(var row in parts.Where(b=>b.recipeId>0).GroupBy(b=>new{b.itemId,b.localOffset_y})){
+                    float start=row.First().localOffset_x;
+                    if(!row.Any(b=>b.localOffset_x!=start))continue;
+                    foreach(var b in row){
+                        margins[b.index]=ColumnPadding(b,0);
+                        overhang=Math.Max(overhang,margins[b.index]);
+                    }
+                }
+            }
+            var grid=new TrackSpace(parts.Count,min-overhang,max+overhang,
                 parts.Min(lane)-6,parts.Max(lane)+6);
             var previous=new BlueprintBuilding[parts.Count];
             var collapse=new int[parts.Count];
@@ -295,6 +311,7 @@ namespace FactoryCompass
                     // Preserve the native pitch of assemblers (four) and
                     // of larger machines. Smelters alone can abut at three.
                     int w=FixedPadding(b,horizontal),h=FixedPadding(b,!horizontal);
+                    if(margins!=null)w=Math.Max(w,margins[i]);
                     grid.Cover(i,axis(b)-w,axis(b)+w,lane(b)-h,lane(b)+h);
                     if(Tower(b.itemId))towers.Add(b);
                 }

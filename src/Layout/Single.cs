@@ -1001,6 +1001,15 @@ namespace FactoryCompass
             if (s.Narrow && blueprint.dragBoxSize_y > 156)
                 throw new InvalidOperationException("窄带仍跨纬线，请选择更多外接料或提高设备等级");
             string siteProblem = ChainSheets.SiteProblem(blueprint, s);
+            // A side belt can clear a long machine on a meridian but clip
+            // it on a parallel. Test the other axis before rejecting a line.
+            if (siteProblem != null && !one.Turned && fitsAcross && !s.IntegratedMall && blueprint.dragBoxSize_x <= 156)
+            {
+                TurnLine(blueprint);
+                one.Turned = true;
+                Validate(blueprint);
+                siteProblem = ChainSheets.SiteProblem(blueprint, s);
+            }
             if (siteProblem != null)
                 throw new SiteTooSmall(siteProblem);
         }

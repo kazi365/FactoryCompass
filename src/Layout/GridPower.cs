@@ -188,6 +188,12 @@ namespace FactoryCompass {
             if(IsLab(b)||id==GameIds.Fractionator)return 2;
             return b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
         }
+        static double CanopyExtent(int item){
+            double reach=0;
+            foreach(var box in Latitude.Body(item))
+                reach=Math.Max(reach,Math.Max(Math.Abs(box[0])+box[2],Math.Abs(box[1])+box[3]));
+            return reach;
+        }
         void GridPower(int generator=0,int reserveX=0,int reserveY=0,bool compactEnds=false,
             Func<BlueprintBuilding,bool> turnedBody=null){
             var targets=new List<float[]>();
@@ -256,7 +262,15 @@ namespace FactoryCompass {
                     // The satellite canopy is wider than the base, especially
                     // next to labs, chemical plants and particle colliders.
                     int h=px>1||turn&&py>1||id==GameIds.RecomposingAssembler||id==GameIds.NegentropySmelter?3:2;
-                    for(int i=x-px-h;i<=x+px+h;i++)for(int j=y-py-h;j<=y+py+h;j++)high.Add(GridKey(i,j));
+                    int hx=px+h,hy=py+h;
+                    if(scale.Zone&&Tower(id)){
+                        // The post can clear a station while the canopy clips
+                        // its upper body on the narrower side of the band.
+                        double gap=CanopyExtent(id)+CanopyExtent(GameIds.SatelliteSubstation)+.02;
+                        hx=Math.Max(hx,(int)Math.Floor(gap/(Latitude.Row*scale.NearX)));
+                        hy=Math.Max(hy,(int)Math.Floor(gap/(Latitude.Row*scale.NearY)));
+                    }
+                    for(int i=x-hx;i<=x+hx;i++)for(int j=y-hy;j<=y+hy;j++)high.Add(GridKey(i,j));
                 }
             }
             if(compactEnds){

@@ -474,6 +474,18 @@ namespace FactoryCompass {
         internal int SampledDirections {get;private set;}
         internal int FrontierCount {get;private set;}
 
+        // Candidate pages may still be folded, joined or replaced. Only
+        // label the two final sets the player can actually save or place.
+        static Action<AutoPlan,AutoPlan.Result> WithSiteNotes(Action<AutoPlan,AutoPlan.Result> publish){
+            return (model,result)=>{
+                if(result.Complete&&result.Pick!=null){
+                    result.Pick.DescribeSite(model.Stock);
+                    if(result.AlternativePages!=null)result.AlternativePages.DescribeSite(model.Stock);
+                }
+                publish(model,result);
+            };
+        }
+
         // This path is also used synchronously on the main thread. There is
         // no layout, serialization, discrete simulation or worker wait here.
         internal bool TryCached(Action<AutoPlan,AutoPlan.Result> publish){
@@ -481,7 +493,7 @@ namespace FactoryCompass {
             key=PlanKey.Capture(root,local,inside);
             var front=cache.Lookup(key,Axis(root.Stock.Weights),epoch);
             if(front==null)return false;
-            if(!front.Select(root.Stock,0,0,publish)){
+            if(!front.Select(root.Stock,0,0,WithSiteNotes(publish))){
                 cache.Clear();return false;
             }
             CacheHit=true;FrontierCount=front.Count;
@@ -490,11 +502,11 @@ namespace FactoryCompass {
 
         internal void Run(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             if(stop())return;
-            if(!root.Stock.Single){RunDirection(stop,publish,null);return;}
+            if(!root.Stock.Single){RunDirection(stop,WithSiteNotes(publish),null);return;}
             try{
                 if(TryCached(publish))return;
                 using(Layout.BeginRouting()){
-                    RunCold(stop,publish);
+                    RunCold(stop,WithSiteNotes(publish));
                 }
             }catch(OperationCanceledException){}
             catch(Exception ex){

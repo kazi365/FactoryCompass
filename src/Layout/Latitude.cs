@@ -44,6 +44,18 @@ namespace FactoryCompass {
             double line=2*Math.PI/(Segments*5);
             return Bands.Max(b=>(int)Math.Ceiling((2*half+.02)/(b.Narrowest*(1-deep*Math.Tan(b.Far*line)*line/Latitude.Row))));
         }
+        // Include off-centre pieces and the depth swept as neighbouring
+        // meridians converge. Use the same footprint when packing and trimming.
+        internal int BodyPitch(int item,bool sideways){
+            int x=sideways?1:0,y=1-x;
+            double left=double.MaxValue,right=double.MinValue,depth=0;
+            foreach(var b in Latitude.Body(item)){
+                left=Math.Min(left,b[x]-b[x+2]);
+                right=Math.Max(right,b[x]+b[x+2]);
+                depth=Math.Max(depth,Math.Abs(b[y])+b[y+2]);
+            }
+            return right>left?Cells((right-left)*.5,depth):0;
+        }
         internal int From {get{var b=Bands[0];return (int)Math.Round(b.Degrees(b.Near));}}
         internal int To {get{var b=Bands[Bands.Length-1];return (int)Math.Round(b.Degrees(b.Far));}}
         internal string Name {get{return From+"–"+To+"°";}}

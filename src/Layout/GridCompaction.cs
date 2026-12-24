@@ -296,6 +296,12 @@ namespace FactoryCompass
             return horizontal && Stock.Pools[0].Contains(b.itemId)?Math.Max(2,pad):pad;
         }
 
+        int ColumnPadding(BlueprintBuilding b,int minimum)
+        {
+            int pitch=s.Zone.BodyPitch(b.itemId,Math.Round(b.yaw/90)%2!=0);
+            return Math.Max(minimum,pitch/2);
+        }
+
         void ContractAxis(BlueprintBuilding[] incoming, bool[] pinned, bool[] removed, bool horizontal)
         {
             Func<BlueprintBuilding,float> coord = horizontal ?
@@ -330,6 +336,11 @@ namespace FactoryCompass
                     continue;
                 }
                 int pad = FixedPadding(b,horizontal);
+                // Whole-column deletion must preserve the latitude pitch.
+                // Do not inflate the optimistic shelf bound or bind adjacent
+                // tracks together: they can slide independently before fitting.
+                if(horizontal&&s.Zone!=null&&!s.Zone.Middle)
+                    pad=ColumnPadding(b,pad);
                 reserve(x - pad, x + pad);
                 if (Tower(b.itemId)) towers.Add(x);
             }

@@ -34,6 +34,55 @@ namespace FactoryCompass {
         internal static string SiteHint(BlueprintData bp,Stock s){
             return (s.Zone==null?ChainSheets.Latitude(bp.dragBoxSize_y)+"。":"")+TowerHint(bp,s);
         }
+        // The zone can contain several rings. Recommend one central ring,
+        // never a range across a change of grid. Both headings in the north
+        // also cover both in the south, since At mirrors the start on a turn.
+        internal static string RecommendedCentre(LatitudeFit fit,LatitudeZone zone){
+            var band=zone.Bands[(zone.Bands.Length-1)/2];
+            int free=band.Rows-fit.Rows;
+            int first=band.Low+free/2,last=band.Low+(free+1)/2;
+            if(!BothWays(fit,band,first)||!BothWays(fit,band,last))return null;
+            // Include one neighbouring snap on each side only if it works.
+            // This is a recommendation, not an exhaustive scan of every bid.
+            if(BothWays(fit,band,first-1))first--;
+            if(BothWays(fit,band,last+1))last++;
+            double half=(fit.Rows-1)*.5;
+            // Even-height drawings straddle a grid line. Their centre is
+            // half a cell from the equator even on the two innermost snaps.
+            double low=band.Middle?half-Math.Floor(half):first+half,high=last+half;
+            if(high==0)return "赤道";
+            string end=band.Degrees(high).ToString("0.###",System.Globalization.CultureInfo.InvariantCulture)+"°";
+            if(low==0)return "赤道至南北纬 "+end;
+            string start=band.Degrees(low).ToString("0.###",System.Globalization.CultureInfo.InvariantCulture);
+            return (band.Middle?"赤道两侧 ":"南北纬 ")+(low==high?"":start+"–")+end;
+        }
+        static bool BothWays(LatitudeFit fit,LatitudeBand band,int row){
+            return fit.At(band,row)&&fit.At(band,row,true);
+        }
+        // Only newly planned pages reach this point. Keep all operating
+        // instructions, replacing the provisional hint from the draft.
+        internal static void DescribeCentre(BlueprintData page,LatitudeZone zone,string centre){
+            if(centre==null)return;
+            const string prefix="图纸中心";
+            bool exact=page.dragBoxSize_y==zone.Rows;
+            string hint=prefix+(exact?"请对准":"建议放在")+centre.Replace("南北纬","北纬或南纬")+
+                (exact?"（本圈仅一行）":"")+"，不旋转或转 180°。";
+            string text=page.desc??"";
+            if(text.StartsWith(hint,StringComparison.Ordinal))return;
+            if(text.StartsWith(prefix,StringComparison.Ordinal)){
+                const string endNote="，不旋转或转 180°。";
+                int stop=text.IndexOf(endNote,StringComparison.Ordinal);
+                if(stop>=0)text=text.Substring(stop+endNote.Length);
+            }
+            text=text.Replace("按南北纬 "+zone.Name+" 排布。","").Replace(EquatorAdvice+"。","");
+            // A compacted page can still carry the original height estimate.
+            int i=text.IndexOf("赤道带 · 中心 ±",StringComparison.Ordinal);
+            if(i>=0){
+                int end=text.IndexOf("°。",i,StringComparison.Ordinal);
+                if(end>=0)text=text.Remove(i,end+2-i);
+            }
+            page.desc=hint+text.Replace("中低纬可试放，中心约 38°。","").Replace("跨纬线风险高，建议拆分。","");
+        }
         sealed class TowerLane {
             public BlueprintBuilding End,Station;
             public int Material,Order,Origin,Slot,Target,Face;

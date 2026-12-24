@@ -31,7 +31,33 @@ namespace FactoryCompass {
         // have no row there where all of its plants and towers are far enough
         // apart, or a belt may pass too close to a tower on every row.
         static bool HasPlace(BlueprintData bp,Stock s){return LatitudeFit.Fits(bp,SheetZone(s));}
-        sealed class Place {internal int Zone,Segments;internal BlueprintBuilding[][] Parts;internal bool Found;}
+        sealed class Place {
+            internal readonly LatitudeZone Zone;
+            readonly BlueprintBuilding[][] parts;
+            readonly int[] widths,heights;
+            internal readonly string[] Centres;
+            internal readonly bool Found;
+            internal Place(List<BlueprintData> pages,LatitudeZone zone){
+                Zone=zone;
+                parts=pages.Select(bp=>bp.buildings).ToArray();
+                widths=pages.Select(bp=>bp.dragBoxSize_x).ToArray();
+                heights=pages.Select(bp=>bp.dragBoxSize_y).ToArray();
+                Centres=new string[pages.Count];
+                for(int i=0;i<pages.Count;i++){
+                    if(heights[i]>zone.Rows)return;
+                    var fit=new LatitudeFit(pages[i],false,zone.Segments);
+                    if(!fit.Fits(zone))return;
+                    Centres[i]=Layout.RecommendedCentre(fit,zone);
+                }
+                Found=true;
+            }
+            internal bool Matches(List<BlueprintData> pages,LatitudeZone zone){
+                if(Zone!=zone||pages.Count!=parts.Length)return false;
+                for(int i=0;i<parts.Length;i++)
+                    if(parts[i]!=pages[i].buildings||widths[i]!=pages[i].dragBoxSize_x||heights[i]!=pages[i].dragBoxSize_y)return false;
+                return true;
+            }
+        }
         Place place;
         // Finished sheets are judged again whenever the player moves a weight
         // or starts to build. Measuring a large one on the ground takes a few
@@ -40,10 +66,18 @@ namespace FactoryCompass {
             var pages=Layouts.Pages;
             if(!pages.All(bp=>WithinLimits(bp,s)))return false;
             var zone=SheetZone(s);var known=place;
-            if(known==null||known.Zone!=zone.Index||known.Segments!=zone.Segments||!known.Parts.SequenceEqual(pages.Select(bp=>bp.buildings)))
-                place=known=new Place{Zone=zone.Index,Segments=zone.Segments,Parts=pages.Select(bp=>bp.buildings).ToArray(),
-                    Found=pages.All(bp=>HasPlace(bp,s))};
+            if(known==null||!known.Matches(pages,zone))place=known=new Place(pages,zone);
             return known.Found;
+        }
+        internal void DescribeSite(Stock stock){
+            if(!FitsSite(stock))return;
+            var known=place;
+            for(int i=0;i<Layouts.Pages.Count;i++)Layout.DescribeCentre(Layouts.Pages[i],known.Zone,known.Centres[i]);
+        }
+        internal string SuggestedCentre(int index){
+            var known=place;
+            if(known==null||!known.Found||!known.Matches(Layouts.Pages,known.Zone))return null;
+            return known.Centres[index];
         }
         // A page exports only the part of each stage not consumed on this page.
         // Preserve the global recipes, including explicit secondary products.

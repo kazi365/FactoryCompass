@@ -25,6 +25,11 @@ namespace FactoryCompass {
             internal double Fill;
         }
         static readonly int[] densePitch={4,3,6,7,9,6};
+        int DensePitch(Need stage){
+            int kind=stage.Kind,pitch=densePitch[kind];
+            if(s.Zone==null||s.Zone.Middle)return pitch;
+            return Math.Max(pitch,s.Zone.BodyPitch(stage.Machines[0].FixedMachine,kind==5));
+        }
         static int DenseNorth(int kind){return PadY(kind);}
         static int DenseSouth(int kind){return kind==3?2:PadY(kind);}
         static int DenseSockets(int kind){return kind==3?4:3;}
@@ -119,7 +124,7 @@ namespace FactoryCompass {
         internal List<DenseForm> DenseForms(SupplyChain plan){
             SelectLineBelt();
             var stage=plan.Steps.Single();var f=stage.Recipe;
-            int kind=stage.Kind,pitch=densePitch[kind],arm=s.Fresh().Take(Stock.Arms),count=stage.Machines.Count;
+            int kind=stage.Kind,pitch=DensePitch(stage),arm=s.Fresh().Take(Stock.Arms),count=stage.Machines.Count;
             int levels=kind==2?ArmTransport.LabHeight(s,stage,plan.Data.Machines[f.Type].First(m=>m.Id==stage.Machines[0].FixedMachine)):1;
             int stacks=(count+levels-1)/levels,lanes=f.In.Length+f.Out.Length;
             bool lateral=kind==2&&lanes==7;
@@ -217,7 +222,7 @@ namespace FactoryCompass {
             one=set;SelectLineBelt();
             var stage=plan.Steps.Single();
             var f=stage.Recipe;
-            int kind=stage.Kind,pitch=densePitch[kind],arm=s.Fresh().Take(Stock.Arms);
+            int kind=stage.Kind,pitch=DensePitch(stage),arm=s.Fresh().Take(Stock.Arms);
             var band=new Band{N=stage};
             var jobs=stage.Machines.ToList();
             int levels=kind==2?ArmTransport.LabHeight(s,stage,plan.Data.Machines[f.Type].First(m=>m.Id==jobs[0].FixedMachine)):1;
@@ -289,7 +294,10 @@ namespace FactoryCompass {
                 placed+=count;
             }
             var docks=new[]{new List<TowerLane>(),new List<TowerLane>()};
-            int far=units.Max(r=>r.Count==0?0:(int)r.Last().localOffset_x)+(kind==2?3:2);
+            // Keep the extra clearance at the end of the row too, where
+            // the tower bank can otherwise clip the last machine.
+            int margin=pitch-densePitch[kind];
+            int far=units.Max(r=>r.Count==0?0:(int)r.Last().localOffset_x)+(kind==2?3:2)+margin;
             if(lateral){
                 double rate=cycles*stacks*stage.Gain*f.Amount(stage.Id);
                 if(rate>bandwidth*ArmTransport.Layers(s,arm)+1e-6)throw new InvalidOperationException("单条带运力不足");
@@ -316,7 +324,7 @@ namespace FactoryCompass {
                         rate+=lane.PerMachine*under.Count*taps.Lower.Count(v=>v==j)/taps.Lower.Count(v=>v>=0&&items[v]==lane);
                     }
                     if(ends.Count==0)continue;
-                    int start=east?far:-2,last=east?ends.Min(e=>(int)Math.Round(e.X)):ends.Max(e=>(int)Math.Round(e.X));
+                    int start=east?far:-2-margin,last=east?ends.Min(e=>(int)Math.Round(e.X)):ends.Max(e=>(int)Math.Round(e.X));
                     int step=start<last?1:-1;
                     if(rate*peak>bandwidth*(lane.Out?ArmTransport.Layers(s,arm):Math.Max(1,s.StationStack))+1e-6)
                         throw new InvalidOperationException("单条带运力不足");

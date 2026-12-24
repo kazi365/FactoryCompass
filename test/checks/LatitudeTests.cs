@@ -50,6 +50,19 @@ public static partial class ChainTests {
         var s=basic.Fresh();s.Zone=null;s.SiteHeight=0;s.Limit=0;
         A(ChainSheets.FitsPage(page(90),s),"plants 90 rows apart have a place");
         A(!ChainSheets.FitsPage(page(111),s),"plants 111 rows apart have none");
+        // Do not confuse a good snap near one edge with a drawing suitable
+        // for the whole zone. These pairs have the same seven-cell pitch.
+        foreach(int index in new[]{0,1}){
+            var zone=Latitude.Zones(200)[index];
+            var band=zone.Bands[0];
+            var edge=page(index==0?114:28);
+            edge.buildings=edge.buildings.Skip(2).ToArray();
+            edge.dragBoxSize_y=index==0?121:45;
+            for(int i=0;i<edge.buildings.Length;i++)edge.buildings[i].index=i;
+            var fit=new LatitudeFit(edge);
+            A(fit.At(band,band.Low),"edge snap available in "+zone.Name);
+            A(!fit.Fits(zone),"edge-only drawing accepted in "+zone.Name);
+        }
         s.IntegratedMall=true;A(!ChainSheets.FitsPage(page(111),s),"shops near the equator are measured too");
     }
     // The same page as the game shows it after so many quarter turns.
@@ -194,6 +207,52 @@ public static partial class ChainTests {
         t.Mode=mode==3?2:1;t.ShopBoundary=mode==0?0:mode==1?1:2;t.Dock=mode>=4?mode-3:0;
         return new ShopPlanner(p,t,k=>k,Basket(ids),1,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).ChooseBus(()=>false);
     }
+    // A search may find a different row or turn the sheet over. Also check the
+    // requested centre directly, including both ways of rounding a half row.
+    static int CheckCentres(BlueprintData source,LatitudeZone zone,string name){
+        var page=RoundTrip(source);
+        Layout.ValidatePowerClearance(page);
+        var fit=new LatitudeFit(page,false,zone.Segments);
+        var back=Turned(page,2);
+        int places=0;
+        foreach(var north in zone.Bands){
+            var south=Latitude.Bands(zone.Segments).Single(b=>b.Low==-north.High);
+            foreach(var band in new[]{north,south}){
+                int room=band.Rows-fit.Rows;
+                A(room>=0,name+" taller than "+zone.Name);
+                foreach(int row in new[]{band.Low+room/2,band.Low+(room+1)/2}.Distinct())
+                foreach(bool flip in new[]{false,true}){
+                    string where=name+" row "+row+" yaw "+(flip?180:0);
+                    CheckPlace((flip?back:page).buildings,row,2*Math.PI/band.Around,where);
+                    A(fit.At(band,row,flip),"centre rejected at "+where);
+                    places++;
+                }
+            }
+        }
+        return places;
+    }
+    // Use the panel search with late research and automatic station stacking,
+    // as in flow/plan/Sheets.cs. Keep the control order independent of the first.
+    static void LateCentres(string fixture,LatitudeZone zone,int product,int rate,bool single){
+        Stock basic;var recipes=Vanilla(fixture,out basic);var s=basic.Fresh();
+        s.Zone=zone;s.SiteHeight=zone.Rows;
+        s.LabDepth=15;s.StationStack=s.StackInput=s.StackOutput=4;s.LegacyStack=6;
+        s.AutoStationStack=true;s.Facilities=new FacilityProfile(78.4,200,warpDrive:true);
+        var task=new AutoPlan{Recipes=recipes,Product=product,PerMinute=rate,Stock=s,
+            Family=i=>i,Outside=new HashSet<int>{1120,1121,1208}};
+        AutoPlan.Result best=null;
+        new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
+            ()=>false,(m,r)=>{if(r.Complete)best=r;});
+        string name="late "+product+" "+rate+" in "+zone.Name;
+        A(best!=null&&best.Pick!=null,name+" has no complete plan");
+        var pick=best.Pick;
+        A(AutoPlan.Safe(pick.Trial)&&pick.Trial.Rate[product]>=rate-1e-6,name+" misses its goal");
+        var pages=pick.Layouts.Pages;
+        A(pages.Count>0&&(!single||pages.Count==1),name+" unexpected page count "+pages.Count);
+        int places=0;
+        for(int i=0;i<pages.Count;i++)places+=CheckCentres(pages[i],zone,name+" page "+(i+1));
+        Console.WriteLine(name+" checked "+pages.Count+" pages at "+places+" centre placements");
+    }
     public static string Latitudes(string fixture,int index){
         System.Threading.Thread.CurrentThread.CurrentCulture=System.Globalization.CultureInfo.InvariantCulture;
         ZoneTable();LiveSizes();
@@ -231,6 +290,10 @@ public static partial class ChainTests {
             new PowerPlant(3,1209,300,new PowerPlant.Sun())}){
             rich.Dock=dock;plant.Build(rich);
             CheckZonePages(plant.Sheets.Select(t=>t.Data).ToList(),rich,"plant "+plant.Plant.Building+" station "+dock,ref power,ref places);
+        }
+        if(index==1){
+            LateCentres(fixture,zone,6004,1000,true);
+            LateCentres(fixture,zone,6003,120,false);
         }
         return "Latitude PASS "+zone.Name+": "+lines+" line pages, "+shops+" shops, "+power+" power pages on "+places+" places, "+
             after/1000+" + "+(later-after)/1000+" + "+(timer.ElapsedMilliseconds-later)/1000+" s";

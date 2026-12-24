@@ -25,17 +25,55 @@ public static partial class Scene {
         Directory.CreateDirectory(to);Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));var w=new World((int)Env("SIM_CARRY",200),(float)Env("SIM_SPEED",78.4)/8f,(int)Env("SIM_STACK",4));var t=Stopwatch.StartNew();
         var files=Directory.GetFiles(sheets,"*.txt").OrderBy(f=>f,StringComparer.Ordinal).ToArray();if(files.Length==0)throw new Exception("no sheets in "+Path.GetFileName(sheets));
         var first=Path.GetFileNameWithoutExtension(files[0]).Split('-');int product=int.Parse(first[0]);double goal=double.Parse(first[1],CultureInfo.InvariantCulture);
-        var used=new List<(int r,int c,int w,int h)>();int row=(int)Env("SIM_ROW",-76),top=(int)Env("SIM_ROWTOP",row),column=10,parts=0;
-        foreach(var f in files){
-            // next to the last sheet; when the ring is full, the next free band north, then the same in the south
-            string text=File.ReadAllText(f).Trim(),why="no room";var b=BlueprintData.CreateNew(text);int wide=b.dragBoxSize_x,high=b.dragBoxSize_y;
-            foreach(int r in Enumerable.Range(row,top-row+1).Concat(Enumerable.Range(row,top-row+1).Select(x=>-x-high)).Where(x=>row>0||x==row)){
-                int ring=(int)Math.Round(2*Math.PI/BlueprintUtils.GetLongitudeRadPerGrid((r+high/2f)*BlueprintUtils.GetLatitudeRadPerGrid(200),200));
-                var side=used.Where(u=>u.r<r+high+2&&r<u.r+u.h+2).ToList();int c=side.Count==0?column:side.Max(u=>u.c+u.w)+3;if(c+wide-(side.Count==0?c:side.Min(u=>u.c))>ring-3)continue;
-                why=w.Try(text,r,c);if(why==null){used.Add((r,c,wide,high));break;}
+        int row;bool limitRows=int.TryParse(Environment.GetEnvironmentVariable("SIM_ROW"),out row);
+        int top=(int)Env("SIM_ROWTOP",row),parts=0;
+        var sheetsToPlace=files.Select(f=>{
+            string text=File.ReadAllText(f).Trim();var bp=BlueprintData.CreateNew(text);
+            if(bp==null||!bp.isValid)throw new InvalidDataException("bad sheet "+f);
+            string[] limits=File.ReadAllLines(Path.ChangeExtension(f,".rows"));
+            if(limits.Length==0||limits[0]!=text.Substring(text.LastIndexOf('"')+1))throw new InvalidDataException("wrong latitude data for "+f);
+            var rows=limits.Skip(1).Select(v=>v.Split(':')).GroupBy(v=>int.Parse(v[0],CultureInfo.InvariantCulture),
+                v=>{if(v.Length!=2||v[1]!="0"&&v[1]!="180")throw new InvalidDataException("bad orientation for "+f);return v[1]=="180";}).ToArray();
+            return new{bp,rows};
+        }).ToArray();
+        // Check all sheets before committing any of them. An early placement
+        // may leave no room for a later sheet on a neighbouring ring.
+        var used=new List<(int r,int c,int w,int h,bool flip)>();
+        string why="no room";int deepest=0,tries=0;
+        bool Fit(int i){
+            if(i==files.Length)return true;
+            if(i>deepest){deepest=i;why="no room";}
+            var s=sheetsToPlace[i];int wide=s.bp.dragBoxSize_x,high=s.bp.dragBoxSize_y;
+            // SIM_ROW can narrow the planner's list, never bypass it.
+            foreach(var site in s.rows){
+                int r=site.Key;
+                int requested=row>0&&r<0?-(r+high-1):r;
+                if(limitRows&&(requested<row||requested>top))continue;
+                int ring=(int)Math.Round(2*Math.PI/BlueprintUtils.GetLongitudeRadPerGrid((r+(high-1)/2f)*BlueprintUtils.GetLatitudeRadPerGrid(200),200));
+                var side=used.Where(u=>u.r<r+high+2&&r<u.r+u.h+2).ToList();
+                int c=side.Count==0?10:side.Max(u=>u.c+u.w)+3;
+                if(c+wide-(side.Count==0?c:side.Min(u=>u.c))>ring-3)continue;
+                foreach(bool flip in site){
+                    if(++tries>4096){why="placement search limit";return false;}
+                    string error=w.Preview(s.bp,r,c,flip);
+                    if(error!=null){if(i==deepest)why=error;continue;}
+                    used.Add((r,c,wide,high,flip));
+                    if(Fit(i+1))return true;
+                    used.RemoveAt(i);
+                    if(tries>4096)return false;
+                    break; // the other orientation occupies the same rectangle
+                }
             }
-            if(why!=null){Save(Path.Combine(to,"result.json"),new{ok=false,product,goal,why=Path.GetFileName(f)+": "+why});Console.WriteLine("does not fit: "+Path.GetFileName(f)+" "+why);return;}
-            parts+=w.Count;
+            return false;
+        }
+        if(!Fit(0)){
+            why=Path.GetFileName(files[deepest])+": "+why;
+            Save(Path.Combine(to,"result.json"),new{ok=false,product,goal,why});Console.WriteLine("does not fit: "+why);return;
+        }
+        for(int i=0;i<used.Count;i++){
+            var u=used[i];
+            Console.WriteLine($"placing {Path.GetFileName(files[i])} row {u.r} column {u.c} yaw {(u.flip?180:0)}");
+            w.Place(sheetsToPlace[i].bp,u.r,u.c,u.flip);parts+=w.Count;
         }
         // cut the round planet open in the middle of its widest empty strip, so no sheet is torn apart on the drawing
         var lngs=Enumerable.Range(1,w.F.entityCursor-1).Where(i=>w.F.entityPool[i].id==i).Select(i=>Math.Atan2(w.F.entityPool[i].pos.x,-w.F.entityPool[i].pos.z)).OrderBy(x=>x).ToArray();double strip=0;

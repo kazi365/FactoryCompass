@@ -45,15 +45,22 @@ public partial class World {
     // belts the plan marks as inlet or outlet: item, rate, belt
     public List<(int item,int rate,int belt)> In=new(),Out=new();
     public int Width,Height;
-    public string Try(string text,int row,int column){try{Place(text,row,column);return null;}catch(Exception e)when(e.Message.StartsWith("part ")){return e.Message;}}
-    public int[] Place(string text,int row,int column){
-        var b=BlueprintData.CreateNew(text);if(b==null||!b.isValid)throw new Exception("blueprint not readable");
+    // A half turn anchors at the last column and row of the occupied rectangle.
+    public string Preview(BlueprintData b,int row,int column,bool flip){
         Width=b.dragBoxSize_x;Height=b.dragBoxSize_y;Bp=null;Count=BlueprintUtils.InitBuildPreviewByBPData(b,ref Bp,1);
+        if(Count!=b.buildings.Length||Count==0)return "preview count mismatch";
+        float yaw=flip?180f:0f;
+        if(flip){row+=Height-1;column+=Width-1;}
         float lat=row*BlueprintUtils.GetLatitudeRadPerGrid(200),lng=column*BlueprintUtils.GetLongitudeRadPerGrid(lat,200);
         var dots=new[]{BlueprintUtils.GetDir(lng,lat)*200.2f};var cond=new IntVector4[64];var box=new BPGratBox[64];
-        BlueprintUtils.GenerateAreaGratBoxByBPData(b,box,cond,dots,1,0,200);
-        byte[] reform=null;BlueprintUtils.RefreshBuildPreview(F.planet,b,Bp,ref reform,false,dots,1,cond,0,false,200);
-        for(int i=0;i<Count;i++)if(Bp[i].condition!=EBuildCondition.Ok)throw new Exception("part "+i+" "+Bp[i].condition);
+        BlueprintUtils.GenerateAreaGratBoxByBPData(b,box,cond,dots,1,yaw,200);
+        byte[] reform=null;BlueprintUtils.RefreshBuildPreview(F.planet,b,Bp,ref reform,false,dots,1,cond,yaw,false,200);
+        for(int i=0;i<Count;i++)if(Bp[i].condition!=EBuildCondition.Ok)return "part "+i+" "+Bp[i].condition;
+        return null;
+    }
+    public int[] Place(BlueprintData b,int row,int column,bool flip){
+        string why=Preview(b,row,column,flip);
+        if(why!=null)throw new InvalidDataException(why);
         for(int i=0;i<Count;i++){
             var q=Bp[i];
             if(q.isConnNode)q.lrot=Maths.SphericalRotation(q.lpos,0f);
