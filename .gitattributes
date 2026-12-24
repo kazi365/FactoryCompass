@@ -1,3 +1,5 @@
 # Distribution checks verify these license files byte for byte.
 /BepInEx-LICENSE.txt text eol=lf
 /public/notices/*.txt text eol=lf
+# cmd.exe needs Windows line ends whatever the local git settings are.
+*.cmd text eol=crlf

@@ -21,7 +21,7 @@
 
 在南北纬 29° 以外出的图，方案采用 FC14 格式。指定纬度的工作区清单采用第 3 版格式。两者均需 0.4.4 或更新版本打开。退回旧版前，请把「纬度」改回「跟随我的位置」，并点「保存蓝图」存好图纸。赤道附近的方案和游戏原生蓝图格式不变。
 
-[下载 v0.4.4](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.4) · [实机测试与供料条件](test/UiRefresh.md)
+[下载 v0.4.4](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.4) · [实机测试与供料条件](docs/UiRefresh.md)
 
 ## 0.4.3 · 建筑超市逐项混接与净空修复
 
@@ -31,7 +31,7 @@
 
 逐项指定入口的超市配置采用 FC13，需 0.4.3 或更新版本打开。旧配置仍可读取，游戏原生蓝图格式不变。
 
-[下载 v0.4.3](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.3) · [超市验收记录](test/UnifiedProduction.md)
+[下载 v0.4.3](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.3) · [超市验收记录](docs/UnifiedProduction.md)
 
 ## 0.4.2 · 设备定位与工厂诊断
 
@@ -40,7 +40,7 @@
 - **找空地**　当时新增的单独选址页，现已并入「建造」。
 - **面板尺寸**　首页、诊断、查找物品、选产品、选建筑和蓝图库使用相同大小的窗口。
 
-[定位与诊断复测记录](test/FactoryLocator.md)
+[定位与诊断复测记录](docs/FactoryLocator.md)
 
 ## 工作台使用指南
 
@@ -66,17 +66,17 @@
 
 左栏可完整显示四行。合成路线右上的进料菜单显示实际使用的带头、配送箱或物流塔，与左侧供料预设同步。产线和超市都可以逐项指定入口。如果独立生产使图纸放弃了足以满足需求的本星供应，合成路线会给出「设为外供」按钮。
 
-开发分支的超市右栏已与产线共用「按等级」「配方树」和「本星产能」面板。点材料定位，点右侧「自制 / 外供」调整来源，点 ⇄ 更换配方。按等级批量操作只作用于可调整的中间品。点「合计」查看全店进料，成品箱补货按件/批显示，本星产能按每分钟比较。
+超市右栏与产线共用「按等级」「配方树」和「本星产能」面板。点材料定位，点右侧「自制 / 外供」调整来源，点 ⇄ 更换配方。按等级批量操作只作用于可调整的中间品。点「合计」查看全店进料，成品箱补货按件/批显示，本星产能按每分钟比较。
 
 在超市右栏点原料旁的「自动」可选择自动、传送带、配送箱或物流塔。「自动」表示跟随预设。需要店内生产时，选「自制」或点「×」。直采原料和需要专用产线的材料会提示限制。逐项指定的入口优先于整体预设，可从预设菜单清除。混接的配送箱按同星 30 米估算运力。物流塔每店最多六座。逐项指定的超市配置使用 FC13，旧版插件无法打开，原生蓝图格式不变。
 
 用左侧「清单」保存或读取目标和公共设置，路径为 `BepInEx/config/FactoryCompass/Production.fcw`。保存会更新这一份本机清单，读取会替换当前工作区。新版清单可以读取第一步的旧文件，缺少配方的物品会跳过并提示。逐项进料和配方请随实际图纸保存。
 
-本版也包含[紧凑矩阵布局](test/MatrixEngine.md)和[玩家场景修复](test/OfflinePlayerChecks.md)。最终采用紧凑矩阵的产线方案（包括「自动」选中的）使用 FC12 格式，需 v0.4.1 或更高版本打开。原生蓝图格式不变，退回旧版前请先点「保存蓝图」。
+本版也包含[紧凑矩阵布局](docs/MatrixEngine.md)和[玩家场景修复](docs/OfflinePlayerChecks.md)。最终采用紧凑矩阵的产线方案（包括「自动」选中的）使用 FC12 格式，需 v0.4.1 或更高版本打开。原生蓝图格式不变，退回旧版前请先点「保存蓝图」。
 
-开发分支还统一了全部页面的层次、用词和按钮位置，见[界面规则与实机清单](test/UiRefresh.md)。
+全部页面的层次、用词和按钮位置已经统一，见[界面规则与实机清单](docs/UiRefresh.md)。
 
-[统一工作台测试记录](test/UnifiedProduction.md)
+[统一工作台测试记录](docs/UnifiedProduction.md)
 
 ## 0.3.8 · 逐项进料、少塔合页与长图折行
 
@@ -91,13 +91,13 @@
 
 - **产线规划和建筑超市**　在右侧「合成路线」点材料旁的「配方」，可直接为中间品选择工艺。例如规划制造台 Mk.III 时，展开粒子宽带，给碳纳米管选用刺笋结晶配方。如果上一级材料已外接，先点名称改为自制。
 - **硅石来源**　默认直接采集。点硅石旁的「来源」可改用石矿冶炼。无增产时，每分钟生产 100 个高纯硅块需要 200 个硅石或 2,000 个石矿。
-- **超市补货**　两个工序争用高纯硅块时，规划器会比较分路冶炼方案。件数上限较低时，建议把耗硅量大的货架分开生成。[用料、首件时间与件数限制](test/Benchmark.md#v037-子配方与硅石来源)
+- **超市补货**　两个工序争用高纯硅块时，规划器会比较分路冶炼方案。件数上限较低时，建议把耗硅量大的货架分开生成。[用料、首件时间与件数限制](docs/Benchmark.md#v037-子配方与硅石来源)
 
 更新后请重新生成蓝图。本版可打开旧方案。指定了子配方的超市方案采用 FC10 格式，v0.3.6 无法打开这类新配置。已保存的原生蓝图和已建工厂保持原样。
 
 ## 0.3.6 · 超市首件提速与逐项进料
 
-- **开局超市**　调整齿轮、磁铁和铁块的分配，让后排货架更早出货。八货架样例在原料充足的离线仿真中，从空带到每种至少一件由 675 秒缩短至 89 秒，整批补满由 1,243 秒缩短至 1,128 秒。图纸由 202 件增至 228 件，部分原先靠前的货架会晚一些出货。[供料条件与逐项结果](test/Benchmark.md#开局超市的首件与补满时间)
+- **开局超市**　调整齿轮、磁铁和铁块的分配，让后排货架更早出货。八货架样例在原料充足的离线仿真中，从空带到每种至少一件由 675 秒缩短至 89 秒，整批补满由 1,243 秒缩短至 1,128 秒。图纸由 202 件增至 228 件，部分原先靠前的货架会晚一些出货。[供料条件与逐项结果](docs/Benchmark.md#开局超市的首件与补满时间)
 - **自制与外接**　左侧「纯原矿」改为「原矿优先」。选好供料方式后，点右侧中间品名称或状态即可切换。支持原矿和零件混接，也能在图内安排单产物化工中间品。切换模式保留手选，点「恢复自动」可清除。生成后按「合计」里的数量供货。
 - **产线规划**　计算器会保留手选材料所需的工序。改进自动喷涂、共用带和物流塔模块布局，修复一级分拣器下反物质副产物出口堵塞的问题。
 
@@ -105,7 +105,7 @@
 
 ### 施工优先与候选详情
 
-在 F8 产线规划里点「施工优先」，可在达标图中优先减少拆页、外接带口和塔槽配置，兼顾走带、外料和物流。点「比较备选方案」可翻看非劣备选，对照当前图与备选的差值。有对应预设时，可直接切换并按当前库存和供料重新匹配。物流用电、配船和翘曲器消耗均为估算。原四档和自定义仍可使用，配置项 `Planning.Preset` 的 4 仍表示自定义，5 表示施工优先。详见[算法说明与复验](test/Refinements.md)。
+在 F8 产线规划里点「施工优先」，可在达标图中优先减少拆页、外接带口和塔槽配置，兼顾走带、外料和物流。点「比较备选方案」可翻看非劣备选，对照当前图与备选的差值。有对应预设时，可直接切换并按当前库存和供料重新匹配。物流用电、配船和翘曲器消耗均为估算。原四档和自定义仍可使用，配置项 `Planning.Preset` 的 4 仍表示自定义，5 表示施工优先。详见[算法说明与复验](docs/Refinements.md)。
 
 ## 0.3.5 · 两排共轨与按量供料
 
@@ -113,7 +113,7 @@
 - **外口与分页**　给进料、成品和副产物留出接带空间。优先保留达标的单页，相邻塔模块满足物流槽位和供料条件时合并。同侧多塔默认按宽纬间距布局。
 - **开局超市**　改进冷启动时铁块和中间品在多个货架间的分配。原料标注量需要真正送到各个带头，矿机供给不足时仍会待料。
 
-在五组共 840 项固定测试中，按标注量供料 6 小时的仿真达标数从 754 提升到 840。以均衡档导弹防御塔 6 个/分为例，整套占地 21 × 11 格，用 58 节地面传送带。落图前请核对场地、供电、进出料和物流运力。详见[共轨布局与供料验收](test/Benchmark.md#共轨布局与供料验收)。
+在五组共 840 项固定测试中，按标注量供料 6 小时的仿真达标数从 754 提升到 840。以均衡档导弹防御塔 6 个/分为例，整套占地 21 × 11 格，用 58 节地面传送带。落图前请核对场地、供电、进出料和物流运力。详见[共轨布局与供料验收](docs/Benchmark.md#共轨布局与供料验收)。
 
 更新后请重新生成图纸。已保存蓝图和已建工厂保持原样。
 
@@ -121,7 +121,7 @@
 
 小产线会尝试让相邻工序从侧面直连，或在两排机器间共用一条短带。长排可以折成两排。均衡档优先对齐，只有场地或件数吃紧、或选择高面积权重时才考虑错排。喷涂、分流、设备占位和分拣器跨距都会限制能压缩的空间。
 
-开局黄带黄爪、无塔、150 件上限下，电动机 6/分用 38 件，处理器 6/分用 26 件，蓝糖 90/分用 145 件。超市按货架需求配置上游设备。部分六件套在 150 件内需要外接零件，请核对图纸进料清单。详见[实测范围与对照方法](test/Benchmark.md#二维布局与货架补货对照)。
+开局黄带黄爪、无塔、150 件上限下，电动机 6/分用 38 件，处理器 6/分用 26 件，蓝糖 90/分用 145 件。超市按货架需求配置上游设备。部分六件套在 150 件内需要外接零件，请核对图纸进料清单。详见[实测范围与对照方法](docs/Benchmark.md#二维布局与货架补货对照)。
 
 在单张连续产线图纸预览中点「实供试算」，按原料合计或按带头填写每分钟实际到货量。可以同时限制多种原料，未填原料和喷涂用药按充足估算。查看预计实产与待料工序后，点「按这个产量重新规划」才会调整目标。矿机与本星产耗只能辅助估算，合流、分流后的实际到货量需要单独确认。
 
@@ -142,7 +142,7 @@
 - **资源盘点**。在产线规划的「本星产能」里查看本星、已探测行星或星系汇总。可对照净需求、估算在采、剩余储量和未覆盖矿点。点刷新更新快照。
 - **蓝图库**。选图后点「批量替换设备档位」，逐类选档或套用科技、背包配置，预览缺件后另存副本或复制。本工具不覆盖原图，不自动建造，不写入玩家存档。
 
-[原型参数、测试步骤和估算口径](test/PowerAndMonitoring.md)记录发电公式、18 个设备模型及原生粘贴预检范围。
+[原型参数、测试步骤和估算口径](docs/PowerAndMonitoring.md)记录发电公式、18 个设备模型及原生粘贴预检范围。
 
 ## 0.3.1 · 多目标规划与物流估算
 
@@ -158,7 +158,7 @@
 
 物流运输机按单程约 314 米估算。星际运输船按 5 和 10 光年估算，每次满载往返消耗 2 个翘曲器。双模式槽按各模式分别承运全量估算，请按实际分工调整。带口流量超过额定运力 90%、未预留翘曲器槽或超出泊位时会显示提醒。主菜单假设曲速已解锁，存档内使用实际科技。
 
-已完成离线模拟和隔离沙盒原生放置预检，实际通电产量仍需在存档中验证。测试和局限见 [回归说明](test/Benchmark.md) 与 [原生预检](test/NativePreflight.md)。
+已完成离线模拟和隔离沙盒原生放置预检，实际通电产量仍需在存档中验证。测试和局限见 [回归说明](docs/Benchmark.md) 与 [原生预检](docs/NativePreflight.md)。
 
 ## 已发布版本下载（含国内高速镜像）
 
@@ -244,37 +244,21 @@
 
 ## 测试与打包
 
-离线检查需要 **PowerShell 7**（`pwsh.exe`）、Windows .NET Framework 4 的 C# 编译器和本地游戏的 `DSPGAME_Data/Managed`。构建和存档补丁检查使用 BepInEx 5 自带的 HarmonyX（`BepInEx/core/0Harmony.dll`）。下面的命令从仓库根目录运行，将 `$game` 换成本机游戏路径。每项使用独立的 PowerShell 7 进程，避免测试程序集重名。
+| 目录 | 内容 |
+| --- | --- |
+| [test/flow](test/flow/README.md) | 一键测试和网页测试台。编译、检查、出图，再用游戏自己的代码模拟产线 |
+| [test/checks](test/README.md) | 各项离线检查，也可以单独运行 |
+| [test/tools](test/README.md) | 版本对照、导出原版数据、游戏内预检 |
+| [docs](docs/README.md) | 实机核验清单、设计说明和各版本的验收记录 |
+| [AGENTS.md](AGENTS.md) | 给 AI 代理的开发须知，改代码前先读 |
 
-```powershell
-$game = 'C:\Program Files (x86)\Steam\steamapps\common\Dyson Sphere Program'
-pwsh -NoProfile -File .\build.ps1 -GameRoot $game -Public
-pwsh -NoProfile -File .\test\DiagnosticClosedLoopChecks.ps1 -GameRoot $game
-pwsh -NoProfile -File .\test\ShopSaveHookChecks.ps1 -GameRoot $game
-pwsh -NoProfile -File .\test\LineMeterChecks.ps1 -GameRoot $game
-pwsh -NoProfile -File .\test\UiChecks.ps1
-pwsh -NoProfile -File .\test\ShopWorkbenchChecks.ps1
-pwsh -NoProfile -File .\test\ShopRouteLevelChecks.ps1 -GameRoot $game
-pwsh -NoProfile -File .\test\ProductionWorkspaceChecks.ps1
-pwsh -NoProfile -File .\test\SiteSearchChecks.ps1 -GameRoot $game
-# $fixture 为本机原版配方 TSV 快照的路径，与 Benchmark.ps1 的参数相同
-pwsh -NoProfile -File .\test\DualTargetChecks.ps1 -GameRoot $game -Fixture $fixture
-pwsh -NoProfile -File .\test\ShopEquipmentChecks.ps1 -GameRoot $game -Fixture $fixture
-pwsh -NoProfile -File .\test\ShopPortChecks.ps1 -GameRoot $game -Fixture $fixture
-pwsh -NoProfile -File .\test\LatitudeChecks.ps1 -GameRoot $game -Fixture $fixture
-pwsh -NoProfile -File .\test\ParallelChecks.ps1 -GameRoot $game -Fixture $fixture
-pwsh -NoProfile -File .\test\ShopCombinationChecks.ps1 -GameRoot $game -Fixture $fixture -Mixed -SixHourProbe -Report "$env:TEMP\shop-combinations.tsv"
-```
+双击 `test/flow/run.cmd`，在打开的网页上点「快速测试」或「完整测试」。需要的软件和游戏数据见 [test/flow](test/flow/README.md#需要什么)。测试不会启动游戏，也不会改动游戏里的插件。
 
-[定位与诊断验收记录](test/FactoryLocator.md)列出分项结果和实机场景。诊断测试用游戏组件、事件与临时站点文件验证建造生命周期、跨存档、分群、周期采样、缺货和堵塞条件。UI 规则检查验证入口和重绘边界。以上命令不会启动游戏或安装插件。实际蓝图拖放、多座超市切换、存读档、抵达异星后的标记、界面排版与超大存档的帧耗需在游戏中复核。
-
-[原版基准与复现方法](test/Benchmark.md)覆盖 151 个产物及 17 个压力用例。0.3.0、0.3.1 和 0.3.2 在全解锁条件下的均衡、省地省件、省电、省原矿和手动五组均为 168/168，另有 8/8 无塔单页通过。0.3.2 隔离沙盒原生粘贴预检通过 72/72，含发电 48 张、升降级 2 张、回归 22 张。0.3.1 测试产线的六组权重切换命中 126/126，重排最大耗时 0.660 ms。以上为离线模拟结果，游戏内实际吞吐仍受供料、供电和运输条件影响。
-
-使用 PowerShell 7。将游戏目录传给 `test/verify.ps1` 和 `test/ReviewChecks.ps1` 的 `-GameRoot` 参数。前者检查规划和布局，后者用模拟设备计数及配方数据检查验收、产能、耗药、接线和更新清单。编译普通公开版后可运行 `test/UpdateFileChecks.ps1`，在临时目录测试更新重试和备份，不会操作游戏中的插件。
+画面、手感和帧率仍要进游戏确认，按 [docs/UiRefresh.md](docs/UiRefresh.md) 的清单逐条核验。发版前还要在装了 BepInEx 的电脑上单独跑 `test/checks/ShopSaveHookChecks.ps1 -GameRoot <游戏目录>`。
 
 打包脚本需要 Python 3、原版 BepInEx 5.4.23.5 Windows x64 压缩包及原版 Doorstop 4.5.0 源码包。将 `BepInEx_win_x64_5.4.23.5.zip` 放在仓库根目录，解压到 `loader/`。将 `UnityDoorstop-4.5.0.zip` 放在 `public/notices/`，可从现有一体包的 `BepInEx/third_party/` 中提取。脚本会校验原始文件的 SHA-256。
 
-运行 `package-public.ps1 -GameRoot <游戏目录>` 生成两个手动安装包和一个独立的 Thunderstore 包，运行 `package-public.ps1 -CheckOnly` 复核。`python test/PublicArchiveChecks.py` 会验证手动版混入管理器包等情况能被拒绝。
+运行 `package-public.ps1 -GameRoot <游戏目录>` 生成两个手动安装包和一个独立的 Thunderstore 包，运行 `package-public.ps1 -CheckOnly` 复核。`python test/tools/PublicArchiveChecks.py` 会验证手动版混入管理器包等情况能被拒绝。
 
 ## 隐私、兼容性与许可
 

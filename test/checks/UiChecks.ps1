@@ -1,0 +1,118 @@
+# Run separately from the unchanged production and blueprint regression suite.
+# Requires PowerShell 7 with its bundled Roslyn runtime. Never launches DSP.
+param([string]$Source=(Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'src'))
+$ErrorActionPreference = 'Stop'
+# Windows PowerShell can parse this BOM-encoded file but does not ship Roslyn.
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    $pwsh = (Get-Command pwsh.exe -CommandType Application -ErrorAction Stop).Source
+    & $pwsh -NoProfile -File $PSCommandPath -Source $Source
+    if ($LASTEXITCODE) { throw "UI verification failed ($LASTEXITCODE)" }
+    return
+}
+$geometry = @{
+    Label=2..6; Center=2..6; Right=2..6; Title=2..6
+    Icon=2..4; MapIcon=2..4; ButtonAt=2..5; Box=2..5
+    Border=1..4; Round=1..4; Tile=1..4; Stroke=1..4
+    Options=1..4; TabStrip=1..4; Grid=2..5; Rows=2..5
+    PaintPlan=2..5; InputBox=0..3; Arrow=1..2; CompactSearch=1..4
+    HintOn=@(); Tick=1..2; Hero=1..4; Pager=3..5
+    ChoiceRow=@(2,6); SpanControl=@(1); Metric=@(0); PartsMetric=@(0)
+}
+. (Join-Path $PSScriptRoot 'ResolveSources.ps1')
+$files = (Get-FactorySources -Source $Source).Files
+$issues = [System.Collections.Generic.List[string]]::new()
+$coordinates = 0
+$all = foreach ($file in $files) {
+    $code = [IO.File]::ReadAllText($file.FullName)
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code)
+    foreach($d in $tree.GetDiagnostics()) { if($d.Severity -eq 'Error') { $issues.Add($d.ToString()) } }
+    foreach ($node in $tree.GetRoot().DescendantNodes()) {
+        if ($node -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) { continue }
+        $name = $node.Expression.ToString()
+        if (!$geometry.ContainsKey($name)) { continue }
+        foreach ($index in $geometry[$name]) {
+            if ($node.ArgumentList.Arguments.Count -le $index) { continue }
+            $arg = $node.ArgumentList.Arguments[$index]
+            $coordinates++
+            if ($arg.ToString() -match '\bGameIds\s*\.') {
+                $line = 1+$arg.GetLocation().GetLineSpan().StartLinePosition.Line
+                $issues.Add("$($file.Name) line $line, $name argument $index uses an item for geometry")
+            }
+        }
+    }
+    $code
+}
+$text = $all -join [Environment]::NewLine
+$members = [regex]::Match($text,'enum Page\s*\{([^}]+)\}').Groups[1].Value
+$pages = @(($members -split ',') | ForEach-Object { $_.Trim() })
+if ($pages.Count -ne 23) { $issues.Add("Unexpected page count $($pages.Count)") }
+foreach ($page in $pages) {
+    if ($page -eq 'Calc' -and $text.Contains('page=row.Inventory?Page.Goals:Page.Calc;')) { continue }
+    if ($page -ne 'Home' -and $text -notmatch "\b(?:Go|OpenTask)\(Page\.$page\b") { $issues.Add("Missing entry $page") }
+}
+foreach ($ref in [regex]::Matches($text,'\bPage\.(\w+)')) {
+    if ($ref.Groups[1].Value -notin $pages) { $issues.Add("Residual reference $ref") }
+}
+if ($text -match 'LineDrawer|\bTuning\s*\(|计算设置') { $issues.Add('Retired settings or drawer found') }
+if (!$text.Contains('new[]{"合成路线","本星产能"}') -or !$text.Contains('new[]{"图纸预览","物流与布局"}')) { $issues.Add('Unexpected planning tabs') }
+if (!$text.Contains('workspace.HasPair?new[]{"产线 · 图纸预览","物流与布局"}') -or !$text.Contains('workspace.HasPair?"超市 · 一体图"')) { $issues.Add('Missing paired workbench titles') }
+if ($text -notmatch 'KeyCode\.Escape\)\)\s*\{\s*VFInput\.UseEscape\(\);\s*Back\(\)') { $issues.Add('Escape no longer uses Back') }
+foreach ($tab in '图纸预览','物流与布局','工厂诊断','星球供需','施工验收','科技建议') {
+    if (!$text.Contains('"' + $tab + '"')) { $issues.Add("Missing panel $tab") }
+}
+foreach ($removed in '补库存','持续生产','批量设置','返回选料','返回物料','工序与检查','比较方案','方案对比','试运行','布局偏好','保产量','省材料','深度优选','CalcPriority','Page.ComparePlans','配方与物料','常规配方','生产方式','外接推荐','一键外接余量充足的材料','RecipeSelector(','MaterialTab','FeedComparison','PlanTab.Materials','Page.Machines','Page.Basket','SetCount(','点 − / + 调台数') {
+    if ($text.Contains($removed)) { $issues.Add("Retired manual planning control found $removed") }
+}
+foreach ($required in 'Go(Page.Power)','Go(Page.Upgrade)','配电方案','规划补电','(ray?"透镜":"燃料")','Go(Page.Facilities)','LogisticsDetail.Facilities','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowCandidate)','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
+    if (!$text.Contains($required)) { $issues.Add("Missing automatic planning result $required") }
+}
+$shop = [IO.File]::ReadAllText((Join-Path $Source 'UI/ShopWorkbench.cs'))
+$shop += [IO.File]::ReadAllText((Join-Path $Source 'UI/ProductionControls.cs'))
+if ($text.Contains('PlanningTabs(')) { $issues.Add('Separate planning tabs reintroduced') }
+foreach ($required in 'ShopShelves();','ShopPreview();','ShopRoute();','添加物品','批量选建筑','仅用于按产量目标','供料预设','按库存','按产量','production-targets','全部自动','ChoiceRow(WorkFamilies','ChoiceRow("传送带"','ChoiceRow("分拣器"','放大查看','进料明细','功耗与配船','材料明细','预计备齐','保存蓝图') {
+    if (!$shop.Contains($required)) { $issues.Add("Missing shop workbench control $required") }
+}
+if ($text.Contains('看一体图  →')) { $issues.Add('Shop preview requires an extra step') }
+foreach ($entry in 'DashboardCard(0,"生产规划"','DashboardCard(1,"工厂诊断"','DashboardCard(2,"查找物品"',
+        'ProductionControls(theoretical)','ProductionControls(null)','workspace.Accepts(ready.Ticket)','workspace.Accepts(pendingTicket)','ScanBudget.Step(ref samplingSupply,deadline)','"定位超市"','"自己选位置"','BuildTick();','BarTick();','if(TryBeginJob())BuildJob();','"返回重点"','"查看全部  ›"',
+        'Go(Page.Locate)','FactoryLocations.Current(site)','LocationTick();','PlanetFactory.onFactoryBuildEntity-=SiteComplete;') {
+    if (!$text.Contains($entry)) { $issues.Add("Missing workspace or location action $entry") }
+}
+# A second click on the page switch must never hit the resample button.
+foreach ($entry in 'DiagnosticActions("查看全部  ›",true)','DiagnosticActions("返回重点",false)',
+        'ButtonAt(body,caption,23,516,147,45','ButtonAt(body,"重新采样",180,516,121,45',
+        'ui.inventoryWindow!=null&&ui.inventoryWindow.active') {
+    if (!$text.Contains($entry)) { $issues.Add("Missing diagnosis or marker guard $entry") }
+}
+# Guard the redraw path, including the globe. Selection and sampling own
+# the cached arrays. Neither scrolling nor changing a marker re-reads pools.
+$views = 'PriorityView','LocationView','LocationRows','ShopLocationView','Globe','GalaxyPage'
+$seen = @()
+foreach ($file in $files | Where-Object { $_.BaseName -in 'DiagnosticSummary','LocationView','ShopLocationView','SiteGlobe','PlanetReport' }) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName))
+    foreach ($method in $tree.GetRoot().DescendantNodes()) {
+        if ($method -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { continue }
+        $name = $method.Identifier.ValueText
+        if ($name -notin $views) { continue }
+        $seen += $name
+        if ($method.ToString() -match 'DiagnosticPriority\.Rank|FactoryLocations\.(Read|Scan)|\.\w+Pool\b|\.ReadContext\(|\.Sample\(') {
+            $issues.Add("Pool scan or new ranking during $name redraw")
+        }
+        if ($name -eq 'PriorityView' -and [regex]::Matches($method.ToString(),'查看全部').Count -ne 1) {
+            $issues.Add('Keep a single show-all action')
+        }
+    }
+}
+foreach ($view in $views) { if ($view -notin $seen) { $issues.Add("Missing draw path $view") } }
+foreach ($entry in 'else if(page==Page.Structure)StructurePage();','"看结构图"','OpenStructure(id);else ToProduct(id)','SiteTries(plan,run.Wet)','SelectShelf(stock.Item)','定位超市中心','跨星导航至超市','"缺货   ›"','ChooseShop',
+        'GroupTitle(g)','Fill(row,Color.clear)','"展开"','"收起明细"','"近 1 分钟 "','需求槽 · 慎取',
+        '也跟着停工，先补','出料口堵住了','估计少产','issue.Affected','ScanBudget.Deadline()',
+        'ScanBudget.Step(ref locating,deadline)','ScanBudget.Step(ref worldRead,deadline)',
+        'ScanBudget.Step(ref diagnosticSample,deadline)','ScanBudget.Step(ref inventoryRead,deadline)',
+        'ScanBudget.Step(ref reading,deadline)','ScanBudget.Step(ref shopRead,deadline)',
+        'WatchPlacement(pendingShelves)','WatchSavedShop(e)','page==Page.Locate&&!locatingShops',
+        'PlanSpec.Parse(job.Spec).Orders.Keys.ToArray():shelves','WatchPlacement(run.Shelves)','distance/GalaxyData.LY') {
+    if (!$text.Contains($entry)) { $issues.Add("Missing location or diagnosis behavior $entry") }
+}
+if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
+"UI checks OK. $($files.Count) source files, $coordinates geometry arguments, $($pages.Count) pages."

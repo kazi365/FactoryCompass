@@ -50,7 +50,7 @@
 
 ## 验收
 
-- `test/ProductionWorkspaceChecks.ps1` 编译会话适配器及实际选品、返回、补产回调，使用离线宿主检查清单、科技变化、过期结果、配置兼容和返回路径。
-- `test/DualTargetChecks.ps1` 用实际配方分别生成产线和超市，检查外供开关、缓存、供料、到货与箱内目标。详见[双目标实测记录](../test/UnifiedProduction.md)。
-- `test/ShopWorkbenchChecks.ps1` 核对两档屏幕的控件几何、选择回调、库存编辑和设备设置。`test/UiChecks.ps1` 检查入口、渲染和分帧读取规则。运行方法见 [README](../README.md#测试与打包)。
+- `test/checks/ProductionWorkspaceChecks.ps1` 编译会话适配器及实际选品、返回、补产回调，使用离线宿主检查清单、科技变化、过期结果、配置兼容和返回路径。
+- `test/checks/DualTargetChecks.ps1` 用实际配方分别生成产线和超市，检查外供开关、缓存、供料、到货与箱内目标。详见[双目标实测记录](UnifiedProduction.md)。
+- `test/checks/ShopWorkbenchChecks.ps1` 核对两档屏幕的控件几何、选择回调、库存编辑和设备设置。`test/checks/UiChecks.ps1` 检查入口、渲染和分帧读取规则。运行方法见 [README](../README.md#测试与打包)。
 - 游戏内核对鼠标点选、滚动、键盘焦点和 Esc，宽窄屏文字、跨星导航和科技变化，选中成品的高亮，以及两种目标各自的蓝图粘贴、建造事件和站点归属。离线控件测试不渲染 Unity。

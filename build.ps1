@@ -35,7 +35,7 @@ $refs += '/reference:' + (Join-Path $BepInExCore 'BepInEx.dll')
 $harmony = Join-Path $BepInExCore '0Harmony.dll'
 if (!(Test-Path -LiteralPath $harmony)) { throw "HarmonyX (0Harmony.dll) not found in $BepInExCore." }
 $refs += '/reference:' + $harmony
-. (Join-Path $PSScriptRoot 'test\ResolveSources.ps1')
+. (Join-Path $PSScriptRoot 'test\checks\ResolveSources.ps1')
 $src = (Get-FactorySources).Files.FullName
 
 $extraArgs = @()

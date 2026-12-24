@@ -1,0 +1,121 @@
+"""What the flow runs: the checks of this repository and the orders that are planned and simulated."""
+
+# name, script, arguments. {out} is a folder of the run, {game} and {fixture} are the game files.
+G = ['-GameRoot', '{game}']
+F = G + ['-Fixture', '{fixture}']
+
+# short ones, for the quick run
+QUICK = [
+    ('Ui', 'UiChecks', []),
+    ('ShopWorkbench', 'ShopWorkbenchChecks', []),
+    ('ProductionWorkspace', 'ProductionWorkspaceChecks', []),
+    ('Catalog', 'CatalogChecks', []),
+    ('verify-mall', 'verify', G + ['-Only', 'MallTests.Run']),
+    ('verify-bus', 'verify', G + ['-Only', 'BusTests.Run']),
+    ('verify-courier', 'verify', G + ['-Only', 'ChainTests.CourierTests']),
+    ('SiteSearch', 'SiteSearchChecks', G),
+    ('Review', 'ReviewChecks', G),
+    ('DiagnosticClosedLoop', 'DiagnosticClosedLoopChecks', G),
+    ('LineMeter', 'LineMeterChecks', G),
+    ('ResourceSurvey', 'ResourceSurveyChecks', G),
+    ('ShopRouteLevel', 'ShopRouteLevelChecks', G),
+    ('UpdateFile', 'UpdateFileChecks', []),
+    ('BlueprintUpgrade', 'BlueprintUpgradeChecks', F),
+    ('PowerPlant', 'PowerPlantChecks', F),
+    ('DualTarget', 'DualTargetChecks', F),
+    ('SpecialSupply', 'SpecialSupplyChecks', F),
+    ('Geometry', 'GeometryChecks', F),
+    ('Optimization-search', 'OptimizationChecks', F + ['-Only', 'ChainTests.SearchOptionChecks']),
+    ('Optimization-facility', 'OptimizationChecks', F + ['-Only', 'ChainTests.FacilityChecks']),
+]
+
+LONG = [
+    ('verify-upgrade', 'verify', G + ['-Only', 'ChainTests.UpgradeTests']),
+    ('verify-chain', 'verify', G + ['-Only', 'ChainTests.Run']),
+    ('verify-network', 'verify', G + ['-Only', 'ChainTests.NetworkTests']),
+    ('SorterCapacity-regular-InGame', 'SorterCapacityChecks', F + ['-RegularTechnology', '-Inventory', 'InGame', '-OutputDirectory', '{out}/sorter-r-in']),
+    ('SorterCapacity-InGame', 'SorterCapacityChecks', F + ['-Inventory', 'InGame', '-OutputDirectory', '{out}/sorter-in']),
+    ('SorterCapacity-regular-Offline', 'SorterCapacityChecks', F + ['-RegularTechnology', '-Inventory', 'Offline', '-OutputDirectory', '{out}/sorter-r-off']),
+    ('SorterCapacity-Offline', 'SorterCapacityChecks', F + ['-Inventory', 'Offline', '-OutputDirectory', '{out}/sorter-off']),
+    ('EarlySupply', 'EarlySupplyChecks', F),
+    ('ModuleSupply', 'ModuleSupplyChecks', F),
+    ('StarterShop', 'StarterShopChecks', F + ['-Blueprints', '{out}/starter']),
+    ('Optimization-plans', 'OptimizationChecks', F + ['-Only', 'ChainTests.OptimizationChecks']),
+    ('Optimization-scale', 'OptimizationChecks', F + ['-Only', 'ChainTests.ScaleChecks']),
+    ('Parallel', 'ParallelChecks', F),
+    ('Inlet', 'InletChecks', F),
+    ('ProcessMerge-partial', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-partial', '-Inventory', 'Partial']),
+    ('ProcessMerge-depth-4', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-4', '-Depths', '4', '-Limits', '-1']),
+    ('ProcessMerge-depth-5', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-5', '-Depths', '5', '-Limits', '-1']),
+    ('ProcessMerge-depth-6', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-6', '-Depths', '6', '-Limits', '-1']),
+    ('ProcessMerge-Normal', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-n', '-Technology', 'Normal']),
+    ('ProcessMerge-Fog', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-f', '-Technology', 'Fog']),
+    ('ProcessMerge-pinned', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-p', '-Technology', 'Pinned']),
+    ('ProcessMerge-low', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-l', '-Technology', 'Fog', '-Inventory', 'Offline', '-Depths', '3', '-Limits', '-1']),
+    ('ShopCombination', 'ShopCombinationChecks', F + ['-Mixed', '-SixHourProbe', '-Report', '{out}/shops.tsv']),
+    ('Latitude-1', 'LatitudeChecks', F + ['-Zone', '1']),
+    ('Latitude-2', 'LatitudeChecks', F + ['-Zone', '2']),
+    ('Latitude-3', 'LatitudeChecks', F + ['-Zone', '3']),
+    ('SharedFeed', 'SharedFeedChecks', F + ['-OutputDirectory', '{out}/sharedfeed']),
+    ('Topology', 'TopologyChecks', F + ['-Output', '{out}/topology']),
+    ('Steel', 'SteelChecks', F),
+    ('ShopPort', 'ShopPortChecks', F),
+    ('Matrix', 'MatrixChecks', F),
+    ('ShopEquipment', 'ShopEquipmentChecks', F + ['-Blueprints', '{out}/shop']),
+    ('StarterMatrix', 'StarterMatrixChecks', F),
+]
+
+# measures times: runs beside the others first, and once more by itself when that failed
+ALONE = [('Optimization-cache', 'OptimizationChecks', F + ['-Only', 'ChainTests.CacheChecks'])]
+
+EARLY = {'SIM_CARRY': '25', 'SIM_SPEED': '8', 'SIM_STACK': '1'}
+LATE = {'FC_LATE': '1'}
+ROWS = {1: {'FC_ZONE': '1', 'SIM_ROW': '81', 'SIM_ROWTOP': '129'}, 2: {'FC_ZONE': '2', 'SIM_ROW': '131', 'SIM_ROWTOP': '179'}}
+ZONES = {0: '0–29°', 1: '29–47°', 2: '47–65°'}
+
+
+def order(name, item, rate, late, zone=0, drone=None, minutes=60, whole=False):
+    env = dict(LATE if late else EARLY)
+    env.update(ROWS.get(zone, {}))
+    if drone:
+        env['SIM_CARRY'] = str(drone)
+    return {'id': name, 'item': item, 'rate': rate, 'late': late, 'zone': zone, 'minutes': minutes, 'whole': whole, 'env': env}
+
+
+# id, item, per minute, late research, latitude zone, goods per drone
+QUICK_ORDERS = [
+    order('blue-120', 6001, 120, False),
+    order('red-60', 6002, 60, False),
+    order('yellow-120', 6003, 120, False),
+    order('purple-120', 6004, 120, False),
+    order('green-60', 6005, 60, False),
+]
+LONG_ORDERS = [
+    order('white-60', 6006, 60, True, minutes=180, whole=True),  # reaches its goal, then falls behind after two hours
+    order('white-1000', 6006, 1000, True),
+    order('green-1000', 6005, 1000, True),
+    order('purple-1000', 6004, 1000, True),
+    order('yellow-1000', 6003, 1000, True),
+    order('chip-60', 1305, 60, True),
+    order('rocket-60', 1503, 60, True),
+    order('purple-1000-z1', 6004, 1000, True, 1, 100),
+    order('green-1000-z1', 6005, 1000, True, 1, 100),
+    order('purple-1000-z2', 6004, 1000, True, 2, 100),
+]
+
+# how the page calls them
+TITLES = {
+    'source': '取代码', 'engine': '模拟引擎', 'plugin': '整个插件', 'planner': '出图程序', 'simulator': '模拟程序',
+    'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
+    'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'ResourceSurvey': '本星矿产',
+    'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget': '双产物',
+    'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
+    'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'EarlySupply': '前期供料', 'ModuleSupply': '物流塔供料',
+    'StarterShop': '前期超市', 'Parallel': '并行出图', 'Inlet': '指定入口', 'ShopCombination': '超市组合', 'SharedFeed': '共用进料', 'Topology': '连线',
+    'Steel': '钢材', 'ShopPort': '超市入口', 'Matrix': '矩阵', 'ShopEquipment': '超市设备', 'StarterMatrix': '前期矩阵',
+    'SorterCapacity-Offline': '分拣器运力 1', 'SorterCapacity-InGame': '分拣器运力 2', 'SorterCapacity-regular-Offline': '分拣器运力 3', 'SorterCapacity-regular-InGame': '分拣器运力 4',
+    'ProcessMerge-partial': '工序合并 1', 'ProcessMerge-depth-4': '工序合并 2', 'ProcessMerge-depth-5': '工序合并 3', 'ProcessMerge-depth-6': '工序合并 4',
+    'ProcessMerge-Normal': '工序合并 5', 'ProcessMerge-Fog': '工序合并 6', 'ProcessMerge-pinned': '工序合并 7', 'ProcessMerge-low': '工序合并 8',
+    'Latitude-1': '纬度 29–47°', 'Latitude-2': '纬度 47–65°', 'Latitude-3': '纬度 65–76°',
+}
+ITEMS = {6001: '蓝糖', 6002: '红糖', 6003: '黄糖', 6004: '紫糖', 6005: '绿糖', 6006: '白糖', 1305: '量子芯片', 1503: '小型运载火箭'}

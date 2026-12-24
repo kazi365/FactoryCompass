@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FactoryCompass 测试台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Ccircle cx='14' cy='14' r='11' fill='none' stroke='%234cd4e8' stroke-width='2.5'/%3E%3Cpath d='M18.5 9.5 16 16l-6.500 2.500L12 12z' fill='%23f5b95e'/%3E%3C/svg%3E">
+<style>/*STYLE*/</style>
+<header><div class="bar">
+  <svg class="logo" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="11.500" fill="none" stroke="#4cd4e8" stroke-width="2"/><ellipse cx="14" cy="14" rx="11.500" ry="4.500" fill="none" stroke="#4cd4e8" stroke-opacity=".35" transform="rotate(-28 14 14)"/><path d="M18.800 9.200 16 16l-6.800 2.800L12 12z" fill="#f5b95e"/></svg>
+  <span class="name">FactoryCompass 测试台</span><span class="chip" id="version" hidden></span><span class="chip" id="mode" hidden></span><span class="chip known" id="off" hidden>测试程序已关闭，这是最后的结果</span><span class="grow"></span>
+  <span id="controls"><select id="ref" aria-label="测试哪份代码"><option value="">当前文件</option><option value="origin/main">GitHub 上的 main</option></select>
+  <button class="main" id="quick">快速测试</button><button id="full">完整测试</button><button id="stop" hidden>停止</button></span>
+</div></header>
+<main>
+  <section class="empty" id="empty" hidden>
+    <div><b>快速测试</b><p>编译、基本检查和五张小单，一两分钟。每次改完代码跑这个。</p><button class="main" onclick="quick.click()">开始</button></div>
+    <div><b>完整测试</b><p>再加大单、高纬和三小时长跑，十几分钟。发版前跑一次。</p><button onclick="full.click()">开始</button></div>
+  </section>
+  <section id="run" hidden>
+    <div class="hero" id="hero">
+      <div class="ring"><svg viewBox="0 0 124 124" aria-hidden="true"><circle cx="62" cy="62" r="56" stroke="#1c3048"/><circle class="arc" id="arc" cx="62" cy="62" r="56" stroke-dasharray="351.9" stroke-dashoffset="351.9"/></svg><b id="share"></b></div>
+      <div><div class="big" id="head" aria-live="polite"></div><div class="facts" id="facts"></div><div class="stages" id="stages"></div></div>
+    </div>
+    <div class="now" id="now" hidden></div>
+    <div id="troubles"></div>
+    <section id="orderPart" hidden><h2>模拟产线 <small id="orderNote"></small></h2><div class="lines"><div class="orders" id="orders"></div><div class="detail" id="detail"></div></div></section>
+    <section id="checkPart" hidden><h2>检查 <small id="checkNote"></small></h2><div class="checks" id="checks"></div></section>
+  </section>
+  <section id="runPart" hidden><h2>最近几次</h2><div class="runs"><table id="runs"></table></div></section>
+</main>
+<div class="tip" id="tip" hidden></div>
+<dialog id="log"><div class="t"><b id="logName"></b><span class="grow"></span><button class="small" onclick="log.close()">关闭</button></div><pre id="logText"></pre></dialog>
+<script>
+const SAVED=/*SAVED*/null;
+/*PAGE*/
+</script>

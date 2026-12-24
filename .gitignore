@@ -18,3 +18,9 @@ installed.json
 __pycache__/
 BepInEx_win_x64_*.zip
 public/notices/UnityDoorstop-*.zip
+# Game files and exported game data never belong in this public repository.
+*.assets
+dsp-game-ref/
+GameData*/
+FactoryCompass-GameData-*.zip
+FactoryCompass-DSP-Verification*.pdf

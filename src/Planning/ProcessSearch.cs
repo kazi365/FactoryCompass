@@ -161,7 +161,7 @@ namespace FactoryCompass {
                 // The historical sample is a reproducible cost ceiling. Only
                 // that control uses the physical socket footprint. Rank new
                 // processes by the fitted excess over the Manual bill instead
-                // (test/SprayFit.py, 34 pairs, zero independent machine term).
+                // (test/tools/SprayFit.py, 34 pairs, zero independent machine term).
                 double extraArea=reference?4*sockets:23.602*sockets+52.571*sprayed;
                 double extraParts=reference?3*sockets:9.396*sockets+20.319*sprayed;
                 choices.Add(new Plant{Id=m.Id,MW=m.MW*n.Draw*count,

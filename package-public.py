@@ -62,13 +62,13 @@ def build(game):
     args = ["-GameRoot", game] if game else []
     pwsh("build.ps1", "-Public", *args)
     pwsh("build.ps1", "-Thunderstore", *args)
-    test = pwsh("test/verify.ps1", *args, capture=True)
+    test = pwsh("test/checks/verify.ps1", *args, capture=True)
     require(FINGERPRINT.encode() in test and b"80 combinations OK" in test, "Core regression mismatch")
     (ROOT/"build/public/verify.log").write_bytes(test)
     print("verify.ps1 OK. Eight normalized layouts and forecasts SHA256", FINGERPRINT)
-    pwsh("test/ReviewChecks.ps1", *args)
-    pwsh("test/UiChecks.ps1")
-    pwsh("test/CatalogChecks.ps1")
+    pwsh("test/checks/ReviewChecks.ps1", *args)
+    pwsh("test/checks/UiChecks.ps1")
+    pwsh("test/checks/CatalogChecks.ps1")
 
 def clean_name(name):
     parts = PurePosixPath(name).parts

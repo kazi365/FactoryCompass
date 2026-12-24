@@ -120,7 +120,7 @@ namespace FactoryCompass
             return result;
         }
 
-        // PortAudit's projection, including intermediate points on stretched
+        // The projection of the former PortAudit script, including intermediate points on stretched
         // belts. A tangent port at a boundary can also be reached from outside.
         internal static bool AccessibleEnds(BlueprintData page)
         {

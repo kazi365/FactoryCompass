@@ -1,0 +1,686 @@
+#!/usr/bin/env python3
+"""All offline tests in one command, with a page that shows them while they run.
+
+  python test/flow/flow.py                 open the page and start runs from there
+  python test/flow/flow.py quick           compile, the short checks and six orders simulated
+  python test/flow/flow.py full            every check and the large orders as well
+  python test/flow/flow.py quick --ref origin/main     test a commit instead of the working tree
+  python test/flow/flow.py full --only white-1000,Ui   only these jobs and what they need
+
+Needs the game's own files, which must never be put into this repository. See README.md beside this file.
+"""
+import argparse, ctypes, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request, webbrowser
+from pathlib import Path
+from types import SimpleNamespace
+
+import plan_list as plan
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+WORK = REPO / 'build' / 'flow'
+CORES = os.cpu_count() or 4
+QUIET = 0x08000000 | 0x00004000  # no window, below normal priority
+
+
+def find_game(given):
+    for p in [given, os.environ.get('DSP_GAME'), REPO.parent / 'dsp-game-ref']:
+        if p and (Path(p) / 'DSPGAME_Data/Managed/Assembly-CSharp.dll').exists():
+            return Path(p).resolve()
+    sys.exit('没有找到游戏文件：用 --game 指定含有 DSPGAME_Data/Managed 的目录，说明见 test/flow/README.md')
+
+
+def find_data(game):
+    for p in [os.environ.get('DSP_DATA'), game / 'GameData', game / 'GameData-v3', game / 'Sim/data']:
+        if p and (Path(p) / 'Items.json').exists() and (Path(p) / 'Models.json').exists():
+            return Path(p)
+    sys.exit('没有找到导出的游戏数据（Items.json、Models.json 等），说明见 test/flow/README.md')
+
+
+def find_pwsh():
+    for p in [os.environ.get('PWSH'), shutil.which('pwsh'), REPO.parent / 'tools/pwsh7/pwsh.exe']:
+        if p and Path(p).exists():
+            return str(p)
+    sys.exit('没有找到 PowerShell 7（pwsh），可以用环境变量 PWSH 指定')
+
+
+def free_gb():
+    class Status(ctypes.Structure):
+        _fields_ = [('size', ctypes.c_ulong), ('load', ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in ('total', 'free', 'pt', 'pf', 'vt', 'vf', 'ex')]
+    s = Status(); s.size = ctypes.sizeof(s)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+    return min(s.free, s.pf) / 2**30
+
+
+def git(*args, raw=False):
+    r = subprocess.run(['git', '-C', str(REPO), *args], capture_output=True, creationflags=QUIET)
+    if r.returncode:
+        raise RuntimeError('git ' + args[0] + ': ' + r.stderr.decode('utf-8', 'replace')[:300])
+    return r.stdout if raw else r.stdout.decode('utf-8', 'replace').strip()
+
+
+def put(path, data):
+    """Write only what changed, so that time stamps and the virus scanner stay quiet."""
+    if path.exists() and path.stat().st_size == len(data) and path.read_bytes() == data:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return True
+
+
+def tree_files(ref):
+    if ref:
+        with tarfile.open(fileobj=io.BytesIO(git('archive', '--format=tar', ref, raw=True))) as t:
+            return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+    names = [n for n in git('ls-files', '-z', '-c', '-o', '--exclude-standard').split('\0') if n and not n.startswith('test/flow/')]
+    return {n: (REPO / n).read_bytes() for n in names if (REPO / n).is_file()}
+
+
+def only_switch(text):
+    """Some scripts run several groups in a row. Give the copy -Only, so the groups can run side by side."""
+    text = re.sub(r'(?m)^param\(', "param([string]$Only='',", text, count=1)
+    text = re.sub(r'(?m)^(\s*)(\[(\w+Tests)\]::(\w+)\([^\r\n]*\))\s*$', r"\1if(!$Only -or $Only -eq '\3.\4'){\2}", text)
+    # own file names for every copy, and the same optimised code the plugin is built with
+    text = text.replace("'LayoutTests.dll'", '"LayoutTests-$PID.dll"').replace('"$name.exe"', '"$name-$PID.exe"')
+    return text if '/optimize+' in text else text.replace('/target:library', '/optimize+ /target:library')
+
+
+def sync_tree(ref):
+    tree = WORK / 'tree'
+    files = tree_files(ref)
+    for name in files:
+        if name.startswith('test/') and name.endswith(('/OptimizationChecks.ps1', '/verify.ps1')):
+            files[name] = only_switch(files[name].decode('utf-8-sig')).encode('utf-8-sig')
+    changed = sum(put(tree / n, d) for n, d in files.items())
+    gone = 0
+    for top in ('src', 'test', 'public'):
+        for p in (tree / top).rglob('*'):
+            if p.is_file() and p.relative_to(tree).as_posix() not in files:
+                p.unlink(); gone += 1
+    commit = git('rev-parse', '--short', ref or 'HEAD')
+    tag = git('tag', '--points-at', ref or 'HEAD').split()
+    commit = f'{tag[0]}（{commit}）' if tag else commit
+    dirty = not ref and any(not line.endswith(' test/flow/') for line in git('status', '--porcelain').splitlines())
+    return True, f'{commit}{" 加上未提交的改动" if dirty else ""}，{len(files)} 个文件，更新了 {changed + gone} 个'
+
+
+def digest(paths):
+    h = hashlib.sha256()
+    for p in paths:
+        h.update(p.name.encode()); h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+class Job:
+    """One step. `work` returns (ok, note); `needs` are the steps that must have passed before it."""
+    def __init__(self, id, group, title, work, needs=(), weight=1, alone=False, order=None):
+        self.id, self.group, self.title, self.work = id, group, title, work
+        self.needs, self.weight, self.alone, self.order = list(needs), weight, alone, order
+        self.status, self.note, self.begun, self.seconds = 'wait', '', None, None
+        self.solo = False  # an `alone` step that failed beside the others and gets a second, undisturbed try
+
+    def view(self, now, usual):
+        spent = self.seconds if self.seconds is not None else (now - self.begun if self.begun else 0)
+        return {'id': self.id, 'group': self.group, 'title': self.title, 'status': self.status, 'note': self.note,
+                'seconds': round(spent, 1), 'usual': usual.get(self.id), 'order': self.order}
+
+
+class Run:
+    """The jobs of one run. Starts what is ready as long as cores and memory are free."""
+    def __init__(self, tools, mode, ref='', only=()):
+        self.t, self.mode, self.ref = tools, mode, ref
+        self.id = time.strftime('%y%m%d-%H%M%S')
+        self.dir = WORK / 'runs' / self.id
+        (self.dir / 'log').mkdir(parents=True, exist_ok=True)
+        (self.dir / 'out').mkdir(exist_ok=True)
+        self.started, self.finished, self.version = time.time(), None, ''
+        self.stop, self.lock, self.wake = False, threading.Lock(), threading.Condition()
+        self.procs, self.orders, self.results = set(), {}, {}
+        self.usual = load(WORK / 'usual.json', {})
+        self.jobs = []
+        build(self, mode)
+        if only:
+            keep = {j.id for j in self.jobs if any(j.id == o or j.order == o for o in only)}
+            unknown = [o for o in only if not any(o in (j.id, j.order) for j in self.jobs)]
+            if unknown:
+                raise ValueError('没有这些步骤：' + ' '.join(unknown))
+            by = {j.id: j for j in self.jobs}
+            todo = list(keep)
+            while todo:
+                for n in by[todo.pop()].needs:
+                    if n not in keep:
+                        keep.add(n); todo.append(n)
+            self.jobs = [j for j in self.jobs if j.id in keep]
+            self.orders = {k: v for k, v in self.orders.items() if any(j.order == k for j in self.jobs)}
+
+    def command(self, job, args, env=None, limit=900):
+        """Run one program, keep its output in the log of the job. Returns (exit code, text)."""
+        log = self.dir / 'log' / (job.id + '.txt')
+        with open(log, 'ab') as f:
+            p = subprocess.Popen([str(a) for a in args], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 cwd=self.dir, env={**os.environ, 'DOTNET_gcConcurrent': '0', 'NO_COLOR': '1', **(env or {})}, creationflags=QUIET)
+            with self.lock:
+                self.procs.add(p)
+            try:
+                p.wait(limit)
+            except subprocess.TimeoutExpired:
+                kill(p)
+                f.write(f'\nstopped after {limit} s\n'.encode())
+            finally:
+                with self.lock:
+                    self.procs.discard(p)
+        return p.returncode, text_of(log)
+
+    def pwsh(self, job, script, *args, env=None, limit=900):
+        return self.command(job, [self.t.pwsh, '-NoProfile', '-NonInteractive', '-File', script, *args], env, limit)
+
+    def work(self, job):
+        try:
+            ok, note = job.work(job)
+        except Exception as e:
+            ok, note = False, f'{type(e).__name__}: {e}'
+        with self.wake:
+            if not ok and job.alone and not job.solo and not self.stop:
+                job.solo, job.status, job.begun, job.note = True, 'wait', None, '和别的一起跑时没过，最后单独再跑一次'
+                self.wake.notify_all()
+                return
+            job.seconds = time.time() - job.begun
+            job.status = 'stopped' if self.stop and not ok else 'ok' if ok else 'bad'
+            job.note = note
+            self.wake.notify_all()
+
+    def go(self):
+        busy = lambda: [j for j in self.jobs if j.status == 'run']
+        # how long everything takes that hangs on a job, itself included: the longest chain goes first
+        reach = {}
+        for j in reversed(self.jobs):
+            reach[j.id] = self.usual.get(j.id, 30) + max((reach.get(x.id, 0) for x in self.jobs if j.id in x.needs), default=0)
+        with self.wake:
+            while True:
+                state = {j.id: j.status for j in self.jobs}
+                waiting = [j for j in self.jobs if j.status == 'wait']
+                if self.stop:
+                    for j in waiting:
+                        j.status, j.note = 'skip', '已停止'
+                    waiting = []
+                for j in waiting:
+                    if any(state[n] in ('bad', 'skip', 'stopped') for n in j.needs):
+                        j.status, j.note = 'skip', '前一步没有通过'
+                ready = [j for j in waiting if j.status == 'wait' and all(state[n] == 'ok' for n in j.needs)]
+                # second tries come at the very end, by themselves
+                ready.sort(key=lambda j: (j.solo, j.group != '编译', -reach[j.id]))  # code that does not compile should show at once
+                for j in ready:
+                    now = busy()
+                    if j.solo and (now or len(waiting) > sum(x.solo for x in waiting)) or any(x.solo for x in now):
+                        continue
+                    if now and sum(x.weight for x in now) + j.weight > CORES - 2 or now and free_gb() < 1.5:
+                        continue
+                    j.status, j.begun = 'run', time.time()
+                    threading.Thread(target=self.work, args=(j,), daemon=True).start()
+                if not busy() and not any(j.status == 'wait' for j in self.jobs):
+                    break
+                self.wake.wait(1.0)
+        self.finished = time.time()
+        for j in self.jobs:
+            if j.status == 'ok':
+                self.usual[j.id] = round(j.seconds, 1)
+        save(WORK / 'usual.json', self.usual)
+        save(self.dir / 'summary.json', self.view())
+
+    def cancel(self):
+        self.stop = True
+        with self.lock:
+            for p in list(self.procs):
+                kill(p)
+        with self.wake:
+            self.wake.notify_all()
+
+    @property
+    def ok(self):
+        return all(j.status == 'ok' for j in self.jobs)
+
+    def view(self):
+        now = self.finished or time.time()
+        jobs = [j.view(now, self.usual) for j in self.jobs]
+        total = sum(self.usual.get(j.id, 20) for j in self.jobs)
+        done = sum(self.usual.get(j.id, 20) * (1 if j.status not in ('wait', 'run') else min(.95, (now - j.begun) / max(1, self.usual.get(j.id, 20))) if j.begun else 0) for j in self.jobs)
+        return {'run': self.id, 'mode': self.mode, 'ref': self.ref, 'version': self.version, 'started': self.started, 'finished': self.finished,
+                'seconds': round(now - self.started, 1), 'ok': self.ok, 'stopped': self.stop, 'progress': round(done / total, 3) if total else 1,
+                'jobs': jobs, 'orders': [self.order_view(o) for o in self.orders.values()]}
+
+    def order_view(self, o):
+        base = self.t.baseline.get(o['id'])
+        return {k: o.get(k) for k in ('id', 'title', 'item', 'rate', 'late', 'zone', 'minutes', 'plan', 'result')} | {'place': plan.ZONES[o['zone']], 'drone': int(o['env'].get('SIM_CARRY', 200)), 'base': base}
+
+
+def kill(p):
+    subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True, creationflags=QUIET)
+
+
+def text_of(path):
+    data = path.read_bytes() if path.exists() else b''
+    for code in ('utf-8', 'gbk'):
+        try:
+            return re.sub(r'\x1b\[[0-9;]*m', '', data.decode(code))
+        except UnicodeDecodeError:
+            pass
+    return data.decode('utf-8', 'replace')
+
+
+def load(path, other):
+    try:
+        return json.loads(Path(path).read_text('utf-8'))
+    except (OSError, ValueError):
+        return other
+
+
+def save(path, value):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=1), 'utf-8')
+
+
+class Tools:
+    def __init__(self, game=None):
+        self.game = find_game(game)
+        self.managed = self.game / 'DSPGAME_Data/Managed'
+        self.fixture = self.game / 'vanilla.tsv'
+        self.data, self.pwsh = find_data(self.game), find_pwsh()
+        self.csc = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        self.baseline = load(HERE / 'baseline.json', {}).get('orders', {})
+
+
+def build(run, mode):
+    """Fill run.jobs for the mode: quick or full."""
+    t, tree, engine, bins, stubs = run.t, WORK / 'tree', WORK / 'engine', WORK / 'bin', WORK / 'stubs'
+    add = lambda *a, **k: run.jobs.append(Job(*a, **k))
+
+    def sources(job):
+        ok, run.version = sync_tree(run.ref)
+        return ok, run.version
+
+    def stand_in(job):
+        """Unity without the engine: the game's own program runs on it, outside the game."""
+        parts = [*sorted((HERE / 'engine').glob('*.*')), t.managed / 'Assembly-CSharp.dll', t.managed / 'UnityEngine.CoreModule.dll']
+        key, mark = digest(parts), engine / 'built.txt'
+        if mark.exists() and mark.read_text() == key and (engine / 'run/Assembly-CSharp.dll').exists():
+            return True, '沿用上次的'
+        engine.mkdir(parents=True, exist_ok=True)
+        steps = [[sys.executable, '-I', '-B', HERE / 'engine/patch.py', t.managed, engine / 'ref', engine / 'none.txt'],
+                 [t.pwsh, '-NoProfile', '-NonInteractive', '-File', HERE / 'engine/fake.ps1', '-Source', HERE / 'engine', '-Out', engine],
+                 [sys.executable, '-I', '-B', HERE / 'engine/patch.py', t.managed, engine / 'run', engine / 'impl.txt', t.managed / 'Assembly-CSharp.dll']]
+        for s in steps:
+            code, text = run.command(job, s)
+            if code:
+                return False, tail(text)
+        mark.write_text(key)
+        return True, '重新生成'
+
+    def plugin(job):
+        """The whole plugin against stand-ins of BepInEx and Harmony. Only proves that it compiles; never hand this file out."""
+        for name, extra in (('BepInEx', ['UnityEngine.CoreModule', 'UnityEngine']), ('Harmony', [])):
+            out = stubs / ('BepInEx.dll' if name == 'BepInEx' else '0Harmony.dll')
+            if out.exists() and out.stat().st_mtime > (HERE / f'stubs/{name}.cs').stat().st_mtime:
+                continue
+            stubs.mkdir(parents=True, exist_ok=True)
+            refs = [f'/r:{t.managed}\\{n}.dll' for n in ['mscorlib', 'System', 'System.Core', 'netstandard', *extra]]
+            code, text = run.command(job, [t.csc, '/nologo', '/utf8output', '/noconfig', '/nostdlib+', '/target:library', *refs, f'/out:{out}', HERE / f'stubs/{name}.cs'])
+            if code:
+                return False, tail(text)
+        code, text = run.pwsh(job, tree / 'build.ps1', '-GameRoot', t.game, '-BepInExCore', stubs, '-Public')
+        dll = tree / 'build/public/FactoryCompass.dll'
+        return (True, f'{dll.stat().st_size // 1024} KB') if code == 0 and dll.exists() else (False, tail(text))
+
+    def planner(job):
+        code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins)
+        return code == 0, '' if code == 0 else tail(text)
+
+    def simulator(job):
+        code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Ready')
+        return code == 0, '' if code == 0 else tail(text)
+
+    def check(script, args):
+        def work(job):
+            at = {'out': str(run.dir / 'out'), 'game': str(t.game), 'fixture': str(t.fixture)}
+            where = tree / f'test/checks/{script}.ps1'
+            if not where.is_file():
+                where = tree / f'test/{script}.ps1'  # up to 0.4.4 they lay there
+            code, text = run.pwsh(job, where, *[a.format(**at) for a in args])
+            return code == 0, last(text) if code == 0 else tail(text)
+        return work
+
+    def sheets(o):
+        def work(job):
+            env = {k: v for k, v in o['env'].items() if k.startswith('FC_')}
+            code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
+                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'sheets' / o['id'], env=env)
+            m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts (\S+) MW (\S+) s', text)
+            if code or not m:
+                return False, '没有排出图' if 'PLAN none' in text else tail(text)
+            o['plan'] = dict(zip(('sheets', 'cells', 'parts', 'mw', 'seconds'), map(float, m.groups())))
+            return True, f"{m[1]} 张图，{m[3]} 件，{m[5]} 秒排好"
+        return work
+
+    def simulate(o):
+        def work(job):
+            env = {k: v for k, v in o['env'].items() if k.startswith('SIM_')}
+            to = run.dir / 'sim' / o['id']
+            if o['whole']:
+                env['SIM_WHOLE'] = '1'
+            code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Plan',
+                                  '-Arg1', run.dir / 'sheets' / o['id'], '-Arg2', o['minutes'], '-Arg3', to, env=env)
+            r = o['result'] = load(to / 'result.json', None)
+            if code or not r:
+                return False, tail(text)
+            if r.get('why'):
+                return False, '放不下：' + r['why']
+            note = f"每分钟 {r['steady']:g} / {r['goal']:g}"
+            base = t.baseline.get(o['id'])
+            if r['ok']:
+                return True, note
+            if base and not base.get('ok') and r['steady'] >= base['steady'] * .97:
+                o['known'] = r['known'] = True
+                return True, note + '，已知问题，没有变差'
+            return False, note + '，没有达标'
+        return work
+
+    add('source', '准备', '取代码', sources)
+    add('engine', '准备', '模拟引擎', stand_in)
+    add('plugin', '编译', '整个插件', plugin, ['source'], 2)
+    add('planner', '编译', '出图程序', planner, ['source'])
+    add('simulator', '编译', '模拟程序', simulator, ['engine'])
+    for name, script, args in plan.QUICK + (plan.LONG if mode == 'full' else []):
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['plugin'] if name == 'UpdateFile' else ['source'], 2 if name.startswith(('Sorter', 'Early', 'Module', 'Parallel')) else 1)
+    for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if mode == 'full' else []):
+        o = run.orders[o['id']] = dict(o)
+        title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '')
+        add('plan-' + o['id'], '出图', title, sheets(o), ['planner'], 3 if o['late'] else 1, order=o['id'])
+        add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'])
+    if mode == 'full':
+        for name, script, args in plan.ALONE:
+            add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['source'], alone=True)
+
+
+def last(text):
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    return lines[-1][:160] if lines else ''
+
+
+def tail(text, n=6):
+    lines = [x.rstrip() for x in text.splitlines() if x.strip() and 'warning CS' not in x]
+    hot = [x for x in lines if re.search(r'error|exception|FAILED|expected|assert', x, re.I)]
+    return '\n'.join((hot or lines)[-n:])[:700]
+
+
+class Site:
+    """The page on this computer only. Holds the current run and starts new ones."""
+    def __init__(self, tools):
+        self.t, self.run, self.lock = tools, None, threading.Lock()
+
+    def start(self, mode, ref='', only=()):
+        with self.lock:
+            if self.run and not self.run.finished:
+                raise RuntimeError('已经有一次测试在跑')
+            self.run = run = Run(self.t, mode, ref, only)
+        def work():
+            run.go()
+            write_report(run)
+            drop_old()
+        threading.Thread(target=work, daemon=True).start()
+        return run
+
+    def last_state(self):
+        if self.run:
+            return self.run.view()
+        done = sorted((WORK / 'runs').glob('*/summary.json'))
+        return load(done[-1], None) if done else None
+
+
+def lines_of(run_dir, order, start=0):
+    p = run_dir / 'sim' / order / 'live.jsonl'
+    if not p.exists():
+        return []
+    rows = p.read_text('utf-8').split('\n')[:-1]  # the last piece may still be being written
+    return [json.loads(x) for x in rows[start:]]
+
+
+def page_text():
+    """The page as one file, so that a saved report can be sent and opened anywhere."""
+    part = lambda n: (HERE / 'page' / n).read_text('utf-8')
+    return part('index.html').replace('/*STYLE*/', part('style.css'), 1).replace('/*PAGE*/', '\n'.join(map(part, ('page.js', 'factory.js', 'detail.js'))), 1)
+
+
+def drop_old(keep=10):
+    """Only the last runs stay on the disk."""
+    old = sorted(p for p in (WORK / 'runs').glob('*') if p.is_dir() and re.fullmatch(r'\d{4,6}-\d{6}', p.name))[:-keep]
+    for p in old:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def recent(n=8):
+    """One line for each of the last runs."""
+    out = []
+    for p in sorted((WORK / 'runs').glob('*/summary.json'))[-n:][::-1]:
+        s = load(p, None)
+        if s:
+            out.append({k: s[k] for k in ('run', 'mode', 'started', 'seconds', 'stopped')} | {
+                'version': s['version'].split('，')[0], 'jobs': len(s['jobs']), 'bad': sum(j['status'] == 'bad' for j in s['jobs']),
+                'known': sum(bool(o['result'] and o['result'].get('known')) for o in s['orders']), 'report': (p.parent / 'report.html').exists()})
+    return out
+
+
+def write_report(run):
+    """One file with everything in it, to look at later or to send."""
+    state = run.view()
+    maps = {o: load(run.dir / 'sim' / o / 'map.json', None) for o in run.orders}
+    # the whole curve, but the state of the machines only at the end
+    live = {}
+    for o in run.orders:
+        rows = lines_of(run.dir, o)
+        live[o] = [r if i == len(rows) - 1 else {'t': r['t'], 'rate': r['rate'], 'made': r['made'], 'fly': r['fly']} for i, r in enumerate(rows)]
+    saved = json.dumps({'state': state, 'maps': maps, 'live': live}, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
+    page = page_text().replace('/*SAVED*/null', saved, 1)
+    (run.dir / 'report.html').write_text(page, 'utf-8')
+    shutil.copyfile(run.dir / 'report.html', WORK / 'report.html')
+
+
+def serve(site, port):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import parse_qs, urlparse
+
+    class Page(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send(self, data, kind='application/json; charset=utf-8', code=200):
+            if not isinstance(data, bytes):
+                data = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+            self.send_response(code)
+            self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store')
+            self.end_headers(); self.wfile.write(data)
+
+        def local(self):
+            return self.headers.get('Host', '').split(':')[0] in ('localhost', '127.0.0.1')
+
+        def do_GET(self):
+            if not self.local():
+                return self.send({'error': 'local only'}, code=403)
+            u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            state = site.last_state()
+            where = WORK / 'runs' / state['run'] if state else None
+            safe = lambda s: re.fullmatch(r'[\w.-]+', s or '') and '..' not in s
+            if u.path == '/':
+                return self.send(page_text().encode(), 'text/html; charset=utf-8')
+            if u.path == '/state':
+                return self.send(state)
+            if u.path == '/runs':
+                return self.send(recent())
+            if u.path == '/report' and safe(q.get('run')) and (WORK / 'runs' / q['run'] / 'report.html').is_file():
+                return self.send((WORK / 'runs' / q['run'] / 'report.html').read_bytes(), 'text/html; charset=utf-8')
+            if u.path == '/map' and where and safe(q.get('order')):
+                return self.send(load(where / 'sim' / q['order'] / 'map.json', None))
+            if u.path == '/live' and where and safe(q.get('order')):
+                return self.send(lines_of(where, q['order'], int(q.get('from', 0))))
+            if u.path == '/log' and where and safe(q.get('job')):
+                return self.send(text_of(where / 'log' / (q['job'] + '.txt'))[-60000:].encode(), 'text/plain; charset=utf-8')
+            self.send({'error': 'not found'}, code=404)
+
+        def do_POST(self):
+            # another web page cannot send this header without being asked first, so it cannot start anything here
+            if not self.local() or self.headers.get('X-Flow') != '1':
+                return self.send({'error': 'local only'}, code=403)
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
+                if self.path == '/run':
+                    run = site.start('full' if body.get('mode') == 'full' else 'quick', str(body.get('ref') or ''), [str(x) for x in body.get('only') or ()])
+                    return self.send({'run': run.id})
+                if self.path == '/stop':
+                    if site.run and not site.run.finished:
+                        site.run.cancel()
+                    return self.send({})
+                self.send({'error': 'not found'}, code=404)
+            except Exception as e:
+                self.send({'error': str(e)}, code=409)
+
+    class Server(ThreadingHTTPServer):
+        allow_reuse_address = os.name != 'nt'  # on Windows this would let a second server take the same port
+    server = Server(('127.0.0.1', port), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+class Shared:
+    """A run carried out by the page that is already open, so that two runs never write the same files. Has what follow() reads."""
+    def __init__(self, port):
+        self.at, self.open = f'http://127.0.0.1:{port}', urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+    def ask(self, path, body=None):
+        q = urllib.request.Request(self.at + path, None if body is None else json.dumps(body).encode(), {'X-Flow': '1'})
+        with self.open(q, timeout=20) as r:
+            return json.loads(r.read())
+
+    def there(self):
+        try:
+            return isinstance(self.ask('/runs'), list)
+        except (OSError, ValueError):
+            return False
+
+    def start(self, mode, ref='', only=()):
+        try:
+            self.ask('/run', {'mode': mode, 'ref': ref, 'only': list(only)})
+        except urllib.error.HTTPError as e:
+            sys.exit(json.loads(e.read())['error'])
+        self.mode, self.ref = mode, ref
+        self.finished
+        return self
+
+    @property
+    def finished(self):
+        try:
+            s = self.ask('/state')
+        except OSError:
+            sys.exit('网页已经关掉，这次测试也停了')
+        self.jobs, self.started, self.stop = [SimpleNamespace(**j) for j in s['jobs']], s['started'], s['stopped']
+        return s['finished']
+
+
+SIGN = {'ok': ('✓', 32), 'known': ('!', 33), 'bad': ('✕', 31), 'skip': ('–', 90), 'stopped': ('–', 90)}
+
+
+def paint(text, code):
+    """Colour for a terminal, plain text for a file or another program."""
+    return f'\x1b[{code}m{text}\x1b[0m' if sys.stdout.isatty() else text
+
+
+def wide(text, n):
+    """Padded to n columns; Chinese characters take two."""
+    return text + ' ' * max(0, n - sum(2 if ord(c) > 0x2e7f else 1 for c in text))
+
+
+def say(text=''):
+    print(text, flush=True)
+
+
+def follow(run):
+    """Print each step as it ends. Returns what did not pass."""
+    say(f"\n{paint('完整测试' if run.mode == 'full' else '快速测试', 1)}  {run.ref or '当前文件'}，共 {len(run.jobs)} 步")
+    told = set()
+    while True:
+        end = run.finished
+        for j in run.jobs:
+            if j.status in SIGN and j.id not in told:
+                told.add(j.id)
+                known = j.status == 'ok' and '已知问题' in j.note
+                sign, code = SIGN['known' if known else j.status]
+                note = j.note.splitlines()[0] if j.note and (j.order or j.status != 'ok') else ''
+                say(f"{time.time() - run.started:4.0f} 秒  {paint(sign, code)} {j.group}  {wide(j.title, 28)} {paint(f'{j.seconds or 0:4.0f} 秒', 90)}  {note}")
+        if end:
+            break
+        time.sleep(.3)
+    bad = [j for j in run.jobs if j.status == 'bad']
+    for j in bad:
+        say(f"\n{paint('✕ ' + j.group + ' ' + j.title, 31)}（{j.id}）\n{j.note}")
+    head = paint(f'{len(bad)} 项没过', 31) if bad else paint('已停止', 90) if run.stop else paint('全部通过', 32)
+    say(f"\n{head}，用时 {run.finished - run.started:.0f} 秒。报告：{(WORK / 'report.html').as_posix()}")
+    return [j for j in run.jobs if j.status != 'ok']
+
+
+def main():
+    a = argparse.ArgumentParser(description='FactoryCompass 离线测试', formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    a.add_argument('mode', nargs='?', choices=['serve', 'quick', 'full', 'baseline'], default='serve')
+    a.add_argument('--ref', default='', help='测试某个提交或分支，而不是当前文件')
+    a.add_argument('--only', default='', help='只跑这些步骤或订单，用逗号分开')
+    a.add_argument('--game', default=None, help='含有 DSPGAME_Data/Managed 的目录')
+    a.add_argument('--port', type=int, default=8787)
+    a.add_argument('--keep', action='store_true', help='跑完后网页继续开着')
+    a.add_argument('--no-open', action='store_true', help='不自动打开浏览器')
+    o = a.parse_args()
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if o.mode == 'baseline':
+        return keep_baseline()
+    site = Site(Tools(o.game))
+    if sys.stdout.isatty():
+        os.system('')  # switches the colours of an old Windows console on
+    url = f'http://localhost:{o.port}'
+    try:
+        serve(site, o.port)
+    except OSError:
+        site = Shared(o.port)
+        if not site.there():
+            sys.exit(f'端口 {o.port} 被别的程序占用，换一个再试：--port {o.port + 1}')
+        if o.mode == 'serve':
+            say(f'网页已经开着：{url}')
+            return None if o.no_open else webbrowser.open(url)
+    if o.mode == 'serve':
+        say(f"{paint('FactoryCompass 测试台', '1;36')}\n网页：{paint(url, 36)}\n在网页上点「快速测试」或「完整测试」。关掉这个窗口，网页也会停。")
+        if not o.no_open:
+            webbrowser.open(url)
+        seen = None
+        while True:
+            if site.run and site.run is not seen:
+                seen = site.run
+                follow(seen)
+            time.sleep(1)
+    say(f'网页：{url}')
+    left = follow(site.start(o.mode, o.ref, [x for x in o.only.split(',') if x]))
+    while o.keep:
+        time.sleep(3600)
+    time.sleep(.5)
+    sys.exit(1 if left else 0)
+
+
+def keep_baseline():
+    """Keep the orders of the newest version as the ones later runs are compared with. Where an order ran twice, the last one counts."""
+    done = [s for s in (load(p, None) for p in sorted((WORK / 'runs').glob('*/summary.json'))) if s and s['mode'] == 'full' and not s['stopped']]
+    if not done:
+        sys.exit('还没有跑完的完整测试')
+    s, old = done[-1], load(HERE / 'baseline.json', {})
+    orders = dict(old.get('orders', {}))
+    for o in (o for x in done if x['version'] == s['version'] for o in x['orders']):
+        if o['result'] and o['plan']:
+            r = o['result']
+            orders[o['id']] = {'ok': r['ok'], 'steady': r['steady'], 'goal': r['goal'], 'reach': r.get('reach'), 'towers': r.get('towers'), 'mw': r.get('mw'), **{k: o['plan'][k] for k in ('sheets', 'cells', 'parts')}}
+    save(HERE / 'baseline.json', {'version': s['version'].split('，')[0], 'orders': orders})
+    print(f"已把 {s['version'].split('，')[0]} 存为对比基准，共 {len(orders)} 张单")
+
+
+if __name__ == '__main__':
+    main()
