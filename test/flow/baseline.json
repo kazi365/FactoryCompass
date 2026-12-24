@@ -1,5 +1,5 @@
 {
- "version": "5fa0d5b 加上未提交的改动",
+ "version": "2e6051b",
  "orders": {
   "white-60": {
    "ok": true,
@@ -10,7 +10,11 @@
    "mw": 402.9,
    "sheets": 1.0,
    "cells": 11554.0,
-   "parts": 3295.0
+   "parts": 3295.0,
+   "stand": {
+    "good": 45,
+    "rows": 53
+   }
   },
   "blue-120": {
    "ok": true,
@@ -21,7 +25,11 @@
    "mw": 11.7,
    "sheets": 1.0,
    "cells": 198.0,
-   "parts": 44.0
+   "parts": 44.0,
+   "stand": {
+    "good": 144,
+    "rows": 144
+   }
   },
   "red-60": {
    "ok": true,
@@ -32,7 +40,11 @@
    "mw": 6.8,
    "sheets": 1.0,
    "cells": 63.0,
-   "parts": 24.0
+   "parts": 24.0,
+   "stand": {
+    "good": 153,
+    "rows": 153
+   }
   },
   "yellow-120": {
    "ok": true,
@@ -43,7 +55,11 @@
    "mw": 93.2,
    "sheets": 1.0,
    "cells": 2537.0,
-   "parts": 984.0
+   "parts": 984.0,
+   "stand": {
+    "good": 119,
+    "rows": 119
+   }
   },
   "purple-120": {
    "ok": true,
@@ -54,7 +70,11 @@
    "mw": 183,
    "sheets": 1.0,
    "cells": 4452.0,
-   "parts": 1768.0
+   "parts": 1768.0,
+   "stand": {
+    "good": 106,
+    "rows": 109
+   }
   },
   "green-60": {
    "ok": true,
@@ -65,7 +85,11 @@
    "mw": 223.5,
    "sheets": 1.0,
    "cells": 5589.0,
-   "parts": 2376.0
+   "parts": 2376.0,
+   "stand": {
+    "good": 93,
+    "rows": 93
+   }
   },
   "white-1000": {
    "ok": true,
@@ -76,7 +100,11 @@
    "mw": 7194,
    "sheets": 1.0,
    "cells": 107019.0,
-   "parts": 39772.0
+   "parts": 39772.0,
+   "stand": {
+    "good": 10,
+    "rows": 21
+   }
   },
   "green-1000": {
    "ok": true,
@@ -87,7 +115,11 @@
    "mw": 4144.1,
    "sheets": 1.0,
    "cells": 50540.0,
-   "parts": 18907.0
+   "parts": 18907.0,
+   "stand": {
+    "good": 11,
+    "rows": 22
+   }
   },
   "purple-1000": {
    "ok": true,
@@ -98,7 +130,11 @@
    "mw": 1693.5,
    "sheets": 1.0,
    "cells": 22533.0,
-   "parts": 9317.0
+   "parts": 9317.0,
+   "stand": {
+    "good": 13,
+    "rows": 75
+   }
   },
   "yellow-1000": {
    "ok": true,
@@ -109,7 +145,11 @@
    "mw": 778.3,
    "sheets": 1.0,
    "cells": 16093.0,
-   "parts": 5835.0
+   "parts": 5835.0,
+   "stand": {
+    "good": 26,
+    "rows": 85
+   }
   },
   "chip-60": {
    "ok": true,
@@ -120,7 +160,11 @@
    "mw": 189.6,
    "sheets": 1.0,
    "cells": 7347.0,
-   "parts": 2414.0
+   "parts": 2414.0,
+   "stand": {
+    "good": 83,
+    "rows": 83
+   }
   },
   "rocket-60": {
    "ok": true,
@@ -131,7 +175,11 @@
    "mw": 1251.4,
    "sheets": 1.0,
    "cells": 26496.0,
-   "parts": 9211.0
+   "parts": 9211.0,
+   "stand": {
+    "good": 8,
+    "rows": 34
+   }
   },
   "purple-1000-z1": {
    "ok": true,
@@ -142,7 +190,11 @@
    "mw": 1685.7,
    "sheets": 1.0,
    "cells": 25296.0,
-   "parts": 9128.0
+   "parts": 9128.0,
+   "stand": {
+    "good": 3,
+    "rows": 3
+   }
   },
   "green-1000-z1": {
    "ok": true,
@@ -153,7 +205,11 @@
    "mw": 4154.4,
    "sheets": 2.0,
    "cells": 51991.0,
-   "parts": 18855.0
+   "parts": 18855.0,
+   "stand": {
+    "good": 4,
+    "rows": 4
+   }
   },
   "purple-1000-z2": {
    "ok": true,
@@ -164,7 +220,11 @@
    "mw": 1678.1,
    "sheets": 3.0,
    "cells": 27392.0,
-   "parts": 9568.0
+   "parts": 9568.0,
+   "stand": {
+    "good": 2,
+    "rows": 2
+   }
   },
   "white-60-fixed": {
    "ok": true,
@@ -175,7 +235,11 @@
    "mw": 405.6,
    "sheets": 1.0,
    "cells": 11554.0,
-   "parts": 3295.0
+   "parts": 3295.0,
+   "stand": {
+    "good": 45,
+    "rows": 53
+   }
   },
   "purple-500-mid": {
    "ok": true,
@@ -186,7 +250,11 @@
    "mw": 840.8,
    "sheets": 1.0,
    "cells": 13287.0,
-   "parts": 4985.0
+   "parts": 4985.0,
+   "stand": {
+    "good": 27,
+    "rows": 59
+   }
   }
  }
 }
