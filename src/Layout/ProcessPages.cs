@@ -34,8 +34,16 @@ namespace FactoryCompass {
             var result=search.Run();
             tested+=search.Tested;
             forecasts+=search.Forecasts;
-            return result.JoinSheets(s,model.Product,stop);
+            var sheet=result.JoinSheets(s,model.Product,stop);
+            if(result==this)return sheet;
+            // Merged modules may take a quarter more ground to save a sheet.
+            // That buys nothing where the modules go on one sheet anyway.
+            var loose=JoinSheets(s,model.Product,stop);
+            return loose.Layouts.Pages.Count<=sheet.Layouts.Pages.Count &&
+                !LosesReadyBuild(sheet.Missing,loose.Missing) && SheetCost(loose)<=SheetCost(sheet)?loose:sheet;
         }
+        // The same weight for pieces and towers as in BankCost.
+        static double SheetCost(ChainSheets q){return q.Area+.4*q.Parts+55*q.Docks;}
 
         sealed class PageSearch {
             readonly ChainSheets original;

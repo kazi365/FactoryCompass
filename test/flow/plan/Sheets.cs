@@ -45,6 +45,8 @@ public static partial class ChainTests {
         s.Facilities=new FacilityProfile(Setting("SIM_SPEED",78.4),(int)Setting("SIM_CARRY",200),warpDrive:true);
         int zone;if(int.TryParse(Setting("FC_ZONE"),out zone)&&zone>0){s.Zone=Latitude.Zones(200)[zone];s.SiteHeight=s.Zone.Rows;}
         int spray;if(int.TryParse(Setting("FC_SPRAY"),out spray)&&spray>0){s.Spray=spray;recipes.Spray=spray;}
+        // the panel's own choice: only steps that are worth their proliferator, and bottles that are coated themselves
+        s.AutoSpray=s.Spray==1&&Setting("FC_SPRAY_PICK")=="1";s.SelfSpray=s.Spray>0&&Setting("FC_SPRAY_BOTTLE")=="1";
         var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};
         AutoPlan.Result best=null;var clock=System.Diagnostics.Stopwatch.StartNew();
         new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>(),null).Run(()=>clock.Elapsed.TotalSeconds>540,(m,x)=>{if(x.Complete)best=x;});

@@ -65,6 +65,12 @@ namespace FactoryCompass {
                 }
                 return best;
             }
+            // The pages of a split plan leave gaps once they share a sheet. A
+            // line of belts that lost to the pages can win against the sheet.
+            MeasuredLayout LineChoice(ChainSheets pages,OptimizeWeights w){
+                ChainSheets whole;
+                return placements.TryGetValue(pages,out whole)?SheetChoice(whole,w):null;
+            }
             // How well the pages of a split plan go together shows only once
             // they share a sheet. A plan with smaller pages can end up larger.
             // Where size comes first, the balanced plan is joined as well and
