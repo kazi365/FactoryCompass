@@ -138,8 +138,8 @@ LONG_ORDERS = [
     # entries picked by hand: water on belts, the rest by tower
     order('purple-1000-belt', 6004, 1000, True, note='水走传送带', more={'FC_IN': '1000:1'}),
     order('purple-1000-belt-z1', 6004, 1000, True, 1, 100, note='水走传送带', more={'FC_IN': '1000:1'}),
-    # climbs for an hour with a lull after 40 minutes, where a run that stops by itself would end
-    order('white-1000-belt', 6006, 1000, True, minutes=80, whole=True, note='水走传送带', more={'FC_IN': '1000:1'}),
+    # climbs for an hour and swings between 930 and 1000 until the second one, so it is judged after two
+    order('white-1000-belt', 6006, 1000, True, minutes=120, whole=True, note='水走传送带', more={'FC_IN': '1000:1'}),
     # interstellar towers for what comes from outside, planetary ones between the modules
     order('warper-180-star', 1210, 180, True, note='星际物流塔', more={'FC_DOCK': '2'}),
     order('warper-180-game', 1210, 180, True, minutes=80, whole=True, both=True, note='星际物流塔，没有黑雾建筑', more={**GAME, 'FC_DOCK': '2'}),

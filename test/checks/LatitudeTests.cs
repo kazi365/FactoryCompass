@@ -160,6 +160,8 @@ public static partial class ChainTests {
         foreach(var b in parts.Where(b=>Stock.IsBelt(b.itemId))){
             var p=at(b);p+=p.normalized*.2f;
             foreach(var g in solid){
+                // a coater stands on its lane and under the one with proliferator
+                if(g.B.itemId==GameIds.SprayCoater)continue;
                 if(b.outputObj==g.B||b.inputObj==g.B||(g.P-p).sqrMagnitude>100)continue;
                 if(lanes.ContainsKey(g.B)&&lanes[g.B].Contains(b))continue;
                 A(g.Boxes.All(x=>Away(x,p)>.23f),"belt clear at "+where+": "+name(b)+" beside "+name(g.B));

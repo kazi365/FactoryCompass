@@ -292,7 +292,7 @@ public static partial class ChainTests {
             bool rotated=((int)Math.Round(b.yaw/90)&1)!=0;
             int x,y;
             switch(b.itemId){
-            case GameIds.Refinery:x=1;y=3;break;
+            case GameIds.Refinery:x=1;y=3;break;  // three cells behind, two in front
             case GameIds.ChemicalPlant:
             case GameIds.QuantumChemicalPlant:x=3;y=2;break;
             case GameIds.ParticleCollider:x=5;y=2;break;
@@ -300,6 +300,10 @@ public static partial class ChainTests {
             }
             foreach(var pole in poles){
                 int halo=pole.itemId==GameIds.SatelliteSubstation?3:0;
+                if(b.itemId==GameIds.Refinery){
+                    double turn=b.yaw*Math.PI/180,ahead=(pole.localOffset_x-b.localOffset_x)*Math.Sin(turn)+(pole.localOffset_y-b.localOffset_y)*Math.Cos(turn);
+                    if(ahead>2.5+halo)continue;
+                }
                 A(Math.Abs(pole.localOffset_x-b.localOffset_x)>(rotated?y:x)+halo ||
                     Math.Abs(pole.localOffset_y-b.localOffset_y)>(rotated?x:y)+halo,
                     "power intersects rotated body "+b.itemId+" yaw="+b.yaw);
