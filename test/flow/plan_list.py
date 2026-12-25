@@ -17,6 +17,7 @@ QUICK = [
     ('Review', 'ReviewChecks', G),
     ('DiagnosticClosedLoop', 'DiagnosticClosedLoopChecks', G),
     ('LineMeter', 'LineMeterChecks', G),
+    ('SiteSteps', 'SiteStepsChecks', G),
     ('ResourceSurvey', 'ResourceSurveyChecks', G),
     ('ShopRouteLevel', 'ShopRouteLevelChecks', G),
     ('UpdateFile', 'UpdateFileChecks', []),
@@ -25,6 +26,9 @@ QUICK = [
     ('DualTarget', 'DualTargetChecks', F),
     ('SpecialSupply', 'SpecialSupplyChecks', F),
     ('Geometry', 'GeometryChecks', F),
+    ('SheetFlow', 'SheetFlowChecks', F),
+    ('CoatedRows', 'CoatedRowsChecks', F),
+    ('StarterSet', 'StarterSetChecks', F + ['-Levels', '0,1,2']),
     ('Optimization-search', 'OptimizationChecks', F + ['-Only', 'ChainTests.SearchOptionChecks']),
     ('Optimization-facility', 'OptimizationChecks', F + ['-Only', 'ChainTests.FacilityChecks']),
 ]
@@ -63,6 +67,7 @@ LONG = [
     ('Matrix', 'MatrixChecks', F),
     ('ShopEquipment', 'ShopEquipmentChecks', F + ['-Blueprints', '{out}/shop']),
     ('StarterMatrix', 'StarterMatrixChecks', F),
+    ('StarterSet-late', 'StarterSetChecks', F + ['-Levels', '3,4']),
 ]
 
 # measures times: runs beside the others first, and once more by itself when that failed
@@ -105,13 +110,24 @@ LONG_ORDERS = [
     order('purple-1000-z1', 6004, 1000, True, 1, 100),
     order('green-1000-z1', 6005, 1000, True, 1, 100),
     order('purple-1000-z2', 6004, 1000, True, 2, 100),
+    # proliferator: on every step, and only where it pays
+    order('yellow-1000-spray', 6003, 1000, True, note='全部喷涂', more={'FC_SPRAY': '1'}),
+    order('yellow-1000-spray-z1', 6003, 1000, True, 1, 100, note='按需喷涂', more={'FC_SPRAY': '1', 'FC_SPRAY_PICK': '1'}),
+    order('plane-filter-240-spray', 1304, 240, True, note='全部喷涂', more={'FC_SPRAY': '1'}),
+    order('warper-600-spray-z2', 1210, 600, True, 2, 100, minutes=120, note='按需喷涂', more={'FC_SPRAY': '1', 'FC_SPRAY_PICK': '1'}),
+    # the recommended first goals, with no more technology than their matrix takes
+    order('start-blue', 6001, 60, False, note='开局科技', more={'FC_TECH': '0'}),
+    order('start-red', 6002, 60, False, note='蓝糖科技', more={'FC_TECH': '1'}),
+    order('start-yellow', 6003, 60, False, note='红糖科技', more={'FC_TECH': '2'}),
+    order('start-purple', 6004, 60, False, note='黄糖科技', more={'FC_TECH': '3'}),
+    order('start-green', 6005, 60, False, note='紫糖科技', more={'FC_TECH': '4'}),
 ]
 
 # how the page calls them
 TITLES = {
     'source': '取代码', 'engine': '模拟引擎', 'plugin': '整个插件', 'planner': '出图程序', 'simulator': '模拟程序',
     'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
-    'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'ResourceSurvey': '本星矿产',
+    'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
     'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget': '双产物',
     'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
     'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'EarlySupply': '前期供料', 'ModuleSupply': '物流塔供料',
@@ -122,4 +138,4 @@ TITLES = {
     'ProcessMerge-Normal': '工序合并 5', 'ProcessMerge-Fog': '工序合并 6', 'ProcessMerge-pinned': '工序合并 7', 'ProcessMerge-low': '工序合并 8',
     'Latitude-1': '纬度 29–47°', 'Latitude-2': '纬度 47–65°', 'Latitude-3': '纬度 65–76°',
 }
-ITEMS = {6001: '蓝糖', 6002: '红糖', 6003: '黄糖', 6004: '紫糖', 6005: '绿糖', 6006: '白糖', 1305: '量子芯片', 1503: '小型运载火箭'}
+ITEMS = {6001: '蓝糖', 6002: '红糖', 6003: '黄糖', 6004: '紫糖', 6005: '绿糖', 6006: '白糖', 1210: '空间翘曲器', 1304: '位面过滤器', 1305: '量子芯片', 1503: '小型运载火箭'}
