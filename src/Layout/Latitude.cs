@@ -175,6 +175,7 @@ namespace FactoryCompass {
             Size(new[]{new[]{0,0,4,2.75,0,26},new[]{0,0,2.75,4,0,26}},GameIds.PLS,GameIds.ILS);
             Size(1.5,1.5,.1,2.5,GameIds.SmallStorage);
             Size(.3,.3,0,5.8,GameIds.TeslaTower);
+            Size(new[]{new[]{0,.15,.35,1.75,0,.9},new[]{0,-.6,.35,1,0,2.5}},GameIds.SprayCoater);
             Size(new[]{new[]{.011,0,1.331,1.5,0,6},new[]{0,0,3.45,3.45,6,7}},GameIds.SatelliteSubstation);
             Size(new[]{new[]{-.6,.25,2.05,4.15,-.5,3.5}},GameIds.ThermalPlant,GameIds.FusionPlant);
             Size(new[]{new[]{0,0,2.325,2.325,-.58,10.24},new[]{0,0,4.3,2.9,2.535,10.265},new[]{0,0,2.9,4.3,2.535,10.265}},GameIds.ArtificialStar);

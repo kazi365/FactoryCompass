@@ -129,6 +129,9 @@ LONG_ORDERS = [
     # proliferator: on every step, and only where it pays
     order('yellow-1000-spray', 6003, 1000, True, note='全部喷涂', more={'FC_SPRAY': '1'}),
     order('yellow-1000-spray-z1', 6003, 1000, True, 1, 100, note='按需喷涂', more={'FC_SPRAY': '1', 'FC_SPRAY_PICK': '1'}),
+    # the coaters stand close to the towers of the next module, on sheets as tall as the zone
+    order('white-300-spray', 6006, 300, True, note='全部喷涂', more={'FC_SPRAY': '1'}),
+    order('white-1000-spray', 6006, 1000, True, note='全部喷涂', more={'FC_SPRAY': '1'}),
     order('plane-filter-240-spray', 1304, 240, True, note='全部喷涂', more={'FC_SPRAY': '1'}),
     order('warper-600-spray-z2', 1210, 600, True, 2, 100, minutes=120, note='按需喷涂', more={'FC_SPRAY': '1', 'FC_SPRAY_PICK': '1'}),
     # entries picked by hand: water on belts, the rest by tower

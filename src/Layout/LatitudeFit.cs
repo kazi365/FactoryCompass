@@ -109,6 +109,9 @@ namespace FactoryCompass {
                     Add(LatitudePair.Rule.Bodies,s.Id,t.Id,s.Piece*4+t.Piece,a,b,0);
                 }
                 var item=parts[s.Id];
+                // A coater stands on its lane and under the one with
+                // proliferator, and is too slim for the lanes beside it.
+                if(item.itemId==GameIds.SprayCoater)continue;
                 // Lanes run into a tower under its docks and close along a
                 // fractionator. The game lets the three cells next to the
                 // building they are wired to pass, and no other belt.
