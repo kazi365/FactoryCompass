@@ -269,6 +269,7 @@ namespace FactoryCompass {
             string reason=PasteBlock(new Entry{Count=source.buildings.Length});
             if(reason!="") {Alert(reason);return;}
             pendingShelves=sheets!=null&&sheets.Layouts.Pages.Contains(source)?ShelvesOf(sheets):null;
+            pendingNumber=hasJob?job.Pages.Layouts.Pages.IndexOf(source):-1;pendingOwner=pendingNumber<0?null:job;
             pendingLayout=CheckCopy(source);pendingFrame=Time.frameCount+2;Hide();
         }
         void BeginLayout(BlueprintData bp) {
@@ -279,6 +280,7 @@ namespace FactoryCompass {
                 if(bp.buildings.Any(z=>!World.Item(z.itemId) || z.recipeId>0 && !World.Known(z.recipeId))) {Show(); Alert("科技有变化，请返回并重新选型。");return;}
                 GameMain.mainPlayer.controller.OpenBlueprintPasteMode(bp,"",true);
                 WatchPlacement(pendingShelves);
+                handPlan=bp;handOwner=pendingOwner;handNumber=pendingNumber;
             } catch(Exception ex) {Show();Alert("预览未能打开  "+ex.Message);Logger.LogWarning(ex);}
         }
     }

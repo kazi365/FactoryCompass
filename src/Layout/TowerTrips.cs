@@ -10,14 +10,24 @@ namespace FactoryCompass {
         // plus 20 kJ for every metre, there and back.
         const double TripJoule=800000,MetreJoule=40000;
         // To a tower that is not on the same sheet.
-        const double Away=250;
+        internal const double Away=250;
         // The game's slider moves in steps of 3 MW. A planetary tower takes
         // 6 to 60 MW, an interstellar one is set to 60 MW and takes 300.
         const int Step=50000,Low=100000,High=1000000;
 
-        // Both ways, and 8 s to notice the demand and to load.
+        // Goods under way at any time. Both ways, and 8 s to notice the demand
+        // and to load.
+        internal static double Airborne(FacilityProfile drones,double rate,double metres){
+            return rate*(2*metres/Math.Max(1,drones.DroneSpeed)+8)/60;
+        }
+        // Drones that keep so many full loads under way. Not all of them leave
+        // full, so half as many again, and two to begin with. Simulated with
+        // the game's own code (0.10.35), every order of the test flow makes as
+        // much with these as with full towers.
+        internal static int Crew(double loads){return (int)Math.Min(1000000,Math.Ceiling(1.5*loads+2-1e-9));}
+
         internal static int Room(FacilityProfile drones,double rate,double metres,bool supply){
-            double away=rate*(2*metres/Math.Max(1,drones.DroneSpeed)+8)/60;
+            double away=Airborne(drones,rate,metres);
             // A drone may bring more than there is room for, so what is under
             // way plus one load is enough. The exporting station must be able
             // to serve two consumers before the first drone returns. A small
@@ -31,34 +41,62 @@ namespace FactoryCompass {
             internal BlueprintBuilding Part;
             internal readonly double[] Rate=new double[5];
         }
-        // Reads the belts at the ports, so it can be repeated at any time,
-        // and once more when modules have found their place on a joined sheet.
-        internal static void Fit(IEnumerable<BlueprintBuilding> parts,FacilityProfile drones){
+        // The towers of a sheet with the goods at their ports. `rate` replaces
+        // the labels of belts, which count pieces in a shop.
+        static List<Tower> Read(IEnumerable<BlueprintBuilding> parts,Func<BlueprintBuilding,double> rate){
             var towers=new Dictionary<BlueprintBuilding,Tower>();
             foreach(var b in parts)if(Layout.Tower(b.itemId)&&b.parameters!=null&&b.parameters.Length>328)
                 towers.Add(b,new Tower{Part=b});
-            if(towers.Count==0)return;
-            foreach(var b in parts){
+            if(towers.Count>0)foreach(var b in parts){
                 if(!Stock.IsBelt(b.itemId)||b.parameters==null||b.parameters.Length<2)continue;
                 bool leaving=b.inputObj!=null&&Layout.Tower(b.inputObj.itemId);
                 Tower t;var end=leaving?b.inputObj:b.outputObj;
                 if(end==null||!towers.TryGetValue(end,out t))continue;
                 int port=leaving?b.inputFromSlot:b.outputToSlot;
                 int slot=port<0||port>11?-1:t.Part.parameters[193+4*port]-1;
-                if(slot>=0&&slot<5)t.Rate[slot]+=b.parameters[1];
+                if(slot>=0&&slot<5)t.Rate[slot]+=rate==null?b.parameters[1]:rate(b);
             }
-            // Item and direction, with every tower that trades it.
-            var ends=towers.Values.SelectMany(t=>Enumerable.Range(0,5).Where(i=>t.Part.parameters[6*i]>0)
+            return towers.Values.ToList();
+        }
+        // Item and direction, with every tower that trades it.
+        static ILookup<Tuple<int,int>,BlueprintBuilding> Ends(List<Tower> towers){
+            return towers.SelectMany(t=>Enumerable.Range(0,5).Where(i=>t.Part.parameters[6*i]>0)
                 .Select(i=>new{Key=Tuple.Create(t.Part.parameters[6*i],t.Part.parameters[6*i+1]),t.Part})).ToLookup(x=>x.Key,x=>x.Part);
-            foreach(var t in towers.Values){
+        }
+        static double Way(Tower t,int slot,ILookup<Tuple<int,int>,BlueprintBuilding> ends){
+            var a=t.Part.parameters;
+            var others=ends[Tuple.Create(a[6*slot],3-a[6*slot+1])].ToList();
+            return others.Count==0?Away:others.Average(o=>Metres(t.Part,o));
+        }
+        // Drones for every tower of a sheet, the same count that the follow-up
+        // of a building site asks for.
+        internal static Dictionary<BlueprintBuilding,int> Crews(IEnumerable<BlueprintBuilding> parts,FacilityProfile drones,Func<BlueprintBuilding,double> rate=null){
+            var towers=Read(parts,rate);var ends=Ends(towers);
+            return towers.ToDictionary(t=>t.Part,t=>{
+                double loads=0;bool flies=false;
+                for(int i=0;i<5;i++){
+                    int way=t.Part.parameters[6*i+1];
+                    if(t.Part.parameters[6*i]<=0||way!=1&&way!=2)continue;
+                    flies=true;
+                    if(t.Rate[i]>0)loads+=Airborne(drones,t.Rate[i],Way(t,i,ends))/Math.Max(1,drones.DroneCarry);
+                }
+                return flies?Crew(loads):0;
+            });
+        }
+        // Reads the belts at the ports, so it can be repeated at any time,
+        // and once more when modules have found their place on a joined sheet.
+        internal static void Fit(IEnumerable<BlueprintBuilding> parts,FacilityProfile drones){
+            var towers=Read(parts,null);
+            if(towers.Count==0)return;
+            var ends=Ends(towers);
+            foreach(var t in towers){
                 var a=t.Part.parameters;
                 double fetch=0,send=0;
                 bool slow=false;
                 for(int i=0;i<5;i++){
                     int way=a[6*i+1];
                     if(a[6*i]<=0||way!=1&&way!=2||t.Rate[i]<=0)continue;
-                    var others=ends[Tuple.Create(a[6*i],3-way)].ToList();
-                    double metres=others.Count==0?Away:others.Average(o=>Metres(t.Part,o));
+                    double metres=Way(t,i,ends);
                     a[6*i+3]=Math.Max(a[6*i+3],Room(drones,t.Rate[i],metres,way==1));
                     double joule=t.Rate[i]/Math.Max(1,drones.DroneCarry)*(TripJoule+MetreJoule*metres);
                     if(way==2)fetch+=joule;else send+=joule;

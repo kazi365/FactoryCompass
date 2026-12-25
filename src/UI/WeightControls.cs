@@ -175,7 +175,7 @@ namespace FactoryCompass {
             row(current.TotalMW!=current.Power||peer!=null&&peer.TotalMW!=peer.Power,"总功率 / MW",c=>c.TotalMW);
             row(true,"消耗原矿 / 分",c=>c.Raw);row(true,"要送进来的种类",c=>c.Inputs);row(true,"要送进来的数量 / 分",c=>c.Feed);
             row(true,"物流塔",c=>c.Towers);row(true,"占用的塔槽",c=>c.Slots);row(true,"进料带口",c=>c.Ports);
-            row(true,"同星运输机",c=>c.NoDrone?double.NaN:c.Drones);row(true,"配送运输机",c=>c.Couriers);
+            row(true,"同星运输机",c=>c.NoDrone?double.NaN:c.Crew);row(true,"配送运输机",c=>c.Couriers);
             row(true,"运输船（10 光年）",c=>c.NoWarp?double.NaN:c.Ships);
             row(true,"翘曲器 / 分",c=>c.NoWarp?double.NaN:c.Warpers);
             row(true,"架空的传送带",c=>c.Raised);row(true,"传送带转弯",c=>c.Bends);

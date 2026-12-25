@@ -12,6 +12,8 @@ namespace FactoryCompass {
         internal readonly long Drones, Ships;
         internal readonly double Power, TotalMW, Raw, Feed, Warpers, Readability, Rate;
         internal readonly bool NoDrone, NoWarp;
+        readonly FacilityReport facilities;
+        internal int Crew { get { return facilities.Staffed().Sum(t=>t.Crew); } }
         internal readonly int Preset;
         internal bool Unavailable { get { return NoDrone || NoWarp; } }
 
@@ -25,7 +27,7 @@ namespace FactoryCompass {
             foreach(var flow in line.NetInlets.Values)
                 if(flow>0){Inputs++;Feed+=flow;}
             Couriers=line.Couriers;
-            Towers=line.Facilities.Towers.Count; Warnings=line.Facilities.Warnings;
+            Towers=line.Facilities.Towers.Count; Warnings=line.Facilities.Warnings; facilities=line.Facilities;
             foreach(var tower in line.Facilities.Towers){
                 Drones+=tower.Drones; Ships+=tower.Ships10; Warpers+=tower.WarperRate;
                 NoDrone|=tower.NoDrone; NoWarp|=tower.NoWarp;

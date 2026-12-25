@@ -99,7 +99,7 @@ namespace FactoryCompass {
             Tile(host,20,409,697,1,LineC);
             if(!ready)return;
             var q=lineUi.Displayed.Pick;
-            int alerts=q.Facilities.Warnings;
+            int alerts=q.Facilities.Staffed().Count(q.Facilities.Alert);
             ButtonAt(host,alerts>0?"功耗与配船 · "+alerts+" 处提醒":"功耗与配船",20,428,alerts>0?170:110,34,delegate{
                 lineUi.Detail=LogisticsDetail.Facilities;Top("facility");Dirty();
             },alerts>0?6:0,13);
@@ -114,7 +114,7 @@ namespace FactoryCompass {
         }
         // Pass no close action on a page that already has its own way back.
         void FacilityPanel(RectTransform host,int h,ChainSheets set,Action close){
-            var f=set.Facilities;var p=f.Profile;
+            var f=set.Facilities;var p=f.Profile;f.Staffed();
             int width=(int)host.sizeDelta.x;
             if(close!=null)ButtonAt(host,"返回",20,12,64,30,close,5,13);
             Title(host,"总功率 "+Num(set.TotalMW)+" MW",close!=null?98:20,10,300,34,16);
@@ -145,17 +145,17 @@ namespace FactoryCompass {
                 float w=row.sizeDelta.x;
                 var card=Round(row,0,0,w,54,C(0x203650,.45f),6);
                 Label(card,(t.Item==GameIds.PLS?"行星塔 ":"星际塔 ")+t.Number+(set.Level.Count>1?"（第 "+t.Page+" 张）":""),12,2,180,28,13,Ice);
-                string need=t.Local<=0?"":t.NoDrone?"运输机参数读不到":"运输机 "+t.Drones+" 架";
+                string need=t.Local<=0?"":t.NoDrone?"运输机参数读不到":"运输机 "+t.Crew+" 架";
                 if(t.Remote>0)need+=(need==""?"":"    ")+(t.NoWarp?"曲速没解锁，跨星系没算":
                     "运输船 "+t.Ships5+" 艘（5 光年）或 "+t.Ships10+" 艘（10 光年）    翘曲器每分钟 "+Num(t.WarperRate)+" 个");
                 Right(card,need,196,2,w-208,28,13,t.NoWarp?Gold:Ice);
                 string note=(t.Local>0||t.Remote>0?"每分钟":"")+(t.Local>0?"同星 "+Num(t.Local)+" 件":"")+(t.Remote>0?(t.Local>0?"、":"")+"星际 "+Num(t.Remote)+" 件":"");
                 if(t.Busy.Count>0)note+="    "+string.Join("、",t.Busy.Take(3).ToArray())+(t.Busy.Count>3?" 等 "+t.Busy.Count+" 个":"")+"塔口快满";
                 if(t.MissingWarper)note+="    没留翘曲器槽";
-                if(t.OverBays)note+="    超出泊位，请分塔或让对面派一部分";
-                Label(card,note,12,28,w-24,22,12,t.Warning?Gold:Mute);
+                if(f.Crowded(t))note+="    超出泊位，请分塔或让对面派一部分";
+                Label(card,note,12,28,w-24,22,12,f.Alert(t)?Gold:Mute);
             });
-            Label(host,"每座塔单独派遣，按满载往返估算。同星单程按 314 米算。",20,h-38,width-40,28,12,Mute);
+            Label(host,"运输机按塔距估算，图外的塔按 "+(int)TowerTrips.Away+" 米算。建好后可以在跟进小窗里一次补齐。",20,h-38,width-40,28,12,Mute);
         }
         void StationTrades(RectTransform host,int h){
             ButtonAt(host,"返回",20,12,64,30,delegate{lineUi.Detail=LogisticsDetail.None;Dirty();},5,13);
