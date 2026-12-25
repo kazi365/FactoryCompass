@@ -13,19 +13,21 @@ namespace FactoryCompass {
         // Where on the planet the plan is shown. Null draws square cells.
         internal LatitudeSpot Site;
         internal bool Small,ShowGrid,Heat;
-        internal int Trace,SelectedIndex=-1,FocusRecipe,ShelfItem;
-        internal bool FocusFraction;
-        bool Focused(BlueprintBuilding b){
-            if(ShelfItem>0&&b.itemId==GameIds.SmallStorage&&b.parameters!=null&&b.parameters.Length>10&&b.parameters[10]==ShelfItem)return true;
-            return FocusRecipe!=0&&b.recipeId==FocusRecipe||FocusFraction&&b.itemId==GameIds.Fractionator;
-        }
+        internal int SelectedIndex=-1;
+        // Drawn over a dimmed sheet: only what has to do with one material.
+        internal SheetFlow Flow;
+        internal int Good;
+        static readonly Color lane=new Color(.38f,1,.72f),laneDark=new Color(.02f,.17f,.14f);
+        bool Lit {get{return Flow!=null;}}
+        internal bool Shows(BlueprintBuilding b){return Flow==null||Flow.Role(b,Good)!=SheetFlow.None;}
         Color Frame(BlueprintBuilding b){
-            if(Trace==0)return Tint(b.index,edge);
-            return Focused(b)?new Color(1,.9f,.36f):new Color(.24f,.33f,.42f);
+            if(!Lit)return Tint(b.index,edge);
+            return Flow.Role(b,Good)==SheetFlow.Uses?new Color(.42f,.74f,1f):lane;
         }
         Color Surface(BlueprintBuilding b){
-            if(Trace==0)return baseFill;
-            return Focused(b)?new Color(.09f,.54f,.45f):new Color(.06f,.12f,.18f);
+            if(!Lit)return baseFill;
+            int role=Flow.Role(b,Good);
+            return role==SheetFlow.Makes?new Color(.07f,.46f,.38f):role==SheetFlow.Uses?new Color(.09f,.25f,.42f):baseFill;
         }
         internal Dictionary<int,LoadInfo> Rates;
         // A UI mesh holds 65,000 corners. Copies on top of this one draw the
@@ -33,11 +35,12 @@ namespace FactoryCompass {
         internal const int Vast=6000;
         PlanDrawing root;
         int part;
+        BlueprintBuilding[] shown;
         readonly List<PlanDrawing> layers=new List<PlanDrawing>();
         List<BlueprintBuilding> order;
         HashSet<int> medication;
         bool[] passed;
-        bool Huge {get{return Data.buildings.Length>=Vast;}}
+        bool Huge {get{return shown.Length>=Vast;}}
         int Share {get{return Huge?4700:2800;}}
         public override void SetVerticesDirty(){
             order=null;
@@ -45,7 +48,7 @@ namespace FactoryCompass {
             foreach(var layer in layers)if(layer!=null)layer.SetVerticesDirty();
         }
         void Layers(float width,float height){
-            int need=Math.Max(1,(Data.buildings.Length+Share-1)/Share);
+            int need=Math.Max(1,(shown.Length+Share-1)/Share);
             while(layers.Count<need-1){
                 var go=new GameObject("Layer",typeof(RectTransform));
                 go.transform.SetParent(transform,false);go.transform.SetSiblingIndex(layers.Count);
@@ -65,7 +68,7 @@ namespace FactoryCompass {
         }
         void Arrange(){
             var belts=new List<BlueprintBuilding>();var bodies=new List<BlueprintBuilding>();var arms=new List<BlueprintBuilding>();
-            foreach(var b in Data.buildings)(Stock.Belts.Contains(b.itemId)?belts:Stock.Arms.Contains(b.itemId)?arms:bodies).Add(b);
+            foreach(var b in shown)(Stock.Belts.Contains(b.itemId)?belts:Stock.Arms.Contains(b.itemId)?arms:bodies).Add(b);
             medication=new HashSet<int>();
             foreach(var start in belts.Where(b=>b.parameters.Length>0&&b.parameters[0]>=GameIds.ProliferatorI&&b.parameters[0]<=GameIds.ProliferatorIII))
                 for(var p=start;p!=null&&medication.Add(p.index);p=p.outputObj){}
@@ -89,10 +92,8 @@ namespace FactoryCompass {
         }
         Color Tint(int index,Color original){
             LoadInfo l;
-            if(Rates==null||!Rates.TryGetValue(index,out l))return original;
-            if(Trace>0)return l.Material==Trace?new Color(.38f,1,.72f):new Color(.2f,.28f,.38f,.4f);
-            if(Heat&&l.Busy)return new Color(1f,.36f,.28f);
-            return original;
+            if(Lit)return lane;
+            return Heat&&Rates!=null&&Rates.TryGetValue(index,out l)&&l.Busy?new Color(1f,.36f,.28f):original;
         }
         internal static Color BeltColor(int v){
             if(v==GameIds.BeltI)return new Color(.98f,.76f,.27f);
@@ -154,6 +155,7 @@ namespace FactoryCompass {
         }
         internal void Configure(BlueprintData bp,float width,float height,bool small,LatitudeSpot site=null){
             Data=bp;Small=small;raycastTarget=false;Site=site;
+            shown=Lit?bp.buildings.Where(Shows).ToArray():bp.buildings;
             float wide=Mathf.Max(Ratio(0),Ratio(bp.dragBoxSize_y-1),Ratio((bp.dragBoxSize_y-1)*.5f));
             // Generators reach further past their grid points than machines.
             float past=bp.buildings.Any(b=>PowerBody(b).width>0)?4:0,breadth=(bp.dragBoxSize_x-1)*wide+4f+past;
@@ -181,7 +183,7 @@ namespace FactoryCompass {
         }
         void Draw(VertexHelper vh,int layer){
             if(order==null)Arrange();
-            if(layer==0)DrawGrid(vh);
+            if(layer==0&&!Lit)DrawGrid(vh);
             for(int i=layer*Share,end=Math.Min(order.Count,i+Share);i<end&&vh.currentVertCount<=57000;i++){
                 var b=order[i];
                 if(Stock.Belts.Contains(b.itemId))DrawBelt(vh,b);
@@ -210,13 +212,13 @@ namespace FactoryCompass {
                 while(passed!=null&&passed[next.index]&&next.outputObj!=null)next=next.outputObj;
                 var end=At(next.localOffset_x,next.localOffset_y);
                 Line(vh,p,end,thickness,c*.8f);
-                if(Data.buildings.Length<4300&&Scale>=6&&!Small&&b.index%3==0){
+                if(!Lit&&Data.buildings.Length<4300&&Scale>=6&&!Small&&b.index%3==0){
                     var tip=(p+end)*.5f;var d=(end-p).normalized*thickness*.45f;
                     var s=new Vector2(-d.y,d.x);
                     Line(vh,tip-d+s,tip+d,1.2f,c);Line(vh,tip-d-s,tip+d,1.2f,c);
                 }
             }
-            if(Data.buildings.Length<5200||next==null)Block(vh,p,thickness,thickness,c);
+            if(shown.Length<5200||next==null)Block(vh,p,thickness,thickness,c);
         }
         void DrawBody(VertexHelper vh,BlueprintBuilding b){
             var p=At(b.localOffset_x,b.localOffset_y);float t=Scale;
@@ -225,11 +227,11 @@ namespace FactoryCompass {
                 float bh=b.itemId==GameIds.ParticleCollider?4.2f:b.itemId==GameIds.MatrixLab||b.itemId==GameIds.SelfEvolutionLab?4f:2.8f;
                 Pad(vh,p,t*bw,t*bh,Mathf.Clamp(t*.11f,.7f,2.1f),Frame(b),Surface(b));
                 if(bw>4)Block(vh,p+Vector2.up*t*.85f,t*1.6f,t*.16f,edge);
-            }else if(b.itemId==GameIds.SmallStorage&&b.localOffset_z<1)Pad(vh,p,t*2.25f,t*2.12f,Mathf.Clamp(t*.1f,.65f,1.5f),slot,new Color(.14f,.25f,.37f));
+            }else if(b.itemId==GameIds.SmallStorage&&b.localOffset_z<1)Pad(vh,p,t*2.25f,t*2.12f,Mathf.Clamp(t*.1f,.65f,1.5f),Lit?lane:slot,Lit?baseFill:new Color(.14f,.25f,.37f));
             else if(b.itemId==GameIds.SprayCoater)Pad(vh,p,Mathf.Max(3,t*1.4f),Mathf.Max(2,t*.92f),1,new Color(1,.63f,.9f),new Color(.65f,.16f,.51f));
             else if(b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler)Pad(vh,p,Mathf.Max(3,t*1.65f),Mathf.Max(3,t*1.65f),1.1f,
                 b.itemId==GameIds.Splitter?new Color(.44f,.91f,1f):new Color(.94f,.63f,1f),new Color(.11f,.22f,.32f));
-            else if(Layout.Tower(b.itemId))Pad(vh,p,t*4,t*4,1.5f,slot,baseFill);
+            else if(Layout.Tower(b.itemId))Pad(vh,p,t*4,t*4,Lit?2.2f:1.5f,Lit?lane:slot,baseFill);
             else if(b.itemId==GameIds.Fractionator)Pad(vh,p,t*2.82f,t*2.8f,Mathf.Clamp(t*.11f,.7f,2.1f),Frame(b),Surface(b));
             else if(PowerBody(b).width>0){
                 var body=PowerBody(b);
@@ -249,7 +251,25 @@ namespace FactoryCompass {
                 Line(vh,mid+dir,mid-dir+normal,size*.72f,c);Line(vh,mid+dir,mid-dir-normal,size*.72f,c);
             }
         }
+        // Which way the goods go, at an even distance at every zoom.
+        void DrawWays(VertexHelper vh){
+            float size=Mathf.Clamp(Scale*.42f,3.2f,7);
+            int step=Mathf.Clamp(Mathf.RoundToInt(66/Scale),4,60);
+            foreach(var b in shown){
+                if(b.index%step!=0||!Stock.IsBelt(b.itemId)||b.outputObj==null||vh.currentVertCount>62000)continue;
+                var p=At(b.localOffset_x,b.localOffset_y);
+                var d=At(b.outputObj.localOffset_x,b.outputObj.localOffset_y)-p;
+                if(d.sqrMagnitude<.01f)continue;
+                d=d.normalized*size;
+                var side=new Vector2(-d.y,d.x)*.72f;
+                // A light arrow with a dark rim also reads on a line that is
+                // only one pixel wide.
+                Quad(vh,p+d*1.35f,p-d*.85f+side*1.45f,p-d*.85f,p-d*.85f-side*1.45f,laneDark);
+                Quad(vh,p+d*.9f,p-d*.55f+side*.85f,p-d*.55f,p-d*.55f-side*.85f,Color.white);
+            }
+        }
         void DrawMarks(VertexHelper vh){
+            if(Lit)DrawWays(vh);
             if(ShowGrid)foreach(var b in Data.buildings.Where(b=>b.itemId==GameIds.SatelliteSubstation||b.itemId==GameIds.TeslaTower)){
                 if(vh.currentVertCount>62000)break;
                 Ring(vh,At(b.localOffset_x,b.localOffset_y),Scale*(b.itemId==GameIds.SatelliteSubstation?19.4f:7.35f),1.4f,new Color(.57f,.71f,1,.8f));
@@ -288,45 +308,70 @@ namespace FactoryCompass {
             var drawing=map.gameObject.AddComponent<PlanDrawing>();
             drawing.Configure(bp,w,h,small,SpotFor(bp));
             if(!small&&drawing.Site!=null)LatitudeMarks(map,drawing,w,h);
-            if(MallGoals&&Target!=null&&Target.Inventory&&shopResult!=null&&chain!=null){
-                var node=chain.Steps.FirstOrDefault(n=>n.IsFinal&&n.Id==Target.Item);
-                drawing.Trace=drawing.ShelfItem=Target.Item;
-                if(node!=null&&node.Recipe!=null)drawing.FocusRecipe=node.Recipe.Id;
-            }
-            bool interactive=page==Page.Calc&&!small&&HasLayout&&bp==lineUi.Displayed.Pick.Layouts.Pages[0];
+            bool interactive=page==Page.Calc&&!small&&HasLayout&&lineUi.Displayed.Pick.Layouts.Pages.Contains(bp);
             var byRecipe=new Dictionary<int,int>();
             if(interactive){
                 var pick=lineUi.Displayed.Pick;
                 foreach(var p in pick.Units)if(p.Value.Count>0)byRecipe[p.Value[0].Recipe]=p.Key;
                 if(CheckingSupply())drawing.SelectedIndex=supplyPort.Head;
-                drawing.Trace=lineUi.FocusItem;
-                drawing.Rates=RouteLoads(pick);
-                drawing.FocusFraction=pick.IsFractionator&&drawing.Trace==GameIds.Deuterium;
-                if(drawing.Trace>0&&pick.Units.ContainsKey(drawing.Trace)&&pick.Units[drawing.Trace].Count>0)
-                    drawing.FocusRecipe=pick.Units[drawing.Trace][0].Recipe;
             }
-            float scale=drawing.Scale;
-            bool vast=bp.buildings.Length>=PlanDrawing.Vast;
-            if(scale<(small?4.3f:vast?6:3.1f))return null;
-            if(vast)return view=>{
+            // The shop page always points out the chosen building, so the rest
+            // of the sheet stays easy to read there.
+            bool chosen=MallGoals&&Target!=null&&Target.Inventory&&shopResult!=null;
+            int lit=interactive?lineUi.FocusItem:chosen?Target.Item:0;
+            bool vast=bp.buildings.Length>=PlanDrawing.Vast,icons=drawing.Scale>=IconScale(bp,small);
+            if(!icons||!vast){
+                if(icons)PlanIcons(map,drawing,w,h,small,interactive,byRecipe,null);
+                LightPlan(drawing,lit,small,null,chosen?.4f:.72f);
+                return null;
+            }
+            return view=>{
                 var layer=Box(map,"Icons",0,0,w,h);
                 PlanIcons(layer,drawing,w,h,small,interactive,byRecipe,view);
                 return layer;
             };
-            PlanIcons(map,drawing,w,h,small,interactive,byRecipe,null);
-            return null;
+        }
+        // Below this many pixels a cell the icons are only a blur.
+        static float IconScale(BlueprintData bp,bool small){
+            return small?4.3f:bp.buildings.Length>=PlanDrawing.Vast?6:3.1f;
+        }
+        SheetFlow flow;
+        BlueprintData flowOf;
+        // The same sheet is asked for again with every material.
+        SheetFlow FlowOf(BlueprintData bp){
+            if(flowOf!=bp){
+                var none=new int[0];
+                Func<int,Func<RecipeProto,int[]>,int[]> read=(id,side)=>{var f=LDB.recipes.Select(id);return f==null?none:side(f)??none;};
+                flow=new SheetFlow(bp,id=>read(id,f=>f.Results),id=>read(id,f=>f.Items));flowOf=bp;
+            }
+            return flow;
+        }
+        // The way of one material. The sheet steps back, and what carries,
+        // makes or uses the material is drawn once more on top.
+        RectTransform LightPlan(PlanDrawing below,int item,bool small,Rect? view,float veil=.72f){
+            if(item<=0||!FlowOf(below.Data).Goods.Contains(item))return null;
+            var map=below.rectTransform;
+            float w=map.sizeDelta.x,h=map.sizeDelta.y;
+            var layer=Box(map,"Flow",0,0,w,h);
+            Fill(layer,C(0x07101b,veil));
+            var lit=Box(layer,"Lit",0,0,w,h).gameObject.AddComponent<PlanDrawing>();
+            lit.Flow=flow;lit.Good=item;lit.SelectedIndex=below.SelectedIndex;
+            lit.Configure(below.Data,w,h,small,below.Site);
+            if(lit.Scale>=IconScale(below.Data,small))PlanIcons(lit.rectTransform,lit,w,h,small,false,null,view);
+            return layer;
         }
         void PlanIcons(RectTransform map,PlanDrawing drawing,float w,float h,bool small,bool interactive,Dictionary<int,int> byRecipe,Rect? view){
             var bp=drawing.Data;float scale=drawing.Scale;
             // Machines and boxes stand on top of each other. Name the height once.
             var stacks=new Dictionary<string,int>();
             Func<BlueprintBuilding,string> place=b=>b.itemId+"/"+b.localOffset_x+"/"+b.localOffset_y;
-            if(!small&&scale>6)foreach(var b in bp.buildings.Where(b=>b.recipeId>0||b.itemId==GameIds.SmallStorage)){
+            if(!small&&scale>6)foreach(var b in bp.buildings.Where(b=>(b.recipeId>0||b.itemId==GameIds.SmallStorage)&&drawing.Shows(b))){
                 int n;stacks.TryGetValue(place(b),out n);stacks[place(b)]=n+1;
             }
             var covered=new HashSet<int>(bp.buildings.Where(a=>a.itemId==GameIds.Dispenser&&a.inputObj!=null).Select(a=>a.inputObj.index));
             foreach(var b in bp.buildings){
                 int item=0;float size=0;
+                if(!drawing.Shows(b))continue;
                 if(interactive&&b.itemId==GameIds.Fractionator){item=GameIds.Deuterium;size=scale*2.08f;}
                 else if(b.recipeId>0&&b.localOffset_z<.1f){
                     var f=LDB.recipes.Select(b.recipeId);if(f==null)continue;item=f.Results[0];size=scale*2.08f;

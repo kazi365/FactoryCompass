@@ -52,7 +52,7 @@ namespace FactoryCompass {
             else if(shopResult==null)restore(planIssue);
         }
         void AcceptLineSupply(){
-            InvalidateLoads();
+            ClearSupplyTrial();
             desk.Local=sampledFeeds;desk.Online=sampledFactory!=null&&sampledFactory.factorySystem!=null;
             desk.TimeLabel=DateTime.Now.ToString("HH:mm:ss");
         }

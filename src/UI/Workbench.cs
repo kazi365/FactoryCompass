@@ -384,7 +384,7 @@ namespace FactoryCompass {
             int product=set.Modular?bp.icon0:lineUi.Product;
             bool delivery=SupplyPreview();
             Icon(map,product,12,5,30);Title(map,World.Name(product),50,4,149,34,14);
-            int sizeWidth=delivery?204:set.Modular?214:246;
+            int sizeWidth=delivery?204:set.Modular?112:246;
             // The totals below already cover a plan that is one blueprint.
             bool part=bp.buildings.Length!=set.Parts;
             Label(map,bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",205,part?2:10,sizeWidth,20,12,Mute);
@@ -393,10 +393,13 @@ namespace FactoryCompass {
                 var other=lineUi.Displayed.AlternativePages;
                 if(other!=null){
                     string title=other.ReducedPages?(other.Level.Count==1?"换成整张图":"合成 "+other.Level.Count+" 张"):"分成 "+other.Level.Count+" 张";
-                    HintOn(ButtonAt(map,title,426,6,101,29,SwitchPreviewPages,0,13),PageSwitchHint(set,other));
-                    if(layout.Pages.Count==1)Right(map,set.BeltCopies?"一次放下，分路进料":"一次放下，"+set.Docks+" 座塔",537,5,178,31,13,Mute);
-                    else Pager(map,pageIndex,layout.Pages.Count,535,4,185,k=>{modulePage=k;Dirty();});
-                }else Pager(map,pageIndex,layout.Pages.Count,487,4,234,k=>{modulePage=k;Dirty();});
+                    HintOn(ButtonAt(map,title,322,6,101,29,SwitchPreviewPages,0,13),PageSwitchHint(set,other));
+                }
+                // The number of towers stands below the drawing.
+                bool single=layout.Pages.Count==1;
+                if(single)Right(map,set.BeltCopies?"一次放下，分路进料":"一次放下",487,5,149,31,13,Mute);
+                else Pager(map,pageIndex,layout.Pages.Count,535,4,185,k=>{modulePage=k;Dirty();});
+                ButtonAt(map,"放大查看",single?644:429,6,78,29,lineUi.Displayed.Complete?(Action)(()=>OpenLarge(bp)):null,lineUi.Displayed.Complete?0:4,13);
             }else{
                 string ports=set.Docks>0&&!(set.TowerOut&&set.Pilers>0)?
                     set.Docks+" 座"+(lineUi.Displayed.Equipment.Dock==1?"行星塔":"星际塔"):OutletNote(set);

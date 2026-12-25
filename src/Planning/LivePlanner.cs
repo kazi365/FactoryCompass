@@ -72,7 +72,7 @@ namespace FactoryCompass {
             if(!HasLayout||!lineUi.Displayed.Complete)return;
             var result=lineUi.Displayed;
             if(!CanSelectPages(result.AlternativePages,result.Equipment))return;
-            InvalidateLoads();modulePage=0;
+            ClearSupplyTrial();modulePage=0;
             result.SwitchPages();
             RememberPages(lineUi.Product,lineUi.PreviewModel.PerMinute,result.Pick);
             MeasurePlannedDelivery();
@@ -84,7 +84,7 @@ namespace FactoryCompass {
             ClearPlannedDelivery();
             if(compactPageProduct!=lineUi.Product)compactPageProduct=0;
             modulePage=0;
-            InvalidateLoads();lineUi.FocusItem=0;
+            ClearSupplyTrial();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
             lock(lineUi.PendingLock){lineUi.PendingResult=null;lineUi.PendingModel=null;}
             lineUi.Displayed=null;lineUi.PreviewModel=null;lineUi.Invalid="";
@@ -94,7 +94,7 @@ namespace FactoryCompass {
         }
         void DropPreview(){
             ClearPlannedDelivery();
-            InvalidateLoads();lineUi.FocusItem=0;
+            ClearSupplyTrial();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
             lineUi.Awaiting=false;lineUi.PreviewModel=null;lineUi.Displayed=null;
             lock(lineUi.PendingLock){lineUi.PendingResult=null;lineUi.PendingModel=null;}
