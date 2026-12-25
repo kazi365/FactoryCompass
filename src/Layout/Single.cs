@@ -478,6 +478,20 @@ namespace FactoryCompass
                     columns = (stage.Machines.Count + folds - 1) / folds;
                 }
                 double ratio = Math.Max(1, stage.Recipe.Qty.Max() / (stage.Gain * stage.Recipe.Amount(stage.Id)));
+                // A lane whose machines only just meet its rate never makes up
+                // for a pause, however many stand idle on the lane beside it.
+                // So the spare ones are shared out by rate.
+                var last = new int[lines.Count];
+                if (stage.InstalledMinimum > 0)
+                {
+                    double one = UnitCapacity(plan, stage, stage.Machines[0]), total = lines.Sum(p => p.Rate), so = 0;
+                    var need = lines.Select(p => (int)Math.Ceiling(p.Rate / one - 1e-7)).ToArray();
+                    for (int i = 0; i < last.Length; i++)
+                    {
+                        so += lines[i].Rate;
+                        last[i] = Math.Min((int)Math.Round(stage.InstalledMinimum * so / total), stage.InstalledMinimum - need.Skip(i + 1).Sum());
+                    }
+                }
                 foreach (var path in lines)
                 {
                     paths.Add(path);
@@ -486,8 +500,8 @@ namespace FactoryCompass
                     {
                         int requested = s.IntegratedMall && path.Finish && path==lines.Last()
                             ? Math.Max(0,stage.MinCount-storedMachines) : 0;
-                        if(stage.InstalledMinimum>0 && path==lines.Last())
-                            requested=Math.Max(requested,stage.InstalledMinimum-cursor);
+                        if(stage.InstalledMinimum>0)
+                            requested=Math.Max(requested,last[lines.IndexOf(path)]-cursor);
                         int model = stage.Machines[Math.Min(cursor, stage.Machines.Count - 1)].FixedMachine;
                         int layers = stage.Kind == 2 ? heights[model] : 1;
                         int limit = columns * layers;

@@ -14,6 +14,8 @@ namespace FactoryCompass {
         // The game's slider moves in steps of 3 MW. A planetary tower takes
         // 6 to 60 MW, an interstellar one is set to 60 MW and takes 300.
         const int Step=50000,Low=100000,High=1000000;
+        // Of what the largest customer on the sheet takes.
+        const double SmallShare=.25;
 
         // Goods under way at any time. Both ways, and 8 s to notice the demand
         // and to load.
@@ -35,6 +37,16 @@ namespace FactoryCompass {
             // scarce goods from the other consumers while the line starts.
             double load=Math.Min(away,Math.Max(1,drones.DroneCarry));
             return 100*Math.Min(50,Math.Max(1,(int)Math.Ceiling((away+(supply?2:1)*load)/100)));
+        }
+
+        // Goods made on the same sheet. The game looks for a supplier tower by
+        // tower, so the one with the lowest number takes all there is until its
+        // slot is full: at 20 a minute a store of a hundred kept the others
+        // waiting for five minutes, and again after every pause. A minute's
+        // use and what is on its way is enough. Simulated with the game's own
+        // code (0.10.35), towers built in either order.
+        internal static int Hold(FacilityProfile drones,double rate,double metres){
+            return Math.Max(20,10*(int)Math.Ceiling((Airborne(drones,rate,metres)+rate)/10-1e-9));
         }
 
         sealed class Tower {
@@ -89,31 +101,40 @@ namespace FactoryCompass {
             var towers=Read(parts,null);
             if(towers.Count==0)return;
             var ends=Ends(towers);
+            var wanted=towers.SelectMany(t=>Enumerable.Range(0,5).Where(i=>t.Part.parameters[6*i]>0&&t.Part.parameters[6*i+1]==2&&t.Rate[i]>0)
+                .Select(i=>new{Id=t.Part.parameters[6*i],Rate=t.Rate[i]})).ToLookup(x=>x.Id,x=>x.Rate);
             foreach(var t in towers){
                 var a=t.Part.parameters;
-                double fetch=0,send=0;
-                bool slow=false;
+                double fetch=0,send=0,least=1,most=0;
                 for(int i=0;i<5;i++){
                     int way=a[6*i+1];
                     if(a[6*i]<=0||way!=1&&way!=2||t.Rate[i]<=0)continue;
                     double metres=Way(t,i,ends);
                     a[6*i+3]=Math.Max(a[6*i+3],Room(drones,t.Rate[i],metres,way==1));
+                    if(way==2&&ends[Tuple.Create(a[6*i],1)].Any())
+                        a[6*i+3]=Math.Min(a[6*i+3],Hold(drones,t.Rate[i],metres));
+                    if(way==2&&ends[Tuple.Create(a[6*i],1)].Any()&&wanted[a[6*i]].Count()>1){
+                        double share=t.Rate[i]/wanted[a[6*i]].Max();
+                        least=Math.Min(least,share);most=Math.Max(most,share);
+                    }
                     double joule=t.Rate[i]/Math.Max(1,drones.DroneCarry)*(TripJoule+MetreJoule*metres);
                     if(way==2)fetch+=joule;else send+=joule;
-                    slow|=way==1&&t.Rate[i]<.1*drones.DroneCarry;
                 }
-                // Drones leave with a tenth of a load, so that a young line
-                // does not wait for a full one. Under way they still fill up.
-                // Goods that need more than a minute for a tenth go at once,
-                // with 1 %, the lowest setting: they would wait at every tower.
-                a[326]=slow?1:10;
+                // Drones leave as soon as there is something to carry, with 1 %,
+                // the lowest setting. A tenth of a load is more than a minute of
+                // a small flow, and it would wait at every tower. A drone on its
+                // way books a full load, so the largest customer of scarce goods
+                // never let a small one near them. So the drones of a large
+                // customer wait for a tenth of a load, unless the tower is
+                // itself a small customer of something else.
+                a[326]=least<SmallShare?1:Math.Max(1,(int)Math.Round(10*most));
                 // Most trips are paid by the tower that wants the goods: it
                 // sends an empty drone as soon as the other side has some.
                 bool local=t.Part.itemId==GameIds.PLS;
-                int most=local?High:5*High,least=local?Low:High;
+                int high=local?High:5*High,low=local?Low:High;
                 if(local&&a[320]>=High)continue;
                 double need=(1.25*fetch+.25*send)/3600;
-                a[320]=Math.Max(least,(int)Math.Min(most,Step*Math.Ceiling(need/Step-1e-9)));
+                a[320]=Math.Max(low,(int)Math.Min(high,Step*Math.Ceiling(need/Step-1e-9)));
             }
         }
         static double Metres(BlueprintBuilding a,BlueprintBuilding b){

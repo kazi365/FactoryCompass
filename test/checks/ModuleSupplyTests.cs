@@ -487,7 +487,7 @@ public static partial class ChainTests {
         A(copy.FromBase64String(q.Layouts.Pages[0].ToBase64String())==BlueprintDataIOError.OK,"station round trip");
         var parts=copy.buildings;
         var towers=parts.Where(b=>b.itemId==GameIds.PLS).ToArray();
-        A(towers.Length>0 && towers.All(t=>t.parameters[320]==1000000 && t.parameters[326]==10),
+        A(towers.Length>0 && towers.All(t=>t.parameters[320]==1000000 && t.parameters[326]>=1 && t.parameters[326]<=10),
             "charging power and dispatch threshold");
         A(towers.Any(t=>t.parameters[328]<4) && towers.Any(t=>t.parameters[328]==4),"size ports independently");
         A(parts.Count(b=>b.recipeId==75)==84,"final labs");
@@ -511,7 +511,7 @@ public static partial class ChainTests {
             return new[]{t,belt};
         };
         Action<BlueprintBuilding[],int,int> expect=(t,charge,room)=>{
-            Eq(charge,t[0].parameters[320]);Eq(room,t[0].parameters[3]);Eq(10,t[0].parameters[326]);
+            Eq(charge,t[0].parameters[320]);Eq(room,t[0].parameters[3]);Eq(1,t[0].parameters[326]);
         };
         // 126 m apart: small flows keep the lowest setting of the slider
         var from=tower(GameIds.PLS,0,1,3000);var to=tower(GameIds.PLS,100,2,3000);
@@ -520,10 +520,16 @@ public static partial class ChainTests {
         from=tower(GameIds.PLS,0,1,12000);to=tower(GameIds.PLS,100,2,12000);
         TowerTrips.Fit(from.Concat(to),drones);
         expect(from,100000,2500);expect(to,250000,2400);
-        // six a minute need too long for a tenth of a load, so they go at once
+        // six a minute: a full load would take half an hour, and the customer
+        // keeps no more than it uses while a drone is on its way
         from=tower(GameIds.PLS,0,1,6);to=tower(GameIds.PLS,100,2,6);
         TowerTrips.Fit(from.Concat(to),drones);
-        Eq(1,from[0].parameters[326]);Eq(10,to[0].parameters[326]);
+        Eq(1,from[0].parameters[326]);Eq(1,to[0].parameters[326]);Eq(20,to[0].parameters[3]);
+        // two customers of the same goods: the small one gets its drones off
+        // first, or the large one books every load
+        from=tower(GameIds.PLS,0,1,780);to=tower(GameIds.PLS,100,2,720);var small=tower(GameIds.PLS,60,2,60);
+        TowerTrips.Fit(from.Concat(to).Concat(small),drones);
+        Eq(1,from[0].parameters[326]);Eq(10,to[0].parameters[326]);Eq(1,small[0].parameters[326]);
         // no partner on the sheet, an interstellar tower, and one that was set before
         to=tower(GameIds.PLS,0,2,12000);TowerTrips.Fit(to,drones);Eq(450000,to[0].parameters[320]);
         to=tower(GameIds.ILS,0,2,12000);TowerTrips.Fit(to,drones);Eq(1000000,to[0].parameters[320]);

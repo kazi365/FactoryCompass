@@ -237,7 +237,41 @@ namespace FactoryCompass {
                     if(sized[n.Id]>n.Capacity+1e-7)made[n.Id]=Math.Max(PlantBalance.At(made,n.Id),sized[n.Id]);
                 }
             }
+            if(low && !heavy && !stock.Closed)foreach(int id in FullBranches(made)){
+                var n=Nodes[id];int count=n.Machines.Count;
+                made[id]=Math.Max(PlantBalance.At(made,id),n.Capacity*(count+1)/count);
+            }
             return made.Count==0?null:made;
+        }
+
+        // Stages in a row that all run full hand on every pause and never make
+        // up for one: warpers at 180/min stayed at 120 in the game (0.10.35).
+        // One with some room in it does, given time.
+        // All of the branch gets a machine more. With only some of its stages
+        // the others were short again. A few pieces a minute are not worth it:
+        // there one machine more is a large part of the sheet.
+        const int BranchLength=4;
+        const double FullLoad=.97,SmallOrder=30;
+        List<int> FullBranches(Dictionary<int,double> spare){
+            var found=new List<int>();
+            if(Steps.Any(n=>n.IsFinal && n.Final<SmallOrder))return found;
+            var full=Steps.Where(n=>!n.IsFinal && n.Machines.Count>0 && n.Load>=FullLoad && !spare.ContainsKey(n.Id)).ToArray();
+            var ids=new HashSet<int>(full.Select(n=>n.Id));
+            // Stages of the longest full row above and below, with the stage itself.
+            var up=new Dictionary<int,int>();var down=new Dictionary<int,int>();
+            foreach(var n in full){
+                int length;up.TryGetValue(n.Id,out length);up[n.Id]=++length;
+                foreach(int id in n.Recipe.In){
+                    int other;up.TryGetValue(id,out other);
+                    if(ids.Contains(id))up[id]=Math.Max(other,length);
+                }
+            }
+            foreach(var n in full.Reverse())down[n.Id]=1+n.Recipe.In.Where(ids.Contains).Select(id=>down[id]).DefaultIfEmpty(0).Max();
+            found.AddRange(full.Where(n=>up[n.Id]+down[n.Id]>BranchLength).Select(n=>n.Id));
+            // The last stage follows when one of its own ingredients is part of such a row.
+            foreach(var n in Steps.Where(n=>n.IsFinal && n.Machines.Count>0 && n.Load>=FullLoad))
+                if(n.Recipe.In.Any(found.Contains))found.Add(n.Id);
+            return found;
         }
 
         // The same process without a machine more than the rates ask for. Goods
