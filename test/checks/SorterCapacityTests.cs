@@ -123,7 +123,7 @@ public static partial class ChainTests {
         }
         // Reopening the same cache must return the same accepted payloads.
         AutoPlan.Result warm=null;
-        A(new RecipeSearch(request,local,inside,cache).TryCached((m,r)=>warm=r)&&warm!=null&&warm.Pick!=null&&
+        if(cache!=null)A(new RecipeSearch(request,local,inside,cache).TryCached((m,r)=>warm=r)&&warm!=null&&warm.Pick!=null&&
             warm.Pick.Layouts.Pages.Select(bp=>bp.ToBase64String().Split('"')[1]).SequenceEqual(
             q.Layouts.Pages.Select(bp=>bp.ToBase64String().Split('"')[1])),key+" cached result");
         Func<Dictionary<int,double>,FactoryCompass.FlowResult> run=caps=>q.Modular?
@@ -161,9 +161,14 @@ public static partial class ChainTests {
         var failures=new List<string>();var cache=new RecipeSearch.Cache();
         foreach(bool game in new[]{false,true}){
             if(inventory!="All"&&game!=(inventory=="InGame"))continue;
+            // A cache also prepares every plan the sliders could reach, which
+            // takes longer than the plan itself. One case replays it, the
+            // others plan the same sheet without.
+            var kept=regular&&!game?null:cache;
             Action<int,int,bool,double,int> check=(arm,stack,pile,rate,count)=>{
-                try{SorterCase(p,stock,game,arm,stack,pile,rate,count,dir,rows,cache,regular);}
+                try{SorterCase(p,stock,game,arm,stack,pile,rate,count,dir,rows,kept,regular);}
                 catch(Exception e){failures.Add(e.Message);Console.WriteLine("FAIL "+e);}
+                kept=null;
             };
             if(regular){
                 check(3,1,false,11.25,2);

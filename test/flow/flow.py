@@ -6,10 +6,11 @@
   python test/flow/flow.py full            every check and the large orders as well
   python test/flow/flow.py quick --ref origin/main     test a commit instead of the working tree
   python test/flow/flow.py full --only white-1000,Ui   only these jobs and what they need
+  python test/flow/flow.py full --fresh    run everything again, also what has not changed since it passed
 
 Needs the game's own files, which must never be put into this repository. See README.md beside this file.
 """
-import argparse, ctypes, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request, webbrowser
+import argparse, ctypes, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request, webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,8 +19,28 @@ import plan_list as plan
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 WORK = REPO / 'build' / 'flow'
-CORES = os.cpu_count() or 4
 QUIET = 0x08000000 | 0x00004000  # no window, below normal priority
+
+
+def fast_cores():
+    """Keep this program and all it starts off the cores without the large cache. Newer laptops have two of them for the background;
+    a step that lands there takes several times as long. Returns how many are left."""
+    k, need = ctypes.windll.kernel32, ctypes.c_ulong(0)
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.GetLogicalProcessorInformationEx(2, None, ctypes.byref(need))  # 2: caches
+    buf, at, mask = ctypes.create_string_buffer(max(1, need.value)), 0, 0
+    if k.GetLogicalProcessorInformationEx(2, buf, ctypes.byref(need)):
+        while at < need.value:
+            size, level = struct.unpack_from('<I', buf, at + 4)[0], buf[at + 8][0]
+            if level == 3:
+                mask |= struct.unpack_from('<Q', buf, at + 40)[0]
+            at += size
+    if mask.bit_count() >= 4 and k.SetProcessAffinityMask(ctypes.c_void_p(k.GetCurrentProcess()), ctypes.c_size_t(mask)):
+        return mask.bit_count()
+    return os.cpu_count() or 4
+
+
+CORES = fast_cores()
 
 
 def find_game(given):
@@ -75,6 +96,9 @@ def tree_files(ref):
     return {n: (REPO / n).read_bytes() for n in names if (REPO / n).is_file()}
 
 
+ONLY = ('OptimizationChecks', 'verify', 'EarlySupplyChecks')
+
+
 def only_switch(text):
     """Some scripts run several groups in a row. Give the copy -Only, so the groups can run side by side."""
     text = re.sub(r'(?m)^param\(', "param([string]$Only='',", text, count=1)
@@ -88,7 +112,7 @@ def sync_tree(ref):
     tree = WORK / 'tree'
     files = tree_files(ref)
     for name in files:
-        if name.startswith('test/') and name.endswith(('/OptimizationChecks.ps1', '/verify.ps1')):
+        if name.startswith('test/') and name.endswith(tuple(f'/{n}.ps1' for n in ONLY)):
             files[name] = only_switch(files[name].decode('utf-8-sig')).encode('utf-8-sig')
     changed = sum(put(tree / n, d) for n, d in files.items())
     gone = 0
@@ -110,24 +134,76 @@ def digest(paths):
     return h.hexdigest()[:16]
 
 
+def sheet_key(folder):
+    """What is drawn on the sheets of a folder. Two runs differ only in the time of saving and what is summed up from it."""
+    h = hashlib.sha256()
+    for p in sorted(folder.glob('*.txt')):
+        head, body, _ = p.read_text('utf-8').split('"')
+        head = head.split(','); head[8] = ''
+        rows = p.with_suffix('.rows')
+        h.update('\n'.join([p.name, ','.join(head), body, *(rows.read_text('utf-8').splitlines()[1:] if rows.exists() else [])]).encode())
+    return h.hexdigest()
+
+
+class Kept:
+    """What has passed, stored under everything it depends on. The planner and the simulator give the same answer to the same input, so a step
+    whose input has not changed need not run again. A failure is never kept."""
+    at = WORK / 'kept'
+
+    @staticmethod
+    def key(*parts):
+        return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+    @classmethod
+    def find(cls, key):
+        r = load(cls.at / key / 'kept.json', None)
+        if r is not None:
+            os.utime(cls.at / key)
+        return r
+
+    @classmethod
+    def put(cls, key, value, folder=None):
+        at = cls.at / key
+        try:
+            shutil.rmtree(at, ignore_errors=True)
+            at.mkdir(parents=True, exist_ok=True)
+            if folder:
+                shutil.copytree(folder, at / 'files', dirs_exist_ok=True)
+            save(at / 'kept.json', value)  # last: without it the rest does not count
+        except OSError:
+            pass  # only costs the time it would have saved
+
+    @classmethod
+    def files(cls, key, folder):
+        shutil.copytree(cls.at / key / 'files', folder, dirs_exist_ok=True)
+
+    @classmethod
+    def tidy(cls, days=14):
+        for p in cls.at.glob('*'):
+            if p.is_dir() and time.time() - p.stat().st_mtime > days * 86400:
+                shutil.rmtree(p, ignore_errors=True)
+
+
 class Job:
     """One step. `work` returns (ok, note), with None for a step that has nothing to do; `needs` are the steps that must have passed before it, `after` those that only must be over."""
     def __init__(self, id, group, title, work, needs=(), weight=1, alone=False, order=None, after=()):
         self.id, self.group, self.title, self.work = id, group, title, work
         self.needs, self.after, self.weight, self.alone, self.order = list(needs), list(after), weight, alone, order
         self.status, self.note, self.begun, self.seconds = 'wait', '', None, None
+        self.kept = False  # the result of an earlier run, nothing in it has changed
         self.solo = False  # an `alone` step that failed beside the others and gets a second, undisturbed try
 
     def view(self, now, usual):
         spent = self.seconds if self.seconds is not None else (now - self.begun if self.begun else 0)
         return {'id': self.id, 'group': self.group, 'title': self.title, 'status': self.status, 'note': self.note,
-                'seconds': round(spent, 1), 'usual': usual.get(self.id), 'order': self.order}
+                'seconds': round(spent, 1), 'usual': usual.get(self.id), 'order': self.order, 'kept': self.kept}
 
 
 class Run:
     """The jobs of one run. Starts what is ready as long as cores and memory are free."""
-    def __init__(self, tools, mode, ref='', only=()):
-        self.t, self.mode, self.ref = tools, mode, ref
+    def __init__(self, tools, mode, ref='', only=(), fresh=False):
+        self.t, self.mode, self.ref, self.fresh = tools, mode, ref, fresh
+        self.units = None  # the planner files of this version; without them nothing is taken from an earlier run
         self.id = time.strftime('%y%m%d-%H%M%S')
         self.dir = WORK / 'runs' / self.id
         (self.dir / 'log').mkdir(parents=True, exist_ok=True)
@@ -173,6 +249,12 @@ class Run:
 
     def pwsh(self, job, script, *args, env=None, limit=900):
         return self.command(job, [self.t.pwsh, '-NoProfile', '-NonInteractive', '-File', script, *args], env, limit)
+
+    def reuse(self, job, key):
+        """The kept result of this input, or None when the step has to run."""
+        r = None if self.fresh or not key else Kept.find(key)
+        job.kept = r is not None
+        return r
 
     def work(self, job):
         try:
@@ -222,7 +304,7 @@ class Run:
                 self.wake.wait(1.0)
         self.finished = time.time()
         for j in self.jobs:
-            if j.status == 'ok':
+            if j.status == 'ok' and not j.kept:
                 self.usual[j.id] = round(j.seconds, 1)
         save(WORK / 'usual.json', self.usual)
         save(self.dir / 'summary.json', self.view())
@@ -287,6 +369,9 @@ class Tools:
         self.data, self.pwsh = find_data(self.game), find_pwsh()
         self.csc = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         self.baseline = load(HERE / 'baseline.json', {}).get('orders', {})
+        # the game a result was found with: its code, the recipes, the exported tables and the data files
+        self.key = Kept.key(digest([self.fixture, self.managed / 'Assembly-CSharp.dll', self.managed / 'UnityEngine.CoreModule.dll']),
+                            [(f.name, f.stat().st_size, f.stat().st_mtime_ns) for d in (self.data, self.managed.parent) for f in sorted(d.glob('*')) if f.is_file()])
 
 
 def build(run, mode):
@@ -296,7 +381,33 @@ def build(run, mode):
 
     def sources(job):
         ok, run.version = sync_tree(run.ref)
+        where = next((d for d in (tree / 'test/checks', tree / 'test') if (d / 'ResolveSources.ps1').is_file()), None)
+        if where:
+            code, text = run.command(job, [t.pwsh, '-NoProfile', '-NonInteractive', '-Command', f". '{where / 'ResolveSources.ps1'}'; (Get-FactorySources).Units"])
+            files = [Path(x.strip()) for x in text.splitlines() if x.strip()]
+            if code == 0 and files and all(f.is_file() for f in files):
+                run.units = files
         return ok, run.version
+
+    def depends(script):
+        """The planner files, and all files of src and test that the script names, also by way of another script."""
+        if not run.units:
+            return None
+        near = [f for top in ('src', 'test') for f in (tree / top).rglob('*') if f.is_file()]
+        found, todo = {}, [script]
+        while todo:
+            f = todo.pop()
+            if f in found:
+                continue
+            found[f] = True
+            if f.suffix == '.ps1' and f.name != 'ResolveSources.ps1':
+                words = set(re.findall(r'[\w.-]+', f.read_text('utf-8-sig')))
+                words |= {w.split('.')[-1] for w in words}  # ByName.PlanningView
+                todo += [x for x in near if x.name in words or x.stem in words]
+        return Kept.key(*[[f.name, hashlib.sha256(f.read_bytes()).hexdigest()] for f in sorted({*found, *run.units})])
+
+    def simulator_key():
+        return Kept.key(digest(sorted((HERE / 'sim').glob('*.*'))), (engine / 'built.txt').read_text(), t.key)
 
     def stand_in(job):
         """Unity without the engine: the game's own program runs on it, outside the game."""
@@ -343,37 +454,58 @@ def build(run, mode):
         code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Verdicts')
         return code == 0, last(text) if code == 0 else tail(text)
 
-    def check(script, args):
+    def check(script, args, keep=False):
         def work(job):
             at = {'out': str(run.dir / 'out'), 'game': str(t.game), 'fixture': str(t.fixture)}
             where = tree / f'test/checks/{script}.ps1'
             if not where.is_file():
                 where = tree / f'test/{script}.ps1'  # up to 0.4.4 they lay there
+            files = depends(where) if keep and where.is_file() else None
+            key = files and Kept.key('check', script, args, files, t.key)
+            old = run.reuse(job, key)
+            if old:
+                return True, old['note']
             code, text = run.pwsh(job, where, *[a.format(**at) for a in args])
+            if code == 0 and key:
+                Kept.put(key, {'note': last(text)})
             return code == 0, last(text) if code == 0 else tail(text)
         return work
 
+    def draw(job, item, rate, env, folder):
+        """Plan one order. Returns its numbers, or None and what went wrong."""
+        files = depends(HERE / 'plan/plan.ps1')
+        key = files and Kept.key('plan', item, rate, env, files, digest([HERE / 'plan/Sheets.cs']), t.key)
+        old = run.reuse(job, key)
+        if old:
+            Kept.files(key, folder)
+            return old['plan'], ''
+        code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
+                              '-Order', f'{item},{rate}', '-Out', folder, env=env)
+        m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts (\S+) MW (\S+) s', text)
+        if code or not m:
+            return None, '没有排出图' if 'PLAN none' in text else tail(text)
+        r = dict(zip(('sheets', 'cells', 'parts', 'mw', 'seconds'), map(float, m.groups())))
+        if key:
+            Kept.put(key, {'plan': r}, folder)
+        return r, ''
+
     def sheets(o):
         def work(job):
-            env = o['env']  # the planner has to know the same drones as the simulation
-            code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
-                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'sheets' / o['id'], env=env)
-            m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts (\S+) MW (\S+) s', text)
-            if code or not m:
-                return False, '没有排出图' if 'PLAN none' in text else tail(text)
-            o['plan'] = dict(zip(('sheets', 'cells', 'parts', 'mw', 'seconds'), map(float, m.groups())))
-            return True, f"{m[1]} 张图，{m[3]} 件，{m[5]} 秒排好"
+            # the planner has to know the same drones as the simulation
+            r, why = draw(job, o['item'], o['rate'], o['env'], run.dir / 'sheets' / o['id'])
+            if not r:
+                return False, why
+            o['plan'] = r
+            return True, f"{r['sheets']:g} 张图，{r['parts']:g} 件，{r['seconds']:g} 秒排好"
         return work
 
     def one_rate(item, rate, env, sizes):
         def work(job):
-            code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
-                                  '-Order', f'{item},{rate}', '-Out', run.dir / 'sheets' / job.id, env=env)
-            m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts', text)
-            if code or not m:
-                return False, '没有排出图' if 'PLAN none' in text else tail(text)
-            sizes[rate] = (float(m[2]), int(m[3]))
-            return True, f'{m[2]} 格，{m[3]} 件'
+            r, why = draw(job, item, rate, env, run.dir / 'sheets' / job.id)
+            if not r:
+                return False, why
+            sizes[rate] = (r['cells'], int(r['parts']))
+            return True, f"{r['cells']:g} 格，{r['parts']:g} 件"
         return work
 
     def sweep(sizes):
@@ -390,11 +522,18 @@ def build(run, mode):
         def work(job):
             folder = run.dir / 'sheets' / o['id']
             env = {k: v for k, v in o['env'].items() if k.startswith('SIM_')}
-            code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Stand', '-Arg1', folder, env=env)
-            r = load(folder / 'place.json', None)
-            if code or not r:
-                return False, tail(text)
+            key = Kept.key('stand', sheet_key(folder), env, simulator_key())
+            r = run.reuse(job, key)
+            if r:
+                save(folder / 'place.json', r)
+            else:
+                code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Stand', '-Arg1', folder, env=env)
+                r = load(folder / 'place.json', None)
+                if code or not r:
+                    return False, tail(text)
             o['stand'] = judge(r)
+            if o['stand']['ok'] and not job.kept:
+                Kept.put(key, r)
             return o['stand']['ok'], o['stand']['note']
         return work
 
@@ -406,8 +545,13 @@ def build(run, mode):
             to = run.dir / 'sim' / o['id']
             if o['whole']:
                 env['SIM_WHOLE'] = '1'
-            code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Plan',
-                                  '-Arg1', run.dir / 'sheets' / o['id'], '-Arg2', o['minutes'], '-Arg3', to, env=env)
+            key = Kept.key('sim', sheet_key(run.dir / 'sheets' / o['id']), o['stand']['at'], o['minutes'], env, simulator_key())
+            code, text = 0, ''
+            if run.reuse(job, key):
+                Kept.files(key, to)
+            else:
+                code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Plan',
+                                      '-Arg1', run.dir / 'sheets' / o['id'], '-Arg2', o['minutes'], '-Arg3', to, env=env)
             r = o['result'] = load(to / 'result.json', None)
             if code or not r:
                 return False, tail(text)
@@ -416,6 +560,8 @@ def build(run, mode):
             note = f"每分钟 {r['steady']:g} / {r['goal']:g}" + (f"，{r['slow']}" if r.get('slow') else '')
             base = t.baseline.get(o['id'])
             if r['ok']:
+                if not job.kept:
+                    Kept.put(key, {'note': note}, to)
                 return True, note
             if base and not base.get('ok') and r['steady'] >= base['steady'] * .97:
                 o['known'] = r['known'] = True
@@ -429,22 +575,24 @@ def build(run, mode):
     add('planner', '编译', '出图程序', planner, ['source'])
     add('simulator', '编译', '模拟程序', simulator, ['engine'])
     add('verdict', '检查', '产量判定', verdict, ['simulator'])
-    for name, script, args in plan.QUICK + (plan.LONG if mode == 'full' else []):
-        add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['plugin'] if name == 'UpdateFile' else ['source'], 2 if name.startswith(('Sorter', 'Early', 'Module', 'Parallel')) else 1)
+    for name, script, args in plan.QUICK:  # short, and some of them read the pages, so they always run
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['plugin'] if name == 'UpdateFile' else ['source'])
+    for name, script, args in plan.LONG if mode == 'full' else []:
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], 2 if name == 'Parallel' else 1)
     for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if mode == 'full' else []):
         o = run.orders[o['id']] = dict(o)
         title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '') + (f" · {o['note']}" if o['note'] else '')
-        add('plan-' + o['id'], '出图', title, sheets(o), ['planner'], 3 if o['late'] else 1, order=o['id'])
+        add('plan-' + o['id'], '出图', title, sheets(o), ['planner'], order=o['id'])
         add('place-' + o['id'], '落点', title, stand(o), ['plan-' + o['id'], 'simulator'], order=o['id'])
         add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
     if mode == 'full':
         for name, title, item, rates, env in plan.SWEEPS:
             sizes = {}
             for rate in rates:
-                add(f'rate-{name}-{rate}', '出图', f'{plan.ITEMS.get(item, item)} {rate}/分，只比大小', one_rate(item, rate, env, sizes), ['planner'], 3)
+                add(f'rate-{name}-{rate}', '出图', f'{plan.ITEMS.get(item, item)} {rate}/分，只比大小', one_rate(item, rate, env, sizes), ['planner'])
             add('sweep-' + name, '检查', title + ' 有没有突变', sweep(sizes), [f'rate-{name}-{rate}' for rate in rates])
         for name, script, args in plan.ALONE:
-            add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['source'], alone=True)
+            add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], alone=True)
 
 
 def judge(r):
@@ -481,15 +629,16 @@ class Site:
     def __init__(self, tools):
         self.t, self.run, self.lock = tools, None, threading.Lock()
 
-    def start(self, mode, ref='', only=()):
+    def start(self, mode, ref='', only=(), fresh=False):
         with self.lock:
             if self.run and not self.run.finished:
                 raise RuntimeError('已经有一次测试在跑')
-            self.run = run = Run(self.t, mode, ref, only)
+            self.run = run = Run(self.t, mode, ref, only, fresh)
         def work():
             run.go()
             write_report(run)
             drop_old()
+            Kept.tidy()
         threading.Thread(target=work, daemon=True).start()
         return run
 
@@ -596,7 +745,7 @@ def serve(site, port):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
                 if self.path == '/run':
-                    run = site.start('full' if body.get('mode') == 'full' else 'quick', str(body.get('ref') or ''), [str(x) for x in body.get('only') or ()])
+                    run = site.start('full' if body.get('mode') == 'full' else 'quick', str(body.get('ref') or ''), [str(x) for x in body.get('only') or ()], bool(body.get('fresh')))
                     return self.send({'run': run.id})
                 if self.path == '/stop':
                     if site.run and not site.run.finished:
@@ -629,9 +778,9 @@ class Shared:
         except (OSError, ValueError):
             return False
 
-    def start(self, mode, ref='', only=()):
+    def start(self, mode, ref='', only=(), fresh=False):
         try:
-            self.ask('/run', {'mode': mode, 'ref': ref, 'only': list(only)})
+            self.ask('/run', {'mode': mode, 'ref': ref, 'only': list(only), 'fresh': fresh})
         except urllib.error.HTTPError as e:
             sys.exit(json.loads(e.read())['error'])
         self.mode, self.ref = mode, ref
@@ -677,6 +826,8 @@ def follow(run):
                 known = j.status == 'ok' and '已知问题' in j.note
                 sign, code = SIGN['known' if known else j.status]
                 note = j.note.splitlines()[0] if j.note and (j.order or j.status != 'ok') else ''
+                if j.kept:
+                    note = '没变，沿用上次的' + ('：' + note if note else '')
                 say(f"{time.time() - run.started:4.0f} 秒  {paint(sign, code)} {j.group}  {wide(j.title, 28)} {paint(f'{j.seconds or 0:4.0f} 秒', 90)}  {note}")
         if end:
             break
@@ -685,6 +836,9 @@ def follow(run):
     for j in bad:
         say(f"\n{paint('✕ ' + j.group + ' ' + j.title, 31)}（{j.id}）\n{j.note}")
     head = paint(f'{len(bad)} 项没过', 31) if bad else paint('已停止', 90) if run.stop else paint('全部通过', 32)
+    kept = sum(j.kept for j in run.jobs)
+    if kept:
+        head += f'，其中 {kept} 项没变，沿用上次通过的结果'
     say(f"\n{head}，用时 {run.finished - run.started:.0f} 秒。报告：{(WORK / 'report.html').as_posix()}")
     return [j for j in run.jobs if j.status != 'ok']
 
@@ -694,6 +848,7 @@ def main():
     a.add_argument('mode', nargs='?', choices=['serve', 'quick', 'full', 'baseline'], default='serve')
     a.add_argument('--ref', default='', help='测试某个提交或分支，而不是当前文件')
     a.add_argument('--only', default='', help='只跑这些步骤或订单，用逗号分开')
+    a.add_argument('--fresh', action='store_true', help='全部重新跑，不沿用上次通过的结果')
     a.add_argument('--game', default=None, help='含有 DSPGAME_Data/Managed 的目录')
     a.add_argument('--port', type=int, default=8787)
     a.add_argument('--keep', action='store_true', help='跑完后网页继续开着')
@@ -726,7 +881,7 @@ def main():
                 follow(seen)
             time.sleep(1)
     say(f'网页：{url}')
-    left = follow(site.start(o.mode, o.ref, [x for x in o.only.split(',') if x]))
+    left = follow(site.start(o.mode, o.ref, [x for x in o.only.split(',') if x], o.fresh))
     while o.keep:
         time.sleep(3600)
     time.sleep(.5)

@@ -32,7 +32,7 @@
 | 时机 | 命令 | 耗时 |
 | --- | --- | --- |
 | 每次改完 | `python test/flow/flow.py quick` | 约 2 分钟 |
-| 交给别人实测、合并和发版之前 | `python test/flow/flow.py full` | 约 20 分钟，放后台跑 |
+| 交给别人实测、合并和发版之前 | `python test/flow/flow.py full` | 约 20 分钟，放后台跑；没变的步骤沿用上次通过的结果，什么都没改时约 1 分钟 |
 | 只查几项 | `python test/flow/flow.py full --only white-1000,Ui` | 看选了什么 |
 | 和旧版对比 | `python test/flow/flow.py quick --ref v0.4.4` | 约 2 分钟 |
 

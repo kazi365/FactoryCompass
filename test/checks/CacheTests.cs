@@ -204,7 +204,8 @@ public static partial class ChainTests {
         A(solve(search(power)).BeltCopies,"cannot double an unverified inlet to save a page");
     }
 
-    public static void CacheChecks(string file){
+    // The rules of the pool that need no clock.
+    public static void CacheRuleChecks(string file){
         RefinedBillChecks();
         Stock basic;
         var p=Vanilla(file,out basic);p.Preference=RoutePreference.Standard;
@@ -212,12 +213,26 @@ public static partial class ChainTests {
         int[] items=File.ReadLines(file).Where(x=>x.StartsWith("I|")).Select(x=>int.Parse(x.Split('|')[1])).OrderBy(i=>i).ToArray();
         var local=new Dictionary<int,LocalFeed>();
         var inside=new HashSet<int>();
+        Func<OptimizeWeights,AutoPlan> setup=w=>CacheOrder(p,basic,items,w);
+        SharedLeaderChecks(setup,local,inside);
+        SprayDecisionChecks(setup,local,inside);
+        Console.WriteLine("PASS starter pages, shared leaders and spray decisions from one pool");
+    }
+
+    static AutoPlan CacheOrder(Planner p,Stock basic,int[] items,OptimizeWeights w){
+        var s=basic.Fresh();s.AutoSpray=true;s.Weights=w;
+        return new AutoPlan{Recipes=p,Product=1804,PerMinute=6,Stock=s,Family=i=>i,
+            Outside=new HashSet<int>{1120,1121,1208},ItemIds=items,Technology="1001=1+"};
+    }
+
+    public static void CacheChecks(string file){
+        Stock basic;
+        var p=Vanilla(file,out basic);p.Preference=RoutePreference.Standard;
+        int[] items=File.ReadLines(file).Where(x=>x.StartsWith("I|")).Select(x=>int.Parse(x.Split('|')[1])).OrderBy(i=>i).ToArray();
+        var local=new Dictionary<int,LocalFeed>();
+        var inside=new HashSet<int>();
         var pool=new RecipeSearch.Cache();
-        Func<OptimizeWeights,AutoPlan> setup=w=>{
-            var s=basic.Fresh();s.AutoSpray=true;s.Weights=w;
-            return new AutoPlan{Recipes=p,Product=1804,PerMinute=6,Stock=s,Family=i=>i,
-                Outside=new HashSet<int>{1120,1121,1208},ItemIds=items,Technology="1001=1+"};
-        };
+        Func<OptimizeWeights,AutoPlan> setup=w=>CacheOrder(p,basic,items,w);
         var balanced=OptimizeWeights.Balanced;
         var first=new RecipeSearch(setup(balanced),local,inside,pool);
         AutoPlan.Result initial=null;
@@ -267,8 +282,6 @@ public static partial class ChainTests {
         }
 
         ConstructionChecks(setup,pool,local,inside);
-        SharedLeaderChecks(setup,local,inside);
-        SprayDecisionChecks(setup,local,inside);
         Action<string,Action<AutoPlan>> miss=(name,mutate)=>{
             var model=setup(balanced);mutate(model);
             A(!new RecipeSearch(model,local,inside,pool).TryCached((m,r)=>{}),"stale hit "+name);
@@ -319,7 +332,9 @@ public static partial class ChainTests {
         A(new RecipeSearch(setup(axis),local,inside,pool).TryCached((m,r)=>{}),"axis memo");
         A(new RecipeSearch(setup(balanced),local,inside,pool).TryCached((m,r)=>A(r.Pick==initial.Pick,"order dependence")),"base front");
         pool.Detach(initial.Pick);A(pool.Count==0,"editable graph eviction");
-        var stale=new RecipeSearch(setup(balanced),local,inside,pool);
+        // Any order will do to see that a closed session stores nothing.
+        var brief=setup(balanced);brief.Product=1101;brief.PerMinute=1;
+        var stale=new RecipeSearch(brief,local,inside,pool);
         pool.Clear();
         stale.Run(()=>false,(m,r)=>{});
         A(pool.Count==0,"previous session published");

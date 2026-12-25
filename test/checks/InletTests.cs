@@ -6,6 +6,8 @@ using FactoryCompass;
 
 public static partial class ChainTests {
     // Use the same planner, cache and measured result projection as the UI.
+    // Without a cache the sheet is the same, only the plans behind the sliders
+    // are not prepared. The large orders do without.
     static ChainSheets CheckInletCase(Planner p, Stock s, int id, double rate,
             IDictionary<int,int> choices, string name, string dest, RecipeSearch.Cache cache,
             HashSet<int> outside=null, bool checkFleet=false){
@@ -79,14 +81,14 @@ public static partial class ChainTests {
         };
         var outside=new HashSet<int>{1120,1121,1208};
         if(part%2==0){
-            var plain=CheckInletCase(p,late(),6004,1000,null,"sheet-auto",dest,new RecipeSearch.Cache(),outside);
-            var tower=CheckInletCase(p,late(),6004,1000,new Dictionary<int,int>{{1002,3}},"sheet-tower",dest,new RecipeSearch.Cache(),outside);
+            var plain=CheckInletCase(p,late(),6004,1000,null,"sheet-auto",dest,null,outside);
+            var tower=CheckInletCase(p,late(),6004,1000,new Dictionary<int,int>{{1002,3}},"sheet-tower",dest,null,outside);
             A(plain.Grouped&&plain.Layouts.Pages.Count==1&&tower.Layouts.Pages.Count==1&&tower.Area==plain.Area&&
                 tower.Parts==plain.Parts&&tower.Docks==plain.Docks,"a tower picked by hand changes the sheet");
             Console.WriteLine("Inlet sheets passed "+part);
             return;
         }
-        var mixed=CheckInletCase(p,late(),6004,1000,part==3?new Dictionary<int,int>{{1000,1}}:new Dictionary<int,int>{{1000,1},{1005,2}},"sheet-mixed",dest,new RecipeSearch.Cache(),outside);
+        var mixed=CheckInletCase(p,late(),6004,1000,part==3?new Dictionary<int,int>{{1000,1}}:new Dictionary<int,int>{{1000,1},{1005,2}},"sheet-mixed",dest,null,outside);
         var bp=mixed.Layouts.Pages[0];
         A(mixed.Grouped&&mixed.HasMixedPorts&&mixed.Layouts.Pages.Count==1,"mixed entries split the sheet "+mixed.Layouts.Pages.Count);
         A(Layout.AccessibleEnds(bp)&&InletPolicy.Reachable(bp),"belt head without a way out");
@@ -151,11 +153,11 @@ public static partial class ChainTests {
             "white-many",dest,cache,outside);
         // Two independent failure modes of the old long-line shortlist.
         // Keep the installed bill and the actual taps under the same audit.
-        var longRun=CheckInletCase(p,white.Fresh(),1107,720,null,"long-coated",dest,new RecipeSearch.Cache());
+        var longRun=CheckInletCase(p,white.Fresh(),1107,720,null,"long-coated",dest,null);
         A(longRun.Coaters>0 && longRun.NetInlets.Count==6 && longRun.Single && longRun.Docks==0 &&
           longRun.Area<5207 && longRun.Parts<1989 &&
           longRun.Layouts.Pages.Single().buildings.Count(b=>Stock.IsBelt(b.itemId))<1621,"long coated bill");
-        var shared=CheckInletCase(p,white.Fresh(),1403,6,null,"long-shared",dest,new RecipeSearch.Cache());
+        var shared=CheckInletCase(p,white.Fresh(),1403,6,null,"long-shared",dest,null);
         A(shared.Coaters==0 && shared.NetInlets.Count==7 && shared.Single && shared.Docks==0 &&
           shared.Area<2976 && shared.Parts<888 &&
           shared.Layouts.Pages.Single().buildings.Count(b=>Stock.IsBelt(b.itemId))<797,"long shared routing");

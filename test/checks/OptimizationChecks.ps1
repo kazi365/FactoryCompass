@@ -24,6 +24,7 @@ try {
     [ChainTests]::SearchOptionChecks()
     if($ScaleBlueprints){$ScaleBlueprints=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ScaleBlueprints)}
     [ChainTests]::FacilityChecks($fixtureFile,$ScaleBlueprints)
+    [ChainTests]::CacheRuleChecks($fixtureFile)
     [ChainTests]::CacheChecks($fixtureFile)
     [ChainTests]::OptimizationChecks($fixtureFile)
     [ChainTests]::ScaleChecks($fixtureFile,$ScaleBlueprints)
