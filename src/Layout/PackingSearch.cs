@@ -349,7 +349,7 @@ namespace FactoryCompass
             Func<ChainSheets,bool> verify=pick=>
                 (exclude==null || pick.Area!=exclude.Area || pick.Parts!=exclude.Parts) &&
                 (old.Group.Length==1 && pick.Linked==0 && pick.FeedSplitters==0 ||
-                 ModuleFed(pick,old.Sub,setup,old.Exports,stop));
+                 Delivers(pick,old.Sub,old.Group,old.Exports,old.Copies) && ModuleFed(pick,old.Sub,setup,old.Exports,stop));
             var page = old.Pick.Repack(old.Sub,setup,stop,true,ref trials,verify);
             return new ModulePage { Pick=page, Setup=setup, Sub=old.Sub, Group=old.Group,
                 Exports=old.Exports, Copies=old.Copies, Missing=page.Missing };

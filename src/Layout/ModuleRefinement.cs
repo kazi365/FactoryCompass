@@ -161,7 +161,7 @@ namespace FactoryCompass {
                 }
                 if(q==p.Pick||!AutoPlan.Verified(q)||!q.IntakeNetwork||!q.TowerOut||
                     !ModuleOutputs(q.Layouts.Pages.Single()).SetEquals(p.Exports.Keys.Concat(q.Surplus.Keys))||
-                    p.Group.Any(n=>PlantBalance.At(q.Trial.Delivered,n.Id)*p.Copies<n.Rate*FlowResult.Target))continue;
+                    !Delivers(q,p.Sub,p.Group,p.Exports,p.Copies))continue;
                 pages[pages.IndexOf(p)]=new ModulePage{Pick=q,Setup=p.Setup,Sub=p.Sub,Exports=p.Exports,
                     Copies=p.Copies,Group=p.Group,Missing=q.Missing};
             }
@@ -232,8 +232,7 @@ namespace FactoryCompass {
                 best.Layouts.Pages[0]=RoundTripModule(best.Layouts.Pages[0],belts,stock.Inlets);
                 forecasts++;
                 best.Trial=best.Forecast(page.Sub,stock,stop,false,0,true);
-                if(!AutoPlan.Verified(best) || page.Group.Any(n=>
-                    PlantBalance.At(best.Trial.Delivered,n.Id)*page.Copies<n.Rate*FlowResult.Target))return page;
+                if(!AutoPlan.Verified(best) || !Delivers(best,page.Sub,page.Group,page.Exports,page.Copies))return page;
                 return new ModulePage{Pick=best,Setup=stock,Sub=page.Sub,Exports=page.Exports,
                     Copies=page.Copies,Group=page.Group,Missing=best.Missing};
             }catch(InvalidOperationException){}catch(InvalidDataException){}

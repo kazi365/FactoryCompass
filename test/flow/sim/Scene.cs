@@ -114,7 +114,7 @@ public static partial class Scene {
         int back=Math.Min(shares.Count-1,last*2);object[] Flow(List<Dictionary<int,long>> at)=>at.Count<2?new object[0]:at[^1].Select(p=>new object[]{Name(p.Key),Math.Round((p.Value-at[^(back+1)].GetValueOrDefault(p.Key))/(back/2.0),1)}).ToArray();
         long Mean(int k,int i)=>shares.Count==0?0:(long)shares.Skip(shares.Count-Math.Max(1,back)).Average(x=>x[k][i]);
         // A line that reaches its goal in the end may still have kept the player waiting: ten minutes for the first product, five for a pause.
-        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>Math.Max(5,3/goal)?$"中途停产 {pause:0} 分钟":Verdict.Lost(steady,received,last);
+        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>Math.Max(5,3/goal)?$"中途停产 {pause:0} 分钟":Verdict.Dip(rate,goal)??Verdict.Lost(steady,received,last);
         Save(Path.Combine(to,"result.json"),new{ok=goal<=0||Verdict.Kept(steady,goal)&&slow==null,slow,pause,product,name=Name(product),goal,steady=Math.Round(steady,goal<10?2:1),received=Math.Round(received,goal<10?2:1),over=last,stop,minutes=w.T/3600.0,first=Math.Round(begun),reach=rate.FindIndex(r=>r>=goal*.95)+1,
             parts,sheets=files.Length,towers=towers.Count,machines=boxes.Sum(b=>b.Ids.Count),mw=Math.Round(power,1),lowPower=Math.Round(lowPower/Math.Max(1,towers.Count*(w.T/60.0))*100,2),ms=Math.Round(t.ElapsedMilliseconds/(double)w.T,3),seconds=Math.Round(t.ElapsedMilliseconds/1000.0,1),
             rate,fed=Flow(fedAt),taken=Flow(takenAt),

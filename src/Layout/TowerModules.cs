@@ -356,8 +356,7 @@ namespace FactoryCompass {
                     pick.Layouts.Pages[0]=RoundTripModule(pick.Layouts.Pages.Single(),false,setup.Inlets);
                     set.ModuleTrials++;
                     pick.Trial=pick.Forecast(sub,setup,stop,false,0,true);
-                    if(!AutoPlan.Verified(pick) || group.Any(n=>
-                        PlantBalance.At(pick.Trial.Delivered,n.Id)<n.Rate*FlowResult.Target)) continue;
+                    if(!AutoPlan.Verified(pick) || !Delivers(pick,sub,group,local.Rates,1)) continue;
                     if(refine)set.ModuleTrials++;
                     if(!ModuleFed(pick,sub,setup,local.Rates,stop))continue;
                     return new ModulePage {Pick=pick,Exports=local.Rates,Group=group,Missing=pick.Missing,
@@ -367,6 +366,19 @@ namespace FactoryCompass {
                 catch(InvalidDataException){}
             }
             return null;
+        }
+
+        // Belts inside a group are laid out for the bare rate. A machine added
+        // as a reserve can then wait for goods that leave by the tower next to
+        // it. Seen on coils beside their copper: the fourth machine stood idle
+        // for 36 minutes. A reserve that is sent out must arrive there.
+        static bool Delivers(ChainSheets page,SupplyChain sub,Need[] group,Dictionary<int,double> exports,int copies){
+            return group.All(n=>{
+                double made=PlantBalance.At(page.Trial.Delivered,n.Id);
+                Need own;
+                return made*copies>=n.Rate*FlowResult.Target && (!exports.ContainsKey(n.Id) ||
+                    !sub.Nodes.TryGetValue(n.Id,out own) || made>=own.Reserve*FlowResult.Target);
+            });
         }
 
         // The cheap packing screen and the full subplan must agree about
@@ -386,6 +398,17 @@ namespace FactoryCompass {
             return balance.Where(p=>p.Value>1e-7).ToDictionary(p=>p.Key,p=>p.Value);
         }
 
+        // A step that only trades with the other modules of the sheet never
+        // needs another planet. An interstellar tower there costs ten times
+        // the power, more parts and nearly twice the distance to the next.
+        static bool StaysInside(SupplyChain plan,Stock s,Need[] group,HashSet<int> external){
+            if(s.Dock!=2 || s.Spray!=0 || s.AutoSpray || !s.Unlocked(GameIds.PLS) || s.InGame && s.Bag(GameIds.PLS)<=0)return false;
+            return group.All(n=>!n.IsFinal && n.Recipe.Out.All(id=>id==n.Id)) && external.All(id=>{
+                Need made;
+                return plan.Nodes.TryGetValue(id,out made) && made.Recipe!=null && !(made.Import>1e-7);
+            });
+        }
+
         static ModulePage TryModule(SupplyChain plan,Stock s,Need[] group,int banks,
             ChainSheets set,Func<bool> stop,bool compactGrid,ref int over,ref string failure,out int fewerAt,
             ModulePage[] adjacent=null,bool refine=false,bool pack=false,ModuleSamples samples=null){
@@ -397,10 +420,11 @@ namespace FactoryCompass {
             local.RecipeIds=group.ToDictionary(n=>n.Id,n=>n.Recipe.Id);
             HashSet<int> external;
             local.Rates=ModuleRates(group,banks,out external);
+            if(StaysInside(plan,s,group,external)){local.Dock=1;local.DockWarper=false;}
             local.SizeModulePorts=!belts && s.AutoStationStack && s.StationStack>1 &&
                 (plan.ModuleTargets!=null || LocalBuffers(s));
             if(!belts&&group.Length>1){
-                int slots=s.Dock==1||s.DockWarper?4:5;
+                int slots=local.Dock==1||local.DockWarper?4:5;
                 int requests=s.Inlets==null?external.Count:external.Count(id=>InletPolicy.TowerFeed(local,id));
                 if(adjacent==null ? requests>slots||local.Rates.Count>slots :
                     local.Rates.Count==0 || requests+local.Rates.Count>2*slots)return null;
@@ -484,15 +508,13 @@ namespace FactoryCompass {
                         page.Trial=page.Forecast(sub,probe,stop,false,0,true);
                         bool full=AutoPlan.Verified(page);
                         if(v==0&&!full&&local.Routing==0&&page.FeedSplitters>0)retrySerial=true;
-                        if(!full||group.Length>1&&group.Any(stage=>
-                            PlantBalance.At(page.Trial.Delivered,stage.Id)*banks<stage.Rate*FlowResult.Target))continue;
+                        if(!full||group.Length>1&&!Delivers(page,sub,group,local.Rates,banks))continue;
                         if(best!=null){
                             double diff=page.Trial.Fulfilment-best.Pick.Trial.Fulfilment;
                             if(diff< -1e-6||diff<=1e-6&&missing>=best.Missing)continue;
                         }
                         var compact=compactGrid&&!refit?page.CompactVerified(sub,probe,stop,true,ref set.ModuleTrials):page;
-                        if(compact!=page && (group.Length==1||group.All(stage=>
-                            PlantBalance.At(compact.Trial.Delivered,stage.Id)*banks>=stage.Rate*FlowResult.Target))){
+                        if(compact!=page && (group.Length==1||Delivers(compact,sub,group,local.Rates,banks))){
                             int shortage=s.InGame?compact.Layouts.Bill.Sum(p=>Math.Max(0,p.Value*banks-s.Bag(p.Key))):0;
                             if(shortage<=missing){
                                 missing=shortage;page=compact;bp=page.Layouts.Pages.Single();

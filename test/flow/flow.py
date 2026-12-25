@@ -365,6 +365,26 @@ def build(run, mode):
             return True, f"{m[1]} 张图，{m[3]} 件，{m[5]} 秒排好"
         return work
 
+    def one_rate(item, rate, env, sizes):
+        def work(job):
+            code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
+                                  '-Order', f'{item},{rate}', '-Out', run.dir / 'sheets' / job.id, env=env)
+            m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts', text)
+            if code or not m:
+                return False, '没有排出图' if 'PLAN none' in text else tail(text)
+            sizes[rate] = (float(m[2]), int(m[3]))
+            return True, f'{m[2]} 格，{m[3]} 件'
+        return work
+
+    def sweep(sizes):
+        """Neighbouring rates should cost about as much as each other. The planner weighs a part like 0.4 cells."""
+        def work(job):
+            cost = {r: a + .4 * n for r, (a, n) in sorted(sizes.items())}
+            wrong = [f'{r}/分要 {sizes[r][0]:g} 格 {sizes[r][1]} 件，比 {more}/分的 {sizes[more][0]:g} 格 {sizes[more][1]} 件还多'
+                     for r in cost for more in cost if more > r and cost[r] > 1.15 * cost[more]]
+            return not wrong, '；'.join(wrong) or '，'.join(f'{r}/分 {sizes[r][0]:g} 格' for r in cost)
+        return work
+
     def stand(o):
         """On which rows of its zone the game lets every sheet stand."""
         def work(job):
@@ -418,6 +438,11 @@ def build(run, mode):
         add('place-' + o['id'], '落点', title, stand(o), ['plan-' + o['id'], 'simulator'], order=o['id'])
         add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
     if mode == 'full':
+        for name, title, item, rates, env in plan.SWEEPS:
+            sizes = {}
+            for rate in rates:
+                add(f'rate-{name}-{rate}', '出图', f'{plan.ITEMS.get(item, item)} {rate}/分，只比大小', one_rate(item, rate, env, sizes), ['planner'], 3)
+            add('sweep-' + name, '检查', title + ' 有没有突变', sweep(sizes), [f'rate-{name}-{rate}' for rate in rates])
         for name, script, args in plan.ALONE:
             add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['source'], alone=True)
 

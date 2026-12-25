@@ -33,6 +33,8 @@ namespace FactoryCompass {
         public double Final,Input,Borrow,Reused,Rate,Capacity;
         // Extra jobs in a station module do not change the signed material bill.
         internal int InstalledMinimum;
+        // What those extra machines are there to make.
+        internal double Reserve;
         // Nominal machine capacity is still used for duty and power. A row
         // cannot deliver more than its finite sorter sockets can move.
         internal double SorterLimit=double.PositiveInfinity;
@@ -64,8 +66,8 @@ namespace FactoryCompass {
         // Only large automatic local-station chains use the extra capacity.
         // Keep small layouts, explicit transport, limited pages and spray unchanged.
         internal Dictionary<int,double> ModuleTargets { get; private set; }
-        // What some ore stages make with one machine more, or null. Only for
-        // stages whose goods leave by drone.
+        // What some stages make with a machine more, or null. Only for stages
+        // whose goods leave by drone.
         internal Dictionary<int,double> Spares { get; private set; }
         internal bool Imported(int id){return buy.Contains(id)&&!requested.Contains(id);}
         readonly bool usePlanet;
@@ -166,7 +168,7 @@ namespace FactoryCompass {
                     Power+=m.MW*n.Draw;
                     n.Machines.Add(new Request(n.Id,f.Id,n.Kind,f.In,f.Qty,machine));
                 }
-                if(goal>n.Rate+1e-7)n.InstalledMinimum=n.Machines.Count;
+                if(goal>n.Rate+1e-7){n.InstalledMinimum=n.Machines.Count;n.Reserve=goal;}
                 if(originalDelivery+1e-7<n.Rate)NeedsSorterTrial=true;
                 else if(n.NearestInputs){
                     // Rounding the mechanical production count up can leave
@@ -187,7 +189,7 @@ namespace FactoryCompass {
                 Steps.Any(n=>n.Rate>stock.StationStack*ArmTransport.Belt(Stock.Belts.Last())))
                 ModuleTargets=SizeStationModules();
             if(installed==null && !useExisting && stock.Factory && stock.Single && !stock.IntegratedMall && ModuleTargets==null)
-                Spares=FullOres();
+                Spares=Reserves();
         }
 
         // An ore stage that runs full never makes up for what the belts and
@@ -196,7 +198,13 @@ namespace FactoryCompass {
         // first hours. One more machine settles that. Only ores behind many
         // goods need it: a short line is full before it matters.
         const int SharedBy=9,LongRow=6;
-        Dictionary<int,double> FullOres(){
+        // The same race runs for every item with several consumers. One whose
+        // machines are rounded up runs flat out until its own store is full and
+        // takes the share of the others: white matrix at 60/min stood still for
+        // four minutes that way, 50 minutes after it had reached its goal. So
+        // the shared stage and all it is made of get what the rounded consumers
+        // can take. Simulated with the game's own code (0.10.35).
+        Dictionary<int,double> Reserves(){
             var above=new Dictionary<int,HashSet<int>>();
             var made=new Dictionary<int,double>();
             // Order runs from products to ingredients.
@@ -212,7 +220,35 @@ namespace FactoryCompass {
                 if(!n.IsFinal && n.Kind==1 && goods.Count>=SharedBy && count>=LongRow && n.Load>=.95 &&
                     n.Recipe.In.All(id=>Nodes[id].Recipe==null))made.Add(n.Id,n.Capacity*(count+1)/count);
             }
+            // With more than a tower slot of one item, a stage has dozens of
+            // machines and rounding is no longer worth a tenth. There the
+            // reserve only made the sheet too large for one piece of ground.
+            bool heavy=Steps.Any(n=>n.Rate>stock.StationStack*ArmTransport.Belt(Stock.Belts.Last()));
+            // Nearer the poles the rows are few and a wider sheet is one more
+            // sheet, so the reserve stays where it was measured.
+            bool low=stock.Zone==null || stock.Zone.Middle;
+            if(low && !heavy && above.Values.Any(g=>g.Count>=SharedBy)){
+                var sized=SizeStationModules();
+                var uses=Steps.SelectMany(n=>n.Recipe.In.Distinct()).ToLookup(id=>id);
+                var scarce=new HashSet<int>();
+                if(sized!=null)foreach(var n in Steps){
+                    if(n.IsFinal || !scarce.Contains(n.Id) && uses[n.Id].Count()<2)continue;
+                    scarce.UnionWith(n.Recipe.In);
+                    if(sized[n.Id]>n.Capacity+1e-7)made[n.Id]=Math.Max(PlantBalance.At(made,n.Id),sized[n.Id]);
+                }
+            }
             return made.Count==0?null:made;
+        }
+
+        // The same process without a machine more than the rates ask for. Goods
+        // that stay on the belts of one sheet do not race for a tower.
+        internal SupplyChain Lean(){
+            if(Spares==null || requested.Count!=1)return null;
+            int id=requested.Single();
+            var lean=new SupplyChain(Data,stock,category,new Dictionary<int,int>{{id,Nodes[id].MinCount}},
+                Nodes[id].Final/Nodes[id].MinCount,buy,Planet,usePlanet,false,new Dictionary<int,double>());
+            return lean.Steps.Count()==Steps.Count() && lean.Steps.All(n=>Nodes.ContainsKey(n.Id) &&
+                n.Recipe==Nodes[n.Id].Recipe && Math.Abs(n.Rate-Nodes[n.Id].Rate)<1e-5)?lean:null;
         }
 
         // Consumers precede their suppliers. Sum the input of the rounded rows

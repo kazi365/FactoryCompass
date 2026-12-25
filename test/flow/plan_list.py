@@ -104,6 +104,7 @@ QUICK_ORDERS = [
 LONG_ORDERS = [
     order('white-60', 6006, 60, True, minutes=180, whole=True),  # every step just meets its rate, so a pause shows for hours
     order('white-60-fixed', 6006, 60, True, minutes=180, whole=True, note='固定堆叠', more={'FC_STACK': 'fixed'}),
+    order('white-120', 6006, 120, True, minutes=180, whole=True),
     order('white-1000', 6006, 1000, True),
     order('green-1000', 6005, 1000, True),
     order('purple-1000', 6004, 1000, True),
@@ -123,12 +124,21 @@ LONG_ORDERS = [
     order('purple-1000-belt', 6004, 1000, True, note='水走传送带', more={'FC_IN': '1000:1'}),
     order('purple-1000-belt-z1', 6004, 1000, True, 1, 100, note='水走传送带', more={'FC_IN': '1000:1'}),
     order('white-1000-belt', 6006, 1000, True, note='水走传送带', more={'FC_IN': '1000:1'}),
+    # interstellar towers for what comes from outside, planetary ones between the modules
+    order('warper-180-star', 1210, 180, True, note='星际物流塔', more={'FC_DOCK': '2'}),
     # the recommended first goals, with no more technology than their matrix takes
     order('start-blue', 6001, 60, False, note='开局科技', more={'FC_TECH': '0'}),
     order('start-red', 6002, 60, False, note='蓝糖科技', more={'FC_TECH': '1'}),
     order('start-yellow', 6003, 60, False, note='红糖科技', more={'FC_TECH': '2'}),
     order('start-purple', 6004, 60, False, note='黄糖科技', more={'FC_TECH': '3'}),
     order('start-green', 6005, 60, False, note='紫糖科技', more={'FC_TECH': '4'}),
+]
+
+# The same product at several rates, planned only. A smaller order must not need clearly more than a larger one.
+SWEEPS = [
+    ('warper', '空间翘曲器 90–180/分', 1210, [90, 100, 120, 150, 180], {**LATE, 'FC_DOCK': '2'}),
+    ('purple', '紫糖 120–360/分', 6004, [120, 180, 240, 360], LATE),
+    ('white', '白糖 30–120/分', 6006, [30, 60, 90, 120], LATE),
 ]
 
 # how the page calls them

@@ -166,8 +166,10 @@ namespace FactoryCompass {
                 var unique=rows.OrderBy(x=>Page(x).Layouts.Pages.Count)
                     .ThenBy(x=>Page(x).Readability).ThenBy(x=>Page(x).FeedSplitters)
                     .GroupBy(x=>new { Page(x).Metrics, Page(x).Staggered }).Select(g=>g.First()).ToList();
+                // Loose pages do not show the gaps between them yet, so they
+                // cannot rule out a line. LineChoice compares the two later.
                 rows=unique.Where(x=>!unique.Any(y=>Page(y).Staggered==Page(x).Staggered &&
-                    Dominates(Page(y).Metrics,Page(x).Metrics))).ToArray();
+                    (Page(x).Modular || !Page(y).Modular) && Dominates(Page(y).Metrics,Page(x).Metrics))).ToArray();
                 // Explore tighter row pitches once per front, never in the
                 // slider's Select path. This graph must pass the same finite
                 // feed and assembly checks as the normal shelf proposal.
@@ -262,8 +264,11 @@ namespace FactoryCompass {
                 var points=source.ToList();
                 int missing=points.Min(x=>x.Result.Pick.Missing);
                 points.RemoveAll(x=>x.Result.Pick.Missing!=missing);
-                int constraints=points.Min(x=>x.Result.Pick.Constraints.Count);
-                points.RemoveAll(x=>x.Result.Pick.Constraints.Count!=constraints);
+                // A line repeats one note for every belt that carries the item,
+                // a set of modules states it once.
+                Func<Option,int> notes=x=>x.Result.Pick.Constraints.Distinct().Count();
+                int constraints=points.Min(notes);
+                points.RemoveAll(x=>notes(x)!=constraints);
                 // Store one verified fallback per preset. A point dominated in
                 // four dimensions may still be preferable under its page cap.
                 this.floors=floors.Where(p=>points.Contains(p.Value)).ToDictionary(p=>p.Key,p=>p.Value);
@@ -347,7 +352,9 @@ namespace FactoryCompass {
                         return x.Single && x.PackedSupply && Buildable(x,stock) &&
                             x.Missing<=guard.Missing && x.Docks<=guard.Docks &&
                             x.Power<=guard.Power+1e-7 && x.Raw<=guard.Raw+1e-7 &&
-                            (w.Area<.42 || x.Area<=guard.Area) &&
+                            // Loose pages leave out about a quarter of the
+                            // ground they take once they share a sheet.
+                            (w.Area<.42 ? !AutoPlan.LargeLine(o.Result.Pick) || x.Area<=guard.Area*1.25 && x.Parts<=guard.Parts*1.1 : x.Area<=guard.Area) &&
                             (guard.Coaters==0 || x.Coaters>0);
                     }).OrderBy(o=>Page(o).Area).ThenBy(o=>Page(o).Parts).FirstOrDefault()??anchor;
                     guard=Page(anchor);

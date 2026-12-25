@@ -298,6 +298,8 @@ namespace FactoryCompass {
             for(int i=0;i<towers.Length;i++)for(int j=0;j<i;j++){
                 bool far=parts[towers[i]].itemId==GameIds.ILS||parts[towers[j]].itemId==GameIds.ILS;
                 Gap(towers[i],towers[j],far?29:15);
+                if(Math.Abs(px[towers[i]]-px[towers[j]])>=SeamFrom)
+                    seam.Add(new[]{Math.Abs(px[towers[i]]-px[towers[j]]),py[towers[i]],py[towers[j]],far?29:15});
             }
             var poles=Enumerable.Range(0,parts.Length).Where(i=>{double l,c;return Latitude.Node(parts[i].itemId,out l,out c);}).ToArray();
             for(int i=0;i<poles.Length;i++)for(int j=0;j<i;j++)Gap(poles[i],poles[j],3.5);
@@ -355,11 +357,25 @@ namespace FactoryCompass {
         }
         // The ends of a wide plan must not meet behind the pole.
         bool Round(LatitudeBand band){return columns+10<=band.Around;}
+        // Nor may the towers there come closer than the game allows.
+        bool Seam(int start,int around){
+            foreach(var pair in seam){
+                double cell=Math.Min(Latitude.Cell(start+pair[1],around,segments),Latitude.Cell(start+pair[2],around,segments));
+                double radius=around*cell/(2*Math.PI),north=(pair[1]-pair[2])*Latitude.Row;
+                double east=2*radius*Math.Sin(Math.Min(Math.PI/2,(around-pair[0])*cell/(2*radius)));
+                if(east*east+north*north<(pair[3]+.1)*(pair[3]+.1))return false;
+            }
+            return true;
+        }
+        // The outermost ring of the smallest zone is several hundred cells
+        // round, so towers closer than this never meet on the far side.
+        const int SeamFrom=100;
+        readonly List<double[]> seam=new List<double[]>();
         bool Good(int start,int around){
             int k=start+far;
             if(k<0||k>=starts.Length)return false;
             if(starts[k]!=0)return starts[k]>0;
-            bool good=true;
+            bool good=Seam(start,around);
             for(int y=0;y<Rows&&good;y++)good=Suits(y,Latitude.Cell(start+y,around,segments));
             for(int i=0;i<uses.Count&&good;i++){
                 var use=uses[i];
@@ -381,6 +397,7 @@ namespace FactoryCompass {
                 double cell=Latitude.Cell(start+y,band.Around,segments);
                 if(!Suits(y,cell))why.Add("line "+y+" cell "+cell.ToString("0.000")+" outside "+need[y].ToString("0.000")+"-"+most[y].ToString("0.000"));
             }
+            if(!Seam(start,band.Around))why.Add("towers at the two ends");
             foreach(var u in uses.Where(u=>!u.Pair.Holds(start+u.Line,band.Around)))
                 why.Add(u.Pair.Kind+" "+parts[u.From].itemId+" "+px[u.From]+","+py[u.From]+" / "+parts[u.To].itemId+" "+px[u.To]+","+py[u.To]);
             return why;

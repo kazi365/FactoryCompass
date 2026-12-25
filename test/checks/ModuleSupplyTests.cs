@@ -237,6 +237,8 @@ public static partial class ChainTests {
 
     static void RecycleSupplyChecks(Planner p,Stock basic,int id) {
         var s=basic.Fresh();
+        // The return belt of a whole line. With towers a set of modules may win.
+        s.Unlocked=x=>basic.Unlocked(x)&&!Layout.Tower(x);
         s.Weights=OptimizeWeights.Presets[0];s.AutoSpray=false;
         var task=new AutoPlan{Recipes=p,Product=id,PerMinute=6,Stock=s,Family=i=>i,
             Outside=new HashSet<int>{1120,1121,1208}};
@@ -352,7 +354,8 @@ public static partial class ChainTests {
             limited.Level.Count<original.Level.Count,"green 120 tight paste cap");
         var feed=model.Chain.Active.Where(n=>n.Recipe==null&&n.Import>0).ToDictionary(n=>n.Id,n=>n.Import);
         foreach(var q in new[]{whole,limited}){
-            A(FairSheet(original,q)&&q.Docks<original.Docks &&
+            // On a small cap the modules may be cheaper side by side.
+            A(FairSheet(original,q)&&(q.Modular?q.Docks<=original.Docks:q.Docks<original.Docks) &&
                 q.Power<=original.Power+1e-7 && q.TotalMW<=original.TotalMW+1e-7,"physical bill");
             Eq(q.Raw,original.Raw);
             Eq(q.Bottles,original.Bottles);
@@ -387,7 +390,7 @@ public static partial class ChainTests {
                 A(Layout.PasteClearance(copy),"outer latitude clearance");
                 ChainSheets.ValidateModule(copy);TransportGraph(copy,q);
             }
-            var stock=q==whole?result.Equipment:q.PageEquipment;
+            var stock=q==whole?result.Equipment:q.PageEquipment??result.AlternativeEquipment;
             var full=q.Single?q.ForecastSupply(model.Chain,stock,feed,null,21600,false,10800):
                 q.ForecastModuleSupply(model.Chain,stock,feed,null,21600,10800);
             A(AutoPlan.Safe(full)&&full.Rate[6005]>=120*FactoryCompass.FlowResult.Target,"finite tower transfers");

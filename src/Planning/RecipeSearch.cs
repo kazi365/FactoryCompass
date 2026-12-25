@@ -26,6 +26,11 @@ namespace FactoryCompass {
             internal double Gap;
             internal HashSet<int> Auto=new HashSet<int>();
             internal Dictionary<int,double> Feeds;
+            internal Option With(AutoPlan.Result result){
+                var o=(Option)MemberwiseClone();
+                o.Result=result;
+                return o;
+            }
             internal Option Copy(Stock stock){
                 var o=(Option)MemberwiseClone();
                 o.Model=new AutoPlan{Product=Model.Product,PerMinute=Model.PerMinute,Recipes=Model.Recipes,
@@ -273,6 +278,22 @@ namespace FactoryCompass {
             if(all.Any(q=>q.Single&&AutoPlan.Verified(q)))all.RemoveAll(q=>q.Modular);
             return all;
         }
+        // Null when the measured plan may take part, otherwise the reason,
+        // which is empty when there is nothing to tell the player.
+        string Admit(Option o){
+            var pick=o.Result.Pick;
+            if(!AutoPlan.Verified(pick)||!Buildable(pick,root.Stock))return "";
+            var actual=pick.NetInlets;
+            int shortFeed=o.Auto.OrderBy(id=>id).FirstOrDefault(id=>!actual.ContainsKey(id)||!Covers(id,actual[id]));
+            if(shortFeed>0)return root.Stock.Name(shortFeed)+" 的本地供料不足，请改用外接或提高产能。";
+            o.Feeds=new Dictionary<int,double>(actual);
+            if(pick.Drug>0&&o.Feeds.ContainsKey(pick.Drug)){
+                o.Feeds[pick.Drug]-=pick.Bottles;
+                if(o.Feeds[pick.Drug]<1e-7)o.Feeds.Remove(pick.Drug);
+            }
+            Assess(o);
+            return null;
+        }
         void RunDirection(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish,List<Option> verified){
             try{
                 var timer=System.Diagnostics.Stopwatch.StartNew();
@@ -299,32 +320,27 @@ namespace FactoryCompass {
                     var o=candidates[i];
                     o.Model.Trace=root.Trace;
                     if(probes!=null)o.Model.Probes=Bank(o.Model);
+                    o.Model.CompareSplit=probes!=null;
                     try{
                         o.Model.Run(stop,r=>{
                             if(r.Complete)o.Result=r;
                         });
-                    }finally{o.Model.Probes=null;}
+                    }finally{o.Model.Probes=null;o.Model.CompareSplit=false;}
                     if(stop())return;
                     if(o.Result!=null){tested+=o.Result.Tested;forecasts+=o.Result.Forecasts;}
                     if(o.Result==null||o.Result.Pick==null||!string.IsNullOrEmpty(o.Result.Problem)){
                         if(o.Result!=null)failures.Add(o.Result.Problem);
                         continue;
                     }
-                    var pick=o.Result.Pick;
-                    if(!AutoPlan.Verified(pick)||!Buildable(pick,root.Stock))continue;
-                    var actual=pick.NetInlets;
-                    int shortFeed=o.Auto.OrderBy(id=>id).FirstOrDefault(id=>!actual.ContainsKey(id)||!Covers(id,actual[id]));
-                    if(shortFeed>0){
-                        failures.Add(root.Stock.Name(shortFeed)+" 的本地供料不足，请改用外接或提高产能。");
-                        continue;
+                    // Both ways of drawing the process compete from here on.
+                    if(o.Result.Split!=null){
+                        var split=o.With(o.Result.Split);
+                        string issue=Admit(split);
+                        if(issue==null)eligible.Add(split);
                     }
-                    o.Feeds=new Dictionary<int,double>(actual);
-                    if(pick.Drug>0&&o.Feeds.ContainsKey(pick.Drug)){
-                        o.Feeds[pick.Drug]-=pick.Bottles;
-                        if(o.Feeds[pick.Drug]<1e-7)o.Feeds.Remove(pick.Drug);
-                    }
-                    Assess(o);
-                    eligible.Add(o);
+                    string problem=Admit(o);
+                    if(problem==null)eligible.Add(o);
+                    else if(problem!="")failures.Add(problem);
                 }
                 if(stop())return;
                 if(eligible.Count==0){

@@ -18,6 +18,14 @@ static class Verdict {
     /// <summary>What the player gets against what the machines make, over the same minutes. A stack of four on its way is no loss.</summary>
     public static string Lost(double made,double got,int minutes)=>(made-got)*minutes>Math.Max(4,made*minutes*.05)?$"机器每分钟做 {made:0.##}，出口只收到 {got:0.##}":null;
 
+    /// <summary>A line that had its goal and lost it again: three minutes (or ten products) below 80 percent, from ten minutes after it got there. The end of a run says nothing about its middle.</summary>
+    public static string Dip(List<double> rate,double goal){
+        int from=rate.FindIndex(r=>r>=goal*.95),part=goal>0?Math.Max(3,Stretch(goal)):3;if(goal<=0||from<0)return null;
+        double low=goal*.8;int at=-1;
+        for(int i=from+10;i+part<=rate.Count;i++){double now=rate.Skip(i).Take(part).Average();if(now<low){low=now;at=i;}}
+        return at<0?null:$"达标后又掉产，第 {at+1} 分钟起每分钟只有 {low:0.#}";
+    }
+
     // One product every `ticks`, the first at `phase`, counted by the minute as the scene does.
     static List<double> Line(double ticks,double phase,int minutes){var r=new double[minutes];for(double t=phase;t<minutes*3600.0;t+=ticks)r[(int)(t/3600)]++;return r.ToList();}
     // The run as Scene.Plan judges it when it ends after `minutes`.
@@ -38,6 +46,10 @@ static class Verdict {
             Is(!Passes(Line(ticks/.95,phase,window+45),goal),$"five percent less than {goal:0.##} settles");
         }
         var pause=Line(1600,0,40);for(int i=30;i<36;i++)pause[i]=0;Is(!Settled(pause,2.25),"a pause of six minutes settles");
+        // white matrix at 60 a minute, minutes 40 to 60 of a sheet that ran out of a shared crystal
+        var lost=Enumerable.Repeat(60.0,40).Concat(new double[]{60,60,58,60,59,37,25,0,0,14,36,47,46,60,60}).Concat(Enumerable.Repeat(60.0,60)).ToList();
+        Is(Dip(lost,60)!=null,"a stop in the middle passes");Is(Dip(Line(1600,0,120),2.25)==null,"a slow steady line dips");
+        var once=Enumerable.Repeat(60.0,90).ToList();once[50]=30;Is(Dip(once,60)==null,"one weak minute counts as a dip");
         // large orders are judged as before: five minutes, each at 90 percent
         var random=new Random(1);
         for(int k=0;k<4000;k++){double goal=14+random.Next(1000);var r=Enumerable.Range(0,6+random.Next(6)).Select(_=>Math.Round(goal*(.86+.2*random.NextDouble()))).ToList();

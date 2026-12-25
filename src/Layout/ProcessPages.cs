@@ -61,6 +61,8 @@ namespace FactoryCompass {
             bool balancedCut;
             const int PrimaryBudget=34,RetryBudget=16;
             int budget=PrimaryBudget;
+            // Leave the spare machines out of merged pages.
+            bool lean;
 
             internal PageSearch(ChainSheets old,AutoPlan task,Func<bool> canceled){
                 original=old;model=task;plan=model.Chain;requested=model.Stock;
@@ -204,8 +206,9 @@ namespace FactoryCompass {
                 var old=pages.GetRange(start,end-start);
                 int area=old.Sum(p=>p.Pick.Area*p.Copies);
                 int towers=old.Sum(p=>p.Pick.Docks*p.Copies);
-                var sub=plan;
-                var group=whole?plan.Steps.ToArray():old.SelectMany(p=>p.Group).ToArray();
+                var sub=whole&&lean?plan.Lean():plan;
+                if(sub==null)return null;
+                var group=whole?sub.Steps.ToArray():old.SelectMany(p=>p.Group).ToArray();
                 // A physical lower bound, independent of machine/step counts.
                 // A demand-only whole graph means the machine allocation
                 // already exceeded this paste budget. Its subgraphs can
@@ -219,7 +222,8 @@ namespace FactoryCompass {
                     setup.Rates=ModuleRates(group,1,out inputs);
                     if(setup.Rates.Count==0)return null;
                     sub=new SupplyChain(plan.Data,setup,k=>group.First(n=>n.Recipe.Type==k).Kind,
-                        setup.Rates.Keys.ToDictionary(id=>id,id=>1),setup.Rates.Values.First(),inputs,new PlantBalance(),false,false,Spares());
+                        setup.Rates.Keys.ToDictionary(id=>id,id=>1),setup.Rates.Values.First(),inputs,new PlantBalance(),false,false,
+                        lean?new Dictionary<int,double>():Spares());
                     if(sub.Steps.Count()!=group.Length || group.Any(n=>!sub.Nodes.ContainsKey(n.Id) ||
                         sub.Nodes[n.Id].Recipe!=n.Recipe || Math.Abs(sub.Nodes[n.Id].Rate-n.Rate)>1e-5))return null;
                 }
@@ -239,7 +243,9 @@ namespace FactoryCompass {
                 if(cargo>(canTrade?5:slots)*maxTowers)return null;
                 int physical=sub.Steps.Sum(n=>n.Machines.Count*(n.Kind==2?1:n.Recipe.In.Length+2));
                 if(physical>cap)return null;
-                int span=(int)Math.Round(Math.Sqrt(area)*(heated?.42:.81));
+                // The rows are as wide as the machines that are left ask for.
+                double share=sub==plan?1:(double)sub.Steps.Sum(n=>n.Machines.Count)/old.Sum(p=>p.Copies*p.Pick.Units.Sum(u=>u.Value.Count));
+                int span=(int)Math.Round(Math.Sqrt(area*Math.Min(1,share))*(heated?.42:.81));
                 int i=0;
                 ModulePage best=null;
                 foreach(var panel in Panels(sub,setup,whole,heated,span,cargo,tries)){
@@ -276,12 +282,11 @@ namespace FactoryCompass {
                         pick.Layouts.Pages[0]=RoundTripModule(bp,false,trial.Inlets);
                         Forecasts++;
                         pick.Trial=pick.ForecastLine(sub,trial,stop,false,true);
-                        if(!AutoPlan.Verified(pick) || !whole && group.Any(n=>
-                            PlantBalance.At(pick.Trial.Delivered,n.Id)<n.Rate*FlowResult.Target)){
+                        if(!AutoPlan.Verified(pick) || !whole && !Delivers(pick,sub,group,exports,1)){
                             Skip("满供未达标");continue;
                         }
                         if(whole){
-                            if(!Accept(pick,trial))continue;
+                            if(!Accept(pick,trial,sub))continue;
                         }else{
                             Forecasts++;
                             if(!ModuleFed(pick,sub,trial,exports,stop)){Skip("分区限量供料不足");continue;}
@@ -307,7 +312,8 @@ namespace FactoryCompass {
                 return before.Count==after.Count && before.All(p=>after.ContainsKey(p.Key) &&
                     Math.Abs(after[p.Key]-p.Value)<=1e-6);
             }
-            bool Accept(ChainSheets next,Stock equipment){
+            bool Accept(ChainSheets next,Stock equipment,SupplyChain chain=null){
+                if(chain==null)chain=plan;
                 if(next.Level.Count>=original.Level.Count || next.Docks>=original.Docks ||
                     LosesReadyBuild(original.Missing,next.Missing) ||
                     next.Constraints.Count-next.towerStockNotes>original.Constraints.Count-original.towerStockNotes ||
@@ -328,7 +334,7 @@ namespace FactoryCompass {
                     // at exact net input. Verify the exported graph again
                     // with no external throttle over the full horizon.
                     Forecasts++;
-                    var full=next.ForecastModuleSample(plan,equipment,new Dictionary<int,double>(),stop,false);
+                    var full=next.ForecastModuleSample(chain,equipment,new Dictionary<int,double>(),stop,false);
                     if(full.Seconds!=SupplyWindow || !AutoPlan.Safe(full) || full.SideBlocked!=0 ||
                         PlantBalance.At(full.Rate,model.Product)+1e-6<model.PerMinute){
                         Skip("六小时满供未达标");return false;
@@ -340,7 +346,7 @@ namespace FactoryCompass {
                     Forecasts++;
                     var trial=next.Modular?
                         next.ForecastModuleSupply(plan,equipment,limits,stop,SupplyWindow,SupplyWindow/2,null,samples):
-                        next.ForecastModuleSample(plan,equipment,limits,stop,false);
+                        next.ForecastModuleSample(chain,equipment,limits,stop,false);
                     double rate=PlantBalance.At(trial.Rate,model.Product);
                     if(next.Single && (trial.Seconds!=SupplyWindow || trial.SideBlocked!=0 ||
                         rate+1e-6<model.PerMinute*(scenario==0?1:.5))){
@@ -356,7 +362,10 @@ namespace FactoryCompass {
                             var prior=original.ForecastModuleSupply(plan,requested,limits,stop,SupplyWindow,SupplyWindow/2,null,samples);
                             reference[scenario]=PlantBalance.At(prior.Rate,model.Product);
                         }
-                        if(rate+1e-6<reference[scenario] || rate>=model.PerMinute*.999)return false;
+                        // The reserve also gets a few more products out of half
+                        // the ore. That is no reason to keep all the towers.
+                        double least=reference[scenario]-(lean?model.PerMinute*.06:0);
+                        if(rate+1e-6<least || rate>=model.PerMinute*.999)return false;
                     }
                 }
                 next.PackedSupply=true;
@@ -440,9 +449,23 @@ namespace FactoryCompass {
                 return null;
             }
             internal ChainSheets Run(){
-                var full=Attempt(0,pages.Count,6);
-                if(full!=null)return full.Pick;
+                // Spare machines may be what does not fit. A sheet without
+                // them saves more towers than it loses.
+                var ways=plan.Spares==null?new[]{false}:new[]{false,true};
+                foreach(bool way in ways){
+                    lean=way;
+                    var full=Attempt(0,pages.Count,6);
+                    if(full!=null)return full.Pick;
+                }
                 if(pages.Count<3)return original;
+                foreach(bool way in ways){
+                    lean=way;balancedCut=false;
+                    var parts=Partitioned();
+                    if(parts!=original)return parts;
+                }
+                return original;
+            }
+            ChainSheets Partitioned(){
                 // Whole-page routing attempts do not consume the separate
                 // partition budget. Otherwise a tall graph that exceeds the
                 // paste cap would never even have its regions evaluated.

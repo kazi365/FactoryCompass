@@ -218,6 +218,8 @@ namespace FactoryCompass
             internal int Tested,Forecasts;
             internal double NoSprayRaw=0, CoatedAlternativeRaw;
             internal string SplitReason="";
+            // The same process as modules, when a large line fits as well.
+            internal Result Split;
             internal string Problem = "";
         }
 
@@ -991,6 +993,28 @@ namespace FactoryCompass
             FinishLoops(candidates,settings,stop,send);
         }
 
+        // One line over a whole chain grows with its longest belt, modules
+        // with their machines. This is the size before folding, which leaves
+        // about a third. A smaller line hardly ever loses, and it needs no
+        // towers in between.
+        internal const int SplitArea=10000;
+        internal bool CompareSplit;
+        internal static bool LargeLine(ChainSheets q){
+            return q.Single && !q.SpecialLine && !q.IntegratedMall && q.Area>=SplitArea;
+        }
+        Result SplitPlan(Result line,string reason,Func<bool> canceled){
+            Stock chosen;
+            ChainSheets group;
+            if(Probes!=null&&Probes.Module!=null){
+                group=Probes.Module;chosen=Probes.ModuleStock.Fresh();chosen.Weights=Stock.Weights;
+            }else{
+                group=ChainSheets.Modules(Chain,Stock,canceled,out chosen);
+                if(Probes!=null){Probes.Module=group;Probes.ModuleStock=chosen;}
+            }
+            return new Result{Pick=group,Equipment=chosen,Complete=true,SplitReason=reason,
+                Tested=group.ModuleCandidates+(line==null?0:line.Tested),Forecasts=group.ModuleTrials+(line==null?0:line.Forecasts)};
+        }
+
         internal void Run(Func<bool> canceled, Action<Result> receive)
         {
             Action<Result> output=r=>Publish(r,receive,canceled);
@@ -1044,6 +1068,14 @@ namespace FactoryCompass
                     }
                     if(canceled())return;
                     if(regular!=null&&Verified(regular.Pick)&&ChainSheets.FitsPage(regular.Pick.Layouts.Pages[0],Stock)){
+                        if(CompareSplit && LargeLine(regular.Pick) && ChainSheets.MaySplit(Stock)){
+                            try{
+                                var split=SplitPlan(null,"分工序更紧凑",canceled);
+                                if(split!=null)Publish(split,r=>{if(r.Pick!=null)regular.Split=r;},canceled);
+                            }catch(InvalidOperationException ex){if(Trace!=null)Trace("Split "+ex.Message);}
+                            catch(System.IO.InvalidDataException ex){if(Trace!=null)Trace("Split "+ex.Message);}
+                            if(canceled())return;
+                        }
                         output(regular);return;
                     }
                     if(regular!=null&&regular.Pick!=null){
@@ -1061,23 +1093,16 @@ namespace FactoryCompass
                         throw new InvalidOperationException("拆页需要解锁物流塔");
                     }
                     if(Chain==null)Chain=new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false,true);
-                    Stock chosen;
                     if(Trace!=null)Trace("Split");
-                    ChainSheets group;
+                    Result result;
                     try {
-                        if(Probes!=null&&Probes.Module!=null){
-                            group=Probes.Module;chosen=Probes.ModuleStock.Fresh();chosen.Weights=Stock.Weights;
-                        }else{
-                            group=ChainSheets.Modules(Chain,Stock,canceled,out chosen);
-                            if(Probes!=null){Probes.Module=group;Probes.ModuleStock=chosen;}
-                        }
+                        result=SplitPlan(regular,splitReason,canceled);
                     } catch (InvalidOperationException ex) {
                         if (regular == null) throw;
                         throw new InvalidOperationException("单页方案：" + (regular.Pick==null?regular.Problem:Rejection(regular.Pick)) + " 拆页方案：" + ex.Message, ex);
                     }
                     if(!canceled()){
-                        var result=new Result{Pick=group,Equipment=chosen,Complete=true,SplitReason=splitReason,
-                            Tested=group.ModuleCandidates+(regular==null?0:regular.Tested),Forecasts=group.ModuleTrials+(regular==null?0:regular.Forecasts)};
+                        var group=result.Pick;
                         // RecipeSearch prepares placement options only after the
                         // final compacted winners have been selected.
                         if(Probes==null){
