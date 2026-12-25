@@ -29,31 +29,31 @@ function Invoke-ShopFixture([string]$name,[string]$body){
 
 $code=Get-Content -LiteralPath (Join-Path $cases 'Geometry.cs.in') -Raw -Encoding utf8
 $tests=@(
-    @('UI\ShopWorkbench.cs','sealed class ShopGear {','ShopGear shopGear=new ShopGear()'),
-    @('UI\ShopWorkbench.cs','HashSet<int> shopKinds=','void UpdateShelf('),
-    @('UI\ShopWorkbench.cs','void UpdateShelf(','void EditShelf('),
-    @('UI\ProductionControls.cs','void ProductionControls(',"}#END"),
-    @('UI\ShopWorkbench.cs','void ShopPreview()',"}#END"),
-    @('UI\Workbench.cs','static readonly string[] WorkFamilies','static readonly string[] PowerModes'),
+    @('UI\Mall\ShopWorkbench.cs','sealed class ShopGear {','ShopGear shopGear=new ShopGear()'),
+    @('UI\Mall\ShopWorkbench.cs','HashSet<int> shopKinds=','void UpdateShelf('),
+    @('UI\Mall\ShopWorkbench.cs','void UpdateShelf(','void EditShelf('),
+    @('UI\Planning\ProductionControls.cs','void ProductionControls(',"}#END"),
+    @('UI\Mall\ShopWorkbench.cs','void ShopPreview()',"}#END"),
+    @('UI\Planning\Workbench.cs','static readonly string[] WorkFamilies','static readonly string[] PowerModes'),
     @('Planning\LivePlanner.cs','const int BenchW=','// Keep only'),
-    @('UI\View.cs','void Resize()','void Footer()'),
-    @('UI\Dense.cs','void Grid(Transform parent',"}#END"),
+    @('UI\Common\View.cs','void Resize()','void Footer()'),
+    @('UI\Common\Dense.cs','void Grid(Transform parent',"}#END"),
     @('Mall\MallPlan.cs','public static readonly int[][] Pools=','internal static bool IsBelt('),
     @('Planning\Goals.cs','void GoalMetric(','static string ShopDuration('),
-    @('UI\ProductionTabs.cs','void ShopNavigation(',"}#END"),
-    @('UI\ShopWorkbench.cs','void ShopShelves(','void SaveShop('),
+    @('UI\Planning\ProductionTabs.cs','void ShopNavigation(',"}#END"),
+    @('UI\Mall\ShopWorkbench.cs','void ShopShelves(','void SaveShop('),
     @('Planning\Planner.cs','public sealed class Expression','public sealed class Machine'),
     @('Mall\ShopRoute.cs','static readonly string[] ShopLabels','IEnumerable<int> ShopModes('),
-    @('UI\CraftView.cs','void TransportSelector(','bool CanSelectSource('),
-    @('UI\RouteWidgets.cs','const int RouteLeft=',"}#END"),
+    @('UI\Planning\CraftView.cs','void TransportSelector(','bool CanSelectSource('),
+    @('UI\Mall\RouteWidgets.cs','const int RouteLeft=',"}#END"),
     @('Mall\ShopRoute.cs','sealed class ShopLine','void ShopSource('),
     @('Mall\ShopRoute.cs','List<RouteChip> ShopChips(','bool ShopHasRecipes('),
     @('Mall\ShopRoute.cs','void DrawShopLine(','            DataHint(cell,delegate{'),
     @('Planning\AutoPlan.cs','internal sealed class LocalFeed','// The key describes'),
-    @('Layout\InletPorts.cs','internal enum InletKind','// Map contains'),
-    @('UI\CraftView.cs','static string PortShort(','InletKind RequestedPort('),
-    @('UI\ShopTransport.cs','bool ShopMixed {',"}#END"),
-    @('UI\Workbench.cs','RectTransform Metric(','string ShortStep(')
+    @('Layout\Modules\InletPorts.cs','internal enum InletKind','// Map contains'),
+    @('UI\Planning\CraftView.cs','static string PortShort(','InletKind RequestedPort('),
+    @('UI\Mall\ShopTransport.cs','bool ShopMixed {',"}#END"),
+    @('UI\Planning\Workbench.cs','RectTransform Metric(','string ShortStep(')
 )
 $index=0
 foreach ($test in $tests) {
@@ -65,13 +65,13 @@ foreach ($test in $tests) {
     $code=$code.Replace("/*Source$index*/",$current.Substring($start,$stop-$start))
     $index++
 }
-foreach($file in 'UI\SupplyDesk.cs','Mall\ShopRoute.cs'){
+foreach($file in 'UI\Planning\SupplyDesk.cs','Mall\ShopRoute.cs'){
     $projection=Get-Content -LiteralPath (Join-Path $src $file) -Raw -Encoding utf8
     foreach($widget in 'CapacityHeader','CapacityRow','CapacityFooter'){
         if(!$projection.Contains($widget+'(')){throw "$file must share $widget"}
     }
 }
-foreach($file in 'UI\CraftView.cs','Mall\ShopRoute.cs'){
+foreach($file in 'UI\Planning\CraftView.cs','Mall\ShopRoute.cs'){
     $projection=Get-Content -LiteralPath (Join-Path $src $file) -Raw -Encoding utf8
     foreach($widget in 'RouteInlets','RouteTools','RouteLevel','RouteRow','RouteFooter'){
         if(!$projection.Contains($widget+'(')){throw "$file must share $widget"}
@@ -80,8 +80,8 @@ foreach($file in 'UI\CraftView.cs','Mall\ShopRoute.cs'){
 "Verified $($tests.Count) live fragments, shared route and capacity panels, machine pools and scaling logic"
 Invoke-ShopFixture 'Geometry' $code
 
-$view=Get-Content -LiteralPath (Join-Path $src 'UI\View.cs') -Raw -Encoding utf8
-$skin=Get-Content -LiteralPath (Join-Path $src 'UI\Skin.cs') -Raw -Encoding utf8
+$view=Get-Content -LiteralPath (Join-Path $src 'UI\Common\View.cs') -Raw -Encoding utf8
+$skin=Get-Content -LiteralPath (Join-Path $src 'UI\Common\Skin.cs') -Raw -Encoding utf8
 if (!$view.Contains('var t=Border(host??window,x-1,y-1,w+2,h+2,Ink,') -or !$skin.Contains('return Round(t,1,1,w-2,h-2,bg,r-1);')) {throw "Input box or border structure changed"}
 $code=Get-Content -LiteralPath (Join-Path $cases 'Interactions.cs.in') -Raw -Encoding utf8
 function Get-ShopInteractionFragment([string]$file,[string]$begin,[string]$end){
@@ -95,15 +95,15 @@ $parts=@{}
 $parts.Expression=Get-ShopInteractionFragment 'Planning\Planner' 'public sealed class Expression' 'public sealed class Machine'
 $parts.Pools=Get-ShopInteractionFragment 'Mall\MallPlan' 'public static readonly int[][] Pools=' 'internal static bool IsBelt('
 $parts.MallState=(Get-ShopInteractionFragment 'Core\PanelState' 'sealed class MallState' 'readonly RecoveryState').Replace('internal Draft Draft;','').Replace('internal List<ChainSheets> Choices = new List<ChainSheets>();','')
-$parts.Gear=Get-ShopInteractionFragment 'UI\ShopWorkbench' 'sealed class ShopGear' 'HashSet<int> shopKinds='
+$parts.Gear=Get-ShopInteractionFragment 'UI\Mall\ShopWorkbench' 'sealed class ShopGear' 'HashSet<int> shopKinds='
 $parts.Targets=Get-ShopInteractionFragment 'Planning\Goals' 'static int StackFor(' 'void EditTarget('
-$parts.Editor=Get-ShopInteractionFragment 'UI\ShopWorkbench' 'void UpdateShelf(' 'void ShopShelves('
+$parts.Editor=Get-ShopInteractionFragment 'UI\Mall\ShopWorkbench' 'void UpdateShelf(' 'void ShopShelves('
 $parts.Routes=(Get-ShopInteractionFragment 'Mall\ShopRoute' 'readonly HashSet<int> shopSelf=' 'static readonly string[] ShopLabels')+(Get-ShopInteractionFragment 'Mall\ShopRoute' 'void ResetShopRoute(' 'sealed class ShopLine')
 $parts.Selector=Get-ShopInteractionFragment 'Mall\ShopRoute' 'static readonly string[] ShopLabels' 'IEnumerable<int> ShopModes('
 $parts.Focus=Get-ShopInteractionFragment 'Mall\ShopRoute' 'void FocusShopInlet(' 'void ShopRoute('
-$parts.Temp=Get-ShopInteractionFragment 'UI\Generator' 'void StartTemporary()' 'BlueprintData pendingLayout'
-$parts.Clear=Get-ShopInteractionFragment 'UI\Generator' 'void Replan()' 'void PickSet('
-$parts.Open=Get-ShopInteractionFragment 'UI\PlanningView' 'void OpenPlanning()' 'void ComputePlan('
-$parts.Shared=Get-ShopInteractionFragment 'UI\ProductionControls' 'void SharedFeed()' 'const int AccessWidth='
+$parts.Temp=Get-ShopInteractionFragment 'UI\Planning\Generator' 'void StartTemporary()' 'BlueprintData pendingLayout'
+$parts.Clear=Get-ShopInteractionFragment 'UI\Planning\Generator' 'void Replan()' 'void PickSet('
+$parts.Open=Get-ShopInteractionFragment 'UI\Planning\PlanningView' 'void OpenPlanning()' 'void ComputePlan('
+$parts.Shared=Get-ShopInteractionFragment 'UI\Planning\ProductionControls' 'void SharedFeed()' 'const int AccessWidth='
 foreach ($key in $parts.Keys) { $code=$code.Replace("/*$key*/",$parts[$key]) }
 Invoke-ShopFixture 'Interactions' $code

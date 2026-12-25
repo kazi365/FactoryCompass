@@ -14,27 +14,27 @@ function Get-WorkspaceCode([string]$file,[string]$begin,[string]$end){
     return $text.Substring($i,$j-$i)
 }
 $extract=@{
-    Nav=Get-WorkspaceCode 'UI\View' 'void Go(Page next)' 'void StartHome()'
-    Overlay=Get-WorkspaceCode 'UI\StructureView' 'static bool Overlay(Page p)' '// Any two of these'
-    Entry=Get-WorkspaceCode 'UI\ProductionTabs' 'void OpenProduction()' 'void ShopNavigation('
-    Starter=Get-WorkspaceCode 'UI\StarterView' 'void UseStarter(' '#end'
-    ShopBar=Get-WorkspaceCode 'UI\ProductionTabs' 'void ShopNavigation(' '#end'
+    Nav=Get-WorkspaceCode 'UI\Common\View' 'void Go(Page next)' 'void StartHome()'
+    Overlay=Get-WorkspaceCode 'UI\Planning\StructureView' 'static bool Overlay(Page p)' '// Any two of these'
+    Entry=Get-WorkspaceCode 'UI\Planning\ProductionTabs' 'void OpenProduction()' 'void ShopNavigation('
+    Starter=Get-WorkspaceCode 'UI\Planning\StarterView' 'void UseStarter(' '#end'
+    ShopBar=Get-WorkspaceCode 'UI\Planning\ProductionTabs' 'void ShopNavigation(' '#end'
     Site=Get-WorkspaceCode 'Monitor\DirectBuild' 'void BuildJob()' '// A plan of several latitude bands'
-    FeedMenu=Get-WorkspaceCode 'UI\ProductionControls' 'static string FeedName(' 'const int AccessWidth='
+    FeedMenu=Get-WorkspaceCode 'UI\Planning\ProductionControls' 'static string FeedName(' 'const int AccessWidth='
     Presets=Get-WorkspaceCode 'Mall\ShopRoute' 'static readonly string[] ShopLabels' 'IEnumerable<int> ShopModes('
-    MenuEntry=Get-WorkspaceCode 'UI\HoverCards' 'sealed class MenuEntry' 'bool CloseFlyout('
+    MenuEntry=Get-WorkspaceCode 'UI\Common\HoverCards' 'sealed class MenuEntry' 'bool CloseFlyout('
     Units=Get-WorkspaceCode 'Planning\Calculator' 'void ToggleUnit()' 'void Calculator()'
     Expression=Get-WorkspaceCode 'Planning\Planner' 'public sealed class Expression' 'public sealed class Machine'
     Rate=Get-WorkspaceCode 'Planning\Objectives' 'internal static class RateInput' '#namespace'
-    Gear=Get-WorkspaceCode 'UI\ShopWorkbench' 'sealed class ShopGear' 'ShopGear shopGear='
+    Gear=Get-WorkspaceCode 'UI\Mall\ShopWorkbench' 'sealed class ShopGear' 'ShopGear shopGear='
     Pools=Get-WorkspaceCode 'Mall\MallPlan' 'public static readonly int[][] Pools=' 'internal static bool IsBelt('
-    Feeder=Get-WorkspaceCode 'UI\SupplyDesk' 'void StartFeeder(' '#end'
-    Ports=Get-WorkspaceCode 'UI\CraftView' 'void ResetInlets()' 'void EditPorts('
-    Pins=Get-WorkspaceCode 'UI\ProductionControls' 'void ClearFamilyPins(' 'void SharedFeed('
-    Pitch=Get-WorkspaceCode 'UI\ProductionControls' 'const int TargetPitch' 'void TargetRows('
+    Feeder=Get-WorkspaceCode 'UI\Planning\SupplyDesk' 'void StartFeeder(' '#end'
+    Ports=Get-WorkspaceCode 'UI\Planning\CraftView' 'void ResetInlets()' 'void EditPorts('
+    Pins=Get-WorkspaceCode 'UI\Planning\ProductionControls' 'void ClearFamilyPins(' 'void SharedFeed('
+    Pitch=Get-WorkspaceCode 'UI\Planning\ProductionControls' 'const int TargetPitch' 'void TargetRows('
 }
 foreach($key in $extract.Keys){$body=$body.Replace("/*$key*/",$extract[$key])}
-$sourceFiles=@('Core\GameIds.cs','Core\PlanSpec.cs','Planning\ProductionWorkspace.cs','Planning\StarterSets.cs','UI\ProductionSession.cs') |
+$sourceFiles=@('Core\GameIds.cs','Core\PlanSpec.cs','Planning\ProductionWorkspace.cs','Planning\StarterSets.cs','UI\Planning\ProductionSession.cs') |
     ForEach-Object {Join-Path $src $_}
 $base=Join-Path ([IO.Path]::GetTempPath()) ('FactoryCompass-Workspace-'+[guid]::NewGuid().ToString('N'))
 try {

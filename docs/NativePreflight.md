@@ -12,7 +12,7 @@
 | 39 | splitter-b | 双层同向 | 北下 | 北上 | 南下 | 南上 |
 | 40 | splitter-c | 十字立交 | 北上 | 东下 | 南上 | 西下 |
 
-`Assembly-CSharp.dll` 中的 `PrefabDesc.ReadPrefab` 按原下标将这些变换写入 `portPoses`，分拣器则用 `insertPoses`。上层高 1.33333337 米，对照 `BlueprintUtils.RefreshBuildPreview` 的高度乘数 4/3，可得蓝图高度 `z=1`。旋转改变朝向，保留槽号。[Geometry.cs](../src/Layout/Geometry.cs) 在 0.10.35 系列且未启用 `KeepLanes` 时允许生成 39、40。复核时应检查实际模型与端口数据，不能仅按界面模式顺序推断。
+`Assembly-CSharp.dll` 中的 `PrefabDesc.ReadPrefab` 按原下标将这些变换写入 `portPoses`，分拣器则用 `insertPoses`。上层高 1.33333337 米，对照 `BlueprintUtils.RefreshBuildPreview` 的高度乘数 4/3，可得蓝图高度 `z=1`。旋转改变朝向，保留槽号。[Geometry.cs](../src/Layout/Core/Geometry.cs) 在 0.10.35 系列且未启用 `KeepLanes` 时允许生成 39、40。复核时应检查实际模型与端口数据，不能仅按界面模式顺序推断。
 
 ## 隔离环境
 

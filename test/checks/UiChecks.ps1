@@ -66,8 +66,8 @@ foreach ($removed in '补库存','持续生产','批量设置','返回选料','�
 foreach ($required in 'Go(Page.Power)','Go(Page.Upgrade)','配电方案','规划补电','(ray?"透镜":"燃料")','Go(Page.Facilities)','LogisticsDetail.More','PowerRow(','"自己划"','"全球"','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowCandidate)','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
     if (!$text.Contains($required)) { $issues.Add("Missing automatic planning result $required") }
 }
-$shop = [IO.File]::ReadAllText((Join-Path $Source 'UI/ShopWorkbench.cs'))
-$shop += [IO.File]::ReadAllText((Join-Path $Source 'UI/ProductionControls.cs'))
+$shop = [IO.File]::ReadAllText((Join-Path $Source 'UI/Mall/ShopWorkbench.cs'))
+$shop += [IO.File]::ReadAllText((Join-Path $Source 'UI/Planning/ProductionControls.cs'))
 if ($text.Contains('PlanningTabs(')) { $issues.Add('Separate planning tabs reintroduced') }
 foreach ($required in 'ShopShelves();','ShopPreview();','ShopRoute();','添加物品','批量选建筑','仅用于按产量目标','供料预设','按库存','按产量','production-targets','全部自动','ChoiceRow(WorkFamilies','ChoiceRow("传送带"','ChoiceRow("分拣器"','放大查看','进料明细','功耗与配船','材料明细','预计备齐','保存蓝图') {
     if (!$shop.Contains($required)) { $issues.Add("Missing shop workbench control $required") }

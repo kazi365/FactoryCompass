@@ -83,11 +83,11 @@
 
 | 项目 | 文件 | 离线证据 |
 | --- | --- | --- |
-| P1 建造与读档 | `src/Core/Assistant.cs`、`src/UI/Generator.cs`、`src/Monitor/PlacedSites.cs`、`ShopSiteRuntime.cs`、`ShopSites.cs` | 调用游戏组件的建成、拆除和摧毁事件，覆盖取消预建、跨读档建造、校验中建成、编号复用、原型和坐标变化、同帧多份、另存、同一设施编号跨存档、损坏记录拒读 |
-| P1 超市卡片 | `src/Monitor/ShopStock.cs`、`src/UI/ShopLocationView.cs` | 空箱可定位，按站点排除邻近同物品仓库和物流塔，单箱多格及同品多箱合计，多个站点之间隔离，拆后重新计算中心和范围 |
-| P2 产线与取货 | `src/Monitor/FactoryLocations.cs`、`LocationGroups.cs`、`src/UI/LocationView.cs`、`SiteGlobe.cs`、`View.cs` | 48 台连续设备、50 米边界、51 米分离、不同星球及配方、运行台数、球面中心、实产排序、箱群和单塔、需求槽末位、库存清空、稀疏大池分帧 |
+| P1 建造与读档 | `src/Core/Assistant.cs`、`src/UI/Planning/Generator.cs`、`src/Monitor/PlacedSites.cs`、`ShopSiteRuntime.cs`、`ShopSites.cs` | 调用游戏组件的建成、拆除和摧毁事件，覆盖取消预建、跨读档建造、校验中建成、编号复用、原型和坐标变化、同帧多份、另存、同一设施编号跨存档、损坏记录拒读 |
+| P1 超市卡片 | `src/Monitor/ShopStock.cs`、`src/UI/World/ShopLocationView.cs` | 空箱可定位，按站点排除邻近同物品仓库和物流塔，单箱多格及同品多箱合计，多个站点之间隔离，拆后重新计算中心和范围 |
+| P2 产线与取货 | `src/Monitor/FactoryLocations.cs`、`LocationGroups.cs`、`src/UI/World/LocationView.cs`、`SiteGlobe.cs`、`View.cs` | 48 台连续设备、50 米边界、51 米分离、不同星球及配方、运行台数、球面中心、实产排序、箱群和单塔、需求槽末位、库存清空、稀疏大池分帧 |
 | P2 计数 | 同上 | 预热、完整一分钟、窗口边界插值、实测零产、额外周期、回流扣除、计数回退、离开超过一分钟和实体编号复用 |
-| P3 诊断 | `src/Monitor/DiagnosticClosedLoop.cs`、`DiagnosticPriority.cs`、`Diagnostics.cs`、`PlanetReport.cs`、`src/UI/DiagnosticSummary.cs`、`DiagnosticView.cs` | 持续和暂态、部分和全线积货、等料与缺矩阵、联产少产量、上下游与物流合并去重、影响排序、暂停及新旧采样隔离 |
+| P3 诊断 | `src/Monitor/DiagnosticClosedLoop.cs`、`DiagnosticPriority.cs`、`Diagnostics.cs`、`PlanetReport.cs`、`src/UI/World/DiagnosticSummary.cs`、`DiagnosticView.cs` | 持续和暂态、部分和全线积货、等料与缺矩阵、联产少产量、上下游与物流合并去重、影响排序、暂停及新旧采样隔离 |
 | P4 设计 | [docs/UnifiedProductionPlan.md](UnifiedProductionPlan.md) | 仅提交方案。统一清单、双目标、共享设置及返回栈等待确认 |
 | P5 测试与说明 | `test/checks/DiagnosticClosedLoopChecks.ps1`、`DiagnosticClosedLoopTests.cs`、`FactoryLocatorTests.cs`、`UiChecks.ps1`、`docs/FactoryLocator.md`、`README.md` | 事件夹具、临时文件、聚类和诊断断言，检查重绘方法不会直接遍历池、调用排名或库存扫描，只保留一个「查看全部」 |
 

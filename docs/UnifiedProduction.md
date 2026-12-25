@@ -30,9 +30,9 @@
 | 改动 | 文件 | 自动检查 |
 | --- | --- | --- |
 | 清理开发期站点兼容逻辑 | `src/Monitor/ShopSites.cs`、`ShopSaveSession.cs`、`ShopSiteRuntime.cs`，`test/checks/DiagnosticClosedLoopTests.cs`、`FactoryLocatorTests.cs`、`ShopSaveHookTests.cs`、`FactoryLocator.md` | `DiagnosticClosedLoopChecks.ps1` 143 项及 `ShopSaveHookChecks.ps1` 11 项通过。精确空快照、跨世界轮换、另存、覆盖、读档、写入失败后缺档回退、坐标校验和退出保存均有覆盖 |
-| 独立生产提示与外供按钮 | `src/UI/IndependentSupply.cs`、`CraftView.cs`、`src/Mall/ShopRoute.cs`，`test/checks/IndependentSupplyHost.cs`、`DualTargetTests.cs`、`DualTargetChecks.ps1`、`docs/UnifiedProductionPlan.md` | `DualTargetChecks.ps1` 核对已生成的配方图与供料快照，验证实际余量、库存、外供、自制、原矿优先以及旧按钮失效。高速传送带与高速分拣器共 6 次产线净供仿真各 6 小时，均达到 6 件/分。8 次超市仿真均备齐货架 |
-| 四行清单与滚动 | `src/UI/ProductionControls.cs`、`ProductionSession.cs`，`test/checks/ProductionWorkspaceChecks.ps1`、`ProductionWorkspaceTests.cs.in`、`ShopWorkbench/Geometry.cs.in` | 工作区 119 项断言通过，包括选中第 4、5 行后切回首行。两档屏幕均验证带滚动条和不带滚动条时的四行布局，数值编辑区和公共设置位置不变 |
-| 统一接入方式与双目标标题 | `src/Planning/ProductionWorkspace.cs`、`src/Mall/ShopRoute.cs`、`src/UI/CraftView.cs`、`ProductionControls.cs`、`ShopWorkbench.cs`、`Workbench.cs`，`test/checks/ProductionWorkspaceChecks.ps1`、`ProductionWorkspaceTests.cs.in`、`ShopWorkbenchChecks.ps1`、`ShopWorkbench/Geometry.cs.in`、`ShopWorkbench/Interactions.cs.in`、`UiChecks.ps1`、本文、`README.md`、`docs/UnifiedProductionPlan.md` | 集成后工作区共 126 项通过，含右栏改动后的重新计算、跨页面同步和禁用项。工作台检查覆盖 16 种设备族组合、两栏按钮位置、塔数、配送箱、带头、待计算状态及回调。UI 规则补充配对标题检查后通过 23 页、4,857 个几何参数 |
+| 独立生产提示与外供按钮 | `src/UI/Planning/IndependentSupply.cs`、`CraftView.cs`、`src/Mall/ShopRoute.cs`，`test/checks/IndependentSupplyHost.cs`、`DualTargetTests.cs`、`DualTargetChecks.ps1`、`docs/UnifiedProductionPlan.md` | `DualTargetChecks.ps1` 核对已生成的配方图与供料快照，验证实际余量、库存、外供、自制、原矿优先以及旧按钮失效。高速传送带与高速分拣器共 6 次产线净供仿真各 6 小时，均达到 6 件/分。8 次超市仿真均备齐货架 |
+| 四行清单与滚动 | `src/UI/Planning/ProductionControls.cs`、`ProductionSession.cs`，`test/checks/ProductionWorkspaceChecks.ps1`、`ProductionWorkspaceTests.cs.in`、`ShopWorkbench/Geometry.cs.in` | 工作区 119 项断言通过，包括选中第 4、5 行后切回首行。两档屏幕均验证带滚动条和不带滚动条时的四行布局，数值编辑区和公共设置位置不变 |
+| 统一接入方式与双目标标题 | `src/Planning/ProductionWorkspace.cs`、`src/Mall/ShopRoute.cs`、`src/UI/Planning/CraftView.cs`、`ProductionControls.cs`、`ShopWorkbench.cs`、`Workbench.cs`，`test/checks/ProductionWorkspaceChecks.ps1`、`ProductionWorkspaceTests.cs.in`、`ShopWorkbenchChecks.ps1`、`ShopWorkbench/Geometry.cs.in`、`ShopWorkbench/Interactions.cs.in`、`UiChecks.ps1`、本文、`README.md`、`docs/UnifiedProductionPlan.md` | 集成后工作区共 126 项通过，含右栏改动后的重新计算、跨页面同步和禁用项。工作台检查覆盖 16 种设备族组合、两栏按钮位置、塔数、配送箱、带头、待计算状态及回调。UI 规则补充配对标题检查后通过 23 页、4,857 个几何参数 |
 
 另执行 25 个离线回归任务，退出码全部为 0。固定带爪 144 组与布局 8 组实供仿真均为 21,600 秒，全部达标，主产物和副产物堵塞计数均为 0。还覆盖 336 组早期线、22 组分拣器、20 组超市设备。检查前后 222 个源文件和测试文件哈希一致。公开版构建和程序集检查通过，测试插件与构建产物哈希一致。
 
@@ -50,11 +50,11 @@
 
 | 范围 | 文件 | 对应测试和结果 |
 | --- | --- | --- |
-| 先修复跨星球切换和目标下拉框 | `src/UI/ProductionSession.cs`、`src/UI/ProductionControls.cs`、`test/checks/ProductionWorkspaceTests.cs.in`、`test/checks/ShopWorkbench/Geometry.cs.in` | `ProductionWorkspaceChecks.ps1` 第一批 96 项通过。两条线在星球切换后各自恢复配方、布局、分馏、设备、折叠、接口与页签。本星供料选择和撤销记录失效。换存档后重新选中旧行也不会恢复旧路线 |
+| 先修复跨星球切换和目标下拉框 | `src/UI/Planning/ProductionSession.cs`、`src/UI/Planning/ProductionControls.cs`、`test/checks/ProductionWorkspaceTests.cs.in`、`test/checks/ShopWorkbench/Geometry.cs.in` | `ProductionWorkspaceChecks.ps1` 第一批 96 项通过。两条线在星球切换后各自恢复配方、布局、分馏、设备、折叠、接口与页签。本星供料选择和撤销记录失效。换存档后重新选中旧行也不会恢复旧路线 |
 | 先修复存档轮换、大小写覆盖和旧记录迁移 | `src/Monitor/ShopSites.cs`、`src/Monitor/ShopSaveSession.cs`、`test/checks/FactoryLocatorTests.cs`、`test/checks/ShopSaveHookTests.cs`、`docs/FactoryLocator.md` | `DiagnosticClosedLoopChecks.ps1` 144 项、`ShopSaveHookChecks.ps1` 11 项通过。含轮换中断后目标文件已存在，以及本次写入失败后下次轮换。见[站点记录](FactoryLocator.md) |
-| 双目标和清单格式 | `src/Planning/ProductionWorkspace.cs`、`src/UI/ProductionSession.cs`、`src/UI/ProductionTabs.cs`、`test/checks/ProductionWorkspaceChecks.ps1`、`test/checks/ProductionWorkspaceTests.cs.in` | 第二步合计 116 项通过。检查成对的新增、重复选品、切换、单独删除、批量修改、数据和路线隔离、过期请求。独立构造 FCW v1 文件读取，v2 双行往返，缺少配方时保留其他行并提示，损坏文件保留原工作区 |
-| 加入超市、切换和不可用提示 | `src/UI/ProductionControls.cs`、`test/checks/ShopWorkbench/Geometry.cs.in` | `ShopWorkbenchChecks.ps1` 两档分辨率各 16 种设备组合，含双行和按钮回调。`UiChecks.ps1` 检查 23 页、4,840 个几何参数。均通过 |
-| 两套图纸的物料边界 | `src/UI/ProductionSupply.cs`、`src/UI/PlanningView.cs`、`src/Planning/ProductionWorkspace.cs`、`test/checks/DualTargetChecks.ps1`、`test/checks/DualTargetTests.cs` | 高速传送带与高速分拣器分别测试自制、明确外供和恢复自制。6 次产线净供仿真各 21,600 秒，均达到 6 件/分，未带入成品箱。8 次超市仿真 69 至 270 秒备齐，无堵机。外供只作用于用料方，撤销后缓存恢复正确 |
+| 双目标和清单格式 | `src/Planning/ProductionWorkspace.cs`、`src/UI/Planning/ProductionSession.cs`、`src/UI/Planning/ProductionTabs.cs`、`test/checks/ProductionWorkspaceChecks.ps1`、`test/checks/ProductionWorkspaceTests.cs.in` | 第二步合计 116 项通过。检查成对的新增、重复选品、切换、单独删除、批量修改、数据和路线隔离、过期请求。独立构造 FCW v1 文件读取，v2 双行往返，缺少配方时保留其他行并提示，损坏文件保留原工作区 |
+| 加入超市、切换和不可用提示 | `src/UI/Planning/ProductionControls.cs`、`test/checks/ShopWorkbench/Geometry.cs.in` | `ShopWorkbenchChecks.ps1` 两档分辨率各 16 种设备组合，含双行和按钮回调。`UiChecks.ps1` 检查 23 页、4,840 个几何参数。均通过 |
+| 两套图纸的物料边界 | `src/UI/Planning/ProductionSupply.cs`、`src/UI/Planning/PlanningView.cs`、`src/Planning/ProductionWorkspace.cs`、`test/checks/DualTargetChecks.ps1`、`test/checks/DualTargetTests.cs` | 高速传送带与高速分拣器分别测试自制、明确外供和恢复自制。6 次产线净供仿真各 21,600 秒，均达到 6 件/分，未带入成品箱。8 次超市仿真 69 至 270 秒备齐，无堵机。外供只作用于用料方，撤销后缓存恢复正确 |
 | 使用和验收说明 | `README.md`、`docs/UnifiedProductionPlan.md`、`docs/UnifiedProduction.md` | 记录清单升级、独立生产、操作方式与测试入口 |
 
 离线以 .NET Framework 4 编译器构建并检查插件，警告视为错误。28 个回归任务退出码均为 0。固定带爪 144 组、布局 8 组全部完成 6 小时实供仿真，达标且无堵机。另测早期产线 336 组、分拣器 22 组、超市设备 20 组和周期计数 17 项。附加测试宿主通过 213 项存档和 6,026 项工作区断言，含 1,024 次快速切换和 36 条嵌套返回路径。这些附加宿主和隔离游戏驱动仅在本地运行。此次未重跑历史 6,079 组全量基准。
@@ -94,11 +94,11 @@
 
 | 改动 | 文件 | 对应检查 |
 | --- | --- | --- |
-| 工作区、独立数值、整格进位和本机存取 | `src/Planning/ProductionWorkspace.cs`、`src/UI/ProductionSession.cs` | 工作区会话测试，包含重复定位、删除与清空、两种数值恢复、版本过滤、损坏或新版本文件拒读 |
-| 统一工作台和高亮 | `src/UI/ProductionControls.cs`、`ProductionTabs.cs`、`Dashboard.cs`、`Dense.cs`、`Workbench.cs`、`ShopWorkbench.cs`、`MallView.cs`、`PlanDrawing.cs` | UI 规则和工作台几何通过。1280×720 与 1920×1080 各覆盖 16 种设备族组合，货架编辑、7,200 组设备选型序列化、4 档旧配置通过 |
-| 来源、供料预设、设备等级和优化偏好 | `src/UI/CraftView.cs`、`LinePanel.cs`、`WeightControls.cs`、`src/Mall/ShopRoute.cs` | 六档超市供料、塔距、配方、撤销和拒绝回滚通过。跨模式不支持的预设和解锁变化由工作区会话测试覆盖 |
-| 计算上下文、分帧采样和过期结果拦截 | `src/Core/Assistant.cs`、`src/Planning/LivePlanner.cs`、`src/Mall/Optimise.cs`、`src/UI/PlanningView.cs`、`ProductionSupply.cs`、`LocationView.cs`、`SupplyDesk.cs` | `ReviewChecks.ps1` 通过，含逐设备让出执行、稀疏统计和塔池访问、分帧与原汇总一致。版本过滤另由工作区会话测试覆盖 |
-| 入口、旧配置、返回及补产 | `src/UI/View.cs`、`BookView.cs`、`ResourceView.cs`、`Generator.cs`、`src/Planning/Calculator.cs`、`Job.cs`、`src/Simulation/Acceptance.cs` | 蓝图、资源及旧配置检查通过。工作区会话测试覆盖首页、选品、批量选建筑、监测、定位、明细、选址、施工、补产和嵌套返回 |
+| 工作区、独立数值、整格进位和本机存取 | `src/Planning/ProductionWorkspace.cs`、`src/UI/Planning/ProductionSession.cs` | 工作区会话测试，包含重复定位、删除与清空、两种数值恢复、版本过滤、损坏或新版本文件拒读 |
+| 统一工作台和高亮 | `src/UI/Planning/ProductionControls.cs`、`ProductionTabs.cs`、`Dashboard.cs`、`Dense.cs`、`Workbench.cs`、`ShopWorkbench.cs`、`MallView.cs`、`PlanDrawing.cs` | UI 规则和工作台几何通过。1280×720 与 1920×1080 各覆盖 16 种设备族组合，货架编辑、7,200 组设备选型序列化、4 档旧配置通过 |
+| 来源、供料预设、设备等级和优化偏好 | `src/UI/Planning/CraftView.cs`、`LinePanel.cs`、`WeightControls.cs`、`src/Mall/ShopRoute.cs` | 六档超市供料、塔距、配方、撤销和拒绝回滚通过。跨模式不支持的预设和解锁变化由工作区会话测试覆盖 |
+| 计算上下文、分帧采样和过期结果拦截 | `src/Core/Assistant.cs`、`src/Planning/LivePlanner.cs`、`src/Mall/Optimise.cs`、`src/UI/Planning/PlanningView.cs`、`ProductionSupply.cs`、`LocationView.cs`、`SupplyDesk.cs` | `ReviewChecks.ps1` 通过，含逐设备让出执行、稀疏统计和塔池访问、分帧与原汇总一致。版本过滤另由工作区会话测试覆盖 |
+| 入口、旧配置、返回及补产 | `src/UI/Common/View.cs`、`BookView.cs`、`ResourceView.cs`、`Generator.cs`、`src/Planning/Calculator.cs`、`Job.cs`、`src/Simulation/Acceptance.cs` | 蓝图、资源及旧配置检查通过。工作区会话测试覆盖首页、选品、批量选建筑、监测、定位、明细、选址、施工、补产和嵌套返回 |
 | 测试与文档 | `test/checks/ProductionWorkspaceChecks.ps1`、`ProductionWorkspaceTests.cs.in`、`ReviewTests.cs.in`、`ShopWorkbenchChecks.ps1`、`ShopWorkbench/Geometry.cs.in`、`ShopWorkbench/Interactions.cs.in`、`UiChecks.ps1`、`README.md`、`docs/UnifiedProductionPlan.md`、本文件 | [运行方式](../README.md#测试与打包) |
 
 ### 离线结果

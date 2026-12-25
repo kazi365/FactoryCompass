@@ -243,12 +243,19 @@
 | --- | --- |
 | [Core](src/Core/) | 插件入口、游戏接口、配置、蓝图规格与在线更新 |
 | [Planning](src/Planning/) | 供需链、配方搜索、目标权重、原矿估值与任务调度 |
-| [Layout](src/Layout/) | 产线布局、立体走带、集装分流、塔、供电与几何校验 |
+| [Layout/Core](src/Layout/Core/) | 几何、纬度、碰撞、运力、供电和图纸本身 |
+| [Layout/Direct](src/Layout/Direct/) | 单线直连、多列折叠、长线分段和走带 |
+| [Layout/Modules](src/Layout/Modules/) | 物流塔模块、逐项入料、紧凑模块和拼单张 |
+| [Layout/Search](src/Layout/Search/) | 已选方案的装箱、收紧和改线 |
+| [Layout/Matrix](src/Layout/Matrix/) | 紧凑矩阵布局 |
 | [Mall](src/Mall/) | 建筑超市规划、排布与路由 |
 | [Special](src/Special/) | 分馏、自循环、黑雾回收等专用蓝图 |
 | [Simulation](src/Simulation/) | 产线与分馏仿真、运力审计和施工验收 |
 | [Monitor](src/Monitor/) | 工厂诊断、星球报告、蓝图库与地形测量 |
-| [UI](src/UI/) | 界面控件、面板、绘图与蓝图预览 |
+| [UI/Common](src/UI/Common/) | 首页、面板框架、控件、悬停卡片和图纸绘制 |
+| [UI/Planning](src/UI/Planning/) | 生产规划、入料、偏好、蓝图库、电力和生成 |
+| [UI/Mall](src/UI/Mall/) | 建筑超市的货架、路线和运输 |
+| [UI/World](src/UI/World/) | 诊断、资源、定位、星球和施工跟进 |
 
 ## 自行编译（源码构建）
 
