@@ -1,5 +1,5 @@
 {
- "version": "41f2ba8 加上未提交的改动",
+ "version": "dc5d775",
  "orders": {
   "white-60": {
    "ok": true,
@@ -554,6 +554,66 @@
    "stand": {
     "good": 42,
     "rows": 42
+   }
+  },
+  "green-60-closed": {
+   "ok": true,
+   "steady": 60,
+   "goal": 60,
+   "reach": 6,
+   "towers": 3,
+   "mw": 221.3,
+   "sheets": 1.0,
+   "cells": 9690.0,
+   "parts": 4056.0,
+   "stand": {
+    "good": 88,
+    "rows": 105
+   }
+  },
+  "white-60-closed": {
+   "ok": true,
+   "steady": 60,
+   "goal": 60,
+   "reach": 11,
+   "towers": 4,
+   "mw": 388.4,
+   "sheets": 1.0,
+   "cells": 34629.0,
+   "parts": 8679.0,
+   "stand": {
+    "good": 43,
+    "rows": 43
+   }
+  },
+  "rocket-60-closed": {
+   "ok": true,
+   "steady": 60,
+   "goal": 60,
+   "reach": 5,
+   "towers": 10,
+   "mw": 1197.7,
+   "sheets": 1.0,
+   "cells": 63218.0,
+   "parts": 26734.0,
+   "stand": {
+    "good": 16,
+    "rows": 16
+   }
+  },
+  "miner-6-closed": {
+   "ok": true,
+   "steady": 6,
+   "goal": 6,
+   "reach": 4,
+   "towers": 4,
+   "mw": 217.5,
+   "sheets": 1.0,
+   "cells": 13224.0,
+   "parts": 4654.0,
+   "stand": {
+    "good": 86,
+    "rows": 86
    }
   }
  }
