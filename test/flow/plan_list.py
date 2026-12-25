@@ -88,13 +88,15 @@ ROWS = {1: {'FC_ZONE': '1', 'SIM_ROW': '81', 'SIM_ROWTOP': '130'}, 2: {'FC_ZONE'
 ZONES = {0: '0–29°', 1: '29–47°', 2: '47–65°'}
 
 
-def order(name, item, rate, late, zone=0, drone=None, minutes=60, whole=False, note='', more=None):
+def order(name, item, rate, late, zone=0, drone=None, minutes=60, whole=False, note='', more=None, both=False, copies=1):
     env = dict(LATE if late else EARLY)
     env.update(ROWS.get(zone, {}))
     if drone:
         env['SIM_CARRY'] = str(drone)
     env.update(more or {})
-    return {'id': name, 'item': item, 'rate': rate, 'late': late, 'zone': zone, 'minutes': minutes, 'whole': whole, 'note': note, 'env': env}
+    if copies > 1:
+        env['SIM_COPIES'] = str(copies)
+    return {'id': name, 'item': item, 'rate': rate, 'late': late, 'zone': zone, 'minutes': minutes, 'whole': whole, 'note': note, 'env': env, 'both': both, 'copies': copies}
 
 
 # id, item, per minute, late research, latitude zone, goods per drone
@@ -105,9 +107,13 @@ QUICK_ORDERS = [
     order('purple-120', 6004, 120, False),
     order('green-60', 6005, 60, False),
 ]
+# As the game plans for a player who has everything but the buildings of the Dark Fog: other machines, and with them another sheet.
+GAME = {'FC_BAG': '99999', 'FC_LOCK': '2318+2319+2902'}
+# `both`: also built from the last part to the first. The tower that stands first is served first, so one way may hide what the other shows.
 LONG_ORDERS = [
-    order('white-60', 6006, 60, True, minutes=180, whole=True),  # every step just meets its rate, so a pause shows for hours
+    order('white-60', 6006, 60, True, minutes=180, whole=True, both=True),  # every step just meets its rate, so a pause shows for hours
     order('white-60-fixed', 6006, 60, True, minutes=180, whole=True, note='固定堆叠', more={'FC_STACK': 'fixed'}),
+    order('white-60-game', 6006, 60, True, minutes=110, whole=True, both=True, note='没有黑雾建筑', more=GAME),
     order('white-120', 6006, 120, True, minutes=180, whole=True),
     order('white-1000', 6006, 1000, True),
     order('green-1000', 6005, 1000, True),
@@ -127,12 +133,16 @@ LONG_ORDERS = [
     # entries picked by hand: water on belts, the rest by tower
     order('purple-1000-belt', 6004, 1000, True, note='水走传送带', more={'FC_IN': '1000:1'}),
     order('purple-1000-belt-z1', 6004, 1000, True, 1, 100, note='水走传送带', more={'FC_IN': '1000:1'}),
-    order('white-1000-belt', 6006, 1000, True, note='水走传送带', more={'FC_IN': '1000:1'}),
+    # climbs for an hour with a lull after 40 minutes, where a run that stops by itself would end
+    order('white-1000-belt', 6006, 1000, True, minutes=80, whole=True, note='水走传送带', more={'FC_IN': '1000:1'}),
     # interstellar towers for what comes from outside, planetary ones between the modules
     order('warper-180-star', 1210, 180, True, note='星际物流塔', more={'FC_DOCK': '2'}),
-    # goods made on the sheet stay out of the towers: whole lines side by side, each with its own ore
-    order('purple-1000-closed', 6004, 1000, True, note='半成品不进塔', more={'FC_DOCK': '1', 'FC_CLOSED': '1'}),
-    order('purple-500-closed-star', 6004, 500, True, note='星际塔，半成品不进塔', more={'FC_DOCK': '2', 'FC_CLOSED': '1'}),
+    order('warper-180-game', 1210, 180, True, minutes=80, whole=True, both=True, note='星际物流塔，没有黑雾建筑', more={**GAME, 'FC_DOCK': '2'}),
+    order('warper-180-lens', 1210, 180, True, minutes=80, whole=True, both=True, note='引力透镜配方，没有黑雾建筑', more={**GAME, 'FC_DOCK': '2', 'FC_RECIPE': '1210:79'}),
+    # goods made on the sheet stay out of the towers: whole lines side by side, each with its own ore. Towers beside them
+    # ask for these goods and must get none
+    order('purple-1000-closed', 6004, 1000, True, minutes=30, whole=True, note='半成品不进塔，旁边有塔抢料', more={'FC_DOCK': '1', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}),
+    order('purple-500-closed-star', 6004, 500, True, minutes=30, whole=True, copies=2, note='星际塔，半成品不进塔，同图两份', more={'FC_DOCK': '2', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}),
     order('yellow-1000-closed-belt', 6003, 1000, True, note='全部传送带', more={'FC_BELT': '1', 'FC_CLOSED': '1'}),
     # the recommended first goals, with no more technology than their matrix takes
     order('start-blue', 6001, 60, False, note='开局科技', more={'FC_TECH': '0'}),

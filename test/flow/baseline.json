@@ -1,5 +1,5 @@
 {
- "version": "2535bc7 加上未提交的改动",
+ "version": "41f2ba8 加上未提交的改动",
  "orders": {
   "white-60": {
    "ok": true,
@@ -7,13 +7,13 @@
    "goal": 60,
    "reach": 10,
    "towers": 24,
-   "mw": 399.6,
+   "mw": 415.8,
    "sheets": 1.0,
-   "cells": 11466.0,
-   "parts": 3478.0,
+   "cells": 11440.0,
+   "parts": 3530.0,
    "stand": {
-    "good": 17,
-    "rows": 36
+    "good": 23,
+    "rows": 32
    }
   },
   "blue-120": {
@@ -93,26 +93,26 @@
   },
   "white-1000": {
    "ok": true,
-   "steady": 990.4,
+   "steady": 986.2,
    "goal": 1000,
-   "reach": 29,
+   "reach": 24,
    "towers": 67,
-   "mw": 7194,
+   "mw": 7431,
    "sheets": 1.0,
-   "cells": 107019.0,
-   "parts": 39772.0,
+   "cells": 111910.0,
+   "parts": 40047.0,
    "stand": {
-    "good": 10,
-    "rows": 21
+    "good": 7,
+    "rows": 7
    }
   },
   "green-1000": {
    "ok": true,
-   "steady": 996,
+   "steady": 1002.4,
    "goal": 1000,
-   "reach": 8,
+   "reach": 12,
    "towers": 34,
-   "mw": 4119,
+   "mw": 4245.3,
    "sheets": 1.0,
    "cells": 51744.0,
    "parts": 18910.0,
@@ -123,11 +123,11 @@
   },
   "purple-1000": {
    "ok": true,
-   "steady": 986.8,
+   "steady": 989,
    "goal": 1000,
    "reach": 8,
    "towers": 17,
-   "mw": 1713.2,
+   "mw": 1742.3,
    "sheets": 1.0,
    "cells": 24738.0,
    "parts": 9314.0,
@@ -138,11 +138,11 @@
   },
   "yellow-1000": {
    "ok": true,
-   "steady": 986.8,
+   "steady": 986.4,
    "goal": 1000,
    "reach": 5,
    "towers": 10,
-   "mw": 781.2,
+   "mw": 794.3,
    "sheets": 1.0,
    "cells": 15886.0,
    "parts": 5638.0,
@@ -153,26 +153,26 @@
   },
   "chip-60": {
    "ok": true,
-   "steady": 59.2,
+   "steady": 59.6,
    "goal": 60,
-   "reach": 8,
-   "towers": 12,
-   "mw": 189.7,
+   "reach": 3,
+   "towers": 11,
+   "mw": 224.9,
    "sheets": 1.0,
-   "cells": 5694.0,
-   "parts": 1918.0,
+   "cells": 5530.0,
+   "parts": 1908.0,
    "stand": {
-    "good": 69,
-    "rows": 84
+    "good": 53,
+    "rows": 92
    }
   },
   "rocket-60": {
    "ok": true,
    "steady": 59.2,
    "goal": 60,
-   "reach": 6,
+   "reach": 7,
    "towers": 29,
-   "mw": 1317.6,
+   "mw": 1393.1,
    "sheets": 1.0,
    "cells": 27832.0,
    "parts": 9705.0,
@@ -183,9 +183,9 @@
   },
   "purple-1000-z1": {
    "ok": true,
-   "steady": 985.2,
+   "steady": 988.8,
    "goal": 1000,
-   "reach": 10,
+   "reach": 8,
    "towers": 17,
    "mw": 1685.7,
    "sheets": 1.0,
@@ -198,11 +198,11 @@
   },
   "green-1000-z1": {
    "ok": true,
-   "steady": 996,
+   "steady": 987.2,
    "goal": 1000,
-   "reach": 10,
+   "reach": 9,
    "towers": 32,
-   "mw": 4162.7,
+   "mw": 4149,
    "sheets": 2.0,
    "cells": 51868.0,
    "parts": 18855.0,
@@ -213,11 +213,11 @@
   },
   "purple-1000-z2": {
    "ok": true,
-   "steady": 989.6,
+   "steady": 986.8,
    "goal": 1000,
    "reach": 8,
    "towers": 16,
-   "mw": 1688.5,
+   "mw": 1707.9,
    "sheets": 3.0,
    "cells": 27056.0,
    "parts": 9495.0,
@@ -230,24 +230,24 @@
    "ok": true,
    "steady": 60,
    "goal": 60,
-   "reach": 8,
+   "reach": 13,
    "towers": 24,
-   "mw": 410.7,
+   "mw": 404.1,
    "sheets": 1.0,
-   "cells": 11466.0,
-   "parts": 3478.0,
+   "cells": 11440.0,
+   "parts": 3530.0,
    "stand": {
-    "good": 17,
-    "rows": 36
+    "good": 23,
+    "rows": 32
    }
   },
   "purple-500-mid": {
    "ok": true,
-   "steady": 494.6,
+   "steady": 493.6,
    "goal": 500,
    "reach": 10,
    "towers": 16,
-   "mw": 840.8,
+   "mw": 824.2,
    "sheets": 1.0,
    "cells": 13287.0,
    "parts": 4985.0,
@@ -260,9 +260,9 @@
    "ok": true,
    "steady": 1001.4,
    "goal": 1000,
-   "reach": 8,
+   "reach": 11,
    "towers": 9,
-   "mw": 950,
+   "mw": 959.7,
    "sheets": 1.0,
    "cells": 7885.0,
    "parts": 2929.0,
@@ -273,11 +273,11 @@
   },
   "yellow-1000-spray-z1": {
    "ok": true,
-   "steady": 997,
+   "steady": 992.8,
    "goal": 1000,
-   "reach": 10,
+   "reach": 11,
    "towers": 9,
-   "mw": 690.6,
+   "mw": 683.2,
    "sheets": 1.0,
    "cells": 10500.0,
    "parts": 3707.0,
@@ -288,11 +288,11 @@
   },
   "plane-filter-240-spray": {
    "ok": true,
-   "steady": 238,
+   "steady": 237.8,
    "goal": 240,
-   "reach": 21,
+   "reach": 16,
    "towers": 10,
-   "mw": 341.4,
+   "mw": 375,
    "sheets": 1.0,
    "cells": 5616.0,
    "parts": 2017.0,
@@ -303,11 +303,11 @@
   },
   "warper-600-spray-z2": {
    "ok": true,
-   "steady": 591.2,
+   "steady": 595.2,
    "goal": 600,
-   "reach": 10,
+   "reach": 9,
    "towers": 17,
-   "mw": 2255.6,
+   "mw": 2274.1,
    "sheets": 2.0,
    "cells": 17951.0,
    "parts": 4724.0,
@@ -395,9 +395,9 @@
    "ok": true,
    "steady": 986,
    "goal": 1000,
-   "reach": 11,
+   "reach": 12,
    "towers": 17,
-   "mw": 1653.3,
+   "mw": 1629.5,
    "sheets": 1.0,
    "cells": 24384.0,
    "parts": 9413.0,
@@ -408,11 +408,11 @@
   },
   "purple-1000-belt-z1": {
    "ok": true,
-   "steady": 985,
+   "steady": 985.8,
    "goal": 1000,
-   "reach": 14,
+   "reach": 13,
    "towers": 17,
-   "mw": 1666,
+   "mw": 1666.7,
    "sheets": 1.0,
    "cells": 26150.0,
    "parts": 9466.0,
@@ -423,11 +423,11 @@
   },
   "white-1000-belt": {
    "ok": true,
-   "steady": 988,
+   "steady": 972,
    "goal": 1000,
-   "reach": 42,
+   "reach": 38,
    "towers": 65,
-   "mw": 6992.5,
+   "mw": 7042.5,
    "sheets": 1.0,
    "cells": 113088.0,
    "parts": 39895.0,
@@ -440,30 +440,120 @@
    "ok": true,
    "steady": 120,
    "goal": 120,
-   "reach": 8,
-   "towers": 27,
-   "mw": 837.1,
+   "reach": 9,
+   "towers": 28,
+   "mw": 865.4,
    "sheets": 1.0,
-   "cells": 17346.0,
-   "parts": 5881.0,
+   "cells": 17110.0,
+   "parts": 5883.0,
    "stand": {
-    "good": 25,
+    "good": 19,
     "rows": 44
    }
   },
   "warper-180-star": {
    "ok": true,
-   "steady": 178,
+   "steady": 181.4,
    "goal": 180,
-   "reach": 17,
+   "reach": 11,
    "towers": 16,
-   "mw": 794.2,
+   "mw": 912.7,
    "sheets": 1.0,
-   "cells": 10864.0,
-   "parts": 3181.0,
+   "cells": 11094.0,
+   "parts": 3248.0,
    "stand": {
-    "good": 17,
-    "rows": 50
+    "good": 39,
+    "rows": 76
+   }
+  },
+  "white-60-game": {
+   "ok": true,
+   "steady": 60,
+   "goal": 60,
+   "reach": 16,
+   "towers": 26,
+   "mw": 380.5,
+   "sheets": 1.0,
+   "cells": 13490.0,
+   "parts": 4381.0,
+   "stand": {
+    "good": 8,
+    "rows": 20
+   }
+  },
+  "warper-180-game": {
+   "ok": true,
+   "steady": 180,
+   "goal": 180,
+   "reach": 20,
+   "towers": 17,
+   "mw": 719.4,
+   "sheets": 1.0,
+   "cells": 13800.0,
+   "parts": 4762.0,
+   "stand": {
+    "good": 23,
+    "rows": 42
+   }
+  },
+  "warper-180-lens": {
+   "ok": true,
+   "steady": 180.3,
+   "goal": 180,
+   "reach": 23,
+   "towers": 15,
+   "mw": 90.8,
+   "sheets": 1.0,
+   "cells": 7826.0,
+   "parts": 1640.0,
+   "stand": {
+    "good": 73,
+    "rows": 76
+   }
+  },
+  "purple-1000-closed": {
+   "ok": true,
+   "steady": 1013.7,
+   "goal": 1000,
+   "reach": 5,
+   "towers": 15,
+   "mw": 1600.1,
+   "sheets": 1.0,
+   "cells": 39064.0,
+   "parts": 16535.0,
+   "stand": {
+    "good": 10,
+    "rows": 10
+   }
+  },
+  "purple-500-closed-star": {
+   "ok": true,
+   "steady": 1008,
+   "goal": 1000,
+   "reach": 7,
+   "towers": 12,
+   "mw": 1589,
+   "sheets": 1.0,
+   "cells": 27324.0,
+   "parts": 8713.0,
+   "stand": {
+    "good": 24,
+    "rows": 24
+   }
+  },
+  "yellow-1000-closed-belt": {
+   "ok": true,
+   "steady": 1006,
+   "goal": 1000,
+   "reach": 5,
+   "towers": 0,
+   "mw": 751.2,
+   "sheets": 1.0,
+   "cells": 24000.0,
+   "parts": 8363.0,
+   "stand": {
+    "good": 42,
+    "rows": 42
    }
   }
  }

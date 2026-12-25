@@ -50,6 +50,10 @@ public static partial class ChainTests {
         s.AutoSpray=s.Spray==1&&Setting("FC_SPRAY_PICK")=="1";s.SelfSpray=s.Spray>0&&Setting("FC_SPRAY_BOTTLE")=="1";
         // the tower picked for the entries: 1 planetary, 2 interstellar
         int dock;if(int.TryParse(Setting("FC_DOCK"),out dock)){s.Dock=dock;s.DockWarper=dock==2;}
+        // what a player has: goods not researched yet as 2318+2319, a bag with so many of everything, recipes as 1210:79
+        if(Setting("FC_LOCK")!=""){var no=new HashSet<int>(Setting("FC_LOCK").Split('+').Select(int.Parse));var had=s.Unlocked;s.Unlocked=i=>!no.Contains(i)&&had(i);recipes.CanBuild=s.Unlocked;}
+        int bag;if(int.TryParse(Setting("FC_BAG"),out bag)){s.InGame=true;s.Bag=i=>bag;s.PreferShopTech=true;s.Bidirectional=true;}
+        if(Setting("FC_RECIPE")!="")foreach(var x in Setting("FC_RECIPE").Split('+').Select(x=>x.Split(':')))recipes.Choices[int.Parse(x[0])]=int.Parse(x[1]);
         // belts only, and goods made on the sheet that never enter a tower
         if(Setting("FC_BELT")=="1"){var known=s.Unlocked;s.Unlocked=i=>i!=GameIds.PLS&&i!=GameIds.ILS&&known(i);}
         s.Closed=Setting("FC_CLOSED")=="1";
@@ -71,6 +75,10 @@ public static partial class ChainTests {
             File.WriteAllText(path,text);
             SaveRows(path,text,s.Zone??Latitude.Zones(Latitude.Stock)[0]);
         }
+        Console.WriteLine("SIZE "+string.Join(" ",pages.Select(b=>b.dragBoxSize_x+"x"+b.dragBoxSize_y).ToArray()));
+        // how full every step runs, and what it makes with its spare machines
+        if(Setting("FC_STEPS")=="1")foreach(var step in best.Equipment==null?new Need[0]:new SupplyChain(recipes,best.Equipment,i=>i,new Dictionary<int,int>{{id,1}},rate,task.Outside,new PlantBalance(),false).Steps.ToArray())
+            Console.WriteLine("STEP "+step.Id+" recipe "+step.Recipe.Id+" rate "+step.Rate.ToString("0.#",CultureInfo.InvariantCulture)+" machines "+step.Machines.Count+" load "+step.Load.ToString("0.000",CultureInfo.InvariantCulture)+" on the sheet "+(best.Pick.Capacity.ContainsKey(step.Id)?best.Pick.Capacity[step.Id]/step.Capacity:0).ToString("0.000",CultureInfo.InvariantCulture)+" from "+string.Join("+",step.Recipe.In.Select(i=>i.ToString()).ToArray()));
         var made=new HashSet<int>(best.Pick.Units.Keys);made.Remove(id);
         var towers=pages.SelectMany(b=>b.buildings).Where(b=>b.itemId==GameIds.PLS||b.itemId==GameIds.ILS).ToArray();
         Console.WriteLine("TOWERS "+towers.Length+" slots with goods made here "+towers.Sum(t=>Enumerable.Range(0,t.itemId==GameIds.PLS?4:5).Count(k=>made.Contains(t.parameters[6*k])))+" copies "+(best.Pick.Modular?best.Pick.LogicalPages.Level.Count:1)+(best.Pick.Modular?" modular":" line")+" steps "+made.Count);

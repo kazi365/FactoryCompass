@@ -500,6 +500,10 @@ def build(run, mode):
             if not r:
                 return False, why
             o['plan'] = r
+            folder = run.dir / 'sheets' / o['id']
+            for n in range(1, o.get('copies', 1)):  # the same sheet pasted again on the same planet
+                for p in [p for p in folder.iterdir() if p.suffix in ('.txt', '.rows') and '-copy' not in p.stem]:
+                    shutil.copyfile(p, p.with_name(f'{p.stem}-copy{n}{p.suffix}'))
             return True, f"{r['sheets']:g} 张图，{r['parts']:g} 件，{r['seconds']:g} 秒排好"
         return work
 
@@ -541,12 +545,14 @@ def build(run, mode):
             return o['stand']['ok'], o['stand']['note']
         return work
 
-    def simulate(o):
+    def simulate(o, up=False):
         def work(job):
             if not o.get('stand') or len(o['stand']['at']) < len(o['stand']['sheets']):
                 return None, '没有能放的位置' if o.get('stand') else '前一步没有结果'
             env = {k: v for k, v in o['env'].items() if k.startswith('SIM_')}
-            to = run.dir / 'sim' / o['id']
+            to = run.dir / 'sim' / (o['id'] + ('-up' if up else ''))
+            if up:
+                env['SIM_ORDER'] = 'up'
             if o['whole']:
                 env['SIM_WHOLE'] = '1'
             key = Kept.key('sim', sheet_key(run.dir / 'sheets' / o['id']), o['stand']['at'], o['minutes'], env, simulator_key())
@@ -556,7 +562,9 @@ def build(run, mode):
             else:
                 code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Plan',
                                       '-Arg1', run.dir / 'sheets' / o['id'], '-Arg2', o['minutes'], '-Arg3', to, env=env)
-            r = o['result'] = load(to / 'result.json', None)
+            r = load(to / 'result.json', None)
+            if not up:
+                o['result'] = r
             if code or not r:
                 return False, tail(text)
             if r.get('why'):
@@ -567,7 +575,7 @@ def build(run, mode):
                 if not job.kept:
                     Kept.put(key, {'note': note}, to)
                 return True, note
-            if base and not base.get('ok') and r['steady'] >= base['steady'] * .97:
+            if base and not up and not base.get('ok') and r['steady'] >= base['steady'] * .97:
                 o['known'] = r['known'] = True
                 return True, note + '，已知问题，没有变差'
             return False, note + '，没有达标'
@@ -589,6 +597,8 @@ def build(run, mode):
         add('plan-' + o['id'], '出图', title, sheets(o), ['planner'], order=o['id'])
         add('place-' + o['id'], '落点', title, stand(o), ['plan-' + o['id'], 'simulator'], order=o['id'])
         add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
+        if o.get('both'):
+            add('sim-' + o['id'] + '-up', '模拟', title + '，倒着建', simulate(o, True), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
     if mode == 'full':
         for name, title, item, rates, env in plan.SWEEPS:
             sizes = {}
@@ -899,7 +909,7 @@ def keep_baseline():
         sys.exit('还没有跑完的完整测试')
     s, old = done[-1], load(HERE / 'baseline.json', {})
     orders = dict(old.get('orders', {}))
-    for o in (o for x in done if x['version'] == s['version'] for o in x['orders']):
+    for o in (o for x in done if x['version'].split('，')[0] == s['version'].split('，')[0] for o in x['orders']):
         if o['result'] and o['plan']:
             r, p = o['result'], o.get('stand')
             orders[o['id']] = {'ok': r['ok'], 'steady': r['steady'], 'goal': r['goal'], 'reach': r.get('reach'), 'towers': r.get('towers'), 'mw': r.get('mw'), **{k: o['plan'][k] for k in ('sheets', 'cells', 'parts')}, **({'stand': {k: p[k] for k in ('good', 'rows')}} if p else {})}

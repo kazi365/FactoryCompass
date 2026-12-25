@@ -27,8 +27,8 @@ public static partial class Scene {
         var place=Path.Combine(sheets,"place.json");var spots=File.Exists(place)?JsonDocument.Parse(File.ReadAllText(place)).RootElement.GetProperty("at").Deserialize<Spot[]>():Spots(sheets);
         var w=new World((int)Env("SIM_CARRY",200),(float)Env("SIM_SPEED",78.4)/8f,(int)Env("SIM_STACK",4));var t=Stopwatch.StartNew();
         var files=Directory.GetFiles(sheets,"*.txt").OrderBy(f=>f,StringComparer.Ordinal).ToArray();if(files.Length==0)throw new Exception("no sheets in "+Path.GetFileName(sheets));
-        var first=Path.GetFileNameWithoutExtension(files[0]).Split('-');int product=int.Parse(first[0]);double goal=double.Parse(first[1],CultureInfo.InvariantCulture);
-        int parts=0;
+        var first=Path.GetFileNameWithoutExtension(files[0]).Split('-');int product=int.Parse(first[0]);double goal=double.Parse(first[1],CultureInfo.InvariantCulture)*Env("SIM_COPIES",1);
+        int parts=0;var guests=Env("SIM_GUEST",0)>0&&spots.Length>0?Guest.Next(w,files,spots[0].row,spots[0].column,product):null;
         foreach(var f in files){
             var s=spots.FirstOrDefault(x=>x.file==Path.GetFileName(f));var bp=BlueprintData.CreateNew(File.ReadAllText(f).Trim());var why=s==null?"no free row where the game allows it":w.Preview(bp,s.row,s.column,s.turned);
             if(why!=null){Save(Path.Combine(to,"result.json"),new{ok=false,product,goal,why=Path.GetFileName(f)+": "+why});Console.WriteLine("does not fit: "+Path.GetFileName(f)+" "+why);return;}
@@ -40,12 +40,12 @@ public static partial class Scene {
         Wide=Math.Cos(Enumerable.Range(1,w.F.entityCursor-1).Where(i=>w.F.entityPool[i].id==i).Average(i=>Math.Abs(Math.Asin(Mathf.Clamp(((Vector3)w.F.entityPool[i].pos).normalized.y,-1f,1f)))));
         w.Power();var tr=w.F.transport;double charge=Env("SIM_CHARGE",0),more=Env("SIM_MAX",1);int send=(int)Env("SIM_SEND",0);var towers=new List<StationComponent>();
         for(int i=1;i<tr.stationCursor;i++){
-            var s=tr.stationPool[i];if(s==null||s.id!=i)continue;s.idleDroneCount=s.workDroneDatas.Length;if(send>0)s.deliveryDrones=send;
+            var s=tr.stationPool[i];if(s==null||s.id!=i||guests!=null&&guests.Is(s))continue;s.idleDroneCount=s.workDroneDatas.Length;if(send>0)s.deliveryDrones=send;
             if(charge>0)w.F.powerSystem.consumerPool[s.pcId].workEnergyPerTick=s.energyPerTick=(long)(charge*1e6/60);
             if(more!=1)for(int k=0;k<s.storage.Length;k++)if(s.storage[k].localLogic==ELogisticStorage.Demand)s.storage[k].max=(int)(s.storage[k].max*more);
             towers.Add(s);
         }
-        tr.RefreshStationTraffic(0);var fs=w.F.factorySystem;
+        guests?.Open();tr.RefreshStationTraffic(0);var fs=w.F.factorySystem;
 
         var makes=new HashSet<int>();var uses=new HashSet<int>();var boxes=new List<Box>();var at=new Dictionary<int,Box>();
         for(int i=1;i<fs.assemblerCursor;i++){ref var m=ref fs.assemblerPool[i];if(m.id!=i)continue;var b=BoxOf(w,m.entityId);b.Recipe=m.recipeId;b.Ids.Add(i);boxes.Add(b);}
@@ -74,6 +74,7 @@ public static partial class Scene {
         var came=new List<double>{0};int window=Verdict.Window(goal);if(goal>0)end=Math.Max(end,Math.Min(180,window+25)*3600L);
         t.Restart();using var o=new StreamWriter(Path.Combine(to,"live.jsonl"));var miss=new SortedDictionary<int,int>();var shares=new List<long[][]>();var fedAt=new List<Dictionary<int,long>>();var takenAt=new List<Dictionary<int,long>>();int seen=0;var draw=new double[towers.Count];var dry=new long[towers.Count];var drawAt=new List<double[]>();
         while(w.T<end){
+            if(w.T%4==0)guests?.Charge();
             if(w.T%4==0)foreach(var s in towers)for(int k=0;k<s.storage.Length;k++){ref var q=ref s.storage[k];if(q.itemId==0)continue;
                 if(q.itemId==1120){if(q.localLogic==ELogisticStorage.Demand&&q.count<12){q.count+=24;Add(fed,1120,24);}else if(q.localLogic!=ELogisticStorage.Demand&&q.count>=q.max*9/10){Add(taken,1120,q.count-q.max/2);q.count=q.max/2;}}
                 else if(!makes.Contains(q.itemId)){if(q.count<q.max/2){Add(fed,q.itemId,q.max-q.count);q.count=q.max;}}
@@ -114,7 +115,7 @@ public static partial class Scene {
         int back=Math.Min(shares.Count-1,last*2);object[] Flow(List<Dictionary<int,long>> at)=>at.Count<2?new object[0]:at[^1].Select(p=>new object[]{Name(p.Key),Math.Round((p.Value-at[^(back+1)].GetValueOrDefault(p.Key))/(back/2.0),1)}).ToArray();
         long Mean(int k,int i)=>shares.Count==0?0:(long)shares.Skip(shares.Count-Math.Max(1,back)).Average(x=>x[k][i]);
         // A line that reaches its goal in the end may still have kept the player waiting: ten minutes for the first product, five for a pause.
-        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>Math.Max(5,3/goal)?$"中途停产 {pause:0} 分钟":Verdict.Dip(rate,goal)??Verdict.Lost(steady,received,last);
+        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>Math.Max(5,3/goal)?$"中途停产 {pause:0} 分钟":Verdict.Dip(rate,goal)??(whole?Verdict.Sagged(rate,goal):null)??guests?.Wrong(towers)??Verdict.Lost(steady,received,last);
         Save(Path.Combine(to,"result.json"),new{ok=goal<=0||Verdict.Kept(steady,goal)&&slow==null,slow,pause,product,name=Name(product),goal,steady=Math.Round(steady,goal<10?2:1),received=Math.Round(received,goal<10?2:1),over=last,stop,minutes=w.T/3600.0,first=Math.Round(begun),reach=rate.FindIndex(r=>r>=goal*.95)+1,
             parts,sheets=files.Length,towers=towers.Count,machines=boxes.Sum(b=>b.Ids.Count),mw=Math.Round(power,1),lowPower=Math.Round(lowPower/Math.Max(1,towers.Count*(w.T/60.0))*100,2),ms=Math.Round(t.ElapsedMilliseconds/(double)w.T,3),seconds=Math.Round(t.ElapsedMilliseconds/1000.0,1),
             rate,fed=Flow(fedAt),taken=Flow(takenAt),

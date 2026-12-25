@@ -26,6 +26,12 @@ static class Verdict {
         return at<0?null:$"达标后又掉产，第 {at+1} 分钟起每分钟只有 {low:0.#}";
     }
 
+    /// <summary>A line that keeps losing a little: seen over the whole time from ten minutes after it had its goal, not only at the end.</summary>
+    public static string Sagged(List<double> rate,double goal){
+        int from=rate.FindIndex(r=>r>=goal*.95)+10;if(goal<=0||from<10||rate.Count-from<30)return null;
+        double mean=rate.Skip(from).Average();return mean>=goal*.95?null:$"达标后没有稳住，从第 {from+1} 分钟起平均每分钟只有 {mean:0.#}";
+    }
+
     // One product every `ticks`, the first at `phase`, counted by the minute as the scene does.
     static List<double> Line(double ticks,double phase,int minutes){var r=new double[minutes];for(double t=phase;t<minutes*3600.0;t+=ticks)r[(int)(t/3600)]++;return r.ToList();}
     // The run as Scene.Plan judges it when it ends after `minutes`.
@@ -50,6 +56,9 @@ static class Verdict {
         var lost=Enumerable.Repeat(60.0,40).Concat(new double[]{60,60,58,60,59,37,25,0,0,14,36,47,46,60,60}).Concat(Enumerable.Repeat(60.0,60)).ToList();
         Is(Dip(lost,60)!=null,"a stop in the middle passes");Is(Dip(Line(1600,0,120),2.25)==null,"a slow steady line dips");
         var once=Enumerable.Repeat(60.0,90).ToList();once[50]=30;Is(Dip(once,60)==null,"one weak minute counts as a dip");
+        // white matrix at 60 a minute in the game: 52.8 over an hour without one real stop
+        var weak=Enumerable.Repeat(60.0,5).Concat(Enumerable.Repeat(52.8,60)).ToList();
+        Is(Dip(weak,60)==null&&Sagged(weak,60)!=null,"an hour at 88 percent passes");Is(Sagged(once,60)==null&&Sagged(Line(1600,0,120),2.25)==null,"a steady line sags");
         // large orders are judged as before: five minutes, each at 90 percent
         var random=new Random(1);
         for(int k=0;k<4000;k++){double goal=14+random.Next(1000);var r=Enumerable.Range(0,6+random.Next(6)).Select(_=>Math.Round(goal*(.86+.2*random.NextDouble()))).ToList();
