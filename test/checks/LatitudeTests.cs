@@ -254,7 +254,37 @@ public static partial class ChainTests {
         for(int i=0;i<pages.Count;i++)places+=CheckCentres(pages[i],zone,name+" page "+(i+1));
         Console.WriteLine(name+" checked "+pages.Count+" pages at "+places+" centre placements");
     }
+    // A range of latitudes that the player typed.
+    static void Ranges(string fixture){
+        foreach(int size in new[]{100,200,400}){
+            foreach(var zone in Latitude.Zones(size))A(Latitude.Within(size,zone.From>0?zone.From-1:0,zone.To+1)!=null,"room around "+zone.Name+" on size "+size);
+            A(Latitude.Within(size,0,90)==Latitude.Zones(size)[0],"the whole planet is planned for the equator");
+            for(int low=0;low<76;low+=5)for(int high=low+1;high<=90;high+=7){
+                var zone=Latitude.Within(size,low,high);
+                if(zone==null)continue;
+                double line=360.0/(size*5);
+                A(zone.Rows>=Latitude.LeastRows&&zone.Bands.All(b=>b.Near*line>=low-1e-6&&b.Far*line<=high+1e-6),"range "+low+"-"+high+" on size "+size);
+                A(zone==Latitude.Within(size,low,high)&&zone.Rings().All(b=>b.Rows>0&&zone.Holds(b.Low)&&zone.Holds(b.High)),"range "+low+"-"+high+" keeps its bands");
+                foreach(var b in zone.Rings())for(int row=b.Low;row<=b.High;row++)
+                    A(BlueprintUtils.GetLongitudeSegmentCount(row,size)*5==b.Around,"range "+low+"-"+high+" crosses a band at row "+row);
+            }
+        }
+        A(Latitude.Within(200,10,14)==null&&Latitude.Within(200,27,31)==null,"too narrow for a factory");
+        Stock basic;var p=Vanilla(fixture,out basic);int pages=0,places=0;
+        foreach(var range in new[]{new[]{0,20},new[]{10,25},new[]{20,40},new[]{50,60}}){
+            var zone=Latitude.Within(200,range[0],range[1]);
+            foreach(var v in new[]{new[]{1301,120},new[]{1303,90},new[]{1204,60},new[]{6003,30},new[]{1608,6}}){
+                var s=basic.Fresh();s.Zone=zone;s.SiteHeight=zone.Rows;
+                string name="line "+v[0]+" "+v[1]+" between "+range[0]+" and "+range[1];
+                var r=PlanNetwork(p,s,v[0],v[1]);
+                A(r!=null&&r.Complete&&r.Pick!=null&&AutoPlan.Safe(r.Pick.Trial)&&r.Pick.Trial.Rate[v[0]]>=v[1]-1e-6,name+" "+(r==null?"nothing":r.Problem));
+                CheckZonePages(r.Pick.Layouts.Pages,r.Equipment,name,ref pages,ref places);
+            }
+        }
+        Console.WriteLine("Typed ranges: "+pages+" pages at "+places+" places");
+    }
     public static string Latitudes(string fixture,int index){
+        if(index==0){Ranges(fixture);return "";}
         System.Threading.Thread.CurrentThread.CurrentCulture=System.Globalization.CultureInfo.InvariantCulture;
         ZoneTable();LiveSizes();
         Stock basic;var p=Vanilla(fixture,out basic);

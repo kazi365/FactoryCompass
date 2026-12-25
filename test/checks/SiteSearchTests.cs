@@ -128,6 +128,14 @@ namespace FactoryCompass {
             A(near.Count==8&&near[0].Distance<1.5&&near[0].Yaw==0,"an empty plain needs no walk");
             A(near.Skip(1).All(v=>v.Distance>=near[0].Distance-4),"nearest first");
 
+            // A chosen range is kept, on the far side of the planet if need be.
+            foreach(var range in new[]{new[]{10,25},new[]{30,45},new[]{0,90}}){
+                var wide=new SiteSearch(200,200,At(3,0)*200,640){Low=range[0],High=range[1],Everywhere=true};
+                var spots=wide.Find(new Footprint(26,14,1.4f,1.4f,1.4f,1.4f),1,true,8);
+                A(spots.Count==8&&spots.All(v=>{double at=Math.Abs(Math.Asin(v.Center.normalized.y)*180/Math.PI);return at>=range[0]&&at<=range[1];}),"places between "+range[0]+" and "+range[1]);
+            }
+            A(new SiteSearch(200,200,At(3,0)*200,170){Low=60,High=70}.Find(new Footprint(26,14,1.4f,1.4f,1.4f,1.4f),1,true,8).Count==0,"nothing outside the range");
+
             // A long row of machines leaves room on one side only.
             var fenced=new SiteSearch(200,200,At(0,0)*200,170);
             for(int k=-40;k<=40;k++)fenced.Block(At(3.2,k*.75)*200,1.5f,0);

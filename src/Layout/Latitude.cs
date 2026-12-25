@@ -31,8 +31,11 @@ namespace FactoryCompass {
         // Half the way round the planet is as wide as a plan should get.
         internal readonly int Rows,Columns;
         internal readonly double Widest,Narrowest;
-        internal LatitudeZone(int index,LatitudeBand[] bands){
-            Index=index;Bands=bands;Segments=bands[0].Segments;
+        // The degrees the player asked for. Zero for a whole zone.
+        internal readonly int Low,High;
+        internal bool Cut {get{return High>0;}}
+        internal LatitudeZone(int index,LatitudeBand[] bands,int low=0,int high=0){
+            Index=index;Bands=bands;Low=low;High=high;Segments=bands[0].Segments;
             Rows=bands.Min(b=>b.Rows);Columns=bands.Min(b=>b.Around)/2;
             Widest=bands.Max(b=>b.Widest);Narrowest=bands.Min(b=>b.Narrowest);
         }
@@ -63,6 +66,10 @@ namespace FactoryCompass {
         internal int Clamp(int row){
             int near=Math.Max(Bands[0].Near,Math.Min(Bands[Bands.Length-1].Far,Math.Abs(row)));
             return row<0?-near:near;
+        }
+        // Its bands on both sides of the equator, south to north.
+        internal LatitudeBand[] Rings(){
+            return Bands.Where(b=>!b.Middle).Reverse().Select(b=>new LatitudeBand(-b.High,-b.Low,b.Around,b.Segments)).Concat(Bands).ToArray();
         }
         internal bool Holds(int row){row=Math.Abs(row);return row>=Bands[0].Near&&row<=Bands[Bands.Length-1].Far;}
     }
@@ -113,6 +120,33 @@ namespace FactoryCompass {
                 }
                 if(next.Count>0)list.Add(new LatitudeZone(list.Count,next.ToArray()));
                 return zones[segments]=list.ToArray();
+            }
+        }
+        static readonly Dictionary<long,LatitudeZone> cuts=new Dictionary<long,LatitudeZone>();
+        // The best place for plans between two latitudes, north and south
+        // alike. A sheet cannot cross from one band to the next, so this is
+        // the band with the most rows left. Null when none holds a factory.
+        // The same range gives the same object, plans are compared by it.
+        internal static LatitudeZone Within(int segments,int low,int high){
+            var all=Zones(segments);
+            long key=segments*10000L+low*100+high;
+            lock(cuts){
+                LatitudeZone best;
+                if(cuts.TryGetValue(key,out best))return best;
+                double line=segments*5/360.0;
+                int from=(int)Math.Ceiling(low*line-1e-6),to=(int)Math.Floor(high*line+1e-6);
+                foreach(var zone in all){
+                    if(zone.Bands.All(b=>b.Near>=from&&b.Far<=to)){
+                        if(best==null||zone.Rows>best.Rows)best=zone;
+                        continue;
+                    }
+                    foreach(var band in zone.Bands){
+                        int far=Math.Min(band.High,to),near=band.Middle&&from==0?-far:Math.Max(band.Middle?0:band.Low,from);
+                        if(far-near+1<LeastRows||best!=null&&far-near+1<=best.Rows)continue;
+                        best=new LatitudeZone(zone.Index,new[]{new LatitudeBand(near,far,band.Around,segments)},low,high);
+                    }
+                }
+                return cuts[key]=best;
             }
         }
         internal static int RowAt(int segments,double degrees){return (int)Math.Round(degrees/360*segments*5);}

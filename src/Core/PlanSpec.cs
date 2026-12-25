@@ -7,6 +7,15 @@ using System.Security.Cryptography;
 using System.Text;
 
 namespace FactoryCompass {
+    // Two latitudes in whole degrees, kept in the number that otherwise holds
+    // the index of a zone. They count north and south of the equator alike.
+    internal static class SiteRange {
+        const int Base=10000;
+        internal static int Code(int low,int high){return Base+low*100+high;}
+        internal static int Low(int code){return (code-Base)/100;}
+        internal static int High(int code){return (code-Base)%100;}
+        internal static bool Is(int code){return code>Base&&code<=Base+8990&&High(code)<=90&&Low(code)<High(code);}
+    }
     // Immutable text snapshots carry intent independently of the generated buildings.
     // Only numbers and a layout key, never file paths, are accepted on import.
     internal sealed class PlanSpec {
@@ -15,6 +24,7 @@ namespace FactoryCompass {
         public int Spray,Grade=3,Variant,Height;
         public int Dock,DockSide,DockStack,LoopRecipe,RowSpan,SiteWidth,SiteHeight;
         // Index of the latitude zone the plan was made for. Zero is the equator.
+        // A range typed by the player is stored as a SiteRange code.
         public int Zone;
         public bool Cluster,Reverse,Narrow,SelfSpray,DockWarper,Fractionate;
         public Dictionary<int,int> Ports=new Dictionary<int,int>();
@@ -53,7 +63,12 @@ namespace FactoryCompass {
         // A plan for a higher latitude wraps the usual text. Older versions
         // refuse it instead of drawing a plan that does not fit there.
         const string Placed="FC14|";
-        public string Encode(){return Zone>0?Placed+Zone+"|"+Body():Body();}
+        // The same for a range of latitudes that the player typed.
+        const string Ranged="FC15|";
+        public string Encode(){
+            if(SiteRange.Is(Zone))return Ranged+SiteRange.Low(Zone)+"-"+SiteRange.High(Zone)+"|"+Body();
+            return Zone>0?Placed+Zone+"|"+Body():Body();
+        }
         string Body(){
             bool v13=!Factory&&Ports.Count>0;
             if(v13)CheckShopPorts();
@@ -103,10 +118,20 @@ namespace FactoryCompass {
             if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
             if(raw.StartsWith(Placed,StringComparison.Ordinal)){
                 int end=raw.IndexOf('|',Placed.Length);
-                if(end<0||string.CompareOrdinal(raw,end+1,Placed,0,Placed.Length)==0)throw new InvalidDataException("无法识别这版规划配置");
+                if(end<0||string.CompareOrdinal(raw,end+1,Placed,0,Placed.Length)==0||string.CompareOrdinal(raw,end+1,Ranged,0,Ranged.Length)==0)throw new InvalidDataException("无法识别这版规划配置");
                 int zone=Number(raw.Substring(Placed.Length,end-Placed.Length),1,9);
                 var plan=Parse(raw.Substring(end+1));
                 plan.Zone=zone;return plan;
+            }
+            if(raw.StartsWith(Ranged,StringComparison.Ordinal)){
+                int end=raw.IndexOf('|',Ranged.Length);
+                var ends=end<0?new string[0]:raw.Substring(Ranged.Length,end-Ranged.Length).Split('-');
+                if(ends.Length!=2||raw.Substring(end+1).StartsWith(Placed,StringComparison.Ordinal)||
+                    raw.Substring(end+1).StartsWith(Ranged,StringComparison.Ordinal))throw new InvalidDataException("无法识别这版规划配置");
+                int low=Number(ends[0],0,89),high=Number(ends[1],1,90);
+                if(low>=high)throw new InvalidDataException("纬度范围有误");
+                var plan=Parse(raw.Substring(end+1));
+                plan.Zone=SiteRange.Code(low,high);return plan;
             }
             var t=raw.Split('|');
             bool v13=t.Length==48&&t[0]=="FC13";

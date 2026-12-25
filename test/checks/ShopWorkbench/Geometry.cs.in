@@ -103,6 +103,8 @@ namespace FactoryCompass {
     RectTransform access;
     List<MenuEntry> accessItems;
     string accessLabel;
+    // Only its place counts here, the choices need a drawn plan.
+    void PowerRow(float y,float h){Selector(body,110,y,210,h,"供电",()=>new List<MenuEntry>(),0,234);}
     RectTransform Selector(Transform host,float x,float y,float w,float h,string caption,Func<List<MenuEntry>> items,int icon=0,float menuWidth=208){
       var r=Box(host,"Selector",x,y,w,h);
       if(caption=="按库存"||caption=="按产量"){

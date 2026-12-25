@@ -201,7 +201,7 @@ namespace FactoryCompass {
             int product=lineUi.Product,grade=lineUi.CalcGrade,spray=planner.Spray,tier=planner.Tier;
             int grid=lineUi.CalcGrid,belt=lineUi.CalcBelt,arm=lineUi.CalcArm,routing=lineUi.CalcRouting,outlet=lineUi.CalcOutlet;
             int form=lineUi.FormMode,width=lineUi.SiteW,height=lineUi.SiteH,station=lineUi.StationMode,side=lineUi.DockSide,stack=lineUi.DockStack;
-            bool seconds=lineUi.Seconds,coat=lineUi.CoatFeed,reverse=lineUi.ReverseLine,history=lineUi.LikeHistory,warper=lineUi.DockWarper;
+            bool seconds=lineUi.Seconds,coat=lineUi.CoatFeed,reverse=lineUi.ReverseLine,history=lineUi.LikeHistory;
             var choices=new Dictionary<int,int>(planner.Choices);var byType=new Dictionary<int,int>(planner.ByType);
             var byProduct=new Dictionary<int,int>(planner.ByProduct);var trades=new Dictionary<int,int>(lineUi.Trades);
             var folded=new HashSet<int>(lineUi.Folded);var previous=desk.Before;
@@ -219,7 +219,7 @@ namespace FactoryCompass {
                 lineUi.BeltOnly=beltOnly;lineUi.WideRoute=wideRoute;
                 lineUi.LastSources.Clear();foreach(var pair in sources)lineUi.LastSources[pair.Key]=pair.Value;
                 lineUi.StationMode=station;lineUi.DockSide=side;lineUi.DockStack=stack;lineUi.CoatFeed=coat;
-                lineUi.ReverseLine=reverse;lineUi.LikeHistory=history;lineUi.DockWarper=warper;
+                lineUi.ReverseLine=reverse;lineUi.LikeHistory=history;
                 ApplyGrade(grade);planner.Spray=spray;planner.Tier=tier;
                 manualLoop=restoreLoop;planner.Preference=preference;planner.Choices=choices;planner.ByType=byType;planner.ByProduct=byProduct;
                 lineUi.Trades.Clear();foreach(var q in trades)lineUi.Trades.Add(q.Key,q.Value);

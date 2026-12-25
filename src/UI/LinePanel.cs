@@ -12,22 +12,6 @@ namespace FactoryCompass {
             Label(host,name,20,y,82,32,13,Ice);
             if(note!="")Label(host,note,330,y,noteWidth,32,12,Mute);
         }
-        void PowerOptions(RectTransform host,float y){
-            FormRow(host,"供电",y,PowerDetails[lineUi.CalcGrid]);
-            Selector(host,104,y,212,32,PowerModes[lineUi.CalcGrid],delegate{
-                var entries=new List<MenuEntry>();
-                for(int i=0;i<PowerModes.Length;i++){
-                    int k=i,id=k==0?0:k==1?GameIds.TeslaTower:GameIds.SatelliteSubstation;
-                    bool open=id==0||World.Item(id);
-                    string note=!open?"未解锁":id>0&&World.Playing?"有 "+World.Have(id):"";
-                    entries.Add(new MenuEntry(PowerModes[k],open?(Action)delegate{
-                        if(id>0&&!World.Item(id)){Alert(World.Name(id)+" 尚未解锁");return;}
-                        lineUi.CalcGrid=k;Schedule();
-                    }:null,k==lineUi.CalcGrid,id,note));
-                }
-                return entries;
-            },0,234);
-        }
         static readonly string[] RoutingModes={"自动","直连","分流","集装"};
         void RoutingOptions(RectTransform host,float y){
             string[] tips={"按产量、占地和用料自动选","每条带依次经过各道工序","同一种原料要供多排设备时，用四向分流器","两条同种材料都满带时，先叠成集装再分给下游"};
@@ -49,63 +33,94 @@ namespace FactoryCompass {
                 lineUi.CalcRouting=k;Schedule();
             });
         }
+        // Settings that the planner chooses well by itself.
+        int ChangedOptions(){
+            return new[]{lineUi.CalcRouting!=0,lineUi.StationMode!=0&&lineUi.DockStack!=0,lineUi.FormMode!=0,
+                lineUi.ReverseLine,lineUi.SiteW!=0,lineUi.SiteH!=0,lineUi.LikeHistory}.Count(on=>on);
+        }
         void LogisticsPanel(RectTransform host,int h,bool ready){
-            if(ready&&lineUi.Detail==LogisticsDetail.Facilities){
-                FacilityPanel(host,h,lineUi.Displayed.Pick,delegate{lineUi.Detail=LogisticsDetail.None;Dirty();});
-                return;
-            }
+            if(lineUi.Detail==LogisticsDetail.More){MoreOptions(host,ready);return;}
             bool towers=lineUi.StationMode!=0;
             if(towers&&lineUi.Detail==LogisticsDetail.Ports){
                 StationTrades(host,h);
                 return;
             }
             Title(host,"进料和出货",20,10,300,28,14);
-            FormRow(host,"进料方式",42,lineUi.Ports.Count>0?PortSummary():
+            int changed=ChangedOptions();
+            HintOn(ButtonAt(host,changed==0?"更多选项":"更多选项 · 改了 "+changed+" 项",changed==0?627:567,8,changed==0?90:150,30,delegate{
+                lineUi.Detail=LogisticsDetail.More;Dirty();
+            },changed==0?0:1,13),"分料、排列、走向和尺寸上限，默认自动选");
+            FormRow(host,"进料方式",46,lineUi.Ports.Count>0?PortSummary():
                 ready&&lineUi.Displayed.Pick.Modular?SplitSummary(lineUi.Displayed):
                 towers?(lineUi.DockSide!=1?"同种材料满带时，会自动叠成集装再进塔":""):
                 lineUi.BeltOnly?"只用传送带进料":
-                AtWorkspace&&workspace.Feed==SupplyPreset.Box?"用配送箱，也可以逐项指定":"自动选，需要时才用物流塔",towers?262:387);
-            TransportSelector(host,104,42,212,32,true);
+                AtWorkspace&&workspace.Feed==SupplyPreset.Box?"用配送箱，也可以逐项指定":"自动选，需要时才用物流塔",towers?277:387);
+            TransportSelector(host,104,46,212,32,true);
             if(towers){
-                ButtonAt(host,"塔内供需",607,43,110,30,delegate{lineUi.Detail=LogisticsDetail.Ports;Top("ports90");Dirty();},0,13);
-                FormRow(host,"对接方式",80,"");
-                Options(host,104,80,613,32,new[]{"进出都走塔","塔进料，成品走带","带进料，成品进塔"},lineUi.DockSide,k=>{lineUi.DockSide=k;Schedule();},13);
+                ButtonAt(host,"塔内供需",627,47,90,30,delegate{lineUi.Detail=LogisticsDetail.Ports;Top("ports90");Dirty();},0,13);
+                FormRow(host,"对接方式",84,"");
+                Options(host,104,84,613,32,new[]{"进出都走塔","塔进料，成品走带","带进料，成品进塔"},lineUi.DockSide,k=>{lineUi.DockSide=k;Schedule();},13);
             }else{
-                FormRow(host,"成品出口",80,"只改成品传送带的出法，仓库和物流塔要自己接");
-                ChoiceList(host,104,80,212,32,new[]{"直出","分两路","集装","自动"},lineUi.CalcOutlet,k=>{
+                FormRow(host,"成品出口",84,"只改成品传送带的出法，仓库和物流塔要自己接");
+                ChoiceList(host,104,84,212,32,new[]{"直出","分两路","集装","自动"},lineUi.CalcOutlet,k=>{
                     if(k==1&&!World.Item(GameIds.Splitter)||k==2&&!World.Item(GameIds.Piler)){Alert("出货设备尚未解锁");return;}
                     lineUi.CalcOutlet=k;Schedule();
                 });
             }
-            Tile(host,20,123,697,1,LineC);
-            Title(host,"图内",20,131,300,28,14);
-            PowerOptions(host,162);
-            RoutingOptions(host,200);
-            Tile(host,20,243,697,1,LineC);
-            Title(host,"摆放",20,251,300,28,14);
-            FormRow(host,"排列",282,"");
-            ChoiceList(host,104,282,212,32,new[]{"自动","普通排","共带或直连","短排续建","窄纬带","紧凑矩阵"},lineUi.FormMode,k=>{lineUi.FormMode=k;Schedule();});
-            Label(host,"走向",372,282,80,32,13,Ice);
-            ChoiceList(host,456,282,212,32,new[]{"左进右出","右进左出"},lineUi.ReverseLine?1:0,k=>{lineUi.ReverseLine=k==1;Schedule();});
-            SpanControl(host,20,320,"宽度上限",lineUi.SiteW,v=>{lineUi.SiteW=v;Schedule();});
-            SpanControl(host,372,320,"高度上限",lineUi.SiteH,v=>{lineUi.SiteH=v;Schedule();});
+            Tile(host,20,127,697,1,LineC);
+            // The power bill and the drones matter for every plan, so they are
+            // on the page itself.
+            if(ready)FacilityPanel(Box(host,"Facilities",0,130,host.sizeDelta.x,h-130),h-130,lineUi.Displayed.Pick,null);
+            else Center(host,"出图以后，这里显示耗电和每座塔要配的运输机",20,250,697,40,14,Mute);
+        }
+        void MoreOptions(RectTransform host,bool ready){
+            ButtonAt(host,"返回",20,12,64,30,delegate{lineUi.Detail=LogisticsDetail.None;Dirty();},5,13);
+            Title(host,"更多选项",98,10,150,34,16);
+            if(ChangedOptions()>0)ButtonAt(host,"全部恢复自动",607,12,110,30,delegate{
+                lineUi.CalcRouting=lineUi.DockStack=lineUi.FormMode=lineUi.SiteW=lineUi.SiteH=0;
+                lineUi.ReverseLine=lineUi.LikeHistory=false;Schedule();
+            },0,13);
+            else Right(host,"都由插件自动选，一般不用改",317,12,400,30,12,Mute);
+            RoutingOptions(host,60);
+            int y=98;
+            if(lineUi.StationMode!=0){
+                int maxStack=MaxStationStack();
+                FormRow(host,"出塔堆叠",y,lineUi.DockStack>0?"需求塔每格出 "+lineUi.DockStack+" 层":
+                    World.Playing?"按当前科技出 "+maxStack+" 层":"主菜单按 1 层算");
+                Selector(host,104,y,212,32,lineUi.DockStack==0?"自动":lineUi.DockStack+" 层",delegate{
+                    var list=new List<MenuEntry>();
+                    for(int k=0;k<5;k++){
+                        int layer=k;
+                        bool ok=layer<=maxStack;
+                        list.Add(new MenuEntry(layer==0?"自动":layer+" 层",ok?(Action)(()=>{lineUi.DockStack=layer;Schedule();}):null,
+                            lineUi.DockStack==layer,0,ok?"":"未解锁"));
+                    }
+                    return list;
+                },0,212);
+                y+=38;
+            }
+            FormRow(host,"排列",y,"");
+            ChoiceList(host,104,y,212,32,new[]{"自动","普通排","共带或直连","短排续建","窄纬带","紧凑矩阵"},lineUi.FormMode,k=>{lineUi.FormMode=k;Schedule();});
+            Label(host,"走向",372,y,80,32,13,Ice);
+            ChoiceList(host,456,y,212,32,new[]{"左进右出","右进左出"},lineUi.ReverseLine?1:0,k=>{lineUi.ReverseLine=k==1;Schedule();});
+            y+=38;
+            SpanControl(host,20,y,"宽度上限",lineUi.SiteW,v=>{lineUi.SiteW=v;Schedule();});
+            SpanControl(host,372,y,"高度上限",lineUi.SiteH,v=>{lineUi.SiteH=v;Schedule();});
+            y+=38;
             var st=lineUi.PreviewModel==null?null:lineUi.PreviewModel.Stock;
             string sample=!lineUi.LikeHistory?"按你保存过的同类蓝图来排，收藏的优先":
                 historyPending?"正在读取蓝图  "+historyIndex+" / "+catalog.All.Count:
                 st==null||st.RefCount==0?"没有找到同类蓝图，按通用方式排布":
                 "参考了 "+st.RefCount+" 张，平均一排 "+st.RefRun+" 台，间距 "+st.RefPitch+" 格";
-            FormRow(host,"参考蓝图",358,sample);
-            Options(host,104,358,212,32,new[]{"不参考","参考"},lineUi.LikeHistory?1:0,k=>{lineUi.LikeHistory=k==1;Schedule();},13);
-            Tile(host,20,409,697,1,LineC);
+            FormRow(host,"参考蓝图",y,sample);
+            Options(host,104,y,212,32,new[]{"不参考","参考"},lineUi.LikeHistory?1:0,k=>{lineUi.LikeHistory=k==1;Schedule();},13);
             if(!ready)return;
             var q=lineUi.Displayed.Pick;
-            int alerts=q.Facilities.Staffed().Count(q.Facilities.Alert);
-            ButtonAt(host,alerts>0?"功耗与配船 · "+alerts+" 处提醒":"功耗与配船",20,428,alerts>0?170:110,34,delegate{
-                lineUi.Detail=LogisticsDetail.Facilities;Top("facility");Dirty();
-            },alerts>0?6:0,13);
-            Label(host,FacilityPower(q),alerts>0?204:144,428,430-(alerts>0?60:0),34,12,Mute);
-            if(!q.IsFractionator&&q.LoopRecipe==0)
-                HintOn(ButtonAt(host,"高级调整",617,428,100,34,()=>UseLive(true),0,13),"改研究站层数，或只补本星还差的产量");
+            if(q.IsFractionator||q.LoopRecipe!=0)return;
+            y+=50;
+            Tile(host,20,y,697,1,LineC);
+            ButtonAt(host,"高级调整",20,y+14,100,34,()=>UseLive(true),0,13);
+            Label(host,"改研究站层数，或只补本星还差的产量",134,y+14,583,34,12,Mute);
         }
         static string FacilityPower(ChainSheets q,bool total=true){
             string parts=q.Power<=0?"分拣和物流 "+Num(q.AuxiliaryMW)+" MW，没有记录设备功率":
@@ -160,25 +175,7 @@ namespace FactoryCompass {
         void StationTrades(RectTransform host,int h){
             ButtonAt(host,"返回",20,12,64,30,delegate{lineUi.Detail=LogisticsDetail.None;Dirty();},5,13);
             Title(host,"塔内供需",98,10,150,34,16);
-            int maxStack=World.Playing?Math.Max(1,Math.Min(4,GameMain.history.stationPilerLevel)):4;
-            FormRow(host,"出塔堆叠",54,lineUi.DockStack>0?"需求塔每格出 "+lineUi.DockStack+" 层":
-                World.Playing?"按当前科技出 "+maxStack+" 层":"主菜单按 1 层算",lineUi.StationMode==2?120:387);
-            Selector(host,104,54,212,32,lineUi.DockStack==0?"自动":lineUi.DockStack+" 层",delegate{
-                var list=new List<MenuEntry>();
-                for(int k=0;k<5;k++){
-                    int layer=k;
-                    bool ok=layer<=maxStack;
-                    list.Add(new MenuEntry(layer==0?"自动":layer+" 层",ok?(Action)(()=>{lineUi.DockStack=layer;Schedule();}):null,
-                        lineUi.DockStack==layer,0,ok?"":"未解锁"));
-                }
-                return list;
-            },0,212);
-            if(lineUi.StationMode==2){
-                Label(host,"翘曲器槽",456,54,76,32,13,Ice);
-                var warp=Box(host,"Warper",538,54,179,32);
-                Options(warp,0,0,179,32,new[]{"不留","预留"},lineUi.DockWarper?1:0,k=>{lineUi.DockWarper=k==1;Schedule();},13);
-            }
-            Tile(host,20,97,697,1,LineC);
+            Tile(host,20,54,697,1,LineC);
             if(!HasLayout){
                 Center(host,"出图以后，可以在这里设置每种物料",20,190,697,40,14,Mute);
                 return;
@@ -186,7 +183,7 @@ namespace FactoryCompass {
             var outputs=new HashSet<int>(lineUi.Displayed.Pick.SideOutlets.Values);
             outputs.UnionWith(lineUi.Displayed.Pick.Surplus.Keys);outputs.Add(lineUi.Product);
             var ids=lineUi.Displayed.Pick.NetInlets.Keys.Concat(outputs).Distinct().Where(i=>lineUi.Displayed.Pick.Modular||(outputs.Contains(i)?lineUi.DockSide!=1:lineUi.DockSide!=2)).ToList();
-            Rows(host,"ports90",20,106,697,h-166,ids.Count,38,(r,i)=>{
+            Rows(host,"ports90",20,63,697,h-123,ids.Count,38,(r,i)=>{
                 int id=ids[i],mode;lineUi.Trades.TryGetValue(id,out mode);
                 Icon(r,id,4,5,23);Label(r,World.Name(id),36,1,170,32,13,Ice);
                 Label(r,id==lineUi.Product?"成品，供应":outputs.Contains(id)?"副产，每分钟 "+PlantBalance.At(lineUi.Displayed.Pick.Surplus,id).ToString("0.##"):"原料，需求",212,1,136,32,12,Mute);

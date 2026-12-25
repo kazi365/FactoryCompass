@@ -91,7 +91,7 @@ namespace FactoryCompass {
             bool photon=ray&&plantMode==1;
             bool feed=!ray||plantFuel==1;
             Section("发电阵列",World.Playing?"":"主菜单试算");
-            if(!ray)LatitudeSelector(body,592,13,176,33);
+            if(!ray)LatitudeSelector(body,300,13,176,33);
             Options(body,24,72,856,38,PowerPlant.Types.Select(t=>World.Name(t.Building)+(World.Item(t.Building)?"":"  未解锁")).ToArray(),
                 plantKind,k=>{plantKind=k;plantMode=0;plantFuel=FirstFuel(k);ResetPower();},14);
             Label(body,photon?"接收功率":"发电功率",24,126,84,36,13,Mute);
@@ -165,7 +165,7 @@ namespace FactoryCompass {
                     if(WritePage(part.Data,"发电阵列","铺设"+part.Copies+"次 "))saved++;
                 catalog.Scan();Alert(saved==0?"已保存过同一布局":"已保存 "+saved+" 张至「发电阵列」");
             },World.Playing?0:2,14);
-            if(!World.Playing)return;
+            if(!World.Playing){Right(body,OnlyInGame,402,522,276,42,13,Mute);return;}
             HintOn(ButtonAt(body,"自己选位置",586,522,96,42,fits?(Action)(()=>PreviewPage(bp)):null,fits?0:4,14),HandTip);
             ButtonAt(body,fits?"建造":"超出蓝图上限 "+World.Limit,690,522,190,42,
                 fits?(Action)(()=>BuildHere("发电阵列",p.Sheets.SelectMany(s=>Enumerable.Repeat(s.Data,s.Copies)))):null,fits?2:4,fits?15:13);

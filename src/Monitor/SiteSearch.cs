@@ -66,6 +66,15 @@ namespace FactoryCompass {
             internal int Rows {get{return Lines+2*Spare;}}
             internal int At(int row,int column){return row*Columns+column;}
         }
+        // Where the player lets plans stand, in degrees on both sides of the
+        // equator. Then a place may be on the far side of the planet as well.
+        internal double Low=0,High=90;
+        internal bool Everywhere;
+        bool Inside(int row,int h){
+            double line=latRad*180/Math.PI;
+            int near=row<=0&&row+h>0?0:Math.Min(Math.Abs(row),Math.Abs(row+h-1));
+            return near*line>=Low-1e-6&&Math.Max(Math.Abs(row),Math.Abs(row+h-1))*line<=High+1e-6;
+        }
         readonly int segment;
         readonly float radius,latCell;
         readonly double latRad;
@@ -185,8 +194,11 @@ namespace FactoryCompass {
                     float south=side?plan.West:plan.South,north=side?plan.East:plan.North;
                     if(flip){float t=west;west=east;east=t;t=south;south=north;north=t;}
                     int below=Math.Min(Spare,Cells(south,latCell)+gap),above=Math.Min(Spare,Cells(north,latCell)+gap);
-                    double most=ReachFor(Math.Max(w,h));
+                    double most=Everywhere?double.MaxValue:ReachFor(Math.Max(w,h));
+                    // Neighbouring columns say little new on a whole planet.
+                    int step=Everywhere?3:1;
                     for(int row=0;row+h<=band.Lines;row++){
+                        if(!Inside(row+band.Low,h))continue;
                         // Standing on its head only helps where the plan does not fit upright.
                         if(fits!=null&&(!fits[turn%2].At(ring,row+band.Low,flip)||flip&&fits[turn%2].At(ring,row+band.Low)))continue;
                         double far=Math.Max(Math.Abs(row+band.Low),Math.Abs(row+band.Low+h-1))*latRad;
@@ -196,7 +208,7 @@ namespace FactoryCompass {
                         double wide=radius*Math.Cos((row+band.Low+(h-1)*.5)*latRad)*2*Math.PI/band.Around;
                         double here=Near(originLng*band.Around/(2*Math.PI),band)-band.First;
                         int r0=row+Spare-below,r1=row+Spare+h-1+above;
-                        for(int k=left;k+w+right<=band.Columns;k++){
+                        for(int k=left;k+w+right<=band.Columns;k+=step){
                             double x=(k+(w-1)*.5-here)*wide;
                             double distance=Math.Sqrt(x*x+y*y);
                             if(distance>most)continue;

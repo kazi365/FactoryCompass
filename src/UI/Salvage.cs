@@ -74,7 +74,7 @@ namespace FactoryCompass {
                 bool added=WritePage(bp,"黑雾回收",bp.shortDesc+" ");
                 catalog.Scan();Alert(added?"已保存到「我的定制／黑雾回收」":"已保存过同一布局");
             },World.Playing?0:2,14);
-            if(!World.Playing)return;
+            if(!World.Playing){Right(body,OnlyInGame,402,522,276,42,13,Mute);return;}
             HintOn(ButtonAt(body,"自己选位置",586,522,96,42,place?(Action)(()=>PreviewPage(bp)):null,place?0:4,14),HandTip);
             ButtonAt(body,"建造",690,522,190,42,place?(Action)(()=>BuildHere("黑雾回收",new[]{bp})):null,place?2:4,15);
         }

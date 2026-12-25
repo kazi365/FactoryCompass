@@ -22,7 +22,9 @@ namespace FactoryCompass {
             internal SiteQuery Query;
             internal List<SiteOption> Options;
             internal int Next,Option,WaitUntil,OpenedAt;
-            internal bool Open,Wet,Fill;
+            internal bool Open,Wet,Fill,Far;
+            // Degrees from the equator, when the player chose where to build.
+            internal double[] Area;
             internal BuiltPlan Result;
         }
         sealed class BuiltPlan {
@@ -74,6 +76,7 @@ namespace FactoryCompass {
             return wet?Math.Max(2,Math.Min(WetSites,30000/parts)):Math.Max(3,Math.Min(DrySites,120000/parts));
         }
         static bool Vast(BlueprintData plan){return Math.Max(plan.dragBoxSize_x,plan.dragBoxSize_y)>240;}
+        const string OnlyInGame="进入存档后可以直接建造或自己选位置";
         const string HandTip="用游戏自带的蓝图模式，自己找位置、转方向";
 
         void BuildHere(string name,IEnumerable<BlueprintData> pages,int[] shelves=null,Job owner=null,IEnumerable<int> numbers=null){
@@ -84,12 +87,14 @@ namespace FactoryCompass {
             if(plans.Any(p=>p.buildings.Any(z=>!World.Item(z.itemId)||z.recipeId>0&&!World.Known(z.recipeId)))){
                 Alert("科技有变化，请返回并重新选型。");return;
             }
-            StartRun(name,plans.Select(CheckCopy),shelves,owner,numbers);
+            StartRun(name,plans.Select(CheckCopy),shelves,owner,numbers,true);
         }
-        void StartRun(string name,IEnumerable<BlueprintData> plans,int[] shelves,Job owner,IEnumerable<int> numbers){
+        void StartRun(string name,IEnumerable<BlueprintData> plans,int[] shelves,Job owner,IEnumerable<int> numbers,bool planned=false){
             var run=new BuildRun{Name=name,Shelves=shelves,Owner=owner,Planet=GameMain.localPlanet,Session=SessionRef(),
                 WaitUntil=Time.frameCount+2};
             run.Plans.AddRange(plans);
+            // A blueprint from the library was not drawn for the chosen range.
+            if(planned)run.Area=SiteArea();
             if(numbers!=null)run.Numbers.AddRange(numbers);
             run.Result=new BuiltPlan{Name=name,Owner=owner,Factory=run.Planet.factory,Session=run.Session,PowerGap=float.MaxValue};
             CloseBar();Hide();
@@ -156,7 +161,8 @@ namespace FactoryCompass {
             var tool=build.blueprintPasteTool;
             var plan=run.Plans[run.Next];
             if(run.Map==null){
-                run.Map=ReadGround(run.Planet,run.Plans.Max(p=>Math.Max(p.dragBoxSize_x,p.dragBoxSize_y)));
+                run.Map=ReadGround(run.Planet,run.Plans.Max(p=>Math.Max(p.dragBoxSize_x,p.dragBoxSize_y)),run.Far);
+                if(run.Area!=null){run.Map.Low=run.Area[0];run.Map.High=run.Area[1];}
                 return;
             }
             if(run.Options==null){
@@ -169,8 +175,10 @@ namespace FactoryCompass {
                 run.Option=0;
             }
             if(run.Option>=run.Options.Count){
+                // Nothing close by. Look over the rest of the planet once.
+                if(run.Area!=null&&!run.Far){run.Far=true;run.Map=null;run.Options=null;return;}
                 if(!run.Wet){run.Wet=true;run.Options=null;return;}
-                HandOver(run,NoRoom(plan));return;
+                HandOver(run,run.Area!=null?NoRoomIn(run.Area):NoRoom(plan));return;
             }
             if(!run.Open){
                 if(build.blueprintMode!=EBlueprintMode.None){building=null;WarnBar("还不能建造","请先退出已有蓝图模式");return;}
@@ -335,6 +343,9 @@ namespace FactoryCompass {
             built=run.Result;MarkPoint(built.Center,built.Name,0,true);
             WarnBar(reason,size+"，前面 "+run.Next+" 张已开工","自己选位置",()=>PasteByHand(plan,shelves,owner,number),"撤销前面的",UndoBuild);
         }
+        static string NoRoomIn(double[] area){
+            return area[1]>=90?"整颗星球都没有合适的空地":"南北纬 "+area[0]+"–"+area[1]+"° 内没有合适的空地";
+        }
         string NoRoom(BlueprintData plan){
             int segments=GridSegments();
             double here=PlayerLatitude()/360*segments*5;
@@ -458,11 +469,11 @@ namespace FactoryCompass {
             var size=ModelBody(model);
             map.Block(pos,rot*Vector3.right,rot*Vector3.forward,size.x,size.y,0);
         }
-        static SiteSearch ReadGround(PlanetData planet,int cells){
+        static SiteSearch ReadGround(PlanetData planet,int cells,bool everywhere=false){
             var f=planet.factory;
             var here=GameMain.mainPlayer.position.normalized*planet.realRadius;
-            float range=SiteSearch.RangeFor(cells,planet.realRadius);
-            var map=new SiteSearch(planet.aux.mainGrid.segment,planet.realRadius,here,range);
+            float range=everywhere?planet.realRadius*3.2f:SiteSearch.RangeFor(cells,planet.realRadius);
+            var map=new SiteSearch(planet.aux.mainGrid.segment,planet.realRadius,here,range){Everywhere=everywhere};
             float far=(range+16)*(range+16);
             for(int i=1;i<f.entityCursor;i++){
                 var e=f.entityPool[i];

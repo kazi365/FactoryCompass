@@ -61,6 +61,7 @@ LONG = [
     ('ProcessMerge-pinned', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-p', '-Technology', 'Pinned']),
     ('ProcessMerge-low', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-l', '-Technology', 'Fog', '-Inventory', 'Offline', '-Depths', '3', '-Limits', '-1']),
     ('ShopCombination', 'ShopCombinationChecks', F + ['-Mixed', '-SixHourProbe', '-Report', '{out}/shops.tsv']),
+    ('Latitude-0', 'LatitudeChecks', F + ['-Zone', '0']),
     ('Latitude-1', 'LatitudeChecks', F + ['-Zone', '1']),
     ('Latitude-2', 'LatitudeChecks', F + ['-Zone', '2']),
     ('Latitude-3', 'LatitudeChecks', F + ['-Zone', '3']),
@@ -154,6 +155,6 @@ TITLES = {
     'SorterCapacity-Offline': '分拣器运力 1', 'SorterCapacity-InGame': '分拣器运力 2', 'SorterCapacity-regular-Offline': '分拣器运力 3', 'SorterCapacity-regular-InGame': '分拣器运力 4',
     'ProcessMerge-partial': '工序合并 1', 'ProcessMerge-depth-4': '工序合并 2', 'ProcessMerge-depth-5': '工序合并 3', 'ProcessMerge-depth-6': '工序合并 4',
     'ProcessMerge-Normal': '工序合并 5', 'ProcessMerge-Fog': '工序合并 6', 'ProcessMerge-pinned': '工序合并 7', 'ProcessMerge-low': '工序合并 8',
-    'Latitude-1': '纬度 29–47°', 'Latitude-2': '纬度 47–65°', 'Latitude-3': '纬度 65–76°',
+    'Latitude-0': '自己划的纬度', 'Latitude-1': '纬度 29–47°', 'Latitude-2': '纬度 47–65°', 'Latitude-3': '纬度 65–76°',
 }
 ITEMS = {6001: '蓝糖', 6002: '红糖', 6003: '黄糖', 6004: '紫糖', 6005: '绿糖', 6006: '白糖', 1210: '空间翘曲器', 1304: '位面过滤器', 1305: '量子芯片', 1503: '小型运载火箭'}

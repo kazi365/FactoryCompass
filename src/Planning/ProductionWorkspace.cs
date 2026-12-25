@@ -36,7 +36,7 @@ namespace FactoryCompass {
     internal sealed class ProductionWorkspace {
         // A chosen latitude needs one more number. Without it the file stays
         // readable for older versions.
-        const int Format=2,PlacedFormat=3,MaxRows=4096;
+        const int Format=2,PlacedFormat=3,RangedFormat=4,MaxRows=4096;
         internal readonly HashSet<int> MissingRecipes=new HashSet<int>();
         internal readonly List<ProductionTarget> Targets=new List<ProductionTarget>();
         internal readonly Dictionary<int,int> Machines=new Dictionary<int,int>();
@@ -47,8 +47,11 @@ namespace FactoryCompass {
         internal int Arm,Belt,Spray,Grade=3;
         internal bool Wide,Coat;
         // Where the plans are to stand: 0 follows the player, 1 and up picks a
-        // latitude zone, counted from the equator.
+        // latitude zone, counted from the equator. Anywhere leaves the place to
+        // the search for free ground, a SiteRange code keeps it between two
+        // latitudes.
         internal int Site;
+        internal const int Anywhere=100;
         internal int SettingsVersion,Generation,ContextVersion;
         int sequence;
         internal void ChangeSettings(){SettingsVersion++;}
@@ -120,7 +123,7 @@ namespace FactoryCompass {
             if(config.Orders.Count==0||config.Factory&&(config.Refill||config.Orders.Count!=1))return null;
             var state=new ProductionWorkspace{Belt=config.BeltTier,Arm=config.ArmTier,
                 Spray=config.Spray,Grade=Math.Max(1,config.Grade),Coat=config.SelfSpray,
-                Wide=!config.Factory&&config.Narrow,Site=config.Zone>0?config.Zone+1:0};
+                Wide=!config.Factory&&config.Narrow,Site=SiteRange.Is(config.Zone)?config.Zone:config.Zone>0?config.Zone+1:0};
             if(config.Dock>0)state.Feed=(SupplyPreset)(config.Dock+3);
             else if(!config.Factory)state.Feed=config.Mode==2?SupplyPreset.Box:(SupplyPreset)config.Feed;
             foreach(int id in config.Orders.Keys.OrderBy(x=>x)){
@@ -141,7 +144,7 @@ namespace FactoryCompass {
             string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
                 using(var w=new BinaryWriter(File.Create(temp))){
-                    w.Write(0x574346);w.Write(Site>0?PlacedFormat:Format);
+                    w.Write(0x574346);w.Write(Site>9?RangedFormat:Site>0?PlacedFormat:Format);
                     w.Write((int)Feed);w.Write(Wide);w.Write(Belt);w.Write(Arm);
                     w.Write(Spray);w.Write(Grade);w.Write(Coat);
                     if(Site>0)w.Write(Site);
@@ -161,12 +164,13 @@ namespace FactoryCompass {
             using(var r=new BinaryReader(File.OpenRead(path))){
                 Require(r.BaseStream.Length<=1048576&&r.ReadInt32()==0x574346);
                 int version=r.ReadInt32();
-                Require(version==1||version==Format||version==PlacedFormat);
+                Require(version==1||version==Format||version==PlacedFormat||version==RangedFormat);
                 var state=new ProductionWorkspace{Feed=(SupplyPreset)r.ReadInt32(),Wide=r.ReadBoolean(),
                     Belt=r.ReadInt32(),Arm=r.ReadInt32(),Spray=r.ReadInt32(),Grade=r.ReadInt32(),Coat=r.ReadBoolean()};
                 Require(Enum.IsDefined(typeof(SupplyPreset),state.Feed)&&state.Belt>=0&&state.Belt<=3&&
                     state.Arm>=0&&state.Arm<=4&&state.Spray>=0&&state.Spray<=2&&state.Grade>=1&&state.Grade<=3);
                 if(version==PlacedFormat)Require((state.Site=r.ReadInt32())>0&&state.Site<=9);
+                if(version==RangedFormat)Require((state.Site=r.ReadInt32())==Anywhere||SiteRange.Is(state.Site));
                 int count=r.ReadInt32();Require(count>=0&&count<=4);
                 for(int i=0;i<count;i++){
                     int kind=r.ReadInt32(),machine=r.ReadInt32();

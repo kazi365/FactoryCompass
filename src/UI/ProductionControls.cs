@@ -104,7 +104,7 @@ namespace FactoryCompass {
                 workspace.Machines.Clear();workspace.Arm=workspace.Belt=0;
                 ClearFamilyPins(-1);SettingsChanged();
             },5,12);
-            float gap=Math.Min(39,165f/(kinds.Length+2)),y=362;
+            float gap=Math.Min(39,165f/(kinds.Length+(Target.Inventory?2:3))),y=362;
             float h=Math.Min(31,gap-3);
             foreach(int k in kinds){
                 int kind=k,machine;
@@ -119,6 +119,7 @@ namespace FactoryCompass {
             }
             ChoiceRow("传送带",Stock.Belts,y,workspace.Belt,level=>{workspace.Belt=level;SettingsChanged();},false,h,actualUse(Stock.Belts));
             ChoiceRow("分拣器",Stock.Arms,y+gap,workspace.Arm,level=>{workspace.Arm=level;SettingsChanged();},false,h,actualUse(Stock.Arms));
+            if(!Target.Inventory)PowerRow(y+2*gap,h);
         }
         void ClearFamilyPins(int kind){
             // A shared choice also supersedes old per-product settings on hidden rows.

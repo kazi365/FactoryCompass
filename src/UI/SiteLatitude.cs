@@ -21,6 +21,8 @@ namespace FactoryCompass {
         }
         static LatitudeZone ZoneOf(int index){
             var all=Latitude.Zones(GridSegments());
+            // A small planet may have no room between two typed latitudes.
+            if(SiteRange.Is(index))return Latitude.Within(GridSegments(),SiteRange.Low(index),SiteRange.High(index))??ZoneHere();
             return all[Math.Max(0,Math.Min(index,all.Length-1))];
         }
         static LatitudeZone ZoneAt(double degrees){
@@ -39,15 +41,23 @@ namespace FactoryCompass {
             double typed;
             if(TypedLatitude(out typed))return ZoneAt(typed);
             if(mallUi.Transient)return ZoneOf(lineUi.LineSpec.Zone);
-            return workspace.Site>0?ZoneOf(workspace.Site-1):ZoneHere();
+            int site=workspace.Site;
+            // With the whole planet to choose from, the widest cells are best.
+            return site==0?ZoneHere():site==ProductionWorkspace.Anywhere?ZoneOf(0):ZoneOf(SiteRange.Is(site)?site:site-1);
+        }
+        // Where the search for free ground may go. Null keeps it near the player.
+        double[] SiteArea(){
+            int site=workspace.Site;
+            return site==ProductionWorkspace.Anywhere?new double[]{0,90}:
+                SiteRange.Is(site)?new double[]{SiteRange.Low(site),SiteRange.High(site)}:null;
         }
         // Around the equator the grid sets no limit worth planning for.
         void PlaceStock(Stock s){
             var zone=SiteZone();
-            s.Zone=zone.Middle?null:zone;
+            s.Zone=zone.Middle&&!zone.Cut?null:zone;
             if(s.Zone!=null)s.SiteHeight=s.SiteHeight>0?Math.Min(s.SiteHeight,zone.Rows):zone.Rows;
         }
-        static int ZoneIndex(Stock s){return s==null||s.Zone==null?0:s.Zone.Index;}
+        static int ZoneIndex(Stock s){return s==null||s.Zone==null?0:s.Zone.Cut?SiteRange.Code(s.Zone.Low,s.Zone.High):s.Zone.Index;}
         // The limit the player set. That of the zone comes back with the zone.
         static int OwnHeight(Stock s){return s.Zone!=null&&s.SiteHeight==s.Zone.Rows?0:s.SiteHeight;}
 
@@ -55,7 +65,7 @@ namespace FactoryCompass {
         void ChooseSite(int site){
             if(mallUi.Transient){
                 // Only the order on screen moves, the workspace keeps its choice.
-                lineUi.LineSpec.Zone=site==0?ZoneHere().Index:site-1;
+                lineUi.LineSpec.Zone=site==0?ZoneHere().Index:site==ProductionWorkspace.Anywhere?0:SiteRange.Is(site)?site:site-1;
                 ComputePlan();return;
             }
             if(workspace.Site==site)return;
@@ -67,12 +77,12 @@ namespace FactoryCompass {
         // What does not fit here mostly fits one zone closer to the equator.
         LatitudeZone NextZone(string issue){
             var zone=SiteZone();
-            return zone.Middle||!issue.Contains(zone.Name)?null:ZoneOf(zone.Index-1);
+            return zone.Middle||!issue.Contains(zone.Name)?null:ZoneOf(Math.Max(0,zone.Index-1));
         }
         RectTransform LatitudeSelector(Transform host,float x,float y,float w,float h){
             var zone=SiteZone();
             var box=Round(host,x,y,w,h,C(0x1b3048),6);
-            Label(box,"纬度  "+(FollowsPlayer?"自动 ":"")+zone.Name,10,0,w-36,h-1,14,Ice);
+            Label(box,"纬度  "+(FollowsPlayer?"自动 "+zone.Name:!mallUi.Transient&&workspace.Site==ProductionWorkspace.Anywhere?"全球":zone.Name),10,0,w-36,h-1,14,Ice);
             Stroke(box,w-19,h/2,7,1.5f,-42,Mute);Stroke(box,w-14,h/2,7,1.5f,42,Mute);
             ActionOn(box,()=>OpenLatitude(box));
             HintOn(box,"图纸按这个纬度画。越靠两极格子越窄，图也要越矮");
@@ -85,8 +95,8 @@ namespace FactoryCompass {
             flyout=Box(window,"Dismiss",0,0,window.rect.width,window.rect.height);
             Fill(flyout,C(0,0),true);ActionOn(flyout,delegate{CloseFlyout();});
             var zones=Latitude.Zones(GridSegments());
-            const int width=446,pitch=40,side=196;
-            int height=Math.Max(side+16,16+pitch*(zones.Length+1));
+            const int width=446,pitch=40,side=196,typed=72;
+            int list=16+pitch*(zones.Length+2),height=Math.Max(side+16,list+typed);
             var layer=Box(flyout,"Latitude",0,0,width,height);
             PlaceNear(anchor,layer,false);
             var host=FloatCard(layer,width,height);
@@ -99,21 +109,51 @@ namespace FactoryCompass {
                 globe.Player=GameMain.mainPlayer.position.normalized;
                 globe.View.Longitude=Mathf.Atan2(globe.Player.x,-globe.Player.z);
             }
-            for(int i=0;i<=zones.Length;i++){
-                int site=i;
-                var zone=i==0?ZoneHere():zones[i-1];
-                bool chosen=mallUi.Transient?i>0&&zone.Index==current.Index:workspace.Site==i;
-                var row=Round(host,side+16,8+pitch*i,width-side-24,pitch-4,chosen?Selected:C(0x203650,.45f),6);
-                Label(row,i==0?"跟随我的位置":zone.Name,11,0,120,pitch-4,14,chosen?Teal:Ice);
-                Right(row,i==0?World.Playing?"现在 "+Math.Round(Math.Abs(here))+"°":zone.Name:"最高 "+zone.Rows+" 格",
-                    width-side-24-(chosen?128:106),0,96,pitch-4,12,Mute);
-                if(chosen)Tick(row,width-side-24-19,(pitch-4)/2,Teal);
-                ActionOn(row,delegate{CloseFlyout();ChooseSite(site);});
+            int site=mallUi.Transient?lineUi.LineSpec.Zone:workspace.Site;
+            bool any=!mallUi.Transient&&site==ProductionWorkspace.Anywhere;
+            globe.Whole=any;
+            int x=side+16,w=width-side-24;
+            for(int i=-1;i<=zones.Length;i++){
+                bool whole=i<0;
+                int pick=whole?ProductionWorkspace.Anywhere:i;
+                var zone=whole?zones[0]:i==0?ZoneHere():zones[i-1];
+                bool chosen=mallUi.Transient?i>0&&!SiteRange.Is(site)&&zone.Index==current.Index:site==pick;
+                // Follow the player first, then the whole planet.
+                var row=Round(host,x,8+pitch*(i==0?0:whole?1:i+1),w,pitch-4,chosen?Selected:C(0x203650,.45f),6);
+                Label(row,whole?"全球":i==0?"跟随我的位置":zone.Name,11,0,120,pitch-4,14,chosen?Teal:Ice);
+                Right(row,whole?"自动找空地":i==0?World.Playing?"现在 "+Math.Round(Math.Abs(here))+"°":zone.Name:"最高 "+zone.Rows+" 格",
+                    w-(chosen?128:106),0,96,pitch-4,12,Mute);
+                if(chosen)Tick(row,w-19,(pitch-4)/2,Teal);
+                ActionOn(row,delegate{CloseFlyout();ChooseSite(pick);});
                 row.gameObject.AddComponent<ItemHover>().Display=show=>{
                     if(!globe)return;
+                    globe.Whole=show?whole:any;
                     globe.Zone=show?zone:current;globe.SetVerticesDirty();
                 };
             }
+            bool own=SiteRange.Is(site);
+            int y=8+pitch*(zones.Length+2);
+            Label(host,"自己划",x+11,y,52,32,14,own?Teal:Ice);
+            var low=InputBox(x+62,y,42,32,"0",own?SiteRange.Low(site).ToString():"",2,delegate{},host);
+            Center(host,"到",x+106,y,22,32,13,Mute);
+            var high=InputBox(x+130,y,42,32,"40",own?SiteRange.High(site).ToString():"",2,delegate{},host);
+            var tip=Label(host,"度数，南北纬都算，回车确认",x+11,y+36,w-14,24,12,Mute);
+            Action apply=delegate{
+                int from,to;
+                // An empty first box means from the equator.
+                if(!int.TryParse(low.text.Trim()==""?"0":low.text,out from)||!int.TryParse(high.text,out to)||from<0||to>90||from>=to){
+                    tip.color=Gold;tip.text="填 0 到 90 的整数，先小后大";return;
+                }
+                if(Latitude.Within(GridSegments(),from,to)==null){
+                    tip.color=Gold;tip.text="太窄了，同一段里至少留 6°";return;
+                }
+                CloseFlyout();ChooseSite(SiteRange.Code(from,to));
+            };
+            ButtonAt(host,"用",x+w-44,y,44,32,apply,own?2:0,13);
+            foreach(var box in new[]{low,high})box.onEndEdit.AddListener(delegate(string text){
+                if(flyout&&low&&low.gameObject.activeInHierarchy&&
+                    (Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.KeypadEnter)))apply();
+            });
         }
 
         // The rows a plan is drawn on: the nearest ones in its zone that take it.
@@ -128,7 +168,7 @@ namespace FactoryCompass {
             if(!pageFits.TryGetValue(bp,out fit))pageFits[bp]=fit=new LatitudeFit(bp,false,segments);
             var zone=SiteZone();var bands=Latitude.Bands(segments);
             int middle=zone.Clamp(Latitude.RowAt(segments,SiteLatitude()));
-            return fit.Nearest(bands.Where(b=>zone.Holds(b.Low)||zone.Holds(b.High)).ToArray(),middle)??fit.Nearest(bands,middle);
+            return fit.Nearest(zone.Rings(),middle)??fit.Nearest(bands,middle);
         }
 
         // The zones that take every page of a plan. A large set takes a while

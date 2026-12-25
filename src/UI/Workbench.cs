@@ -29,6 +29,31 @@ namespace FactoryCompass {
             "优先布置卫星配电站，用电塔补空隙",
             "只用卫星配电站，空间不足时提示换方案"
         };
+        // Which poles the plan uses and how many, next to the other equipment.
+        void PowerRow(float y,float h){
+            Label(body,"供电",36,y,72,h,13,Ice);
+            string caption=PowerModes[lineUi.CalcGrid],detail=PowerDetails[lineUi.CalcGrid];
+            if(HasLayout&&lineUi.Displayed.Complete){
+                var bill=lineUi.Displayed.Pick.Layouts.Bill;
+                int poles,stations;
+                bill.TryGetValue(GameIds.TeslaTower,out poles);bill.TryGetValue(GameIds.SatelliteSubstation,out stations);
+                caption+=poles>0&&stations>0?" · 电塔 "+poles+"，配电站 "+stations:
+                    poles>0?" · 电塔 "+poles+" 座":stations>0?" · 配电站 "+stations+" 座":"";
+                foreach(var use in new[]{new{Id=GameIds.TeslaTower,Count=poles},new{Id=GameIds.SatelliteSubstation,Count=stations}})
+                    if(World.Playing&&use.Count>World.Have(use.Id))detail+="。背包里的"+World.Name(use.Id)+"还差 "+(use.Count-World.Have(use.Id))+" 座";
+                detail+="。整张图最多耗电 "+Num(lineUi.Displayed.Pick.TotalMW)+" MW";
+            }
+            HintOn(Selector(body,110,y,210,h,caption,delegate{
+                var entries=new List<MenuEntry>();
+                for(int i=0;i<PowerModes.Length;i++){
+                    int k=i,id=k==0?0:k==1?GameIds.TeslaTower:GameIds.SatelliteSubstation;
+                    bool open=id==0||World.Item(id);
+                    entries.Add(new MenuEntry(PowerModes[k],open?(Action)delegate{lineUi.CalcGrid=k;Schedule();}:null,
+                        k==lineUi.CalcGrid,id,!open?"未解锁":id>0&&World.Playing?"有 "+World.Have(id):""));
+                }
+                return entries;
+            },0,234),detail);
+        }
         void BenchControls(Plan theoretical){
             var card=Border(body,20,66,316,597,Panel,NoEdge,8);
             if(showWeights){
@@ -49,7 +74,7 @@ namespace FactoryCompass {
                 lineUi.CalcBelt=lineUi.CalcArm=0;planner.ByType.Clear();planner.ByProduct.Clear();planner.Tier=4;Schedule();
             },5,12);
             var families=WorkTypes.Where(type=>theoretical.Steps.Values.Any(l=>l.Formula.Type==type)).ToList();
-            float gap=Math.Min(39,262f/(families.Count+2)),y=258;
+            float gap=Math.Min(39,262f/(families.Count+3)),y=258;
             float h=Math.Min(31,gap-3);
             foreach(var value in families){
                 int type=value,kind=ProductionKind(type),id;
@@ -63,7 +88,8 @@ namespace FactoryCompass {
                 ChoiceRow(WorkFamilies[kind],items,y,picked,k=>SetFamily(type,k),false,h);y+=gap;
             }
             ChoiceRow("传送带",Stock.Belts,y,lineUi.CalcBelt,k=>{lineUi.CalcBelt=k;Schedule();},false,h);y+=gap;
-            ChoiceRow("分拣器",Stock.Arms,y,lineUi.CalcArm,k=>{lineUi.CalcArm=k;Schedule();},false,h);
+            ChoiceRow("分拣器",Stock.Arms,y,lineUi.CalcArm,k=>{lineUi.CalcArm=k;Schedule();},false,h);y+=gap;
+            PowerRow(y,h);
             SprayControls();
         }
         void SprayControls(){
@@ -107,7 +133,7 @@ namespace FactoryCompass {
             preset.Value=0;editingWeights=false;referenceMetrics=null;autoSpray.Value=true;
             desk.Inside.Clear();desk.Before=null;lineUi.RouteTab=0;lineUi.RouteScale=1;
             lineUi.Folded.Clear();Top("route");Defaults();lineUi.CoatFeed=false;lineUi.StationMode=lineUi.DockSide=lineUi.DockStack=lineUi.LoopRecipe=lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=0;
-            lineUi.DockWarper=lineUi.Fractionate=false;
+            lineUi.Fractionate=false;
             lineUi.RecipeTreeMode=lineUi.HighFirst=lineUi.WideRoute=false;
             Top("entries");ResetPlanTabs();
             lineUi.Trades.Clear();lineUi.ReverseLine=lineUi.LikeHistory=false;

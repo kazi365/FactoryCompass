@@ -27,7 +27,7 @@ namespace FactoryCompass {
             Calc, Products, Library, Details, Facilities, Power, Upgrade, Locate, Structure }
         enum MonitorTab { Diagnostics, Supply, Acceptance, Tech }
         enum PlanTab { Preview, Logistics }
-        enum LogisticsDetail { None, Ports, Facilities }
+        enum LogisticsDetail { None, Ports, More }
         Page page;
         readonly Stack<Page> trail=new Stack<Page>();
         void OpenTask(Page target) {

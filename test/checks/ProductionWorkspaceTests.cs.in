@@ -19,7 +19,7 @@ namespace FactoryCompass {
         class UI {
             internal int Product=GameIds.AssemblerI,CalcGrade=3,CalcArm,CalcBelt,RouteTab,StationMode,DockSide,
                 DockStack,DeliveryMetres,CalcRouting,CalcGrid,CalcOutlet,FormMode,SiteW,SiteH,LoopRecipe;
-            internal bool Seconds,CoatFeed,BeltOnly,SenderDispatch,ReverseLine,DockWarper,Fractionate,WideRoute,LikeHistory,HideRoute;
+            internal bool Seconds,CoatFeed,BeltOnly,SenderDispatch,ReverseLine,Fractionate,WideRoute,LikeHistory,HideRoute;
             internal Dictionary<int,int> Ports=new Dictionary<int,int>(),Trades=new Dictionary<int,int>();
             internal Dictionary<int,Formula> LastSources=new Dictionary<int,Formula>();
             internal Dictionary<int,double> InletRates=new Dictionary<int,double>();
@@ -205,10 +205,10 @@ namespace FactoryCompass {
             manualLoop=115;lineUi.Ports[part]=2;lineUi.Folded.Add(part);
             lineUi.Tab=PlanTab.Logistics;lineUi.RouteTab=1;planner.ByProduct[part]=Stock.Pools[0].First();
             lineUi.Trades[part]=2;lineUi.FormMode=5;lineUi.SiteW=80;lineUi.SiteH=44;
-            lineUi.DockStack=3;lineUi.DockWarper=true;lineUi.ReverseLine=true;lineUi.CalcGrid=2;
+            lineUi.DockStack=3;lineUi.ReverseLine=true;lineUi.CalcGrid=2;
             OpenProductTarget(b);var two=Target;
             Check(planner.Choices.Count==0&&lineUi.Trades.Count==0&&lineUi.FormMode==0&&lineUi.SiteW==0&&
-                !lineUi.DockWarper&&lineUi.DockStack==0&&planner.Preference==RoutePreference.Standard,"fresh layout per row");
+                lineUi.DockStack==0&&planner.Preference==RoutePreference.Standard,"fresh layout per row");
             planner.Choices[b]=2;planner.Choices[part]=4;planner.Preference=RoutePreference.Economy;
             desk.Inside.Add(part);planner.External.Add(a);lineUi.LastSources[a]=new Formula{Id=8};
             lineUi.SiteW=40;lineUi.FormMode=2;lineUi.Trades[part]=1;lineUi.DockStack=2;
@@ -223,7 +223,7 @@ namespace FactoryCompass {
             Check(lineUi.Tab==PlanTab.Logistics&&lineUi.RouteTab==1&&lineUi.Folded.Contains(part)&&lineUi.Ports[part]==2,
                 "inactive tabs folds and ports after travel");
             Check(lineUi.Trades[part]==2&&lineUi.FormMode==5&&lineUi.SiteW==80&&lineUi.SiteH==44&&
-                lineUi.DockWarper&&lineUi.DockStack==3&&lineUi.ReverseLine&&lineUi.CalcGrid==2,"row restores its own layout");
+                lineUi.DockStack==3&&lineUi.ReverseLine&&lineUi.CalcGrid==2,"row restores its own layout");
             Check(planner.External.Count==0&&desk.Before==null&&lineUi.LastSources.Count==0,"inactive supply expired");
             ChooseTarget(two);
             Check(planner.Choices[b]==2&&planner.Choices[part]==4&&planner.Preference==RoutePreference.Economy&&
@@ -290,6 +290,10 @@ namespace FactoryCompass {
             // Only a chosen latitude needs the newer format.
             workspace.Site=3;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==3,"FCW version three");
             workspace.Site=0;ReadWorkspace();Check(workspace.Site==3&&workspace.Targets.Count==2,"restore the latitude");
+            foreach(int place in new[]{ProductionWorkspace.Anywhere,SiteRange.Code(0,20),SiteRange.Code(25,40),SiteRange.Code(0,90)}){
+                workspace.Site=place;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==4,"FCW version four");
+                workspace.Site=0;ReadWorkspace();Check(workspace.Site==place&&workspace.Targets.Count==2,"restore the range "+place);
+            }
             workspace.Site=0;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==2,"back to version two");
             line=workspace.Find(a,false);shelf=workspace.Find(a,true);
             RemoveTarget(line);Check(Target==shelf&&shelf.Shelf==150&&mallUi.Basket.ContainsKey(a),"delete rate only");

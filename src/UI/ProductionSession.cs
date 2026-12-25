@@ -151,18 +151,18 @@ namespace FactoryCompass {
             desk.Inside.Clear();lineUi.LastSources.Clear();lineUi.Folded.Clear();
             lineUi.CalcGrid=lineUi.CalcRouting=lineUi.CalcOutlet=0;
             lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=lineUi.DockSide=lineUi.DockStack=0;
-            lineUi.LikeHistory=lineUi.ReverseLine=lineUi.DockWarper=lineUi.WideRoute=false;
+            lineUi.LikeHistory=lineUi.ReverseLine=lineUi.WideRoute=false;
             lineUi.Trades.Clear();
         }
         Action SnapshotLayout(){
             int grid=lineUi.CalcGrid,routing=lineUi.CalcRouting,outlet=lineUi.CalcOutlet;
             int width=lineUi.SiteW,height=lineUi.SiteH,form=lineUi.FormMode,stack=lineUi.DockStack;
-            bool history=lineUi.LikeHistory,reverse=lineUi.ReverseLine,warper=lineUi.DockWarper,wide=lineUi.WideRoute;
+            bool history=lineUi.LikeHistory,reverse=lineUi.ReverseLine,wide=lineUi.WideRoute;
             var trades=new Dictionary<int,int>(lineUi.Trades);
             return delegate{
                 lineUi.CalcGrid=grid;lineUi.CalcRouting=routing;lineUi.CalcOutlet=outlet;
                 lineUi.SiteW=width;lineUi.SiteH=height;lineUi.FormMode=form;lineUi.DockStack=stack;
-                lineUi.LikeHistory=history;lineUi.ReverseLine=reverse;lineUi.DockWarper=warper;lineUi.WideRoute=wide;
+                lineUi.LikeHistory=history;lineUi.ReverseLine=reverse;lineUi.WideRoute=wide;
                 foreach(var p in trades)lineUi.Trades[p.Key]=p.Value;
             };
         }
@@ -332,7 +332,7 @@ namespace FactoryCompass {
                     lineUi.FormMode=spec.Matrix?5:spec.Narrow?4:spec.RowSpan>0?3:spec.Cluster?2:0;
                     lineUi.ReverseLine=spec.Reverse;lineUi.SiteW=spec.SiteWidth;lineUi.SiteH=spec.SiteHeight;
                     foreach(var p in spec.Trade)lineUi.Trades[p.Key]=p.Value;
-                    lineUi.DockSide=spec.DockSide;lineUi.DockStack=spec.DockStack;lineUi.DockWarper=spec.DockWarper;
+                    lineUi.DockSide=spec.DockSide;lineUi.DockStack=spec.DockStack;
                     lineUi.Ports=new Dictionary<int,int>(spec.Ports);lineUi.DeliveryMetres=spec.DeliveryMetres;
                     lineUi.SenderDispatch=spec.SenderDispatch;manualLoop=spec.Fractionate?115:spec.LoopRecipe;
                     foreach(var p in spec.Recipes)planner.ChooseRecipe(p.Key,p.Value);

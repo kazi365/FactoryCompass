@@ -60,10 +60,10 @@ if ($text -notmatch 'KeyCode\.Escape\)\)\s*\{\s*VFInput\.UseEscape\(\);\s*Back\(
 foreach ($tab in '图纸预览','物流与布局','工厂诊断','星球供需','施工验收','科技建议') {
     if (!$text.Contains('"' + $tab + '"')) { $issues.Add("Missing panel $tab") }
 }
-foreach ($removed in '补库存','持续生产','批量设置','返回选料','返回物料','工序与检查','比较方案','方案对比','试运行','布局偏好','保产量','省材料','深度优选','CalcPriority','Page.ComparePlans','配方与物料','常规配方','生产方式','外接推荐','一键外接余量充足的材料','RecipeSelector(','MaterialTab','FeedComparison','PlanTab.Materials','Page.Machines','Page.Basket','SetCount(','点 − / + 调台数') {
+foreach ($removed in '补库存','持续生产','批量设置','返回选料','返回物料','工序与检查','比较方案','方案对比','试运行','布局偏好','保产量','省材料','深度优选','CalcPriority','Page.ComparePlans','配方与物料','"翘曲器槽"','常规配方','生产方式','外接推荐','一键外接余量充足的材料','RecipeSelector(','MaterialTab','FeedComparison','PlanTab.Materials','Page.Machines','Page.Basket','SetCount(','点 − / + 调台数') {
     if ($text.Contains($removed)) { $issues.Add("Retired manual planning control found $removed") }
 }
-foreach ($required in 'Go(Page.Power)','Go(Page.Upgrade)','配电方案','规划补电','(ray?"透镜":"燃料")','Go(Page.Facilities)','LogisticsDetail.Facilities','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowCandidate)','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
+foreach ($required in 'Go(Page.Power)','Go(Page.Upgrade)','配电方案','规划补电','(ray?"透镜":"燃料")','Go(Page.Facilities)','LogisticsDetail.More','PowerRow(','"自己划"','"全球"','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowCandidate)','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
     if (!$text.Contains($required)) { $issues.Add("Missing automatic planning result $required") }
 }
 $shop = [IO.File]::ReadAllText((Join-Path $Source 'UI/ShopWorkbench.cs'))

@@ -87,6 +87,7 @@ namespace FactoryCompass {
         internal Vector3[] Others;
         // Rings of latitude to light up, north and south.
         internal LatitudeZone Zone;
+        internal bool Whole;
         Vector3 axis,horizontal,vertical;
         float radius;
         Vector2 middle;
@@ -173,7 +174,8 @@ namespace FactoryCompass {
             Disk(mesh,middle,radius+11,new Color(.1f,.73f,.9f,.42f),Color.clear,96);
             Disk(mesh,middle,radius+1.3f,Cyan,Cyan,96);
             Disk(mesh,middle,radius,new Color(.026f,.08f,.154f),new Color(.04f,.20f,.31f),96);
-            if(Zone!=null){
+            if(Whole)Belt(mesh,-88,88);
+            else if(Zone!=null){
                 double low=Zone.Bands[0].Degrees(Zone.Bands[0].Near),high=Zone.Bands[Zone.Bands.Length-1].Degrees(Zone.Bands[Zone.Bands.Length-1].Far);
                 if(Zone.Middle)Belt(mesh,-high,high);
                 else{Belt(mesh,low,high);Belt(mesh,-high,-low);}

@@ -15,7 +15,9 @@ namespace FactoryCompass {
             // stacks that the research allows, unless the player asks for less.
             s.AutoStationStack=lineUi.DockStack==0;
             s.StationStack=s.AutoStationStack?(World.Playing?maxStack:1):Math.Min(maxStack,lineUi.DockStack);
-            s.DockWarper=lineUi.StationMode==2&&lineUi.DockWarper;
+            // Ships between stars burn warpers. Outside a save the plan is one
+            // for late research.
+            s.DockWarper=lineUi.StationMode==2&&(!World.Playing||GameMain.history.logisticShipWarpDrive&&World.Item(GameIds.SpaceWarper));
             // A previous winning recipe must not become the next search constraint.
             s.Fractionate=false;s.LoopRecipe=0;
             s.RowPolicy=lineUi.FormMode;s.Cluster=lineUi.FormMode==2;
