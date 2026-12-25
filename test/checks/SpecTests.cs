@@ -108,6 +108,11 @@ class SpecTests {
                 throw new Exception("FC14 accepted "+invalid.Substring(0,Math.Min(20,invalid.Length)));
             }
         }
+        // The top bar names the range the player typed, not the band inside it that the plan is drawn for.
+        foreach(var range in new[]{new[]{20,40},new[]{0,90},new[]{0,20},new[]{5,40}})
+            if(SiteRange.Title(SiteRange.Code(range[0],range[1]),true,"29–40°")!=range[0]+"–"+range[1]+"°")throw new Exception("typed range "+range[0]);
+        foreach(int place in new[]{0,1,2,100})if(SiteRange.Title(place,true,"29–47°")!="29–47°")throw new Exception("zone name "+place);
+        if(SiteRange.Title(SiteRange.Code(10,14),false,"0–29°")!="0–29°")throw new Exception("range without room");
         // The same for a range of latitudes.
         foreach(var plain in new[]{shop,factory,matrix}){
             string body=plain.Encode();plain.Zone=SiteRange.Code(5,40);

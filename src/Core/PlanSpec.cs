@@ -14,6 +14,12 @@ namespace FactoryCompass {
         internal static int Code(int low,int high){return Base+low*100+high;}
         internal static int Low(int code){return (code-Base)/100;}
         internal static int High(int code){return (code-Base)%100;}
+        // What the player reads as the chosen place. A typed range keeps its own
+        // numbers: the plan is drawn for the rows of one band in it, yet it may
+        // stand anywhere between them. A small planet may have no room there.
+        internal static string Title(int code,bool room,string zone){
+            return room&&Is(code)?Low(code)+"–"+High(code)+"°":zone;
+        }
         internal static bool Is(int code){return code>Base&&code<=Base+8990&&High(code)<=90&&Low(code)<High(code);}
     }
     // Immutable text snapshots carry intent independently of the generated buildings.

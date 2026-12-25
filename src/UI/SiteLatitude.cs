@@ -80,9 +80,12 @@ namespace FactoryCompass {
             return zone.Middle||!issue.Contains(zone.Name)?null:ZoneOf(Math.Max(0,zone.Index-1));
         }
         RectTransform LatitudeSelector(Transform host,float x,float y,float w,float h){
-            var zone=SiteZone();
+            double sun;
+            int site=TypedLatitude(out sun)?0:mallUi.Transient?lineUi.LineSpec.Zone:workspace.Site;
+            bool room=SiteRange.Is(site)&&Latitude.Within(GridSegments(),SiteRange.Low(site),SiteRange.High(site))!=null;
+            string name=SiteRange.Title(site,room,SiteZone().Name);
             var box=Round(host,x,y,w,h,C(0x1b3048),6);
-            Label(box,"纬度  "+(FollowsPlayer?"自动 "+zone.Name:!mallUi.Transient&&workspace.Site==ProductionWorkspace.Anywhere?"全球":zone.Name),10,0,w-36,h-1,14,Ice);
+            Label(box,"纬度  "+(FollowsPlayer?"自动 "+name:!mallUi.Transient&&workspace.Site==ProductionWorkspace.Anywhere?"全球":name),10,0,w-36,h-1,14,Ice);
             Stroke(box,w-19,h/2,7,1.5f,-42,Mute);Stroke(box,w-14,h/2,7,1.5f,42,Mute);
             ActionOn(box,()=>OpenLatitude(box));
             HintOn(box,"图纸按这个纬度画。越靠两极格子越窄，图也要越矮");
