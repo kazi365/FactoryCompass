@@ -1,5 +1,5 @@
 {
- "version": "dc5d775",
+ "version": "5165543",
  "orders": {
   "white-60": {
    "ok": true,
@@ -453,11 +453,11 @@
   },
   "warper-180-star": {
    "ok": true,
-   "steady": 181.4,
+   "steady": 181.2,
    "goal": 180,
    "reach": 11,
    "towers": 16,
-   "mw": 912.7,
+   "mw": 884.1,
    "sheets": 1.0,
    "cells": 11094.0,
    "parts": 3248.0,
@@ -483,11 +483,11 @@
   },
   "warper-180-game": {
    "ok": true,
-   "steady": 180,
+   "steady": 178.8,
    "goal": 180,
-   "reach": 20,
+   "reach": 19,
    "towers": 17,
-   "mw": 719.4,
+   "mw": 721.4,
    "sheets": 1.0,
    "cells": 13800.0,
    "parts": 4762.0,
@@ -498,11 +498,11 @@
   },
   "warper-180-lens": {
    "ok": true,
-   "steady": 180.3,
+   "steady": 180.9,
    "goal": 180,
-   "reach": 23,
+   "reach": 22,
    "towers": 15,
-   "mw": 90.8,
+   "mw": 89.7,
    "sheets": 1.0,
    "cells": 7826.0,
    "parts": 1640.0,
@@ -614,6 +614,21 @@
    "stand": {
     "good": 86,
     "rows": 86
+   }
+  },
+  "purple-60-closed-star": {
+   "ok": true,
+   "steady": 60,
+   "goal": 60,
+   "reach": 5,
+   "towers": 2,
+   "mw": 55.9,
+   "sheets": 1.0,
+   "cells": 5390.0,
+   "parts": 2211.0,
+   "stand": {
+    "good": 93,
+    "rows": 107
    }
   }
  }
