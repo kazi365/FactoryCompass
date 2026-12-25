@@ -9,8 +9,8 @@
 也可以用命令：
 
 ```powershell
-python test/flow/flow.py quick                      # 约 1 分钟：编译、短的检查、5 张小单
-python test/flow/flow.py full                       # 约 15 分钟：全部检查，加上大单、高纬和长跑
+python test/flow/flow.py quick                      # 约 2 分钟：编译、短的检查、5 张小单
+python test/flow/flow.py full                       # 约 20 分钟：全部检查，加上大单、高纬、喷涂、起步推荐和长跑
 python test/flow/flow.py quick --ref origin/main    # 测某个提交或分支，不用切换当前文件
 python test/flow/flow.py full --only white-1000,Ui  # 只跑这几步和它们需要的步骤
 python test/flow/flow.py baseline                   # 把最近一次完整测试存为对比基准

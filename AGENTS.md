@@ -31,10 +31,10 @@
 
 | 时机 | 命令 | 耗时 |
 | --- | --- | --- |
-| 每次改完 | `python test/flow/flow.py quick` | 约 1 分钟 |
-| 交给别人实测、合并和发版之前 | `python test/flow/flow.py full` | 约 15 分钟，放后台跑 |
+| 每次改完 | `python test/flow/flow.py quick` | 约 2 分钟 |
+| 交给别人实测、合并和发版之前 | `python test/flow/flow.py full` | 约 20 分钟，放后台跑 |
 | 只查几项 | `python test/flow/flow.py full --only white-1000,Ui` | 看选了什么 |
-| 和旧版对比 | `python test/flow/flow.py quick --ref v0.4.4` | 约 1 分钟 |
+| 和旧版对比 | `python test/flow/flow.py quick --ref v0.4.4` | 约 2 分钟 |
 
 - 进度和结果在 `http://localhost:8787`。同一时间只能跑一次。退出码 0 表示全部通过。
 - 缺游戏数据时跑不了出图和模拟，至少单独跑相关的[检查](test/README.md#单独跑一项检查)，并写明哪些没跑。
