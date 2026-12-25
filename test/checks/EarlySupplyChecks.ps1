@@ -30,6 +30,7 @@ try {
     if($Csv){$Csv=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Csv)}
     $tables=(Resolve-Path -LiteralPath $Fixture).Path
     [ChainTests]::EarlySheetChecks($tables)
+    [ChainTests]::HandLevelChecks($tables)
     [ChainTests]::EarlySupplyChecks($tables,$Csv,$Blueprints)
 } finally {
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}

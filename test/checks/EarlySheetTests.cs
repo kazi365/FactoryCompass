@@ -6,7 +6,8 @@ using FactoryCompass;
 
 // Orders that a save with first-tier or second-tier equipment turned into long,
 // mostly empty strips. The compact sheet was found every time and thrown away,
-// for a few percent more power or for the phase of a supply burst.
+// for a few percent more power, for the phase of a supply burst, for a sorter
+// without a belt under it, or for a thousandth of the output.
 public static partial class ChainTests {
     // The buildings of a save that researches with yellow matrices, from the
     // game's technology table (Techs, 0.10.35.0).
@@ -27,13 +28,31 @@ public static partial class ChainTests {
         return s;
     }
 
-    static ChainSheets EarlySheet(Planner p,Stock s,int id,double rate,out SupplyChain chain,out Stock gear){
+    // Everything is researched and the bag is empty, but the player picked a
+    // level for the belts, the sorters, or the assemblers, smelters and
+    // chemical plants. Zero leaves the choice to the planner.
+    static Stock HandStock(Planner p,Stock basic,int belts,int sorters,int machines){
+        var s=basic.Fresh();
+        s.InGame=true;s.Limit=3600;s.LabDepth=15;s.PreferShopTech=true;s.Bag=id=>0;
+        s.BeltTier=belts;s.ArmTier=sorters;
+        if(machines==0)return s;
+        // The recipe types of the fixture, each with its machines by level.
+        var levels=new Dictionary<int,int[]>{{0,new[]{2303,2304,2305,2318}},{1,new[]{2302,2315,2319}},{3,new[]{2309,2317}}};
+        foreach(var pool in levels)p.ByType[pool.Key]=pool.Value[Math.Min(machines,pool.Value.Length)-1];
+        foreach(int id in p.Recipes.Keys.ToArray()){
+            var recipe=p.Get(id);
+            if(recipe!=null&&p.ByType.ContainsKey(recipe.Type))s.MachineIds[id]=p.GetMachine(recipe.Type,id).Id;
+        }
+        return s;
+    }
+
+    static ChainSheets EarlySheet(Planner p,Stock s,int id,double rate,out SupplyChain chain,out Stock gear,bool single=true){
         var task=new AutoPlan{Recipes=p,Product=id,PerMinute=rate,Stock=s,Family=i=>i,
             Outside=new HashSet<int>(new[]{1120,1121,1208})};
         AutoPlan.Result result=null;AutoPlan model=null;
         new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
             ()=>false,(m,r)=>{if(r.Complete){result=r;model=m;}});
-        A(result!=null&&result.Pick!=null&&result.Pick.Single&&AutoPlan.Verified(result.Pick),
+        A(result!=null&&result.Pick!=null&&(result.Pick.Single||!single)&&AutoPlan.Verified(result.Pick),
             "one sheet for "+id+" at "+rate+": "+(result==null?"no result":result.Problem));
         chain=model.Chain;gear=result.Equipment;
         return result.Pick;
@@ -104,5 +123,56 @@ public static partial class ChainTests {
                 bad.Add("2303 "+(saving?"saving power uses "+SupplyNumber(q.Power)+" MW":"balanced takes "+q.Area+" cells"));
         }
         A(bad.Count==0,"early sheets: "+String.Join("; ",bad.ToArray()));
+    }
+
+    // The same orders with levels picked by hand. Slower machines need more
+    // room, but the sheet stays close to a square at every level.
+    public static void HandLevelChecks(string file){
+        var bad=new List<string>();
+        // Product, items a minute, level of the belts, of the sorters and of
+        // the machines, most cells of the sheet. Before, in the same order:
+        // 45x133, 31x118, 42x133, 57x130, 66x130, 43x74, 51x132 and 69x132.
+        var orders=new double[,]{{2103,2.25,1,1,0,2700},{2103,2.25,2,2,0,2000},{2103,2.25,1,1,3,2800},{6004,60,1,1,0,3300},
+            {6004,60,1,2,0,3000},{1205,60,1,1,0,1500},{2211,3,1,1,0,2400},{2208,5.6,2,2,0,2500}};
+        for(int i=0;i<orders.GetLength(0);i++){
+            Stock basic;var p=Vanilla(file,out basic);
+            int id=(int)orders[i,0],belts=(int)orders[i,2],sorters=(int)orders[i,3],machines=(int)orders[i,4];
+            double rate=orders[i,1];
+            SupplyChain chain;Stock gear;
+            var q=EarlySheet(p,HandStock(p,basic,belts,sorters,machines),id,rate,out chain,out gear);
+            var page=q.Layouts.Pages.Single();
+            int wide=page.dragBoxSize_x,high=page.dragBoxSize_y;
+            var faults=new List<string>();
+            if(2*Math.Max(wide,high)>3*Math.Min(wide,high))faults.Add("a strip");
+            if(wide*high>orders[i,5])faults.Add("too large");
+            foreach(int arm in page.buildings.Where(b=>Stock.IsArm(b.itemId)||Stock.IsBelt(b.itemId)).Select(b=>(int)b.itemId).Distinct())
+                if(arm!=2000+belts&&arm!=2010+sorters)faults.Add("uses "+arm);
+            // Exactly the marked materials may cost a thousandth, a full belt none.
+            var exact=q.ForecastSupply(chain,gear,q.NetInlets,null,LongRun,false,LongRun/2);
+            var full=q.ForecastSupply(chain,gear,new Dictionary<int,double>(),null,LongRun,false,LongRun/2);
+            if(exact.SideBlocked>0||exact.Rate[id]<rate*.999)faults.Add("makes "+SupplyNumber(exact.Rate[id])+" of the marked materials");
+            if(!AutoPlan.Safe(full)||full.Rate[id]<rate*FactoryCompass.FlowResult.Target)faults.Add("makes "+SupplyNumber(full.Rate[id])+" at full supply");
+            string text=id+" at "+SupplyNumber(rate)+"/min, belts "+belts+", sorters "+sorters+", machines "+(machines==0?"free":machines.ToString())+": "+
+                wide+"x"+high+", "+q.Parts+" parts, "+q.Power.ToString("0.0",CultureInfo.InvariantCulture)+" MW";
+            Console.WriteLine("Hand level "+text+(faults.Count>0?"  <- "+String.Join(", ",faults.ToArray()):""));
+            if(faults.Count>0)bad.Add(text+": "+String.Join(", ",faults.ToArray()));
+        }
+        // A sheet joined from pages with towers was 55x124, and the easy build
+        // of the first order 58x152.
+        foreach(bool towers in new[]{true,false}){
+            Stock basic;var p=Vanilla(file,out basic);
+            var s=YellowStock(basic,1);
+            if(!towers)s.Weights=OptimizeWeights.Build;
+            SupplyChain chain;Stock gear;
+            var q=EarlySheet(p,s,towers?2104:2103,towers?1.5:2.25,out chain,out gear,!towers);
+            var page=q.Layouts.Pages.Single();
+            int wide=page.dragBoxSize_x,high=page.dragBoxSize_y;
+            string text=(towers?"2104 with towers: ":"2103 for an easy build: ")+wide+"x"+high+", "+q.Parts+" parts";
+            Console.WriteLine("Hand level "+text);
+            if(2*Math.Max(wide,high)>3*Math.Min(wide,high))bad.Add(text);
+        }
+        A(Layout.Outline(30,20)==600&&Layout.Outline(20,60)==Layout.Outline(60,20)&&
+            Layout.Outline(20,60)>1200&&Layout.Outline(88,80)<Layout.Outline(55,124),"outline of a sheet");
+        A(bad.Count==0,"levels picked by hand: "+String.Join("; ",bad.ToArray()));
     }
 }

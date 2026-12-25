@@ -31,8 +31,10 @@ namespace FactoryCompass
             int product=model.Product;
             double goal=model.PerMinute;
             const double fraction=.6;
-            // On much less land a line may lose a twentieth of that response.
-            double least=Area*100L<=baseline.Area*85L?.95:baseline.shortShare;
+            // On much less land a line may lose a twentieth of that response,
+            // on a third of the land a ninth.
+            double saved=1-Area/(double)baseline.Area;
+            double least=saved>=.15?1-Math.Max(.05,saved/6):baseline.shortShare;
             foreach(var material in feed)
             {
                 if(stop())throw new OperationCanceledException();
@@ -56,6 +58,18 @@ namespace FactoryCompass
                 shortShare=Math.Min(shortShare,share);
             }
             return true;
+        }
+
+        // A compact sheet has longer shared belts than the loose one. Fed
+        // with exactly what it needs, they still take a little after three
+        // hours. Tells whether a line that fails PassSupply misses only the
+        // last thousandth, and makes its full rate once it may take more.
+        bool NearGoal(AutoPlan model,Stock stock,Dictionary<int,double> feed,Func<bool> stop)
+        {
+            var exact=ForecastSupply(model.Chain,stock,feed,stop,SupplyWindow,false,SupplyWindow/2);
+            if(exact.SideBlocked>0 || PlantBalance.At(exact.Rate,model.Product)<model.PerMinute*.999)return false;
+            var full=ForecastSupply(model.Chain,stock,new Dictionary<int,double>(),stop,SupplyWindow,false,SupplyWindow/2);
+            return AutoPlan.Safe(full) && PlantBalance.At(full.Rate,model.Product)>=model.PerMinute*FlowResult.Target;
         }
 
         // Preserve the exact, already measured process and page partition.
@@ -126,11 +140,13 @@ namespace FactoryCompass
         // them needs whole machines. An extra one mostly idles, but its rated
         // power counts in full. Offer the sheet that the power limit of the
         // other passes rejects when it takes much less land, or null. The
-        // caller decides whether power comes first. See Front.Rival.
+        // caller weighs land against power up to the same limit. See
+        // Front.Rival.
+        internal const double MostPower=1.5;
         internal ChainSheets RoomSaver(AutoPlan model,Stock equipment,Func<bool> stop,ref int forecasts)
         {
             if(!Single || Modular)return null;
-            var next=PackFinal(model,equipment,stop,ref forecasts,false,null,1.1);
+            var next=PackFinal(model,equipment,stop,ref forecasts,false,null,MostPower);
             if(next==this || !next.PackedSupply)return null;
             var fine=next.PolishPage(model.Chain,equipment,stop,false,ref forecasts,model);
             return next.DominantLayout(fine) && AutoPlan.Verified(fine)?fine:next;
@@ -150,6 +166,8 @@ namespace FactoryCompass
             var inputs = plan.Active.Where(n => n.Recipe == null && n.Import > 1e-8)
                 .ToDictionary(n => n.Id,n => n.Import);
             int trials = 0;
+            // Second best: it counts only where every full one is much larger.
+            ChainSheets near=null;
             var rejected=new HashSet<int>();
             Func<ChainSheets,bool> accept = line => {
                 if (line.Parts == 0 || line.Area >= original.Area || line.Missing > original.Missing ||
@@ -158,8 +176,15 @@ namespace FactoryCompass
                         !line.NetInlets.ContainsKey(p.Key) || Math.Abs(line.NetInlets[p.Key]-p.Value)>1e-6)) return false;
                 trials++;
                 if (!line.Modular)
-                    line.PackedSupply=line.PassSupply(plan,equipment,inputs,stop,model.Product,model.PerMinute) &&
-                        line.StableIntakes(model,equipment,inputs,stop,original);
+                {
+                    bool full=line.PassSupply(plan,equipment,inputs,stop,model.Product,model.PerMinute);
+                    if((full || (near==null || line.Outline<near.Outline) && line.NearGoal(model,equipment,inputs,stop)) &&
+                        line.StableIntakes(model,equipment,inputs,stop,original))
+                    {
+                        if(full)line.PackedSupply=true;
+                        else near=line;
+                    }
+                }
                 else
                 {
                     var limited=line.ForecastModuleSupply(plan,equipment,inputs,stop,SupplyWindow,SupplyWindow/2,rejected,samples);
@@ -180,6 +205,11 @@ namespace FactoryCompass
                     {
                         probe.TightShelves=true;
                         candidate=original.Repack(plan,probe,stop,false,ref forecasts,accept,power);
+                    }
+                    if(near!=null && near.Outline*100L<=candidate.Outline*85L)
+                    {
+                        near.PackedSupply=true;
+                        return near;
                     }
                     // On a long coated line a shared ingredient may fill
                     // early machines before the tail. If no shelf survives,
@@ -380,7 +410,7 @@ namespace FactoryCompass
             // Shortlist before paying for serialization and long validation.
             // Distinct geometry first, deterministic order within equal cost.
             int checkedFlows=0;
-            foreach (var pick in candidates.OrderBy(p => module ? BankCost(p) : p.Area).ThenBy(p => p.Parts))
+            foreach (var pick in candidates.OrderBy(p => module ? BankCost(p) : p.Outline).ThenBy(p => p.Parts))
             {
                 if (stop()) throw new OperationCanceledException();
                 try
@@ -391,6 +421,10 @@ namespace FactoryCompass
                     forecasts++;
                     pick.Trial = module ? pick.Forecast(plan,stock,stop,false,0,true) :
                         pick.ForecastLine(plan,stock,stop,false,true);
+                    // The short window can end while long shared belts still
+                    // fill. Look again after an hour before giving up.
+                    if (!module && !AutoPlan.Safe(pick.Trial) && pick.Trial.SideBlocked==0)
+                        pick.Trial = pick.Forecast(plan,stock,stop,false,3600,true);
                     if (!AutoPlan.Verified(pick) || plan.Steps.Where(n=>module||n.IsFinal).Any(n =>
                         PlantBalance.At(pick.Trial.Delivered,n.Id) + 1e-6 < n.Rate * FlowResult.Target)) continue;
                     pick.Raw = Raw;

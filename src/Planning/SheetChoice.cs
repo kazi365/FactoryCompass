@@ -26,11 +26,13 @@ namespace FactoryCompass {
                 return x!=head && Sheet(x) && !head.BeltCopies && !head.SpecialLine && !head.IntegratedMall &&
                     x.Missing<=head.Missing && x.Docks<=head.Docks && x.Raw<=head.Raw+1e-7 &&
                     (w.Area>=.42||head.Staggered||!x.Staggered) && (head.Coaters==0||x.Coaters>0) &&
-                    (w.Power>=.5 ? x.Power<=head.Power+1e-7 : w.Area>=.42||!head.Single||x.Power<=1.5*head.Power);
+                    (w.Power>=.5 ? x.Power<=head.Power+1e-7 : w.Area>=.42||!head.Single||x.Power<=ChainSheets.MostPower*head.Power);
             }
-            // Tidy belts break near ties, except where only size counts.
+            // Tidy belts break near ties, except where only size counts. A
+            // strip counts as more land than it takes.
             static double Cost(ChainSheets q,OptimizeWeights w,Objective min){
-                return q.Metrics.Score(w,min)+(w.Area>=.42?0:(w.Area+w.Parts)*q.Readability);
+                return q.Metrics.Score(w,min)+(w.Area>=.42?0:(w.Area+w.Parts)*q.Readability)+
+                    w.Area*(q.Outline-q.Area)/Math.Max(1,min.Area);
             }
             // Before folding this only shortlists. Best first.
             IEnumerable<Option> RivalSheets(ChainSheets head,Func<Option,ChainSheets> page,Stock stock,OptimizeWeights w){
