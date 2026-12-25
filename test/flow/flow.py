@@ -141,6 +141,9 @@ def sheet_key(folder):
         head, body, _ = p.read_text('utf-8').split('"')
         head = head.split(','); head[8] = ''
         rows = p.with_suffix('.rows')
+        shelf = p.with_suffix('.shelf')
+        if shelf.exists():
+            h.update(shelf.read_bytes())
         h.update('\n'.join([p.name, ','.join(head), body, *(rows.read_text('utf-8').splitlines()[1:] if rows.exists() else [])]).encode())
     return h.hexdigest()
 
@@ -601,6 +604,26 @@ def build(run, mode):
             return False, note + '，没有达标'
         return work
 
+    def fill(o):
+        """A shop runs until every shelf is full, and the time the panel promises has to hold."""
+        def work(job):
+            env, to = {k: v for k, v in o['env'].items() if k.startswith('SIM_')}, run.dir / 'sim' / o['id']
+            key = Kept.key('shop', sheet_key(run.dir / 'sheets' / o['id']), o['stand']['at'], o['minutes'], env, simulator_key())
+            code, text = 0, ''
+            if run.reuse(job, key):
+                Kept.files(key, to)
+            else:
+                code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Shop',
+                                      '-Arg1', run.dir / 'sheets' / o['id'], '-Arg2', o['minutes'], '-Arg3', to, env=env)
+            r = load(to / 'result.json', None)
+            if code or not r:
+                return False, tail(text)
+            note = r['note'] or f"{r['shelves']} 个货架 {r['minutes']:g} 分钟装满，预计 {r['forecast']:g} 分钟，配送机 {r['couriers']} 架"
+            if r['ok'] and not job.kept:
+                Kept.put(key, {'note': note}, to)
+            return r['ok'], note
+        return work
+
     add('source', '准备', '取代码', sources)
     add('engine', '准备', '模拟引擎', stand_in)
     add('plugin', '编译', '整个插件', plugin, ['source'], 2)
@@ -619,6 +642,11 @@ def build(run, mode):
         add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
         if o.get('both'):
             add('sim-' + o['id'] + '-up', '模拟', title + '，倒着建', simulate(o, True), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
+    for o in plan.SHOPS if not run.ref else []:
+        o = dict(o)
+        add('plan-' + o['id'], '出图', o['title'], sheets(o), ['planner'])
+        add('place-' + o['id'], '落点', o['title'], stand(o), ['plan-' + o['id'], 'simulator'])
+        add('sim-' + o['id'], '模拟', o['title'], fill(o), ['place-' + o['id']])
     if mode == 'full':
         for name, title, item, rates, env in plan.SWEEPS:
             sizes = {}

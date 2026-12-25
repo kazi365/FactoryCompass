@@ -36,6 +36,22 @@ public static partial class ChainTests {
         File.WriteAllLines(Path.ChangeExtension(path,".rows"),rows);
     }
     static string Took(System.Diagnostics.Stopwatch clock){return clock.Elapsed.TotalSeconds.ToString("0.0",CultureInfo.InvariantCulture);}
+    // A shop that fills one stack of every building. The list beside the sheet
+    // tells the simulation what is due and how many couriers the plan asks for.
+    static void Shop(Planner recipes,Stock s,int[] ids,string name,string folder){
+        s.IntegratedMall=true;s.ShopBoundary=(int)Setting("FC_SHOP_FROM",0);s.Limits=ids.ToDictionary(i=>i,s.Stack);
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        var plan=new ShopPlanner(recipes,s,k=>k,Basket(ids),1,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).Choose();
+        string took=Took(clock);
+        var q=plan.Layout;var page=q.Layouts.Pages.Single();var flow=q.Forecast(plan.Chain,plan.Stock);
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,name+"-01.txt"),text=page.ToBase64String();
+        File.WriteAllText(path,text);SaveRows(path,text,s.Zone??Latitude.Zones(Latitude.Stock)[0]);
+        File.WriteAllLines(Path.ChangeExtension(path,".shelf"),new[]{"seconds:"+flow.Seconds.ToString("0",CultureInfo.InvariantCulture)}
+            .Concat(q.Shelf.OrderBy(x=>x.Key).Select(x=>"shelf:"+x.Key+":"+x.Value)).Concat(q.BoxSupplies.OrderBy(x=>x.Key).Select(x=>"box:"+x.Key+":"+x.Value.Count)));
+        Console.WriteLine("SHOP "+q.Shelf.Count+" shelves "+q.BoxSupplies.Count+" boxes "+q.Docks+" towers full after "+(flow.Seconds/60.0).ToString("0.0",CultureInfo.InvariantCulture)+" min by the forecast");
+        Console.WriteLine("PLAN 1 sheets "+q.Area+" cells "+q.Parts+" parts "+q.Power.ToString("0.0",CultureInfo.InvariantCulture)+" MW "+took+" s first_s "+took+" total_s "+took);
+    }
     public static void Sheets(string fixture,string order,string folder){
         var part=order.Split(',');int id=int.Parse(part[0]);double rate=double.Parse(part[1],CultureInfo.InvariantCulture);
         Stock basic;var recipes=Vanilla(fixture,out basic);var s=basic.Fresh();
@@ -63,6 +79,7 @@ public static partial class ChainTests {
             s.Inlets=new InletPolicy(Setting("FC_IN").Split('+').Select(x=>x.Split(':')).ToDictionary(x=>int.Parse(x[0]),x=>int.Parse(x[1])),30);
             s.CanDeliver=true;s.Carry=100;s.CourierSpeed=24;s.CourierMaxAngle=180;
         }
+        if(Setting("FC_SHOP")!=""){Shop(recipes,s,Setting("FC_SHOP").Split('+').Select(int.Parse).ToArray(),part[0]+"-"+part[1],folder);return;}
         var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Concat(Setting("FC_OUT").Split(new[]{'+'},StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)).Where(x=>x!=id))};
         // threads that help, 0 for none; versions before 0.4.7 have no helpers
         var workers=typeof(AutoPlan).Assembly.GetType("FactoryCompass.Workers");

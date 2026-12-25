@@ -29,6 +29,7 @@ QUICK = [
     ('SheetFlow', 'SheetFlowChecks', F),
     ('CoatedRows', 'CoatedRowsChecks', F),
     ('StarterSet', 'StarterSetChecks', F + ['-Levels', '0,1,2']),
+    ('OddTech', 'StarterSetChecks', F + ['-Odd']),
     ('Optimization-search', 'OptimizationChecks', F + ['-Only', 'ChainTests.SearchOptionChecks']),
     ('Optimization-facility', 'OptimizationChecks', F + ['-Only', 'ChainTests.FacilityChecks']),
 ]
@@ -162,6 +163,13 @@ LONG_ORDERS = [
     order('start-green', 6005, 60, False, note='紫糖科技', more={'FC_TECH': '4'}),
 ]
 
+# Shops that run in the game until one stack of every building is on its shelf. Not slower than the forecast shown to the player.
+SHOPS = [
+    {'id': 'shop-ore', 'title': '超市 16 种建筑 · 只送矿石，两种走配送箱', 'item': 2001, 'rate': 1, 'minutes': 150, 'env': {
+        **LATE, 'FC_DOCK': '0', 'FC_SHOP': '2001+2011+2012+2101+2201+2202+2203+2204+2205+2301+2302+2303+2308+2309+2313+2901',
+        'FC_SHOP_FROM': '1', 'FC_IN': '1002:2+1003:2'}},
+]
+
 # The same product at several rates, planned only. A smaller order must not need clearly more than a larger one.
 SWEEPS = [
     ('warper', '空间翘曲器 90–180/分', 1210, [90, 100, 120, 150, 180], {**LATE, 'FC_DOCK': '2'}),
@@ -178,7 +186,7 @@ SPEED = {'yellow-120': 5, 'white-60': 10, 'purple-1000-z1': 18, 'white-1000': 25
 TITLES = {
     'speed': '出图耗时', 'source': '取代码', 'engine': '模拟引擎', 'plugin': '整个插件', 'planner': '出图程序', 'simulator': '模拟程序',
     'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
-    'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
+    'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'OddTech': '跳着点科技，非默认偏好', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
     'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget': '双产物',
     'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
     'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'Optimization-pool': '缓存规则', 'EarlySupply': '前期供料', 'EarlySupply-sheets': '前期大图', 'EarlySupply-levels': '手选等级', 'ModuleSupply': '物流塔供料',
