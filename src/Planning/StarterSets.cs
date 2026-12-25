@@ -7,7 +7,9 @@ namespace FactoryCompass {
     internal sealed class StarterGoal {
         internal int Item,Rate;
         internal int[] Shelves=new int[0];
-        internal bool Open;
+        // Technologies still missing before a sheet of it can be laid.
+        internal int[] Needs=new int[0];
+        internal bool Open {get{return Needs.Length==0;}}
     }
     // What to build first in each part of the game, cut to what a save has unlocked.
     internal sealed class StarterSet {
@@ -26,29 +28,32 @@ namespace FactoryCompass {
         internal readonly List<StarterGoal> Goals=new List<StarterGoal>();
         StarterSet(string name){Name=name;}
         internal bool Open {get{return Goals.Any(g=>g.Open);}}
+        // For a phase that cannot start yet: what its nearest goal waits for.
+        internal int[] Needs {get{return Goals.OrderBy(g=>g.Needs.Length).First().Needs;}}
         // Leave out what is still locked. A set that is locked as a whole can be
         // tried out, except for its shop, which needs the recipes.
         internal IEnumerable<StarterGoal> Taken {get{return Goals.Where(g=>Open?g.Open:g.Item>0);}}
 
-        StarterSet Line(int item,int rate,Func<int,bool> unlocked){
-            Goals.Add(new StarterGoal{Item=item,Rate=rate,Open=unlocked(item)});
+        StarterSet Line(int item,int rate,Func<int,int[]> needs){
+            Goals.Add(new StarterGoal{Item=item,Rate=rate,Needs=needs(item)});
             return this;
         }
-        StarterSet Shop(int[] buildings,Func<int,bool> unlocked){
-            var ready=buildings.Where(unlocked).ToArray();
-            Goals.Add(new StarterGoal{Shelves=ready.Length>0?ready:buildings,Open=ready.Length>0});
+        StarterSet Shop(int[] buildings,Func<int,int[]> needs){
+            var ready=buildings.Where(id=>needs(id).Length==0).ToArray();
+            Goals.Add(new StarterGoal{Shelves=ready.Length>0?ready:buildings,Needs=buildings.Select(needs).OrderBy(n=>n.Length).First()});
             return this;
         }
-        // The stage is that of World.Stage: 1 to 3 before yellow, 4 and 5 up to purple.
-        internal static List<StarterSet> For(int stage,int limit,Func<int,bool> product,Func<int,bool> building){
-            var early=new StarterSet("开局").Line(GameIds.BlueMatrix,Matrix,product).Line(GameIds.RedMatrix,Matrix,product)
-                .Shop(limit<FullShopLimit?FirstShop:FullShop,building);
-            var middle=new StarterSet("中期").Line(GameIds.YellowMatrix,Matrix,product).Line(GameIds.PurpleMatrix,Matrix,product)
-                .Shop(TowerShop,building);
+        // The stage is that of World.Stage: 1 to 3 before yellow, 4 and 5 up to
+        // purple. `needs`: the technologies missing for an item, see StarterNeeds.
+        internal static List<StarterSet> For(int stage,int limit,Func<int,int[]> needs){
+            var early=new StarterSet("开局").Line(GameIds.BlueMatrix,Matrix,needs).Line(GameIds.RedMatrix,Matrix,needs)
+                .Shop(limit<FullShopLimit?FirstShop:FullShop,needs);
+            var middle=new StarterSet("中期").Line(GameIds.YellowMatrix,Matrix,needs).Line(GameIds.PurpleMatrix,Matrix,needs)
+                .Shop(TowerShop,needs);
             var late=new StarterSet("后期");
             // Green is a step on the way. A white line makes its own.
-            if(product(GameIds.GreenMatrix)&&!product(GameIds.WhiteMatrix))late.Line(GameIds.GreenMatrix,Matrix,product);
-            late.Line(GameIds.WhiteMatrix,Universe,product).Line(GameIds.SmallRocket,Rockets,product);
+            if(needs(GameIds.GreenMatrix).Length==0&&needs(GameIds.WhiteMatrix).Length>0)late.Line(GameIds.GreenMatrix,Matrix,needs);
+            late.Line(GameIds.WhiteMatrix,Universe,needs).Line(GameIds.SmallRocket,Rockets,needs);
             (stage<=3?early:stage<=5?middle:late).Now=true;
             return new List<StarterSet>{early,middle,late};
         }

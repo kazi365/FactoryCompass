@@ -99,8 +99,10 @@ namespace FactoryCompass {
             if(!ready){
                 var blank=Border(body,x,66,w,597,Ink,LineC,6);
                 Center(blank,busy?"正在规划超市…":planIssue==""?"先在左边选要备货的建筑":planIssue,26,172,w-54,100,16,busy?Ice:Gold,true);
-                var lower=busy?null:NextZone(planIssue);
-                if(lower!=null)ButtonAt(blank,"改按 "+lower.Name+" 出图",w/2-90,284,180,39,()=>ChooseSite(lower.Index+1),2,14);
+                string research=busy||planIssue==""?"":ResearchFirst(0);
+                var lower=busy||research!=""?null:NextZone(planIssue);
+                if(research!="")Center(blank,research,26,284,w-54,39,13,Mute);
+                else if(lower!=null)ButtonAt(blank,"改按 "+lower.Name+" 出图",w/2-90,284,180,39,()=>ChooseSite(lower.Index+1),2,14);
                 else if(!busy)ButtonAt(blank,"重新计算",w/2-68,284,136,39,()=>ComputePlan(true),2,14);
                 return;
             }

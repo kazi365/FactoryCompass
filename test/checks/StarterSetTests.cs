@@ -13,7 +13,7 @@ public static partial class ChainTests {
             string.Join("+",g.Shelves.Select(i=>i.ToString()).ToArray()))).ToArray())+" / "+string.Join(" ",set.Taken.Select(g=>g.Item.ToString()).ToArray());
     }
     static List<StarterSet> SetsAt(int level){
-        return StarterSet.For(TechStage[level],TechParts[level],i=>TechItem(level,i),i=>TechItem(level,i));
+        return StarterSet.For(TechStage[level],TechParts[level],i=>TechItem(level,i)?new int[0]:new[]{1});
     }
     static void SetRules(){
         const string first="2001+2011+2303",full="2001+2011+2101+2201+2203+2303+2302",tower="2003+2013+2304+2103",both=tower+"+2104";
@@ -31,8 +31,58 @@ public static partial class ChainTests {
             A(got==want[i],"level "+i+": "+got+" instead of "+want[i]);
         }
         // The main menu knows no save. Nothing is locked there.
-        var menu=StarterSet.For(1,int.MaxValue,i=>true,i=>true);
+        var menu=StarterSet.For(1,int.MaxValue,i=>new int[0]);
         A(menu.All(s=>s.Open&&s.Goals.All(g=>g.Open))&&menu[0].Now&&menu[0].Goals.Last().Shelves.Length==7,"main menu");
+    }
+    // The way to the first sheet, as the game's technology table has it (Techs,
+    // 0.10.35.0): technology, those before it, what it brings.
+    static readonly int[][][] FirstTechs={
+        new[]{new[]{1001},new int[0],new[]{2201,2203,2301}},
+        new[]{new[]{1002},new[]{1001},new[]{6001,2901}},
+        new[]{new[]{1201},new[]{1001},new[]{2303}},
+        new[]{new[]{1401},new[]{1001},new[]{2302}},
+        new[]{new[]{1601},new[]{1001},new[]{2001,2011,2101}},
+        new[]{new[]{2101},new int[0],new int[0]},
+        new[]{new[]{2701},new[]{2101},new int[0]}};
+    static List<StarterSet> SetsWith(Planner recipes,params int[] done){
+        return StarterSet.For(1,done.Contains(2701)?150:0,NeedsWith(recipes,done).For);
+    }
+    static StarterNeeds NeedsWith(Planner recipes,params int[] done){
+        Func<int,int> brings=i=>FirstTechs.Where(t=>t[2].Contains(i)).Select(t=>t[0][0]).FirstOrDefault();
+        // Whatever comes later stands behind one technology of its own.
+        Func<int,int> tech=i=>brings(i)>0?brings(i):i>=2001&&i<3000||i>=6002&&i<=6006||i==1503?9000+i:0;
+        var needs=new StarterNeeds{Recipes=i=>recipes.Ranked(i),Kind=i=>i,Tech=done.Contains,Item=i=>tech(i)==0||done.Contains(tech(i)),
+            ItemTech=tech,RecipeTech=r=>tech(recipes.Recipes.Values.SelectMany(x=>x).First(f=>f.Id==r).Out[0]),
+            Before=t=>FirstTechs.Where(x=>x[0][0]==t).SelectMany(x=>x[1]),Blueprints=done.Contains(2701)?0:2701};
+        needs.Recipe=r=>{int t=needs.RecipeTech(r);return t==0||done.Contains(t);};
+        return needs;
+    }
+    static string Ids(IEnumerable<int> ids){return string.Join(" ",ids.Select(i=>i.ToString()).ToArray());}
+    // Round 91e7dec in the game: with 1001 and 1002 alone the panel offered the
+    // blue line, which nobody can lay without belts, machines and blueprints.
+    static void FirstSteps(Planner recipes){
+        int[] basics={1001,1201,1401,1601,2101,2701};
+        var set=SetsWith(recipes)[0];
+        A(set.Now&&!set.Open&&Ids(set.Needs)==Ids(basics),"new save waits for "+Ids(set.Needs));
+        set=SetsWith(recipes,1001,1002)[0];
+        A(!set.Open&&Ids(set.Needs)=="1201 1401 1601 2101 2701"&&!set.Goals[0].Open,"blue matrix alone opens the set: "+Ids(set.Needs));
+        // Any order of the rest, and one left out each time.
+        foreach(int left in basics.Where(t=>t!=1001&&t!=2101)){
+            var some=SetsWith(recipes,basics.Concat(new[]{1002}).Where(t=>t!=left).ToArray())[0];
+            A(!some.Open&&Ids(some.Needs)==left.ToString(),"without "+left+": "+Ids(some.Needs));
+        }
+        set=SetsWith(recipes,basics)[0];
+        A(set.Open&&!set.Goals[0].Open&&Ids(set.Goals[0].Needs)=="1002"&&set.Goals[2].Open,"the shop comes before the first matrix");
+        A(Ids(set.Taken.SelectMany(g=>g.Item>0?new[]{g.Item}:g.Shelves))=="2001 2011 2303","only the shop is taken");
+        set=SetsWith(recipes,basics.Concat(new[]{1002}).ToArray())[0];
+        A(set.Open&&set.Goals[0].Open&&!set.Goals[1].Open,"blue and the shop");
+        // The page without a drawing names equipment only. Neither blueprints nor
+        // the parts that can come from outside keep the last step from being drawn.
+        A(Ids(NeedsWith(recipes,1001,1002).Line(6001))=="1601","blue matrix without belts");
+        A(Ids(NeedsWith(recipes,1001,1601).Line(1301))=="1201","circuit without assemblers");
+        A(Ids(NeedsWith(recipes,1001).Line(0))=="1601"&&NeedsWith(recipes,1001,1601).Line(0).Length==0,"belts and sorters");
+        A(NeedsWith(recipes,1001,1201,1601).Line(1301).Length==0,"nothing left to research");
+        Console.WriteLine("The way to the first sheet OK");
     }
     static void SetLine(Planner recipes,Stock s,int level,int item,double rate){
         var task=new AutoPlan{Recipes=recipes,Product=item,PerMinute=rate,Stock=s,Family=i=>i,
@@ -70,6 +120,7 @@ public static partial class ChainTests {
     public static void StarterSetChecks(string fixture,int[] levels){
         SetRules();
         Stock basic;var recipes=Vanilla(fixture,out basic);
+        FirstSteps(recipes);
         foreach(int level in levels){
             var now=SetsAt(level).Single(s=>s.Now);
             // What an earlier level had already is planned there. The two orders of

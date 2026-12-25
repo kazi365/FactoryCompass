@@ -342,11 +342,13 @@ namespace FactoryCompass {
                 if(!valid)Center(map,"例如  180    或    60 × 3",35,156,666,37,13,Mute);
                 else if(lineUi.Invalid=="")waitLine=Label(map,WaitText(),36,155,664,32,13,Mute,TextAnchor.MiddleCenter);
                 if(valid&&lineUi.Invalid!=""&&WorkspaceIssue()==""){
-                    var lower=NextZone(lineUi.Invalid);
-                    Center(map,lower!=null?"换个纬度，或者在右边把一部分材料改成外供":"在右边把一部分材料改成外供，或者把目标调低再试",36,155,664,32,13,Mute);
+                    // Without belts or sorters no other target or supply helps.
+                    string first=ResearchFirst(lineUi.Product);
+                    var lower=first!=""?null:NextZone(lineUi.Invalid);
+                    Center(map,first!=""?first:lower!=null?"换个纬度，或者在右边把一部分材料改成外供":"在右边把一部分材料改成外供，或者把目标调低再试",36,155,664,32,13,Mute);
                     var goods=new CraftPlan(planner,theoretical,lineUi.Product).Materials.Where(e=>e.Editable&&e.Made).Select(e=>e.Item).ToList();
                     var f=planner.Get(lineUi.Product);
-                    bool ready=f!=null&&f.In.Any(goods.Contains);
+                    bool ready=first==""&&f!=null&&f.In.Any(goods.Contains);
                     if(lower!=null)ButtonAt(map,"改按 "+lower.Name+" 出图",ready?160:268,199,200,38,()=>ChooseSite(lower.Index+1),2,14);
                     if(ready)
                         HintOn(ButtonAt(map,"直接用现成的零件",lower!=null?376:268,199,200,38,delegate{
