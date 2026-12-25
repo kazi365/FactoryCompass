@@ -132,7 +132,9 @@ public static partial class ChainTests {
                     partial+=feed.Key+"="+SupplyNumber(ratio);
                     peak=Math.Max(peak,CheckMass(sc,limited,.6));
                     if(Math.Abs(ratio-.6)>1e-5||limited.Starved.Count==0) {
-                        limited=q.ForecastSupply(model.Chain,result.Equipment,supply,null,LongRun);
+                        // Slow arms on a shared feed empty a buffer in bursts
+                        // up to two hours apart. Average three hours of them.
+                        limited=q.ForecastSupply(model.Chain,result.Equipment,supply,null,LongRun,false,LongRun/2);
                         lateRuns++;
                         ratio=limited.Rate[id]/sc.Rate;
                         partial+="->"+SupplyNumber(ratio);
@@ -148,9 +150,9 @@ public static partial class ChainTests {
 
                     worst=Math.Max(worst,ratio);
                     tests++;runs++;
-                    // The last ten minutes can drain previously filled buffers.
-                    // Allow at most one item and 0.1 percentage point in that
-                    // window. The cumulative budget remains strict for all runs.
+                    // The last window can still drain previously filled buffers.
+                    // Allow at most 0.1 percentage point, and one item in ten
+                    // minutes. The cumulative budget remains strict for all runs.
                     double tolerance=limited.Seconds==LongRun?Math.Min(.001,1.0/(10*sc.Rate)):1e-5;
                     if(Math.Abs(ratio-.6)>tolerance||limited.Starved.Count==0)
                         bad.Add(feed.Key+":"+SupplyNumber(ratio)+"#"+limited.Starved.Count);
