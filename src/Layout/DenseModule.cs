@@ -190,7 +190,7 @@ namespace FactoryCompass {
                 }
                 int goods=(sides==1?lanes:n[0])+(lateral?1:0)+(coat?1:0);
                 int towers=Math.Max((west+11)/12,(goods+slots-1)/slots);
-                double wide=columns*pitch+(kind==1?columns/4:kind==5?columns:kind==0?0:columns/2)+2;
+                double wide=columns*pitch+(kind==1?columns/4:kind==0?0:columns/2)+2;
                 foreach(int ports in sides==1?new[]{west}:new[]{west,east})wide+=8+Math.Min(5,ports*.5);
                 double tall=Math.Max(high+rows*(kind==2||kind==4?5:3),(towers-1)*gap+5);
                 if(coat){
@@ -296,7 +296,7 @@ namespace FactoryCompass {
             bool lateral=kind==2&&lanes.Count==7;
             int shift=0;
             var sets=DenseSplit(lateral?lanes.Where(l=>!l.Out).ToList():lanes,lateral?3:form.Split,s.Applies(f)&&form.Sides==2);
-            int[] gapAt={0,4,2,2,2,2},gapWide={0,1,1,1,1,2};
+            int[] gapAt={0,4,2,2,2,2},gapWide={0,1,1,1,1,1};
             // Two laboratories face one belt between them, and stand back to
             // back with the next pair.
             Func<int,int,int> column=(row,c)=>lateral?c/2*11+c%2*6:

@@ -270,7 +270,14 @@ namespace FactoryCompass {
                 bool turn=turnedBody!=null && turnedBody(b);
                 int px=BodyPadding(b,!turn),py=BodyPadding(b,turn);
                 if(id==generator){px=reserveX;py=reserveY;}
-                for(int i=x-px;i<=x+px;i++)for(int j=y-py;j<=y+py;j++)floor.Add(GridKey(i,j));
+                int west=x-px,east=x+px,south=y-py,north=y+py;
+                if(id==GameIds.Refinery){
+                    // Its body ends 3.3 m in front of the middle and 3.9 m
+                    // behind it. The third cell in front takes a power tower.
+                    int face=((int)Math.Round(b.yaw/90)+4)%4;
+                    if(face==0)north--;else if(face==1)east--;else if(face==2)south++;else west++;
+                }
+                for(int i=west;i<=east;i++)for(int j=south;j<=north;j++)floor.Add(GridKey(i,j));
                 if(scale.Zone){
                     // Cells get narrow towards the pole. Keep the post of a
                     // power tower clear of the real body there.
