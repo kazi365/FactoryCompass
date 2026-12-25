@@ -230,7 +230,10 @@ namespace FactoryCompass {
             if(Workers.Helpers>0&&moduleChecks.Count>1){
                 var queue=moduleChecks.Distinct().OrderByDescending(p=>p.Pick.Parts).ToArray();
                 var caps=queue.Select(share).ToArray();
-                var found=Workers.Map(queue.Length,i=>measure(queue[i],caps[i]));
+                var found=Workers.Map(queue.Length,i=>{
+                    if(cancel!=null&&cancel())throw new OperationCanceledException();
+                    return measure(queue[i],caps[i]);
+                });
                 for(int i=0;i<queue.Length;i++)
                     ahead[queue[i]]=new KeyValuePair<Dictionary<int,double>,FlowResult>(caps[i],found[i]);
             }
