@@ -24,7 +24,7 @@ namespace FactoryCompass {
         internal bool AutoStationStack=false,SizeModulePorts;
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
-        internal bool MixedBelts,ShortDock,PlanMissingTrunks;
+        internal bool MixedBelts,ShortDock,PlanMissingTrunks,SharedWarpers;
         // Goods made on a sheet stay on its belts. Towers then only carry what
         // comes from outside and the product.
         public bool Closed;

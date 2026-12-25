@@ -15,6 +15,12 @@ public static partial class Scene {
         return new Box{X=Math.Round(c.x,2),Y=Math.Round(c.y,2),W=turned?s.y:s.x,H=turned?s.x:s.y};
     }
     static readonly JsonSerializerOptions Plain=new(){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
+    // A sheet that fetches warpers must bring them to each of its interstellar towers, by a slot or by a belt.
+    static string Unwarped(List<StationComponent> towers){
+        if(!towers.Any(s=>s.isStellar&&s.storage.Any(q=>q.itemId==1210&&q.localLogic==ELogisticStorage.Demand)))return null;
+        int dry=towers.Count(s=>s.isStellar&&s.warperCount<2&&s.storage.Any(q=>q.itemId>0&&q.itemId!=1210&&q.remoteLogic!=ELogisticStorage.None));
+        return dry>0?$"{dry} 座星际塔没拿到翘曲器":null;
+    }
     static void Save(string file,object o)=>File.WriteAllText(file,JsonSerializer.Serialize(o,Plain));
 
     // only compiles and loads the tables
@@ -78,7 +84,7 @@ public static partial class Scene {
             if(w.T%4==0)foreach(var s in towers)for(int k=0;k<s.storage.Length;k++){ref var q=ref s.storage[k];if(q.itemId==0)continue;
                 if(q.itemId==1120){if(q.localLogic==ELogisticStorage.Demand&&q.count<12){q.count+=24;Add(fed,1120,24);}else if(q.localLogic!=ELogisticStorage.Demand&&q.count>=q.max*9/10){Add(taken,1120,q.count-q.max/2);q.count=q.max/2;}}
                 else if(!makes.Contains(q.itemId)){if(q.count<q.max/2){Add(fed,q.itemId,q.max-q.count);q.count=q.max;}}
-                else if(!uses.Contains(q.itemId)&&q.count>q.max/2){Add(taken,q.itemId,q.count);q.count=0;q.inc=0;}}
+                else if(!uses.Contains(q.itemId)&&q.localLogic!=ELogisticStorage.Demand&&q.count>q.max/2){Add(taken,q.itemId,q.count);q.count=0;q.inc=0;}}
             foreach(var m in w.In){byte pile=(byte)(m.rate>1800?4:1);if(w.F.cargoTraffic.TryInsertItemAtHead(m.belt,m.item,pile,0))Add(fed,m.item,pile);}
             foreach(var m in w.Out){int got=w.F.cargoTraffic.TryPickItemAtRear(m.belt,0,null,out byte pile,out byte _);if(got>0)Add(taken,got,pile);}
             w.Step();if(begun<0&&w.Made[product]>0)begun=w.T/60.0;
@@ -115,12 +121,12 @@ public static partial class Scene {
         int back=Math.Min(shares.Count-1,last*2);object[] Flow(List<Dictionary<int,long>> at)=>at.Count<2?new object[0]:at[^1].Select(p=>new object[]{Name(p.Key),Math.Round((p.Value-at[^(back+1)].GetValueOrDefault(p.Key))/(back/2.0),1)}).ToArray();
         long Mean(int k,int i)=>shares.Count==0?0:(long)shares.Skip(shares.Count-Math.Max(1,back)).Average(x=>x[k][i]);
         // A line that reaches its goal in the end may still have kept the player waiting: ten minutes for the first product, five for a pause.
-        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>Math.Max(5,3/goal)?$"中途停产 {pause:0} 分钟":Verdict.Dip(rate,goal)??(whole?Verdict.Sagged(rate,goal):null)??guests?.Wrong(towers)??Verdict.Lost(steady,received,last);
+        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>Math.Max(5,3/goal)?$"中途停产 {pause:0} 分钟":Verdict.Dip(rate,goal)??(whole?Verdict.Sagged(rate,goal):null)??guests?.Wrong(towers)??Unwarped(towers)??Verdict.Lost(steady,received,last);
         Save(Path.Combine(to,"result.json"),new{ok=goal<=0||Verdict.Kept(steady,goal)&&slow==null,slow,pause,product,name=Name(product),goal,steady=Math.Round(steady,goal<10?2:1),received=Math.Round(received,goal<10?2:1),over=last,stop,minutes=w.T/3600.0,first=Math.Round(begun),reach=rate.FindIndex(r=>r>=goal*.95)+1,
             parts,sheets=files.Length,towers=towers.Count,machines=boxes.Sum(b=>b.Ids.Count),mw=Math.Round(power,1),lowPower=Math.Round(lowPower/Math.Max(1,towers.Count*(w.T/60.0))*100,2),ms=Math.Round(t.ElapsedMilliseconds/(double)w.T,3),seconds=Math.Round(t.ElapsedMilliseconds/1000.0,1),
             rate,fed=Flow(fedAt),taken=Flow(takenAt),
             // per tower: what it may charge, what it drew over the last minutes (both MW), and how many seconds it had no power to send a drone
-            charge=towers.Select((s,i)=>new object[]{Math.Round(w.F.powerSystem.consumerPool[s.pcId].workEnergyPerTick*60/1e6,1),drawAt.Count==0?0:Math.Round(drawAt.Skip(drawAt.Count-Math.Max(1,back)).Average(x=>x[i]),2),dry[i]}),
+            warpers=towers.Where(s=>s.isStellar).Select(s=>s.warperCount),charge=towers.Select((s,i)=>new object[]{Math.Round(w.F.powerSystem.consumerPool[s.pcId].workEnergyPerTick*60/1e6,1),drawAt.Count==0?0:Math.Round(drawAt.Skip(drawAt.Count-Math.Max(1,back)).Average(x=>x[i]),2),dry[i]}),
             worst=kinds.Select((r,k)=>(r,on:Mean(k,0),lack:Mean(k,1),full:Mean(k,2))).OrderByDescending(p=>p.lack).Take(5).Select(p=>new object[]{LDB.recipes.Select(p.r).name,p.on,p.lack,p.full})});
         if(trips!=null)File.WriteAllLines(Path.Combine(to,"trips.tsv"),trips.OrderByDescending(p=>p.Value.n).Select(p=>$"{p.Key.from}\t{p.Key.to}\t{p.Key.item}\t{Name(p.Key.item)}\t{p.Value.n/(w.T/3600.0):0.0}\t{p.Value.load/(double)p.Value.n:0.0}\t{p.Value.empty/(w.T/3600.0):0.0}\t{p.Value.metres:0}"));
         if(ledger!=null)File.WriteAllLines(Path.Combine(to,"ledger.tsv"),ledger);

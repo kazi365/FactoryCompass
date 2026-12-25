@@ -20,6 +20,8 @@ namespace FactoryCompass {
             internal readonly int[] Item=new int[5],Near=new int[5],Far=new int[5];
             internal readonly double[] Rate=new double[5];
             internal int Drones,Ships,Warpers;
+            // A belt brings the warpers from the next tower.
+            internal bool Piped;
         }
         internal sealed class Depot {
             internal Spot At;
@@ -148,6 +150,7 @@ namespace FactoryCompass {
                 bool output;int other,slot;
                 Factory.ReadObjectConn(-id,port,out output,out other,out slot);
                 int bin=set[193+4*port]-1;
+                if(other!=0&&t.Stellar&&bin==Layout.WarperStore-1&&set[192+4*port]==2)t.Piped=true;
                 if(other==0||bin<0||bin>4)continue;
                 double rate=Label(other);
                 if(batch&&rates!=null&&!output&&!rates.TryGetValue(t.Item[bin],out rate))rate=0;
@@ -188,7 +191,7 @@ namespace FactoryCompass {
                 t.Ships=!sails||research.ShipCarry<=0?0:far<=0?1:
                     1+(int)Math.Ceiling(far/60*TowerEstimate.RoundTrip(research,10)/research.ShipCarry);
                 // A slot for warpers fills the tower by itself.
-                t.Warpers=research.WarpDrive&&t.Ships>0&&Array.IndexOf(t.Item,Warper)<0?10*t.Ships:0;
+                t.Warpers=research.WarpDrive&&t.Ships>0&&!t.Piped&&Array.IndexOf(t.Item,Warper)<0?10*t.Ships:0;
             }
             // One end of a delivery needs the bots. The plan's own boxes send,
             // goods from outside are fetched.

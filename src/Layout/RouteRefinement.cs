@@ -172,7 +172,7 @@ namespace FactoryCompass
         {
             routePass=pass;
             replay=true;compactGrid=compact;denseGrid=dense;
-            shelfMode=s.Shelves;west=s.WestBank;tight=s.TightShelves;
+            shelfMode=s.Shelves;west=s.WestBank;pipedWarpers=s.SharedWarpers;tight=s.TightShelves;
             narrowCoating=s.NarrowCoating;exitMode=s.Outlet;
         }
 
@@ -180,7 +180,7 @@ namespace FactoryCompass
         {
             var stock=setup.Fresh();
             if(replay){
-                stock.WestBank=west;stock.TightShelves=tight;stock.Shelves=shelfMode;
+                stock.WestBank=west;stock.SharedWarpers=pipedWarpers;stock.TightShelves=tight;stock.Shelves=shelfMode;
                 stock.NarrowCoating=narrowCoating;stock.Outlet=exitMode;
             }
             return stock;
@@ -193,14 +193,15 @@ namespace FactoryCompass
 
         internal bool DominantLayout(ChainSheets next)
         {
-            if(next==null || next==this || next.Area>Area || next.Parts>Parts || next.LargestPage>LargestPage ||
+            if(next==null || next==this || next.Area>Area || next.Parts>Parts+WarperBelt(next) || next.LargestPage>LargestPage+WarperBelt(next) ||
                 next.Layouts.Pages.Count>Layouts.Pages.Count || next.Missing>Missing ||
                 next.Docks>Docks || next.Power>Power+1e-9 || next.Constraints.Count>Constraints.Count ||
                 (Coaters>0 && next.Coaters==0) || next.TransportBound<.999999 ||
                 next.NetInlets.Count!=NetInlets.Count || NetInlets.Any(p=>!next.NetInlets.ContainsKey(p.Key) ||
                     Math.Abs(p.Value-next.NetInlets[p.Key])>1e-7) ||
-                next.TotalMW>TotalMW+1e-9 || BeltPieces(next)>BeltPieces(this))return false;
+                next.TotalMW>TotalMW+1e-9 || BeltPieces(next)>BeltPieces(this)+WarperBelt(next))return false;
             int high=RaisedBelts(next),old=RaisedBelts(this);
+            if(WarperBelt(next)>0)old=Math.Max(old,Math.Min(high,old+8));
             return high<=old && (next.Area<Area || next.Parts<Parts || high<old ||
                 next.Layouts.Pages.Count<Layouts.Pages.Count || next.Docks<Docks);
         }

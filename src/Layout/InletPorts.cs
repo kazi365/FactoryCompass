@@ -4,7 +4,8 @@ using System.Linq;
 using System.IO;
 
 namespace FactoryCompass {
-    internal enum InletKind { Auto, Belt, Box, Station }
+    // A station is whichever tower suits the sheet, the last two are one kind.
+    internal enum InletKind { Auto, Belt, Box, Station, Planet, Star }
 
     // Map contains explicit choices only. Mode zero retains the per-page default.
     internal sealed class InletPolicy {
@@ -12,13 +13,35 @@ namespace FactoryCompass {
         internal readonly int Distance;
         internal InletPolicy(IDictionary<int,int> choices,int distance){
             Choices=new Dictionary<int,int>(choices);
-            if(Choices.Any(p=>p.Key<=0 || p.Value<1 || p.Value>3) || distance<1 || distance>650)
+            if(Choices.Any(p=>p.Key<=0 || p.Value<1 || p.Value>MostKinds) || distance<1 || distance>650)
                 throw new InvalidOperationException("进料方式或配送距离无效");
             Distance=distance;
         }
+        internal const int MostKinds=5;
+        // How the goods come in. Which tower brings them is up to Tower().
         internal InletKind Get(int item){
             int k;
-            return Choices.TryGetValue(item,out k)?(InletKind)k:InletKind.Auto;
+            return !Choices.TryGetValue(item,out k)?InletKind.Auto:k>3?InletKind.Station:(InletKind)k;
+        }
+        // The one tower that may bring these goods, or 0.
+        internal static int Tower(Stock s,int item){
+            int k;
+            if(s.Inlets==null||!s.Inlets.Choices.TryGetValue(item,out k)||s.TransferGoods!=null&&s.TransferGoods.Contains(item))return 0;
+            return k==(int)InletKind.Planet?GameIds.PLS:k==(int)InletKind.Star?GameIds.ILS:0;
+        }
+        // Takes the tower that all of the goods agree on. False when two kinds
+        // are asked for, or another than the one that stands there already.
+        internal static bool Agree(Stock s,IEnumerable<int> goods){
+            var asked=goods.Select(id=>Tower(s,id)).Where(id=>id>0).Distinct().ToArray();
+            if(asked.Length==0)return true;
+            if(asked.Length>1)return false;
+            UseTower(s,asked[0]);
+            return true;
+        }
+        internal static void UseTower(Stock s,int tower){
+            if(!s.Unlocked(tower))throw new InvalidOperationException("未解锁"+s.Name(tower));
+            s.Dock=tower==GameIds.PLS?1:2;
+            s.DockWarper=s.Dock==2&&(s.DockWarper||s.Facilities!=null&&s.Facilities.WarpDrive&&s.Unlocked(GameIds.SpaceWarper));
         }
         internal static InletKind Kind(Stock s,int item){
             if(s.TransferGoods!=null && s.TransferGoods.Contains(item))return InletKind.Station;
@@ -45,7 +68,7 @@ namespace FactoryCompass {
             catch(InvalidDataException){return false;}
         }
         internal static string Name(InletKind k){
-            return k==InletKind.Box?"配送箱":k==InletKind.Station?"物流塔":k==InletKind.Belt?"传送带":"自动";
+            return k==InletKind.Box?"配送箱":k==InletKind.Station?"物流塔":k==InletKind.Planet?"行星塔":k==InletKind.Star?"星际塔":k==InletKind.Belt?"传送带":"自动";
         }
         internal static bool ExternalBox(BlueprintBuilding b){
             return b.itemId==GameIds.Dispenser && b.parameters!=null && b.parameters.Length>3 &&
@@ -164,16 +187,29 @@ namespace FactoryCompass {
             if(towers.Count==0&&boxes.Count==0&&!one.TowerOut&&!cut)return;
             // Pages with ordinary tower ports only still use the original
             // bank and all its direct connectors, including inter-page goods.
-            if(s.Dock!=0 && s.DockSide==0 && direct.Count==0 && boxes.Count==0 && !cut){
+            var asked=towers.Select(b=>InletPolicy.Tower(s,b.parameters[0])).ToArray();
+            bool plain=asked.All(id=>id==0||id==(s.Dock==1?GameIds.PLS:GameIds.ILS));
+            if(s.Dock!=0 && s.DockSide==0 && direct.Count==0 && boxes.Count==0 && !cut && plain){
                 TowerPorts();return;
             }
             int savedDock=s.Dock;
+            bool savedWarper=s.DockWarper;
             try{
-            if(s.Dock==0 && towers.Count>0)s.Dock=s.Unlocked(GameIds.PLS)?1:2;
+            // Goods without a wish of their own go where the others go.
+            if(s.Dock==0 && towers.Count>0){
+                int most=asked.FirstOrDefault(id=>id>0);
+                if(most>0)InletPolicy.UseTower(s,most);
+                else s.Dock=s.Unlocked(GameIds.PLS)?1:2;
+            }
             if((one.TowerIn||one.TowerOut)&&!s.Unlocked(s.Dock==1?GameIds.PLS:GameIds.ILS))
                 throw new InvalidOperationException("未解锁所需物流塔");
             var targets=towers.Concat(one.TowerOut?exits.Where(p=>!open(p.Value)).Select(p=>parts[p.Key]):Enumerable.Empty<BlueprintBuilding>())
                 .OrderBy(b=>b.localOffset_y).ThenBy(b=>b.index).ToList();
+            // Towers of one kind stand together in the bank.
+            int main=s.Dock==1?GameIds.PLS:GameIds.ILS;
+            Func<int,bool,int> towerOf=(id,exit)=>{int own=exit?0:InletPolicy.Tower(s,id);return own>0?own:main;};
+            bool two=targets.Select(b=>towerOf(exits.ContainsKey(b.index)?exits[b.index]:b.parameters[0],exits.ContainsKey(b.index))).Distinct().Count()>1;
+            if(two)targets=targets.OrderBy(b=>towerOf(b.parameters[0],exits.ContainsKey(b.index))).ToList();
             int x0=(int)Math.Floor(parts.Min(b=>b.localOffset_x));
             int x1=(int)Math.Ceiling(parts.Max(b=>b.localOffset_x));
             int y0=(int)Math.Floor(parts.Min(b=>b.localOffset_y));
@@ -200,7 +236,8 @@ namespace FactoryCompass {
                 s.WestBank=true;
                 try{
                     var ordered=lanes.ToArray();
-                    Mount(ordered,PackTowers(ordered),left,-1);
+                    if(two)MountBoth(ordered,lane=>towerOf(lane.Material,lane.Return),left);
+                    else Mount(ordered,PackTowers(ordered),left,-1);
                 }finally{s.WestBank=west;}
             }
             // Each footprint includes the demand storage, the stacked
@@ -283,7 +320,21 @@ namespace FactoryCompass {
                     first.parameters=end.parameters;end.parameters=NoParameters;
                 }
             }
-            }finally{s.Dock=savedDock;}
+            }finally{s.Dock=savedDock;s.DockWarper=savedWarper;}
+        }
+        // The kind of each tower of a bank with both kinds.
+        int[] mixedDocks;
+        void MountBoth(TowerLane[] lanes,Func<TowerLane,int> kind,int edge){
+            int dock=s.Dock;bool warper=s.DockWarper;
+            var packs=new List<List<TowerLane>>();
+            var docks=new List<int>();
+            foreach(var group in lanes.GroupBy(kind)){
+                InletPolicy.UseTower(s,group.Key);
+                foreach(var pack in PackTowers(group.ToArray())){packs.Add(pack);docks.Add(group.Key);}
+            }
+            mixedDocks=docks.ToArray();
+            try{Mount(lanes,packs,edge,-1);}
+            finally{mixedDocks=null;s.Dock=dock;s.DockWarper=warper;}
         }
     }
 
@@ -313,6 +364,13 @@ namespace FactoryCompass {
                         throw new InvalidOperationException(s.Name(pair.Key)+" 无法按指定方式进料，请调整入口");
                     actual[pair.Key]=pair.Value;
                 }
+            }
+            foreach(var bp in Layouts.Pages)foreach(var b in bp.buildings){
+                if(b.inputObj==null||!Layout.Tower(b.inputObj.itemId)||b.parameters==null||b.parameters.Length<2||
+                    !NetInlets.ContainsKey(b.parameters[0]))continue;
+                int tower=InletPolicy.Tower(s,b.parameters[0]);
+                if(tower>0&&tower!=b.inputObj.itemId)
+                    throw new InvalidOperationException(s.Name(b.parameters[0])+" 无法用"+s.Name(tower)+"进料，请调整入口");
             }
             foreach(var id in NetInlets.Keys)
                 if(!actual.ContainsKey(id))throw new InvalidOperationException(s.Name(id)+" 缺少实际进料口");

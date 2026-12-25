@@ -63,7 +63,7 @@ namespace FactoryCompass
                     if(next.Modular)
                         next=next.RefineModules(m,stop,ref used,samples,ChainSheets.ModulePass.SmallPages);
                     else
-                        next=next.CloseRowGaps(m,equipment,stop,ref used);
+                        next=next.CloseRowGaps(m,equipment,stop,ref used).ShareWarpers(m,equipment,stop,ref used);
                     bool tighter=q.DominantLayout(next) && CanPublish(m,next,stock) && next.Raw<=q.Raw+1e-9;
                     if(!roomSavers.Contains(q)){
                         var saver=(tighter?next:q).RoomSaver(m,equipment,stop,ref used);

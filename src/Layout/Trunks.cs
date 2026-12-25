@@ -18,7 +18,7 @@ namespace FactoryCompass
             Discharge.Clear();
             SideOutlets.Clear();
             foreach (var tail in bp.buildings.Where(b => Stock.Belts.Contains(b.itemId) &&
-                (b.outputObj == null || Layout.Tower(b.outputObj.itemId)) &&
+                (b.outputObj == null || Layout.Tower(b.outputObj.itemId)) && !Layout.WarperPort(b) &&
                 b.parameters != null &&
                 b.parameters.Length > 0 &&
                 b.parameters[0] > 0))

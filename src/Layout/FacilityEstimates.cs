@@ -85,6 +85,9 @@ namespace FactoryCompass {
                 if(a[j+2]!=0&&Item==GameIds.ILS)remote=true;
                 if(a[j]==GameIds.SpaceWarper)reserved=true;
             }
+            // Or a belt brings them from the next tower.
+            for(int port=0;port<12&&193+4*port<a.Length;port++)
+                if(a[192+4*port]==2&&a[193+4*port]==Layout.WarperStore)reserved=true;
             MissingWarper=remote&&!reserved;
         }
         internal void Port(BlueprintBuilding t,BlueprintBuilding b,bool leaving,double rate,int layers){

@@ -28,7 +28,7 @@ namespace FactoryCompass {
             Schedule();
         }
         static string PortShort(InletKind kind){
-            return kind==InletKind.Box?"箱":kind==InletKind.Station?"塔":kind==InletKind.Belt?"带":"自动";
+            return kind==InletKind.Box?"箱":kind==InletKind.Station?"塔":kind==InletKind.Planet?"行星":kind==InletKind.Star?"星际":kind==InletKind.Belt?"带":"自动";
         }
         InletKind RequestedPort(int id){
             int kind;
@@ -45,13 +45,16 @@ namespace FactoryCompass {
                 World.Item(GameIds.Dispenser)&&World.Item(GameIds.LogisticsBot);
         }
         void CyclePort(int id){
-            InletKind next=(InletKind)(((int)RequestedPort(id)+1)%4);
+            InletKind next=(InletKind)(((int)RequestedPort(id)+1)%(InletPolicy.MostKinds+1));
             if(next==InletKind.Box&&!CanUseBoxes()){
                 Alert("配送箱尚未解锁，跳过此项");next=InletKind.Station;
             }
             if(next==InletKind.Station&&!World.Item(GameIds.PLS)&&!World.Item(GameIds.ILS)){
                 Alert("物流塔尚未解锁，恢复自动");next=InletKind.Auto;
             }
+            // Locked towers are passed over: "塔" already takes the other one.
+            if(next==InletKind.Planet&&!World.Item(GameIds.PLS))next=InletKind.Star;
+            if(next==InletKind.Star&&!World.Item(GameIds.ILS))next=InletKind.Auto;
             EditPorts(delegate{
                 if(lineUi.BeltOnly){
                     foreach(var item in lineUi.InletRates.Keys)lineUi.Ports[item]=(int)InletKind.Belt;
@@ -141,7 +144,7 @@ namespace FactoryCompass {
                 }));
                 return menu;
             },0,330);
-            HintOn(selector,"也可以点材料旁的按钮，单独选传送带、配送箱或物流塔。配送箱只能送同星的货。");
+            HintOn(selector,"也可以点材料旁的按钮，单独选传送带、配送箱、行星塔或星际塔。配送箱只能送同星的货。");
         }
 
         bool CanSelectSource(int id){
@@ -265,7 +268,7 @@ namespace FactoryCompass {
                     BoxSupply flight;
                     string tip=via==InletKind.Box&&HasLayout&&lineUi.Displayed.Pick.BoxSupplies.TryGetValue(id,out flight)
                         ?"，"+(lineUi.SenderDispatch?"运输机放在图外供货端":"每箱放 "+flight.Count+" 架运输机")+"，单程约 "+lineUi.DeliveryMetres+" 米":"";
-                    HintOn(button,"怎么送进来："+InletPolicy.Name(via)+tip+"    ·    点击依次换成传送带、配送箱、物流塔");
+                    HintOn(button,"怎么送进来："+InletPolicy.Name(via)+tip+"    ·    点击依次换成传送带、配送箱、物流塔、行星塔、星际塔");
                 };
                 chips.Add(chip);
             }

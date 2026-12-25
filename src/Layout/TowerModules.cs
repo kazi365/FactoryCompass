@@ -458,6 +458,8 @@ namespace FactoryCompass {
             HashSet<int> external;
             local.Rates=ModuleRates(group,banks,out external);
             if(StaysInside(plan,s,group,external)){local.Dock=1;local.DockWarper=false;}
+            // A page whose goods agree on a tower stands on that one.
+            if(!belts)InletPolicy.Agree(local,external);
             local.SizeModulePorts=!belts && s.AutoStationStack && s.StationStack>1 &&
                 (plan.ModuleTargets!=null || LocalBuffers(s));
             if(!belts&&group.Length>1){
@@ -881,7 +883,7 @@ namespace FactoryCompass {
         // the icon item. The connected supply ports identify external outputs.
         internal static HashSet<int> ModuleOutputs(BlueprintData bp){
             return new HashSet<int>(bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId)&&
-                b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)&&b.parameters!=null&&b.parameters.Length>0)
+                b.outputObj!=null&&Layout.Tower(b.outputObj.itemId)&&!Layout.WarperPort(b)&&b.parameters!=null&&b.parameters.Length>0)
                 .Select(b=>b.parameters[0]));
         }
 

@@ -144,6 +144,7 @@ LONG_ORDERS = [
     # ask for these goods and must get none
     order('purple-1000-closed', 6004, 1000, True, minutes=30, whole=True, note='半成品不进塔，旁边有塔抢料', more={'FC_DOCK': '1', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}),
     order('purple-500-closed-star', 6004, 500, True, minutes=30, whole=True, copies=2, note='星际塔，半成品不进塔，同图两份', more={'FC_DOCK': '2', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}),
+    order('purple-60-closed-star', 6004, 60, True, minutes=40, whole=True, note='两座星际塔共用翘曲器，半成品不进塔，水走传送带', more={'FC_DOCK': '2', 'FC_CLOSED': '1', 'FC_IN': '1000:1', 'SIM_GUEST': '1'}),
     order('yellow-1000-closed-belt', 6003, 1000, True, note='全部传送带', more={'FC_BELT': '1', 'FC_CLOSED': '1'}),
     # too long for one block of rows: cut into sections that hand on by belt
     order('green-60-closed', 6005, 60, True, minutes=40, whole=True, both=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),

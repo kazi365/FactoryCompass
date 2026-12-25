@@ -75,7 +75,10 @@ namespace FactoryCompass {
         const string Ranged="FC15|";
         // Older versions would draw this one with intermediates in the towers.
         const string Sealed="FC16|";
-        public string Encode(){return Closed&&Factory?Sealed+Sited():Sited();}
+        // Older versions know one kind of tower for single goods only.
+        const string Towers="FC17|";
+        public string Encode(){return Factory&&Ports.Values.Any(v=>v>3)?Towers+Enclosed():Enclosed();}
+        string Enclosed(){return Closed&&Factory?Sealed+Sited():Sited();}
         string Sited(){
             if(SiteRange.Is(Zone))return Ranged+SiteRange.Low(Zone)+"-"+SiteRange.High(Zone)+"|"+Body();
             return Zone>0?Placed+Zone+"|"+Body():Body();
@@ -126,11 +129,17 @@ namespace FactoryCompass {
             return new HashSet<int>(raw.Split(new[]{','},StringSplitOptions.RemoveEmptyEntries).Select(t=>Number(t,1,65535)));
         }
         public static PlanSpec Parse(string raw){
+            if(raw==null||!raw.StartsWith(Towers,StringComparison.Ordinal))return Parse(raw,3);
+            var plan=Parse(raw.Substring(Towers.Length),5);
+            if(!plan.Factory||!plan.Ports.Values.Any(v=>v>3))throw new InvalidDataException("无法识别这版规划配置");
+            return plan;
+        }
+        static PlanSpec Parse(string raw,int kinds){
             if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
             if(raw.StartsWith(Sealed,StringComparison.Ordinal)){
                 string rest=raw.Substring(Sealed.Length);
                 if(rest.StartsWith(Sealed,StringComparison.Ordinal))throw new InvalidDataException("无法识别这版规划配置");
-                var plan=Parse(rest);
+                var plan=Parse(rest,kinds);
                 if(!plan.Factory)throw new InvalidDataException("无法识别这版规划配置");
                 plan.Closed=true;return plan;
             }
@@ -138,7 +147,7 @@ namespace FactoryCompass {
                 int end=raw.IndexOf('|',Placed.Length);
                 if(end<0||string.CompareOrdinal(raw,end+1,Sealed,0,Sealed.Length)==0||string.CompareOrdinal(raw,end+1,Placed,0,Placed.Length)==0||string.CompareOrdinal(raw,end+1,Ranged,0,Ranged.Length)==0)throw new InvalidDataException("无法识别这版规划配置");
                 int zone=Number(raw.Substring(Placed.Length,end-Placed.Length),1,9);
-                var plan=Parse(raw.Substring(end+1));
+                var plan=Parse(raw.Substring(end+1),kinds);
                 plan.Zone=zone;return plan;
             }
             if(raw.StartsWith(Ranged,StringComparison.Ordinal)){
@@ -148,7 +157,7 @@ namespace FactoryCompass {
                     raw.Substring(end+1).StartsWith(Ranged,StringComparison.Ordinal))throw new InvalidDataException("无法识别这版规划配置");
                 int low=Number(ends[0],0,89),high=Number(ends[1],1,90);
                 if(low>=high)throw new InvalidDataException("纬度范围有误");
-                var plan=Parse(raw.Substring(end+1));
+                var plan=Parse(raw.Substring(end+1),kinds);
                 plan.Zone=SiteRange.Code(low,high);return plan;
             }
             var t=raw.Split('|');
@@ -191,7 +200,7 @@ namespace FactoryCompass {
                         p.Matrix=true;
                     }
                     if(!p.Factory||!v12&&t[46].Length==0)throw new InvalidDataException("产线进料配置有误");
-                    p.Ports=Pairs(t[46],3);
+                    p.Ports=Pairs(t[46],kinds);
                     p.DeliveryMetres=Number(t[47],1,650);
                     p.SenderDispatch=Number(t[48],0,1)==1;
                 }else if(v10){

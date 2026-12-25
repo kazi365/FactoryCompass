@@ -405,6 +405,8 @@ namespace FactoryCompass {
                 if(t==null||!Layout.Tower(t.itemId))continue;
                 int port=demand?belt.inputFromSlot:belt.outputToSlot;
                 int slot=t.parameters[193+4*port];
+                // Warpers that one tower passes on to the next.
+                if(Layout.WarperPort(belt)||demand&&t.parameters[6*(slot-1)]==GameIds.SpaceWarper&&PlantBalance.At(page.Pick.NetInlets,GameIds.SpaceWarper)<=0)continue;
                 ports.Add(new ModulePort{Tower=towers.IndexOf(t)+1,Slot=slot,Port=port+1,
                     Item=t.parameters[6*(slot-1)],Demand=demand,
                     Rate=belt.parameters.Length>1?Math.Max(1,belt.parameters[1]):1});

@@ -157,11 +157,14 @@ namespace FactoryCompass {
                     if(!Stock.Belts.Contains(b.itemId)||port<0||port>11||!ports.Add(port))
                         throw new InvalidDataException("物流塔带口冲突");
                     int slot=settings[193+4*port]-1,mode=feed?2:1;
-                    if(slot<0||slot>=slots||settings[192+4*port]!=(feed?1:2)||
+                    if(WarperPort(b)){
+                        if(settings[192+4*port]!=2||b.parameters==null||b.parameters.Length<1||b.parameters[0]!=GameIds.SpaceWarper)
+                            throw new InvalidDataException("翘曲器带口不符");
+                    }else if(slot<0||slot>=slots||settings[192+4*port]!=(feed?1:2)||
                        b.parameters==null||b.parameters.Length<1||b.parameters[0]!=settings[slot*6]||
                        settings[slot*6+1]!=mode&&settings[slot*6+2]!=mode)
                         throw new InvalidDataException("物流塔货槽、物料或供需方向不符");
-                    used.Add(slot);
+                    if(slot<slots)used.Add(slot);
                     for(int i=0;i<turns;i++){double old=dx;dx=-dy;dy=old;}
                     double ex,ey;
                     ExpectedPortOffset(port,out ex,out ey);
@@ -213,6 +216,10 @@ namespace FactoryCompass {
         List<List<TowerLane>> PackTowers(TowerLane[] lanes){
             int maxPorts=s.WestBank?12:6;
             int baseSlots=s.Dock==1?4:(s.DockWarper?4:5);
+            var own=OwnBank(lanes,maxPorts,baseSlots);
+            return mixedDocks==null&&s.SharedWarpers?ShareWarpers(lanes,own.Count)??own:own;
+        }
+        List<List<TowerLane>> OwnBank(TowerLane[] lanes,int maxPorts,int baseSlots){
             if(s.WestBank && (Joint!=null || s.IntegratedMall))
                 return SharedBank(lanes,baseSlots,s.Dock==2 && s.DockWarper);
             var packs=new List<List<TowerLane>>();
@@ -425,7 +432,7 @@ namespace FactoryCompass {
             // A shop stacks its stations from south to north, where a row has
             // the same height at every latitude.
             bool wide=s.WestBank ? !s.Narrow : s.Narrow||s.SiteWidth>0||s.SiteHeight>0&&!bus;
-            int pitch=TowerPitch(s.Dock==2,wide),last=-999;
+            int pitch=TowerPitch(s.Dock==2||mixedDocks!=null,wide),last=-999;
             // One straight connection needs no wrapping corridor. The
             // station still owns its fractional port stub and one full cell.
             int x=edge+side*DockMargin(lanes.Length);
@@ -452,6 +459,7 @@ namespace FactoryCompass {
             }
             int bank=0;
             int orderIndex=0;
+            var banked=new List<BlueprintBuilding>();
             foreach(var pack in packs){
                 int y=Math.Max(last+pitch,pack[pack.Count/2].Target);
                 bool centered=shop&&packs.Count>1;
@@ -459,6 +467,7 @@ namespace FactoryCompass {
                 if(s.WestBank)y=Math.Max(last+pitch,Math.Min(y,firstY+bank*pitch));
                 if(straight.HasValue)y=straight.Value;
                 last=y;
+                if(mixedDocks!=null)InletPolicy.UseTower(s,mixedDocks[bank]);
                 var t=TowerAt(x,y);int[] a=t.parameters;
                 var goods=pack.Select(p=>p.Material).Distinct().ToList();
                 int southCount=pack.Count>=5?1:0;
@@ -506,15 +515,21 @@ namespace FactoryCompass {
                     a[6*ix+3]=s.Dock==1?1000:5000;
                     a[192+4*p.Slot]=demand?1:2;a[193+4*p.Slot]=ix+1;
                 }
-                if(s.Dock==2&&s.DockWarper&&hasRemote&&!goods.Contains(GameIds.SpaceWarper)){
-                    const int warperSlot=4;
-                    a[6*warperSlot]=GameIds.SpaceWarper;
-                    a[6*warperSlot+1]=2;
-                    a[6*warperSlot+2]=0;
-                    a[6*warperSlot+3]=100;
+                banked.Add(t);
+                bool fetches=warperHubs==null?hasRemote:warperHubs[banked.Count-1]==banked.Count-1;
+                if(s.Dock==2&&s.DockWarper&&fetches&&!goods.Contains(GameIds.SpaceWarper)){
+                    a[6*WarperSlot]=GameIds.SpaceWarper;
+                    a[6*WarperSlot+1]=2;
+                    a[6*WarperSlot+2]=0;
+                    a[6*WarperSlot+3]=100;
                 }
             }
-            if(s.WestBank){WestPorts(lanes,edge);return;}
+            if(s.WestBank){
+                WestPorts(lanes,edge);
+                LinkWarpers(banked.ToArray());
+                warperHubs=null;
+                return;
+            }
             int[] turns=null;
             int exit=2;
             if(shop){

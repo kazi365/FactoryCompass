@@ -41,7 +41,7 @@ public static partial class ChainTests {
             if(s.Limit>0)A(copy.buildings.Length<=s.Limit,name+" cap");
             foreach(var port in InletPolicy.Ports(copy)){
                 if(choices==null || !choices.ContainsKey(port.Key)||!entries.ContainsKey(port.Key))continue;
-                A((int)port.Value==choices[port.Key],name+" wrong port "+port.Key);
+                A(port.Value==s.Inlets.Get(port.Key),name+" wrong port "+port.Key);
                 found.Add(port.Key);
             }
             if(dest!="")File.WriteAllText(Path.Combine(dest,name+"-"+(++index)+".txt"),text);
@@ -126,6 +126,15 @@ public static partial class ChainTests {
             CheckInletCase(p,s.Fresh(),1303,6,pins.ToDictionary(x=>x.Key,x=>k),"cpu-"+k,dest,cache);
         var tower=s.Fresh();tower.Dock=2;
         CheckInletCase(p,tower,1303,6,pins,"cpu-ils",dest,cache);
+        // Each of two goods from its own kind of tower, whatever the sheet itself would take.
+        foreach(int dock in new[]{0,1,2}){
+            var both=s.Fresh();both.Dock=dock;
+            var pair=CheckInletCase(p,both,1303,60,new Dictionary<int,int>{{1001,4},{1002,5},{1003,1}},"cpu-both-"+dock,dest,cache);
+            var stands=pair.Layouts.Pages.Single().buildings;
+            foreach(var kind in new[]{new[]{1001,GameIds.PLS},new[]{1002,GameIds.ILS}})
+                A(stands.Any(b=>b.inputObj!=null&&b.inputObj.itemId==kind[1]&&b.parameters[0]==kind[0])&&
+                    !stands.Any(b=>b.inputObj!=null&&Layout.Tower(b.inputObj.itemId)&&b.inputObj.itemId!=kind[1]&&b.parameters!=null&&b.parameters.Length>0&&b.parameters[0]==kind[0]),"tower of "+kind[0]);
+        }
         var spray=s.Fresh();spray.Spray=2;
         CheckInletCase(p,spray,1303,6,new Dictionary<int,int>(pins){{1143,2}},"cpu-spray",dest,cache);
         var back=CheckInletCase(p,s.Fresh(),1303,6,null,"cpu-reset",dest,cache);
@@ -169,6 +178,17 @@ public static partial class ChainTests {
         spec.Orders.Add(1303,1);
         string encoded=spec.Encode();
         A(encoded.StartsWith("FC11|")&&PlanSpec.Parse(encoded).Encode()==encoded,"mixed config");
+        spec.Ports=new Dictionary<int,int>{{1001,4},{1002,5},{1003,3}};
+        string kinds=spec.Encode();
+        A(kinds.StartsWith("FC17|FC11|")&&PlanSpec.Parse(kinds).Encode()==kinds,"kinds of towers");
+        foreach(string invalid in new[]{"FC17|","FC17|"+kinds,"FC17|"+encoded,kinds.Substring(5),"FC16|"+kinds,"FC14|2|"+kinds,kinds.Replace("1002=5","1002=6")}){
+            bool refused=false;
+            try{PlanSpec.Parse(invalid);}catch(InvalidDataException){refused=true;}
+            A(refused,"FC17 accepted "+invalid.Substring(0,Math.Min(20,invalid.Length)));
+        }
+        spec.Closed=true;spec.Zone=2;kinds=spec.Encode();
+        A(kinds.StartsWith("FC17|FC16|FC14|2|FC11|")&&PlanSpec.Parse(kinds).Encode()==kinds,"kinds of towers on a closed line");
+        spec.Closed=false;spec.Zone=0;
         spec.Ports.Clear();spec.SenderDispatch=false;
         A(!spec.Encode().StartsWith("FC11|")&&PlanSpec.Parse(spec.Encode()).Ports.Count==0,"legacy config");
         Console.WriteLine("Inlet checks passed");

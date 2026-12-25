@@ -437,9 +437,13 @@ namespace FactoryCompass {
             var stage=plan.Steps.Single();int depth=stage.Kind==2?Math.Max(1,s.LabDepth):1;
             return stage.Recipe.In.Length==6||(stage.Machines.Count+depth-1)/depth>=DenseMin;
         }
+        static bool OwnTower(Stock s,int id){
+            int tower=InletPolicy.Tower(s,id);
+            return tower==0||tower==(s.Dock==1?GameIds.PLS:GameIds.ILS);
+        }
         static bool DenseReady(Stock s,Need n){
             var f=n.Recipe;
-            return s.Dock>0&&s.DockSide==0&&s.Feed==0&&s.Outlet==0&&InletPolicy.TowerFed(s,f)&&!s.KeepLanes&&!s.KeepOrder&&
+            return s.Dock>0&&s.DockSide==0&&s.Feed==0&&s.Outlet==0&&InletPolicy.TowerFed(s,f)&&f.In.All(id=>OwnTower(s,id))&&!s.KeepLanes&&!s.KeepOrder&&
                 f.Out.Length<=2&&(f.In.Length+f.Out.Length<=6||n.Kind==2&&f.In.Length==6&&f.Out.Length==1);
         }
         // The smallest verified sheet of a few promising shapes.
