@@ -25,6 +25,9 @@ namespace FactoryCompass {
         public int Dock,DockSide,StationStack=1,LoopRecipe,RowPolicy,RowSpan,SiteWidth,SiteHeight;
         public bool Cluster,Reverse,PreferHistory,SelfSpray,Narrow,DockWarper,Fractionate;
         internal bool MixedBelts,ShortDock,PlanMissingTrunks;
+        // Goods made on a sheet stay on its belts. Towers then only carry what
+        // comes from outside and the product.
+        public bool Closed;
         internal bool FoldPorts;
         internal int FoldLinks;
         // Frozen together with the planner snapshot. A null policy is the original solver.

@@ -151,18 +151,18 @@ namespace FactoryCompass {
             desk.Inside.Clear();lineUi.LastSources.Clear();lineUi.Folded.Clear();
             lineUi.CalcGrid=lineUi.CalcRouting=lineUi.CalcOutlet=0;
             lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=lineUi.DockSide=lineUi.DockStack=0;
-            lineUi.LikeHistory=lineUi.ReverseLine=lineUi.WideRoute=false;
+            lineUi.LikeHistory=lineUi.ReverseLine=lineUi.WideRoute=lineUi.ClosedLine=false;
             lineUi.Trades.Clear();
         }
         Action SnapshotLayout(){
             int grid=lineUi.CalcGrid,routing=lineUi.CalcRouting,outlet=lineUi.CalcOutlet;
             int width=lineUi.SiteW,height=lineUi.SiteH,form=lineUi.FormMode,stack=lineUi.DockStack;
-            bool history=lineUi.LikeHistory,reverse=lineUi.ReverseLine,wide=lineUi.WideRoute;
+            bool history=lineUi.LikeHistory,reverse=lineUi.ReverseLine,wide=lineUi.WideRoute,closed=lineUi.ClosedLine;
             var trades=new Dictionary<int,int>(lineUi.Trades);
             return delegate{
                 lineUi.CalcGrid=grid;lineUi.CalcRouting=routing;lineUi.CalcOutlet=outlet;
                 lineUi.SiteW=width;lineUi.SiteH=height;lineUi.FormMode=form;lineUi.DockStack=stack;
-                lineUi.LikeHistory=history;lineUi.ReverseLine=reverse;lineUi.WideRoute=wide;
+                lineUi.LikeHistory=history;lineUi.ReverseLine=reverse;lineUi.WideRoute=wide;lineUi.ClosedLine=closed;
                 foreach(var p in trades)lineUi.Trades[p.Key]=p.Value;
             };
         }

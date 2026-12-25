@@ -50,16 +50,20 @@ public static partial class ChainTests {
         s.AutoSpray=s.Spray==1&&Setting("FC_SPRAY_PICK")=="1";s.SelfSpray=s.Spray>0&&Setting("FC_SPRAY_BOTTLE")=="1";
         // the tower picked for the entries: 1 planetary, 2 interstellar
         int dock;if(int.TryParse(Setting("FC_DOCK"),out dock)){s.Dock=dock;s.DockWarper=dock==2;}
+        // belts only, and goods made on the sheet that never enter a tower
+        if(Setting("FC_BELT")=="1"){var known=s.Unlocked;s.Unlocked=i=>i!=GameIds.PLS&&i!=GameIds.ILS&&known(i);}
+        s.Closed=Setting("FC_CLOSED")=="1";
         // goods with an entry picked by hand, as 1000:1+1005:2 with 1 belt, 2 box, 3 tower
         if(Setting("FC_IN")!=""){
             s.Inlets=new InletPolicy(Setting("FC_IN").Split('+').Select(x=>x.Split(':')).ToDictionary(x=>int.Parse(x[0]),x=>int.Parse(x[1])),30);
             s.CanDeliver=true;s.Carry=100;s.CourierSpeed=24;s.CourierMaxAngle=180;
         }
-        var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};
+        var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Concat(Setting("FC_OUT").Split(new[]{'+'},StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)).Where(x=>x!=id))};
+        if(s.Closed)task.Trace=x=>{if(x.StartsWith("COPIES"))Console.WriteLine(x);};
         AutoPlan.Result best=null;var clock=System.Diagnostics.Stopwatch.StartNew();
         new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>(),null).Run(()=>clock.Elapsed.TotalSeconds>540,(m,x)=>{if(x.Complete)best=x;});
         string took=(clock.ElapsedMilliseconds/1000.0).ToString("0.0",CultureInfo.InvariantCulture);
-        if(best==null||best.Pick==null){Console.WriteLine("PLAN none "+took+" s");return;}
+        if(best==null||best.Pick==null){Console.WriteLine("PLAN none "+took+" s "+(best==null?"":(best.Problem??"").Replace('\n',' ')));return;}
         Directory.CreateDirectory(folder);foreach(var old in Directory.GetFiles(folder,"*.txt"))File.Delete(old);
         var pages=best.Pick.Layouts.Pages;int n=0;
         foreach(var b in pages){
@@ -67,6 +71,9 @@ public static partial class ChainTests {
             File.WriteAllText(path,text);
             SaveRows(path,text,s.Zone??Latitude.Zones(Latitude.Stock)[0]);
         }
+        var made=new HashSet<int>(best.Pick.Units.Keys);made.Remove(id);
+        var towers=pages.SelectMany(b=>b.buildings).Where(b=>b.itemId==GameIds.PLS||b.itemId==GameIds.ILS).ToArray();
+        Console.WriteLine("TOWERS "+towers.Length+" slots with goods made here "+towers.Sum(t=>Enumerable.Range(0,t.itemId==GameIds.PLS?4:5).Count(k=>made.Contains(t.parameters[6*k])))+" copies "+(best.Pick.Modular?best.Pick.LogicalPages.Level.Count:1)+(best.Pick.Modular?" modular":" line")+" steps "+made.Count);
         Console.WriteLine("PLAN "+n+" sheets "+best.Pick.Area+" cells "+best.Pick.Parts+" parts "+best.Pick.Power.ToString("0.0",CultureInfo.InvariantCulture)+" MW "+took+" s");
     }
 }

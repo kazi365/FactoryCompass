@@ -35,7 +35,7 @@ namespace FactoryCompass {
         }
         // Settings that the planner chooses well by itself.
         int ChangedOptions(){
-            return new[]{lineUi.CalcRouting!=0,lineUi.StationMode!=0&&lineUi.DockStack!=0,lineUi.FormMode!=0,
+            return new[]{lineUi.CalcRouting!=0,lineUi.StationMode!=0&&lineUi.DockStack!=0,lineUi.StationMode!=0&&lineUi.ClosedLine,lineUi.FormMode!=0,
                 lineUi.ReverseLine,lineUi.SiteW!=0,lineUi.SiteH!=0,lineUi.LikeHistory}.Count(on=>on);
         }
         void LogisticsPanel(RectTransform host,int h,bool ready){
@@ -78,12 +78,15 @@ namespace FactoryCompass {
             Title(host,"更多选项",98,10,150,34,16);
             if(ChangedOptions()>0)ButtonAt(host,"全部恢复自动",607,12,110,30,delegate{
                 lineUi.CalcRouting=lineUi.DockStack=lineUi.FormMode=lineUi.SiteW=lineUi.SiteH=0;
-                lineUi.ReverseLine=lineUi.LikeHistory=false;Schedule();
+                lineUi.ReverseLine=lineUi.LikeHistory=lineUi.ClosedLine=false;Schedule();
             },0,13);
             else Right(host,"都由插件自动选，一般不用改",317,12,400,30,12,Mute);
             RoutingOptions(host,60);
             int y=98;
             if(lineUi.StationMode!=0){
+                FormRow(host,"半成品",y,lineUi.ClosedLine?"只走图里的传送带，别的工厂抢不走，占地会大一些":"大单分段做，各段靠物流塔互相送料");
+                Options(host,104,y,212,32,new[]{"可以进塔","不进塔"},lineUi.ClosedLine?1:0,k=>{lineUi.ClosedLine=k==1;Schedule();},13);
+                y+=38;
                 int maxStack=MaxStationStack();
                 FormRow(host,"出塔堆叠",y,lineUi.DockStack>0?"需求塔每格出 "+lineUi.DockStack+" 层":
                     World.Playing?"按当前科技出 "+maxStack+" 层":"主菜单按 1 层算");

@@ -26,7 +26,7 @@ namespace FactoryCompass {
                 s.CourierMaxAngle=World.Playing?GameMain.history.dispenserDeliveryMaxAngle:0;
                 s.SprayRecipes=lineUi.LineSpec.SprayRecipes;s.KeepOrder=lineUi.LineSpec.KeepOrder;
                 s.KeepLanes=lineUi.LineSpec.KeepLanes;s.MixedBelts=lineUi.LineSpec.MixedBelts;
-                s.Narrow=lineUi.LineSpec.Narrow;s.SelfSpray=lineUi.LineSpec.SelfSpray;
+                s.Narrow=lineUi.LineSpec.Narrow;s.SelfSpray=lineUi.LineSpec.SelfSpray;s.Closed=lineUi.LineSpec.Closed;
                 s.Dock=lineUi.LineSpec.Dock;s.DockSide=lineUi.LineSpec.DockSide;s.StationStack=Math.Min(MaxStationStack(),Math.Max(1,lineUi.LineSpec.DockStack));s.DockWarper=lineUi.LineSpec.DockWarper;s.Fractionate=lineUi.LineSpec.Fractionate;s.LoopRecipe=lineUi.LineSpec.LoopRecipe;s.Trade=lineUi.LineSpec.Trade;s.Cluster=lineUi.LineSpec.Cluster;s.Reverse=lineUi.LineSpec.Reverse;
                 s.RowSpan=lineUi.LineSpec.RowSpan;s.SiteWidth=lineUi.LineSpec.SiteWidth;s.SiteHeight=lineUi.LineSpec.SiteHeight;
             }

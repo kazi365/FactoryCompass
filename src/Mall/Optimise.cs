@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
@@ -34,6 +35,8 @@ namespace FactoryCompass {
             internal void Run(object state){
                 try{
                     if(Factory==null)Result=AutoPlan.BestGoal(Chain,Stock,Source,()=>Stopped);
+                    else if(Factory.Stock.Closed)new RecipeSearch(Factory,new Dictionary<int,LocalFeed>(),new HashSet<int>())
+                        .Run(()=>Stopped,(m,r)=>{if(r.Complete){Factory=m;Replanned=r;}});
                     else Factory.Run(()=>Stopped,r=>{if(r.Complete)Replanned=r;});
                 }
                 catch(OperationCanceledException){}

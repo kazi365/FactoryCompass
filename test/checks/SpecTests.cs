@@ -118,6 +118,16 @@ class SpecTests {
                 throw new Exception("FC15 accepted "+invalid.Substring(0,Math.Min(20,invalid.Length)));
             }
         }
+        // A line whose intermediates stay on its belts, alone or with a latitude.
+        foreach(var plain in new[]{factory,matrix})foreach(int zone in new[]{0,2,SiteRange.Code(5,40)}){
+            plain.Zone=zone;string body=plain.Encode();plain.Closed=true;
+            string closed=plain.Encode();var back=PlanSpec.Parse(closed);plain.Closed=false;plain.Zone=0;
+            if(closed!="FC16|"+body||!back.Closed||back.Zone!=zone||back.Encode()!=closed||PlanSpec.Parse(body).Closed)throw new Exception("FC16");
+            foreach(string invalid in new[]{"FC16|","FC16|"+closed,"FC14|2|"+closed,"FC15|5-40|"+closed,"FC16|"+shop.Encode()}){
+                try{PlanSpec.Parse(invalid);}catch(InvalidDataException){continue;}
+                throw new Exception("FC16 accepted "+invalid.Substring(0,Math.Min(20,invalid.Length)));
+            }
+        }
         Console.WriteLine("Settings roundtrip, matrix mode, latitude, bounds, signature and non-overwrite checks OK");
     }
 }

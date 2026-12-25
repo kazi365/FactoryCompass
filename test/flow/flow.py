@@ -484,6 +484,10 @@ def build(run, mode):
         m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts (\S+) MW (\S+) s', text)
         if code or not m:
             return None, '没有排出图' if 'PLAN none' in text else tail(text)
+        # a tower offering a good made here would serve every factory of the planet
+        inner = re.search(r'TOWERS \d+ slots with goods made here (\d+)', text)
+        if env.get('FC_CLOSED') == '1' and (not inner or int(inner[1])):
+            return None, f'塔里有半成品，占了 {inner[1] if inner else "?"} 格'
         r = dict(zip(('sheets', 'cells', 'parts', 'mw', 'seconds'), map(float, m.groups())))
         if key:
             Kept.put(key, {'plan': r}, folder)

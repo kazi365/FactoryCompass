@@ -510,6 +510,14 @@ namespace FactoryCompass {
         internal void Run(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             if(stop())return;
             if(!root.Stock.Single){RunDirection(stop,WithSiteNotes(publish),null);return;}
+            if(!Repeats){RunLine(stop,publish);return;}
+            try{RunClosed(stop,WithSiteNotes(publish));}
+            catch(OperationCanceledException){}
+            catch(Exception ex){
+                if(!stop())publish(root,new AutoPlan.Result{Complete=true,Problem=root.DescribeFailure(ex)});
+            }
+        }
+        void RunLine(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             try{
                 if(TryCached(publish))return;
                 using(Layout.BeginRouting()){

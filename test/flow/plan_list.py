@@ -130,6 +130,10 @@ LONG_ORDERS = [
     order('white-1000-belt', 6006, 1000, True, note='水走传送带', more={'FC_IN': '1000:1'}),
     # interstellar towers for what comes from outside, planetary ones between the modules
     order('warper-180-star', 1210, 180, True, note='星际物流塔', more={'FC_DOCK': '2'}),
+    # goods made on the sheet stay out of the towers: whole lines side by side, each with its own ore
+    order('purple-1000-closed', 6004, 1000, True, note='半成品不进塔', more={'FC_DOCK': '1', 'FC_CLOSED': '1'}),
+    order('purple-500-closed-star', 6004, 500, True, note='星际塔，半成品不进塔', more={'FC_DOCK': '2', 'FC_CLOSED': '1'}),
+    order('yellow-1000-closed-belt', 6003, 1000, True, note='全部传送带', more={'FC_BELT': '1', 'FC_CLOSED': '1'}),
     # the recommended first goals, with no more technology than their matrix takes
     order('start-blue', 6001, 60, False, note='开局科技', more={'FC_TECH': '0'}),
     order('start-red', 6002, 60, False, note='蓝糖科技', more={'FC_TECH': '1'}),
@@ -142,6 +146,7 @@ LONG_ORDERS = [
 SWEEPS = [
     ('warper', '空间翘曲器 90–180/分', 1210, [90, 100, 120, 150, 180], {**LATE, 'FC_DOCK': '2'}),
     ('purple', '紫糖 120–360/分', 6004, [120, 180, 240, 360], LATE),
+    ('closed', '紫糖 125–333/分，半成品不进塔', 6004, [125, 333], {**LATE, 'FC_DOCK': '1', 'FC_CLOSED': '1'}),
     ('white', '白糖 30–120/分', 6006, [30, 60, 90, 120], LATE),
 ]
 

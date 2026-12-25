@@ -15,10 +15,10 @@ namespace FactoryCompass {
             return s.Factory&&s.Single&&!s.IntegratedMall&&!s.Fractionate&&s.LoopRecipe==0;
         }
         internal static bool MaySplit(Stock s){
-            return CanPartition(s)&&(s.Dock!=2&&s.Unlocked(GameIds.PLS)||s.Dock!=1&&s.Unlocked(GameIds.ILS));
+            return CanPartition(s)&&!s.Closed&&(s.Dock!=2&&s.Unlocked(GameIds.PLS)||s.Dock!=1&&s.Unlocked(GameIds.ILS));
         }
         internal static bool MayRepeat(Stock s){
-            return CanPartition(s)&&s.Dock==0&&!s.Unlocked(GameIds.PLS)&&!s.Unlocked(GameIds.ILS);
+            return CanPartition(s)&&!s.Closed&&s.Dock==0&&!s.Unlocked(GameIds.PLS)&&!s.Unlocked(GameIds.ILS);
         }
         internal static bool FitsPage(BlueprintData bp,Stock s){
             return WithinLimits(bp,s)&&HasPlace(bp,s);
@@ -626,13 +626,29 @@ namespace FactoryCompass {
             return AssembleModules(plan,original,stop,out chosen,compactGrid,previous,tight,retry,rejected,null);
         }
 
+        // The same finished line several times over, each with its own inlets.
+        internal static ChainSheets Repeated(SupplyChain plan,SupplyChain line,AutoPlan.Result one,int copies,Func<bool> stop,out Stock chosen){
+            var s=one.Equipment;var bag=s.Bag;
+            var final=plan.Steps.Single(n=>n.IsFinal);
+            var page=new ModulePage{Pick=one.Pick,Exports=new Dictionary<int,double>{{final.Id,final.Final/copies}},
+                Group=plan.Steps.ToArray(),Sub=line,Setup=s,Copies=copies};
+            var original=s.Fresh();original.Bag=id=>bag(id)*copies;
+            var set=AssembleModules(plan,original,stop,out chosen,false,null,false,null,null,new List<ModulePage>{page});
+            // Only the product leaves a copy. What was counted on its inner
+            // belts lags behind while they fill and must not veto the set.
+            set.Trial.Fulfilment=one.Pick.Trial.Fulfilment;
+            set.Trial.Rate[final.Id]=one.Pick.Trial.Rate[final.Id]*copies;
+            set.Trial.Worst=one.Pick.Trial.Worst;
+            return set;
+        }
+
         static ChainSheets AssembleModules(SupplyChain plan,Stock original,Func<bool> stop,out Stock chosen,
             bool compactGrid,ChainSheets previous,bool tight,ChainSheets retry,ISet<int> rejected,List<ModulePage> partition){
             // With no station technology, only independent copies of the
             // entire chain are valid. Never leave an intermediate to a
             // nonexistent tower or assume links between the copies.
-            bool belts=MayRepeat(original);
-            if(!belts&&!MaySplit(original))throw new InvalidOperationException("当前方案无法拆页");
+            bool belts=original.Closed?!partition[0].Pick.TowerIn&&!partition[0].Pick.TowerOut:MayRepeat(original);
+            if(!belts&&!original.Closed&&!MaySplit(original))throw new InvalidOperationException("当前方案无法拆页");
             var s=ModuleStock(plan,original,belts);
             var set=new ChainSheets(s.Facilities){HasMixedPorts=s.Inlets!=null,TowerIn=!belts,TowerOut=!belts,Routing=s.Routing,Trial=new FlowResult{Seconds=0}};
             chosen=s;
@@ -783,7 +799,7 @@ namespace FactoryCompass {
             set.Layouts.Delivery.Reverse();set.Flights.Reverse();
             for(int i=0;i<set.Layouts.Pages.Count;i++){
                 var bp=set.Layouts.Pages[i];
-                bp.shortDesc=(belts?"并行 ":"模块 ")+(i+1).ToString("00")+" "+bp.shortDesc;
+                bp.shortDesc=(belts||original.Closed?"并行 ":"模块 ")+(i+1).ToString("00")+" "+bp.shortDesc;
             }
             // Balance all station transfers exactly once. Operating all stages
             // at a common load is feasible under the ideal local-transfer

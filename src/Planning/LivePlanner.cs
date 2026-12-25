@@ -166,6 +166,7 @@ namespace FactoryCompass {
             if(s.Inlets==null&&lineUi.BeltOnly&&!planner.UsesStationItems(lineUi.Product)){
                 var available=s.Unlocked;
                 s.Unlocked=item=>item!=GameIds.PLS&&item!=GameIds.ILS&&available(item);
+                s.Closed=true;
             }
             if(manualLoop==115&&lineUi.Product==GameIds.Deuterium)s.Fractionate=true;
             else if(manualLoop>0&&planner.Loops.ContainsKey(manualLoop)&&planner.Loops[manualLoop].Out.Contains(lineUi.Product))
@@ -302,6 +303,9 @@ namespace FactoryCompass {
                 Rates=new Dictionary<int,double>{{lineUi.Product,model.PerMinute}},
                 AirBridge=s.AirBridge,SprayRecipes=s.SprayRecipes,KeepOrder=s.KeepOrder,KeepLanes=s.KeepLanes,MixedBelts=s.MixedBelts,Limits=new Dictionary<int,int>{{lineUi.Product,StackFor(lineUi.Product)}},
                 SelfSpray=s.SelfSpray,Narrow=s.Narrow,Dock=s.Dock,DockSide=s.DockSide,DockStack=chosen.Docks>0?s.StationStack:0,DockWarper=s.DockWarper,Fractionate=s.Fractionate,LoopRecipe=s.LoopRecipe,Trade=s.Trade,Cluster=s.Cluster,Reverse=s.Reverse,RowSpan=s.RowSpan,SiteWidth=s.SiteWidth,SiteHeight=OwnHeight(s),Zone=ZoneIndex(s),
+                // One line on belts alone is the same plan either way, so older
+                // versions can still open it.
+                Closed=s.Closed&&(chosen.Modular||chosen.Docks>0),
                 Choice=chosen.Key,Mode=s.Mode,Feed=s.Feed,Variant=chosen.Variant,Height=s.LabDepth==1&&LabDepth()>1?1:0,
                 Machines=s.MachineIds,Recipes=s.RecipeIds,Buy=model.Outside,
                 BeltTier=chosen.IsMatrix?MatrixTier(chosen,Stock.Belts,s.BeltTier):s.BeltTier,

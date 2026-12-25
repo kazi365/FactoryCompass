@@ -207,7 +207,7 @@ namespace FactoryCompass {
             var folded=new HashSet<int>(lineUi.Folded);var previous=desk.Before;
             var sources=new Dictionary<int,Formula>(lineUi.LastSources);
             var restorePorts=SnapshotInlets();var undoPorts=lineUi.UndoPorts;
-            bool beltOnly=lineUi.BeltOnly,wideRoute=lineUi.WideRoute;
+            bool beltOnly=lineUi.BeltOnly,wideRoute=lineUi.WideRoute,closed=lineUi.ClosedLine;
             var inside=new HashSet<int>(desk.Inside);
             var feeds=new HashSet<int>(planner.External);string rate=rateField.text;
             desk.Return=connect=>{
@@ -216,7 +216,7 @@ namespace FactoryCompass {
                 lineUi.CalcGrid=grid;lineUi.CalcBelt=belt;lineUi.CalcArm=arm;
                 lineUi.CalcRouting=routing;lineUi.CalcOutlet=outlet;lineUi.FormMode=form;lineUi.SiteW=width;lineUi.SiteH=height;
                 restorePorts();lineUi.UndoPorts=undoPorts;
-                lineUi.BeltOnly=beltOnly;lineUi.WideRoute=wideRoute;
+                lineUi.BeltOnly=beltOnly;lineUi.WideRoute=wideRoute;lineUi.ClosedLine=closed;
                 lineUi.LastSources.Clear();foreach(var pair in sources)lineUi.LastSources[pair.Key]=pair.Value;
                 lineUi.StationMode=station;lineUi.DockSide=side;lineUi.DockStack=stack;lineUi.CoatFeed=coat;
                 lineUi.ReverseLine=reverse;lineUi.LikeHistory=history;

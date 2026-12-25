@@ -275,6 +275,7 @@ namespace FactoryCompass
                 .ThenBy(q=>q.Parts).ThenBy(q=>q.Area).ThenBy(q=>q.FeedSplitters).ThenBy(q=>q.Power).ToList();
         }
 
+        internal void PublishChecked(Result result,Action<Result> output,Func<bool> canceled){Publish(result,output,canceled);}
         void Publish(Result result,Action<Result> output,Func<bool> canceled) {
             var q=result.Pick;
             if(q!=null&&Stock.Single){
@@ -1090,7 +1091,7 @@ namespace FactoryCompass
                     }
                     if(!canPage){
                         if(regular!=null){output(regular);return;}
-                        throw new InvalidOperationException("拆页需要解锁物流塔");
+                        throw new InvalidOperationException(Stock.Closed?splitReason:"拆页需要解锁物流塔");
                     }
                     if(Chain==null)Chain=new SupplyChain(Recipes,Stock,Family,order,PerMinute,Outside,new PlantBalance(),false,true);
                     if(Trace!=null)Trace("Split");

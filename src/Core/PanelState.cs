@@ -52,7 +52,7 @@ namespace FactoryCompass {
             internal volatile bool AlternativesReady;
             internal string Invalid = "";
             internal bool Awaiting;
-            internal bool LikeHistory, ReverseLine, CoatFeed, Fractionate;
+            internal bool ClosedLine, LikeHistory, ReverseLine, CoatFeed, Fractionate;
             internal PlanTab Tab;
             internal LogisticsDetail Detail;
             internal int StationMode, DockSide, DockStack, LoopRecipe, FormMode, SiteW, SiteH;

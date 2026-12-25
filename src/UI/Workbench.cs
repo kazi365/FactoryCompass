@@ -136,7 +136,7 @@ namespace FactoryCompass {
             lineUi.Fractionate=false;
             lineUi.RecipeTreeMode=lineUi.HighFirst=lineUi.WideRoute=false;
             Top("entries");ResetPlanTabs();
-            lineUi.Trades.Clear();lineUi.ReverseLine=lineUi.LikeHistory=false;
+            lineUi.Trades.Clear();lineUi.ReverseLine=lineUi.LikeHistory=lineUi.ClosedLine=false;
             lineUi.CalcBelt=lineUi.CalcArm=lineUi.CalcOutlet=lineUi.CalcGrid=lineUi.CalcRouting=0;
             Schedule();
         }

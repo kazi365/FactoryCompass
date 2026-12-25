@@ -26,6 +26,8 @@ namespace FactoryCompass {
         // Index of the latitude zone the plan was made for. Zero is the equator.
         // A range typed by the player is stored as a SiteRange code.
         public int Zone;
+        // Goods made on the sheet stay out of the towers.
+        public bool Closed;
         public bool Cluster,Reverse,Narrow,SelfSpray,DockWarper,Fractionate;
         public Dictionary<int,int> Ports=new Dictionary<int,int>();
         public int DeliveryMetres=30;
@@ -65,7 +67,10 @@ namespace FactoryCompass {
         const string Placed="FC14|";
         // The same for a range of latitudes that the player typed.
         const string Ranged="FC15|";
-        public string Encode(){
+        // Older versions would draw this one with intermediates in the towers.
+        const string Sealed="FC16|";
+        public string Encode(){return Closed&&Factory?Sealed+Sited():Sited();}
+        string Sited(){
             if(SiteRange.Is(Zone))return Ranged+SiteRange.Low(Zone)+"-"+SiteRange.High(Zone)+"|"+Body();
             return Zone>0?Placed+Zone+"|"+Body():Body();
         }
@@ -116,9 +121,16 @@ namespace FactoryCompass {
         }
         public static PlanSpec Parse(string raw){
             if(string.IsNullOrEmpty(raw)||raw.Length>32768)throw new InvalidDataException("配置文件长度有误");
+            if(raw.StartsWith(Sealed,StringComparison.Ordinal)){
+                string rest=raw.Substring(Sealed.Length);
+                if(rest.StartsWith(Sealed,StringComparison.Ordinal))throw new InvalidDataException("无法识别这版规划配置");
+                var plan=Parse(rest);
+                if(!plan.Factory)throw new InvalidDataException("无法识别这版规划配置");
+                plan.Closed=true;return plan;
+            }
             if(raw.StartsWith(Placed,StringComparison.Ordinal)){
                 int end=raw.IndexOf('|',Placed.Length);
-                if(end<0||string.CompareOrdinal(raw,end+1,Placed,0,Placed.Length)==0||string.CompareOrdinal(raw,end+1,Ranged,0,Ranged.Length)==0)throw new InvalidDataException("无法识别这版规划配置");
+                if(end<0||string.CompareOrdinal(raw,end+1,Sealed,0,Sealed.Length)==0||string.CompareOrdinal(raw,end+1,Placed,0,Placed.Length)==0||string.CompareOrdinal(raw,end+1,Ranged,0,Ranged.Length)==0)throw new InvalidDataException("无法识别这版规划配置");
                 int zone=Number(raw.Substring(Placed.Length,end-Placed.Length),1,9);
                 var plan=Parse(raw.Substring(end+1));
                 plan.Zone=zone;return plan;
@@ -126,7 +138,7 @@ namespace FactoryCompass {
             if(raw.StartsWith(Ranged,StringComparison.Ordinal)){
                 int end=raw.IndexOf('|',Ranged.Length);
                 var ends=end<0?new string[0]:raw.Substring(Ranged.Length,end-Ranged.Length).Split('-');
-                if(ends.Length!=2||raw.Substring(end+1).StartsWith(Placed,StringComparison.Ordinal)||
+                if(ends.Length!=2||raw.Substring(end+1).StartsWith(Sealed,StringComparison.Ordinal)||raw.Substring(end+1).StartsWith(Placed,StringComparison.Ordinal)||
                     raw.Substring(end+1).StartsWith(Ranged,StringComparison.Ordinal))throw new InvalidDataException("无法识别这版规划配置");
                 int low=Number(ends[0],0,89),high=Number(ends[1],1,90);
                 if(low>=high)throw new InvalidDataException("纬度范围有误");

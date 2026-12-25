@@ -19,7 +19,7 @@ namespace FactoryCompass {
         class UI {
             internal int Product=GameIds.AssemblerI,CalcGrade=3,CalcArm,CalcBelt,RouteTab,StationMode,DockSide,
                 DockStack,DeliveryMetres,CalcRouting,CalcGrid,CalcOutlet,FormMode,SiteW,SiteH,LoopRecipe;
-            internal bool Seconds,CoatFeed,BeltOnly,SenderDispatch,ReverseLine,Fractionate,WideRoute,LikeHistory,HideRoute;
+            internal bool Seconds,CoatFeed,BeltOnly,SenderDispatch,ReverseLine,Fractionate,WideRoute,LikeHistory,HideRoute,ClosedLine;
             internal Dictionary<int,int> Ports=new Dictionary<int,int>(),Trades=new Dictionary<int,int>();
             internal Dictionary<int,Formula> LastSources=new Dictionary<int,Formula>();
             internal Dictionary<int,double> InletRates=new Dictionary<int,double>();
