@@ -274,7 +274,7 @@ namespace FactoryCompass {
                 result.Numbers.Add(number);marked.Add(number);SetPage(number);
             }
             build.Close();
-            FollowSheet(run.Name,run.Owner!=null?(object)run.Owner:result,run.Owner,f,parts,run.Owner!=null&&run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1,run.Plans[run.Next]);
+            FollowSheet(run.Name,run.Owner!=null?(object)run.Owner:result,run.Owner,f,parts,run.Owner!=null&&run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1,run.Plans[run.Next],result.PowerGap);
             run.Open=run.Wet=run.Fill=false;run.Options=null;
             run.WaitUntil=Time.frameCount+2;
             if(++run.Next<run.Plans.Count)return;
@@ -284,9 +284,10 @@ namespace FactoryCompass {
         void ReportBuild(BuiltPlan r){
             MarkPoint(r.Center,r.Name,0,true);
             var notes=new List<string>{Whereabouts(r.Center)};
-            // The small window in the corner names the missing parts.
+            // The small window in the corner names the missing parts and the way
+            // to the grid, and keeps both up to date.
             if(r.Lacking>0&&follow==null)notes.Add("背包还缺 "+r.Lacking+" 件，补上就接着建");
-            if(r.PowerGap<float.MaxValue&&r.PowerGap>0)notes.Add(r.PowerGap>999?"还没接上电网":"离电网还差 "+Math.Ceiling(r.PowerGap)+" 米");
+            if(r.PowerGap<float.MaxValue&&r.PowerGap>0&&follow==null)notes.Add(r.PowerGap>999?"还没接上电网":"离电网还差 "+Math.Ceiling(r.PowerGap)+" 米");
             string title="已开工  "+r.Name+(r.Pages>1?"，共 "+r.Pages+" 张":""),note=string.Join("  ·  ",notes.ToArray());
             if(r.Owner!=null&&r.Owner==job)ShowBar(title,note,"怎么接料",OpenFeeds,"撤销",UndoBuild);
             else ShowBar(title,note,"撤销",UndoBuild);

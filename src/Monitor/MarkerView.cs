@@ -75,6 +75,19 @@ namespace FactoryCompass {
         internal static float Clearance(Vector2 way,float width,float height,float room){
             return Mathf.Min((width*.5f+room)/Mathf.Max(.001f,Mathf.Abs(way.x)),(height*.5f+room)/Mathf.Max(.001f,Mathf.Abs(way.y)));
         }
+        // The text at the target must not cover the small window, which has
+        // buttons. It leaves it the shortest way that stays on the screen.
+        internal static Rect Beside(Rect label,Rect block,float gap,Vector2 screen){
+            if(block.width<=0||!label.Overlaps(block))return label;
+            var best=label;float way=float.MaxValue;
+            foreach(var to in new[]{new Vector2(block.xMax+gap,label.y),new Vector2(block.xMin-gap-label.width,label.y),
+                new Vector2(label.x,block.yMax+gap),new Vector2(label.x,block.yMin-gap-label.height)}){
+                float far=(to-label.position).sqrMagnitude;
+                if(far>=way||to.x<0||to.y<0||to.x+label.width>screen.x||to.y+label.height>screen.y)continue;
+                way=far;best=new Rect(to,label.size);
+            }
+            return best;
+        }
         // Above the outline, or below it when the top of the screen is too
         // close. Inside only when the outline fills the screen.
         internal static float LabelTop(Rect frame,float anchor,float height,float gap,float screen){

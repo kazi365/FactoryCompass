@@ -26,6 +26,8 @@ namespace FactoryCompass {
         internal bool NeedsPower=true;
         internal int Plugged,Dark;
         internal double Served=1;
+        // Metres from the new pylons to the grid when the sheet was placed.
+        internal double Gap;
         internal bool NeedsCarriers;
         internal int TowersLeft;
         internal readonly List<CarrierNeed> Carriers=new List<CarrierNeed>();
@@ -76,6 +78,8 @@ namespace FactoryCompass {
         }
         static SiteStep Power(SiteState s){
             var step=new SiteStep{Kind=SiteStepKind.Power,Idle=s.Plugged==0,Done=s.Plugged>0&&s.Dark==0&&s.Served>=DiagnosticClosedLoop.GridThreshold};
+            // Known before the first machine stands. After that its own state counts.
+            if(step.Idle&&s.Gap>0)step.Note=s.Gap>999?"本星还没有电网":"离电网还差 "+Math.Ceiling(s.Gap)+" 米";
             if(step.Idle||step.Done)return step;
             step.Warn=true;step.Act=SiteAct.Go;
             step.Note=s.Dark>0?s.Dark+" 台没通电":"发电只够 "+Math.Floor(100*s.Served)+"%";

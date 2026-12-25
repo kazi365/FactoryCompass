@@ -14,35 +14,46 @@ namespace FactoryCompass {
             // Far away there is only room for the picture and the short word.
             internal string Text="",Word="";
         }
+        sealed class TagFace {
+            internal RectTransform Body;
+            internal Vector2 Size;
+        }
         sealed class FieldTag {
             // Foot tells the parts apart, Top is where the label hangs.
             internal Vector3 Foot,Top;
             internal readonly List<TagRow> Rows=new List<TagRow>();
             internal Observation Stop;
             internal float Away,Ran=-99;
-            internal RectTransform Body,Stem;
-            internal Vector2 Size;
-            internal bool Brief;
+            // Both forms are kept, a crowded label changes often.
+            internal TagFace Full,Small;
+            internal TagState State=new TagState();
+            internal bool Far;
         }
         // A stopped machine is told by its picture, an inlet by its rate.
         const float TagReach=120,TagDetail=55,StopDetail=22;
         const int TagLimit=14;
+        // Off the screen, where a label waits that does not fit.
+        static readonly Vector2 TagAside=new Vector2(-9999,0);
         readonly List<FieldTag> siteTags=new List<FieldTag>(),stopTags=new List<FieldTag>(),nearTags=new List<FieldTag>();
         readonly List<Rect> tagBoxes=new List<Rect>();
         FactoryScan taggedScan;
         RectTransform tagRoot;
         Canvas tagCanvas;
-        float nextTags;
-        int siteTagKey;
+        float nextTags,tagTurned=-99;
+        Quaternion tagView;
+        int siteTagKey,tagFrame=-1;
+        bool tagHook;
 
         void DropTags(List<FieldTag> tags){
-            foreach(var t in tags)if(t.Body!=null)Destroy(t.Body.gameObject);
-            tags.Clear();nextTags=0;
+            foreach(var t in tags)foreach(var face in new[]{t.Full,t.Small})if(face!=null)Destroy(face.Body.gameObject);
+            // A click can close the site after the labels of the frame were picked.
+            tags.Clear();nearTags.Clear();nextTags=0;
         }
         void CloseTags(){
-            DropTags(siteTags);DropTags(stopTags);nearTags.Clear();taggedScan=null;
+            DropTags(siteTags);DropTags(stopTags);taggedScan=null;
             if(tagRoot!=null)Destroy(tagRoot.gameObject);
             tagRoot=null;tagCanvas=null;
+            if(tagHook){tagHook=false;Canvas.willRenderCanvases-=PlaceTags;}
         }
         static Vector3 TagTop(Vector3 pos,int model){
             var m=LDB.models.Select(model);var d=m==null?null:m.prefabDesc;
@@ -57,6 +68,8 @@ namespace FactoryCompass {
                 foreach(var c in w.Watch.State.Carriers)key=(key*31+c.Entity)*31+c.Item*100+c.Lack;
             }
             if(key==siteTagKey)return;
+            // One place less to look after is no reason for the others to change.
+            var before=siteTags.ToList();
             siteTagKey=key;DropTags(siteTags);
             if(w==null)return;
             var f=w.Watch.Factory;var towers=new Dictionary<int,FieldTag>();
@@ -65,6 +78,8 @@ namespace FactoryCompass {
                 if(towers.TryGetValue(id,out t))return t;
                 int model=id>0?f.entityPool[id].modelIndex:f.prebuildPool[-id].modelIndex;
                 t=new FieldTag{Foot=pos,Top=TagTop(pos,model)};
+                var same=before.FirstOrDefault(o=>o.Foot==pos);
+                if(same!=null){t.State=same.State;t.Far=same.Far;}
                 towers[id]=t;siteTags.Add(t);return t;
             };
             foreach(var g in w.Watch.Gates)if(!g.Fed)tag(g.At.Id,g.At.Pos).Rows.Add(new TagRow{Item=g.Item,Text=GateText(g)});
@@ -121,8 +136,25 @@ namespace FactoryCompass {
             var cam=ScreenTaken()||GameMain.localPlanet==null||GameMain.mainPlayer==null?null:GameCamera.main;
             if(cam==null){if(tagCanvas!=null)tagCanvas.enabled=false;return;}
             try{
+                if(tagRoot==null){
+                    tagRoot=Box(transform,"Factory Compass Field Labels",0,0,10,10);
+                    tagCanvas=tagRoot.gameObject.AddComponent<Canvas>();
+                    tagCanvas.renderMode=RenderMode.ScreenSpaceOverlay;tagCanvas.sortingOrder=29380;
+                }
+                if(!tagHook){tagHook=true;Canvas.willRenderCanvases+=PlaceTags;}
                 if(Time.unscaledTime>=nextTags){nextTags=Time.unscaledTime+.25f;PickTags();}
-                DrawTags(cam);
+                tagFrame=Time.frameCount;
+            }catch(Exception ex){Logger.LogWarning("Field labels: "+ex);CloseTags();}
+        }
+        // The game moves its camera in LateUpdate. Labels placed before that
+        // would trail their machines by a frame while the player turns. This
+        // runs after the pictures and texts of the frame have been built, so
+        // it only moves labels. One switched on here would be blank at first.
+        void PlaceTags(){
+            if(tagFrame!=Time.frameCount)return;
+            try{
+                var cam=GameCamera.main;
+                if(cam!=null)DrawTags(cam);
             }catch(Exception ex){Logger.LogWarning("Field labels: "+ex);CloseTags();}
         }
         void PickTags(){
@@ -141,63 +173,73 @@ namespace FactoryCompass {
             }
             nearTags.Sort((a,b)=>a.Away.CompareTo(b.Away));
             if(nearTags.Count>2*TagLimit)nearTags.RemoveRange(2*TagLimit,nearTags.Count-2*TagLimit);
-            foreach(var t in siteTags.Concat(stopTags))if(t.Body!=null&&!nearTags.Contains(t))t.Body.gameObject.SetActive(false);
-            // The nearest one is drawn last, over the others.
-            foreach(var t in nearTags)if(t.Body!=null)t.Body.SetAsFirstSibling();
+            foreach(var t in siteTags.Concat(stopTags))if(!nearTags.Contains(t)){t.State.Hide();KeepTag(t,false);}
+            foreach(var t in nearTags){
+                t.Far=t.Away>(t.Stop!=null?StopDetail:TagDetail)+(t.Far?-4:4);
+                if(t.Small==null)t.Small=ShapeTag(t.Rows,true);
+                if(t.Full==null&&!t.Far)t.Full=ShapeTag(t.Rows,false);
+                KeepTag(t,true);
+            }
         }
         void DrawTags(Camera cam){
-            if(tagRoot==null){
-                tagRoot=Box(transform,"Factory Compass Field Labels",0,0,10,10);
-                tagCanvas=tagRoot.gameObject.AddComponent<Canvas>();
-                tagCanvas.renderMode=RenderMode.ScreenSpaceOverlay;tagCanvas.sortingOrder=29380;
-            }
             if(!tagCanvas.enabled)tagCanvas.enabled=true;
             float ui=Mathf.Clamp(Mathf.Min(Screen.width/1920f,Screen.height/1080f),.7f,2.4f);
             tagCanvas.scaleFactor=ui;
-            // Clear of the window in the corner and of the game's own bar.
+            // Clear of the window in the corner, of the text at the located
+            // target and of the game's own bar.
             tagBoxes.Clear();
-            if(followCard!=null&&followCanvas.enabled)
-                tagBoxes.Add(new Rect(followCard.anchoredPosition.x*ui,-followCard.anchoredPosition.y*ui,followCard.sizeDelta.x*ui,followCard.sizeDelta.y*ui));
+            var window=FollowArea();
+            if(window.width>0)tagBoxes.Add(window);
+            if(Time.frameCount-pinFrame<=2)tagBoxes.Add(pinLabel);
             var screen=new Vector2(Screen.width,Screen.height-100*ui);
             var eye=cam.transform.position;
             float ground=Mathf.Min(GameMain.localPlanet.realRadius,GameMain.mainPlayer.position.magnitude)-.5f;
             bool pinned=pinPlanet!=null&&PinValid();int shown=0;
+            float now=Time.unscaledTime;var view=cam.transform.rotation;
+            if(Quaternion.Angle(view,tagView)>TagLayout.Turning*Time.unscaledDeltaTime)tagTurned=now;
+            tagView=view;
             foreach(var t in nearTags){
-                bool fits=false;
+                bool tried=false;
                 Vector3 edge;
-                if(shown<TagLimit&&!(pinned&&(t.Foot-pin).sqrMagnitude<4)&&!MarkerView.Beyond(eye,t.Top,ground,out edge)){
+                if(!(pinned&&(t.Foot-pin).sqrMagnitude<4)&&!MarkerView.Beyond(eye,t.Top,ground,out edge)){
                     var p=cam.WorldToScreenPoint(t.Top);
                     if(p.z>0){
-                        ShapeTag(t,t.Away>(t.Stop!=null?StopDetail:TagDetail)+(t.Brief?-4:4));
                         float size=TagLayout.Scale(t.Away,TagReach);Rect box;
                         var spot=new Vector2(p.x,Screen.height-p.y);
-                        fits=TagLayout.Place(tagBoxes,spot,t.Size*size*ui,10*ui*size,70*ui,screen,out box);
-                        if(fits){
+                        var small=t.Small.Size*size*ui;
+                        tried=true;
+                        var form=TagLayout.Place(tagBoxes,t.State,spot,t.Far?small:t.Full.Size*size*ui,small,10*ui*size,screen,ui,
+                            shown<TagLimit,now,tagTurned,out box);
+                        if(form!=TagForm.Hidden){
                             shown++;
-                            t.Body.localScale=new Vector3(size,size,1);
-                            t.Body.anchoredPosition=new Vector2(box.x/ui,-box.y/ui);
-                            t.Stem.sizeDelta=new Vector2(2,Mathf.Max(0,spot.y-box.yMax)/(ui*size));
+                            var face=form==TagForm.Full?t.Full:t.Small;
+                            face.Body.localScale=new Vector3(size,size,1);
+                            // Whole pixels keep the text sharp. Only here, or
+                            // neighbours would touch and part by rounding.
+                            face.Body.anchoredPosition=new Vector2(Mathf.Round(box.x)/ui,-Mathf.Round(box.y)/ui);
                         }
                     }
                 }
-                if(t.Body!=null&&t.Body.gameObject.activeSelf!=fits)t.Body.gameObject.SetActive(fits);
+                if(!tried)t.State.Hide();
+                if(t.Full!=null&&t.State.Form!=TagForm.Full)t.Full.Body.anchoredPosition=TagAside;
+                if(t.State.Form!=TagForm.Small)t.Small.Body.anchoredPosition=TagAside;
             }
         }
-        void ShapeTag(FieldTag t,bool brief){
-            if(t.Body!=null&&t.Brief==brief)return;
-            if(t.Body!=null)Destroy(t.Body.gameObject);
-            t.Brief=brief;
+        static void KeepTag(FieldTag t,bool near){
+            foreach(var face in new[]{t.Full,t.Small})
+                if(face!=null&&face.Body.gameObject.activeSelf!=near)face.Body.gameObject.SetActive(near);
+        }
+        TagFace ShapeTag(List<TagRow> rows,bool brief){
             const int line=26,text=15;
-            var rows=t.Rows;
             // Far away: all pictures in one line, and the word they share.
             string word=brief?rows.Select(r=>r.Word).FirstOrDefault(w=>w!="")??"":"";
             float wide=brief?rows.Count(r=>r.Item>0)*25+(word==""?0:BarText(word,text,false)+4):
                 rows.Max(r=>(r.Item>0?27:0)+BarText(r.Text,text,false));
-            t.Size=new Vector2(Mathf.Ceil(wide)+22,(brief?1:rows.Count)*line+4);
-            var body=t.Body=Box(tagRoot,"Label",0,0,t.Size.x,t.Size.y);
-            t.Stem=Tile(body,t.Size.x/2-1,t.Size.y,2,8,Gold);
-            Round(body,0,0,t.Size.x,t.Size.y,C(0x0b1624,.9f),5);
-            Round(body,0,0,4,t.Size.y,Gold,2);
+            var face=new TagFace{Size=new Vector2(Mathf.Ceil(wide)+22,(brief?1:rows.Count)*line+4)};
+            var body=face.Body=Box(tagRoot,"Label",TagAside.x,-TagAside.y,face.Size.x,face.Size.y);
+            Tile(body,face.Size.x/2-1,face.Size.y,2,10,Gold);
+            Round(body,0,0,face.Size.x,face.Size.y,C(0x0b1624,.9f),5);
+            Round(body,0,0,4,face.Size.y,Gold,2);
             float x=12,y=2;
             foreach(var r in rows){
                 if(r.Item>0)MapIcon(body,r.Item,x,y+2,22);
@@ -206,6 +248,7 @@ namespace FactoryCompass {
                 y+=line;
             }
             if(word!="")BarLabel(body,word,x+2,y,wide+4,line-1,text,Gold,false);
+            return face;
         }
     }
 }

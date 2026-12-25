@@ -30,7 +30,6 @@ namespace FactoryCompass {
             internal List<SiteStep> Steps;
             internal bool Folded;
             internal float End=-1;
-            internal int Gate=-1;
         }
         const float FollowPace=.3f,FollowStay=15;
         const int FollowW=344,FollowHead=36,FollowRow=30,FollowCells=4;
@@ -38,7 +37,8 @@ namespace FactoryCompass {
         ConfigEntry<string> followPlace;
         RectTransform followRoot,followCard;
         Canvas followCanvas;
-        Vector2 followAt=new Vector2(36,126);
+        // Below the game's list of Dark Fog threats in the same corner.
+        Vector2 followAt=new Vector2(36,300);
         string followKey="";
         float nextFollow;
         int followStep;
@@ -56,7 +56,7 @@ namespace FactoryCompass {
                 float.TryParse(at[1],NumberStyles.Float,CultureInfo.InvariantCulture,out y))followAt=new Vector2(x,y);
         }
         // `number`: which sheet of the owner's plan, -1 for a plan without one.
-        void FollowSheet(string name,object key,Job owner,PlanetFactory f,IList<int> prebuilds,int number,BlueprintData plan){
+        void FollowSheet(string name,object key,Job owner,PlanetFactory f,IList<int> prebuilds,int number,BlueprintData plan,float gap=0){
             if(prebuilds.Count==0)return;
             try{
                 var w=follow;
@@ -79,6 +79,7 @@ namespace FactoryCompass {
                 // One copy of every sheet can be measured, a dragged row of them cannot.
                 if(owner!=null&&plan!=null&&prebuilds.Count==plan.buildings.Length&&!owner.Pages.IntegratedMall&&(owner.Pages.Single||owner.Pages.Modular))
                     w.Watch.Expect(owner.Pages,Targets(owner));
+                w.Watch.State.Gap=gap<float.MaxValue?gap:0;
                 w.End=-1;nextFollow=0;ReadFollow(true);
             }catch(Exception ex){Logger.LogWarning("Follow up: "+ex);EndFollow();}
         }
@@ -155,6 +156,12 @@ namespace FactoryCompass {
             var size=followCard.sizeDelta;
             followCard.anchoredPosition=new Vector2(Mathf.Clamp(followAt.x,8,Mathf.Max(8,Screen.width/scale-size.x-8)),
                 -Mathf.Clamp(followAt.y,8,Mathf.Max(8,Screen.height/scale-size.y-8)));
+        }
+        // Where the window lies on the screen, in GUI coordinates. Labels keep off it.
+        Rect FollowArea(){
+            if(followCard==null||!followCanvas.enabled)return new Rect();
+            float scale=followCanvas.scaleFactor;var at=followCard.anchoredPosition;var size=followCard.sizeDelta;
+            return new Rect(at.x*scale,-at.y*scale,size.x*scale,size.y*scale);
         }
         void DrawFollow(){
             var w=follow;bool done=w.End>0;
@@ -260,24 +267,21 @@ namespace FactoryCompass {
             }else if(kind==SiteStepKind.Power){
                 int dark=w.Watch.NearestDark(player.position);
                 if(dark>0)MarkPoint(f.entityPool[dark].pos,World.Name(f.entityPool[dark].protoId)+"  没通电",dark);
-            }else if(kind==SiteStepKind.Feed)NextGate(w,player.position);
-        }
-        // The nearest one first, then one after the other.
-        void NextGate(Following w,Vector3 from){
-            var open=w.Watch.Gates.Where(g=>!g.Fed).ToList();
-            if(open.Count==0)return;
-            var left=open.Where(g=>g.At.Id!=w.Gate).ToList();
-            var next=(left.Count==0?open:left).OrderBy(g=>(g.At.Pos-from).sqrMagnitude).First();
-            if(open.Count>1&&w.Gate!=-1&&pinPlanet!=null){
-                int i=open.FindIndex(g=>g.At.Id==w.Gate);
-                next=open[(i+1)%open.Count];
+            }else if(kind==SiteStepKind.Feed){
+                var gates=w.Watch.NextStop(player.position);
+                if(gates.Count>0)MarkPoint(gates[0].At.Pos,GateText(gates),Math.Max(0,gates[0].At.Id),true);
             }
-            w.Gate=next.At.Id;
-            MarkPoint(next.At.Pos,GateText(next),next.At.Id>0?next.At.Id:0,true);
         }
-        string GateText(SiteWatch.Gate g){
+        static string GateText(SiteWatch.Gate g){
             string name=World.Name(g.Item);
             return g.Rate<=0?"要"+name:g.Batch?"要"+name+"  一批 "+Num(g.Rate):"要"+name+"  "+Num(g.Rate)+" / 分";
+        }
+        // Everything one place waits for, in one line.
+        static string GateText(List<SiteWatch.Gate> gates){
+            var first=gates[0];
+            if(gates.Count==1)return GateText(first);
+            string unit=gates.Any(g=>g.Rate<=0||g.Batch!=first.Batch)?"":first.Batch?"  一批":"  / 分";
+            return "要"+string.Join("、",gates.Select(g=>World.Name(g.Item)+(unit==""?"":" "+Num(g.Rate))).ToArray())+unit;
         }
         void OpenCause(Following w){
             if(visible)return;

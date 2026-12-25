@@ -53,7 +53,7 @@ namespace FactoryCompass {
                 (s.Act==SiteAct.None?"":" >"+s.Act)).ToArray());
         }
         public static void Run(){
-            List();Sharing();Labels();Reading();
+            List();Sharing();Tour();Labels();Reading();
             Console.WriteLine("Site follow-up: "+count+" checks passed.");
         }
         static void List(){
@@ -63,6 +63,10 @@ namespace FactoryCompass {
             Same(Show(SiteSteps.Of(s)),"!施工 0 / 40 件 [2011x9 2303x2] | .供电 | .运输机 | !接料 还有 3 处 [1002 1001] >Go | .产量","fresh site");
             s.Away=true;
             Check(SiteSteps.Now(SiteSteps.Of(s)).Kind==SiteStepKind.Build,"too far away comes first");
+            // Round 91e7dec in the game: the bar at the top still missed the grid
+            // while the window had ticked off the power. Now only the window says it.
+            s.Gap=11.2;Same(Show(new List<SiteStep>{SiteSteps.Of(s)[1]}),".供电 离电网还差 12 米","the way to the grid");
+            s.Gap=1000;Same(Show(new List<SiteStep>{SiteSteps.Of(s)[1]}),".供电 本星还没有电网","no grid at all");
             Same(Show(SiteSteps.Of(s).Take(1).ToList()),"!施工 走近才会接着建 [2011x9 2303x2] >Go","too far away");
 
             // Built, but without power, drones and goods.
@@ -106,30 +110,120 @@ namespace FactoryCompass {
                 Check(stock<open||!give.Where((n,i)=>lack[i]>0&&n==0).Any(),"everybody gets one");
             }
         }
-        // Labels in the world: none covers another one, and each stays close
-        // to its spot.
-        static void Labels(){
-            var screen=new Vector2(1920,980);var size=new Vector2(150,30);
-            var taken=new List<Rect>();Rect box;
-            Check(TagLayout.Place(taken,new Vector2(500,400),size,10,70,screen,out box)&&box.x==425&&box.yMax==390,"above its spot");
-            Check(TagLayout.Place(taken,new Vector2(560,400),size,10,70,screen,out box)&&box.yMax<360&&box.x==485,"makes way for a nearer one");
-            Check(TagLayout.Place(taken,new Vector2(800,400),size,10,70,screen,out box)&&box.yMax==390,"room beside them");
-            Check(!TagLayout.Place(taken,new Vector2(500,-5),size,10,70,screen,out box)&&!TagLayout.Place(taken,new Vector2(20,400),size,10,70,screen,out box)&&
-                !TagLayout.Place(taken,new Vector2(900,990),size,10,70,screen,out box)&&!TagLayout.Place(taken,new Vector2(900,20),size,10,70,screen,out box),"off the screen");
-            Check(taken.Count==3,"only shown labels take room");
-            var random=new System.Random(3);
-            for(int run=0;run<60;run++){
-                taken.Clear();int shown=0;
-                for(int i=0;i<40;i++){
-                    var spot=new Vector2(random.Next(700,1200),random.Next(300,600));
-                    if(!TagLayout.Place(taken,spot,new Vector2(random.Next(50,220),random.Next(1,4)*26+4),10,70,screen,out box))continue;
-                    shown++;
-                    Check(box.yMax<=spot.y-9&&box.yMax>=spot.y-82&&box.x<=spot.x&&box.xMax>=spot.x,"close to its spot");
+        // The locate button. Round 91e7dec in the game: iron, copper, copper,
+        // copper. A tower that waits for two goods hid its other goods and
+        // every tower behind it.
+        static void Tour(){
+            Func<List<SiteWatch.Gate>,string> name=g=>g.Count==0?"-":g[0].At.Id+"x"+g.Count;
+            for(int busy=0;busy<4;busy++)foreach(int goods in new[]{1,2,5}){
+                var w=new SiteWatch(null,null,1,1);
+                for(int i=0;i<4;i++){
+                    var at=new SiteWatch.Spot{Id=-11-i,Pos=new Vector3(10*(i+1),0,0)};
+                    for(int k=0;k<(i==busy?goods:1);k++)w.Gates.Add(new SiteWatch.Gate{At=at,Item=1001+k,Slot=k});
                 }
-                Check(shown==taken.Count&&shown>5,"several fit");
-                for(int i=0;i<taken.Count;i++)for(int j=0;j<i;j++)Check(!taken[i].Overlaps(taken[j]),"no label covers another");
+                string round=string.Join(" ",Enumerable.Range(0,4).Select(i=>(-11-i)+"x"+(i==busy?goods:1)).ToArray());
+                Same(string.Join(" ",Enumerable.Range(0,8).Select(n=>name(w.NextStop(Vector3.zero))).ToArray()),round+" "+round,goods+" goods at tower "+(busy+1));
             }
-            Check(TagLayout.Scale(5,120)==1&&TagLayout.Scale(120,120)<.75f&&TagLayout.Scale(60,120)>TagLayout.Scale(90,120),"smaller far away");
+            var site=new SiteWatch(null,null,1,1);
+            var spots=Enumerable.Range(0,3).Select(i=>new SiteWatch.Spot{Id=-11-i,Pos=new Vector3(10*(i+1),0,0)}).ToList();
+            foreach(var at in spots)site.Gates.Add(new SiteWatch.Gate{At=at,Item=1001});
+            Same(name(site.NextStop(Vector3.zero)),"-11x1","nearest first");
+            // Built between two clicks. It keeps its turn, and what has goods is passed over.
+            spots[0].Id=70;site.Gates[1].Fed=true;
+            Same(name(site.NextStop(Vector3.zero))+" "+name(site.NextStop(Vector3.zero)),"-13x1 70x1","built and connected on the way");
+            Same(name(site.NextStop(new Vector3(30,0,0))),"-13x1","not the same place twice");
+            site.Gates[2].Fed=true;
+            Same(name(site.NextStop(Vector3.zero))+" "+name(site.NextStop(Vector3.zero)),"70x1 70x1","only one is left");
+            site.Gates[0].Fed=true;
+            Same(name(site.NextStop(Vector3.zero)),"-","all connected");
+        }
+        // Labels in the world: each hangs right over its spot in every frame,
+        // none covers another one, the small window or the text at the target.
+        // Round 91e7dec in the game: they jumped by a row while the camera
+        // turned. A single picture of them had been in order all along.
+        static void Labels(){
+            var screen=new Vector2(1920,980);Vector2 full=new Vector2(150,30),small=new Vector2(46,30);
+            var taken=new List<Rect>();Rect box;TagState state=null;
+            Func<float,float,TagForm,bool,bool,TagForm> put=(x,y,was,shrank,turns)=>{
+                state=new TagState{Form=was,Shrunk=shrank?9.8f:0};
+                return TagLayout.Place(taken,state,new Vector2(x,y),full,small,10,screen,1,true,10,turns?9.9f:0,out box);
+            };
+            Check(put(500,400,TagForm.Hidden,false,false)==TagForm.Full&&taken[0].x==425&&taken[0].yMax==390,"above its spot");
+            Check(put(615,400,TagForm.Hidden,false,false)==TagForm.Small&&taken[1].center.x==615&&taken[1].yMax==390,"only the picture beside a nearer one");
+            Check(put(520,400,TagForm.Full,false,false)==TagForm.Hidden&&state.Crowded&&state.Shrunk==10,"no room at all");
+            Check(put(730,400,TagForm.Hidden,false,false)==TagForm.Full,"room beside them");
+            Check(put(885,400,TagForm.Small,false,false)==TagForm.Small&&put(1040,400,TagForm.Full,false,false)==TagForm.Full,"text comes back with room to spare only");
+            Check(put(1300,400,TagForm.Small,true,false)==TagForm.Small&&put(1500,400,TagForm.Hidden,true,false)==TagForm.Hidden,"a moment of rest");
+            Check(put(1300,500,TagForm.Small,false,true)==TagForm.Small&&put(1500,500,TagForm.Hidden,false,true)==TagForm.Full,"small ones wait for the view, new ones do not");
+            state=new TagState{Crowded=true,Shrunk=0};
+            Check(TagLayout.Place(taken,state,new Vector2(1300,700),full,small,10,screen,1,true,10,9.9f,out box)==TagForm.Hidden&&state.Crowded,"a hidden one waits for the view");
+            Check(TagLayout.Place(taken,state,new Vector2(1300,700),full,small,10,screen,1,true,10.5f,9.9f,out box)==TagForm.Full,"and comes back");
+            Check(put(500,-5,TagForm.Hidden,false,false)==TagForm.Hidden&&put(20,700,TagForm.Hidden,false,false)==TagForm.Hidden&&!state.Crowded&&put(40,700,TagForm.Hidden,false,false)==TagForm.Small&&
+                put(900,990,TagForm.Hidden,false,false)==TagForm.Hidden&&put(900,20,TagForm.Hidden,false,false)==TagForm.Hidden,"off the screen");
+            int before=taken.Count;state=new TagState();
+            Check(TagLayout.Place(taken,state,new Vector2(500,900),full,small,10,screen,1,false,10,0,out box)==TagForm.Hidden&&state.Crowded&&taken.Count==before,"no more than the limit");
+            foreach(float speed in new[]{10f,40f,90f})Turn(speed);
+            Window();
+        }
+        // Machines round the player, and a camera that turns for six seconds and
+        // then stands still for two.
+        static void Turn(float speed){
+            const float radius=200.2f,high=205;const int fps=60,seconds=6,still=2,limit=14;
+            var me=new Vector3(radius,0,0);var spots=new List<Vector3>();
+            for(int i=0;i<12;i++)for(int j=0;j<4;j++){
+                float lon=(i-5.5f)*3.77f/radius,lat=(j-1.5f)*8.8f/radius;
+                spots.Add(new Vector3(Mathf.Cos(lat)*Mathf.Cos(lon),Mathf.Sin(lat),Mathf.Cos(lat)*Mathf.Sin(lon))*high);
+            }
+            spots=spots.OrderBy(p=>(p-me).sqrMagnitude).Take(2*limit).ToList();
+            var state=spots.Select(p=>new TagState()).ToArray();
+            Rect window=new Rect(36,300,344,260);
+            int all=0,changes=0,late=0,texts=0;string at=" at "+speed+" degrees a second";
+            for(int frame=0;frame<fps*(seconds+still);frame++){
+                float now=frame/(float)fps,end=Mathf.Min(now,seconds),turn=end*speed*Mathf.Deg2Rad,tilt=34*Mathf.Deg2Rad;
+                // The planet's up is x here.
+                var flat=new Vector3(0,Mathf.Cos(turn),Mathf.Sin(turn));
+                var back=new Vector3(Mathf.Sin(tilt),-flat.y*Mathf.Cos(tilt),-flat.z*Mathf.Cos(tilt));
+                var eye=me+new Vector3(2,0,0)+back*42;var ahead=-back;
+                var right=Vector3.Cross(new Vector3(1,0,0),ahead).normalized;var up=Vector3.Cross(ahead,right);
+                float lens=540/Mathf.Tan(30*Mathf.Deg2Rad);
+                var target=new Rect(860+100*Mathf.Sin(turn),330,300,38);
+                var taken=new List<Rect>{window,target};int shown=0;texts=0;
+                for(int i=0;i<spots.Count;i++){
+                    var d=spots[i]-eye;float deep=Vector3.Dot(d,ahead);
+                    var was=state[i].Form;bool waited=was==TagForm.Small||state[i].Crowded;
+                    if(deep<=.1f){state[i].Hide();continue;}
+                    var spot=new Vector2(960+Vector3.Dot(d,right)/deep*lens,540-Vector3.Dot(d,up)/deep*lens);Rect box;
+                    var next=TagLayout.Place(taken,state[i],spot,new Vector2(150,30),new Vector2(46,30),10,new Vector2(1920,980),1,shown<limit,now,end,out box);
+                    if(next!=TagForm.Hidden){
+                        shown++;
+                        Check(Mathf.Abs(box.center.x-spot.x)<.01f&&Mathf.Abs(box.yMax-spot.y+10)<.01f,"label "+i+" left its machine"+at);
+                    }
+                    if(next==TagForm.Full)texts++;
+                    if(next==was)continue;
+                    if(next>was&&waited)Check(now>seconds+TagLayout.Rest,"label "+i+" flickers"+at);
+                    // Leaving the screen or coming into view is no change to look at.
+                    if(now<seconds){if(next!=TagForm.Hidden&&was!=TagForm.Hidden||state[i].Crowded)changes++;}
+                    else if(now>seconds+2*TagLayout.Rest+.1f)late++;
+                }
+                all+=shown;
+                for(int i=0;i<taken.Count;i++)for(int j=Math.Max(2,i+1);j<taken.Count;j++)Check(!taken[i].Overlaps(taken[j]),"a label covers another, the window or the target");
+            }
+            Check(all>6*fps*(seconds+still)&&texts>=6,"too few labels"+at+": "+all/(fps*(seconds+still))+" shown, "+texts+" with text at the end");
+            Check(late==0,"labels change while the view is still");
+            Check(changes<=4*seconds,changes+" changes in "+seconds+" seconds"+at);
+        }
+        // The text at the target is drawn above the small window and its buttons.
+        static void Window(){
+            var screen=new Vector2(1920,1080);var random=new System.Random(5);
+            for(int run=0;run<2000;run++){
+                var window=new Rect(random.Next(8,1560),random.Next(8,800),344,random.Next(36,270));
+                var label=new Rect(random.Next(12,1500),random.Next(0,1010),random.Next(180,400),random.Next(2)==0?38:62);
+                var at=MarkerView.Beside(label,window,8,screen);
+                Check(!at.Overlaps(window)&&at.xMin>=0&&at.yMin>=0&&at.xMax<=screen.x&&at.yMax<=screen.y,"the target's text covers the window");
+                Check(label.Overlaps(window)||at==label,"moved without need");
+            }
+            var free=new Rect(100,100,200,38);
+            Check(MarkerView.Beside(free,new Rect(),8,screen)==free,"no window");
         }
         const int Belt=1,Arm=2,Machine=3,Tower=4,Star=5,Box=6;
         static T Raw<T>(){return (T)FormatterServices.GetUninitializedObject(typeof(T));}

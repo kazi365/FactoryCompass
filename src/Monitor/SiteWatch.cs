@@ -322,6 +322,23 @@ namespace FactoryCompass {
         void Want(int entity,int item,int here,int want){
             if(want>here)State.Carriers.Add(new CarrierNeed{Entity=entity,Item=item,Have=here,Want=want});
         }
+        // One place after the other, each time the nearest that was not shown
+        // yet. A tower is one place, however many goods it waits for. Its spot
+        // stays the same object when the tower is built.
+        readonly HashSet<Spot> shown=new HashSet<Spot>();
+        Spot last;
+        internal List<Gate> NextStop(Vector3 from){
+            var open=Gates.Where(g=>!g.Fed).ToLookup(g=>g.At);
+            if(open.Count==0)return new List<Gate>();
+            var left=open.Where(g=>!shown.Contains(g.Key)).ToList();
+            if(left.Count==0){
+                shown.Clear();
+                left=open.Where(g=>open.Count==1||g.Key!=last).ToList();
+            }
+            var next=left.OrderBy(g=>(g.Key.Pos-from).sqrMagnitude).First();
+            shown.Add(last=next.Key);
+            return next.ToList();
+        }
         void ReadGates(){
             HashSet<int> near=null,far=null;
             State.Inlets.Clear();

@@ -21,6 +21,9 @@ namespace FactoryCompass {
         CircleGizmo pinRing;
         GUIStyle pinStyle;
         readonly Rect[] pinBars=new Rect[9];
+        // Where the text at the target was drawn last. Labels keep off it.
+        Rect pinLabel;
+        int pinFrame=-9;
         Vector3[] pinTower,pinShip;
 
         void MarkEntity(PlanetFactory f,int id){
@@ -113,6 +116,7 @@ namespace FactoryCompass {
                 string text=pinName+"    "+(pinNear?"就在附近":Vector3.Distance(GameMain.mainPlayer.position,pin).ToString("0")+" 米");
                 pinStyle.fontSize=Mathf.RoundToInt(19*scale);
                 float width=pinStyle.CalcSize(new GUIContent(text)).x+40*scale,height=38*scale,tall=resumeScan?height+24*scale:height,top;
+                bool outline=false;
                 if(away){
                     PinArrow(at,Mathf.Atan2(aim.x,-aim.y)*Mathf.Rad2Deg,scale);
                     // Keep the label between the arrow and the middle.
@@ -125,10 +129,13 @@ namespace FactoryCompass {
                     at.x=frame.center.x;
                     var roof=cam.WorldToScreenPoint(pin+pin.normalized*8);
                     top=MarkerView.LabelTop(frame,roof.z>0?Screen.height-roof.y:frame.yMin,tall,22*scale,Screen.height);
-                    PinOutline(frame,at.x,top+tall<=frame.yMin?top+tall:top>=frame.yMax?top:-1,scale);
+                    outline=true;
                 }
                 float side=12*scale;
-                var box=new Rect(Mathf.Clamp(at.x-width/2,side,Mathf.Max(side,Screen.width-width-side)),top,width,height);
+                var room=new Rect(Mathf.Clamp(at.x-width/2,side,Mathf.Max(side,Screen.width-width-side)),top,width,tall);
+                pinLabel=MarkerView.Beside(room,FollowArea(),8*scale,new Vector2(Screen.width,Screen.height));pinFrame=Time.frameCount;
+                if(outline)PinOutline(frame,at.x,pinLabel!=room?-1:top+tall<=frame.yMin?top+tall:top>=frame.yMax?top:-1,scale);
+                var box=new Rect(pinLabel.x,pinLabel.y,width,height);
                 GUI.color=new Color(.03f,.07f,.12f,.88f);GUI.DrawTexture(box,Texture2D.whiteTexture);
                 GUI.color=PinTone;GUI.DrawTexture(new Rect(box.x,box.y,4*scale,height),Texture2D.whiteTexture);
                 pinStyle.fontSize=Mathf.RoundToInt(19*scale);
