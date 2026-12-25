@@ -57,7 +57,7 @@ function drawOrders() {
       b.onclick = () => { pick = o.id; at = -1; zoom = 1; stopPlay(); $('detail').dataset.of = ''; draw() };
     }
     const st = statusOf(o), list = rows[o.id] || [], last = list[list.length - 1], rate = o.result && !o.result.why ? o.result.steady : last?.rate;
-    const word = st !== 'run' ? WORD[st] : last ? `第 ${Math.round(last.t / 60)} 分钟` : job('plan-' + o.id)?.status === 'run' ? '排图中' : '搭建中';
+    const word = st !== 'run' ? WORD[st] : last ? `第 ${Math.round(last.t / 60)} 分钟` : job('plan-' + o.id)?.status === 'run' ? '排图中' : job('place-' + o.id)?.status === 'run' ? '找位置' : '搭建中';
     b.className = `order ${st}${o === now && !idle ? ' on' : ''}`; b.setAttribute('aria-pressed', o === now);
     put(b, `${hex(o.item)}<span class="n">${esc(o.title)}</span><span class="s ${st}">${word}</span>${rate == null ? '' : `<span class="r"><b>${num(rate, 1)}</b> / ${num(o.rate)}</span>${list.length > 1 ? spark(list, o.rate) : ''}`}`);
   }
@@ -110,5 +110,7 @@ function versus(o) {
     const p = (o.plan[k] - o.base[k]) / o.base[k] * 100;
     return p ? `${n} ${p > 0 ? '+' : '−'}${Math.max(.1, Math.abs(p)).toFixed(1)}%` : '';
   }).filter(Boolean);
+  const a = o.base.stand, b = o.stand;
+  if (a && b && a.good !== b.good) d.push(`能放的行 ${a.good} → ${b.good}`);
   return d.length ? '比上一版 ' + d.join('，') : '图纸和上一版一样';
 }

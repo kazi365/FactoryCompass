@@ -2,7 +2,7 @@
 function skeleton(o) {
   $('detail').dataset.of = o.id;
   $('detail').innerHTML = `<div class="title">${hex(o.item)}<b>${esc(o.title)}</b><span class="chip" id="state"></span><span class="grow"></span><span class="faint" id="versus"></span></div>
-    <div class="quiet" id="why"></div><div class="tiles" id="tiles"></div><h3>每分钟产量</h3><div id="curve"></div>
+    <div class="quiet" id="why"></div><div class="tiles" id="tiles"></div><div id="stand"></div><h3>每分钟产量</h3><div id="curve"></div>
     <div id="live"><div class="part"><h3>工厂实况</h3><span class="grow"></span><button class="small" id="more"></button></div>
       <div class="map" id="map"><canvas id="canvas"></canvas></div><div class="keys" id="keys"></div>
       <div class="time" id="time"><button id="play" aria-label="回放">▶</button><input type="range" id="slide" min="0" aria-label="游戏时间"><span class="num quiet" id="at"></span></div>
@@ -32,17 +32,21 @@ function drawDetail() {
   const st = statusOf(o), r = o.result, p = o.plan, list = rows[o.id] || [], full = frames(o.id), m = maps[o.id], last = list[list.length - 1];
   $('state').className = 'chip ' + st; $('state').textContent = WORD[st];
   $('versus').textContent = versus(o);
-  $('why').textContent = [r?.why || (st === 'known' ? '上一版就达不到目标，这次没有变差' : ''), o.late ? `后期科技，运输机每架 ${o.drone} 件` : '前期科技', '南北纬 ' + o.place].filter(Boolean).join(' · ');
+  $('why').textContent = [r?.why || (r?.known ? '上一版就达不到目标，这次没有变差' : ''), o.late ? `后期科技，运输机每架 ${o.drone} 件` : '前期科技', '南北纬 ' + o.place].filter(Boolean).join(' · ');
 
   const steady = r && !r.why ? r.steady : null, tile = (n, v, more = '') => v == null ? '' : `<div class="tile"><span>${n}</span><b>${v}</b> <small>${more}</small></div>`;
-  put($('tiles'), tile(steady == null ? '现在的产量' : '稳定产量', steady ?? last?.rate, `/ ${num(o.rate)}`).replace(/<b>([\d.]+)</, (_, v) => `<b class="${st === 'known' || st === 'bad' ? st : ''}">${num(v, 1)}<`)
+  put($('tiles'), tile(steady == null ? '现在的产量' : '稳定产量', steady ?? last?.rate, `/ ${num(o.rate)}`).replace(/<b>([\d.]+)</, (_, v) => `<b class="${!r || st === 'run' ? '' : r.known ? 'known' : r.ok ? '' : 'bad'}">${num(v, 1)}<`)
     + (r && !r.why ? tile('首次达到目标', r.reach ? `第 ${r.reach} 分钟` : '没达到') : '')
+    + (o.stand ? tile('能放的行', num(o.stand.good), '/ ' + num(o.stand.rows)).replace('<b>', `<b class="${o.stand.ok ? '' : 'bad'}">`) : '')
     + (p ? tile('图纸', num(p.sheets) + ' 张', many(p.parts) + ' 件') : '')
     + (m ? tile('机器', num(m.boxes.reduce((a, b) => a + b[5], 0)), '台') + (m.towerCount ? tile('物流塔', num(m.towerCount), '座') : '') : '')
     + (last?.mw ? tile('用电', last.mw >= 1000 ? num(last.mw / 1000, 2) : num(last.mw), last.mw >= 1000 ? 'GW' : 'MW') : ''));
 
+  put($('stand'), standing(o));
   const wide = Math.max(320, $('curve').clientWidth || 900), c = chart(list, o.rate, wide, 210);
-  put($('curve'), list.length ? c.svg : `<p class="quiet">${st === 'wait' ? '还没轮到这张单' : p ? '正在搭建工厂…' : '正在排图…'}</p>`);
+  const nowhere = o.stand && o.stand.at.length < o.stand.sheets.length;
+  const wait = st === 'wait' ? '还没轮到这张单' : !p ? st === 'run' ? '正在排图…' : '没有图纸' : nowhere ? '没有能放的位置，没有跑' : job('place-' + o.id)?.status === 'run' ? '正在逐行试能不能放…' : '正在搭建工厂…';
+  put($('curve'), list.length ? c.svg : `<p class="quiet">${wait}</p>`);
   $('curve').onmousemove = e => {
     if (!list.length) return;
     const t = (e.clientX - $('curve').getBoundingClientRect().left - c.pad.l) / (c.w - c.pad.l - c.pad.r) * c.end;

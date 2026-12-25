@@ -56,7 +56,8 @@ public sealed partial class GameFiles {
                 else{r.P+=8;s.Mesh=Extent(Follow(f,r.Link()));}
                 c=Host.Attach(n,kind==65?typeof(BoxCollider):kind==135?typeof(SphereCollider):kind==136?typeof(CapsuleCollider):typeof(MeshCollider));Host.Of(c).Data=s;Host.Of(c).Off=!on;
             }else if(kind==114){
-                r.P+=4;var t=Script(Follow(f,r.Link()));if(t==null||Drawn.Contains(t.Name)||!typeof(MonoBehaviour).IsAssignableFrom(t))continue;
+                r.P+=4;var t=Script(Follow(f,r.Link()));if(t?.Name=="LODModelDesc"&&Drawable(r)){var top=n;while(top.Parent!=null)top=top.Parent;Modelled.Add(top.Go);}
+                if(t==null||Drawn.Contains(t.Name)||!typeof(MonoBehaviour).IsAssignableFrom(t))continue;
                 c=Host.Attach(n,t);scripts.Add((c,p.id));
             }
             if(c!=null)tree[(f.Name,p.id)]=c;
@@ -65,6 +66,10 @@ public sealed partial class GameFiles {
         foreach(long k in below)Grow(f,f.Open(k).Link().id,n,scripts);
         return go;
     }
+    /// <summary>Buildings with a model of their own. Only these get a body while a blueprint is being pasted; belts are drawn in another way and have none.</summary>
+    public readonly HashSet<GameObject> Modelled=new();
+    // the same three lists the game asks for: meshes, distances and paths
+    static bool Drawable(UnityFile.Reader r){r.Text();int a=r.Count();for(int i=0;i<a;i++)r.Link();int b=r.Count();r.P+=4*b;return a>0&&b>0&&r.Count()>0;}
     // something to hold on to where the game only passes it on to the graphics card
     readonly Dictionary<(string,long),UnityEngine.Object> blanks=new();
     UnityEngine.Object Blank((string,long) to,Type t){if(!blanks.TryGetValue(to,out var o)){blanks[to]=o=(UnityEngine.Object)RuntimeHelpers.GetUninitializedObject(t);Host.Register(o);}return o;}

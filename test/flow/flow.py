@@ -111,10 +111,10 @@ def digest(paths):
 
 
 class Job:
-    """One step. `work` returns (ok, note); `needs` are the steps that must have passed before it."""
-    def __init__(self, id, group, title, work, needs=(), weight=1, alone=False, order=None):
+    """One step. `work` returns (ok, note), with None for a step that has nothing to do; `needs` are the steps that must have passed before it, `after` those that only must be over."""
+    def __init__(self, id, group, title, work, needs=(), weight=1, alone=False, order=None, after=()):
         self.id, self.group, self.title, self.work = id, group, title, work
-        self.needs, self.weight, self.alone, self.order = list(needs), weight, alone, order
+        self.needs, self.after, self.weight, self.alone, self.order = list(needs), list(after), weight, alone, order
         self.status, self.note, self.begun, self.seconds = 'wait', '', None, None
         self.solo = False  # an `alone` step that failed beside the others and gets a second, undisturbed try
 
@@ -146,7 +146,8 @@ class Run:
             by = {j.id: j for j in self.jobs}
             todo = list(keep)
             while todo:
-                for n in by[todo.pop()].needs:
+                job = by[todo.pop()]
+                for n in job.needs + job.after:
                     if n not in keep:
                         keep.add(n); todo.append(n)
             self.jobs = [j for j in self.jobs if j.id in keep]
@@ -184,7 +185,7 @@ class Run:
                 self.wake.notify_all()
                 return
             job.seconds = time.time() - job.begun
-            job.status = 'stopped' if self.stop and not ok else 'ok' if ok else 'bad'
+            job.status = 'stopped' if self.stop and not ok else 'ok' if ok else 'skip' if ok is None else 'bad'
             job.note = note
             self.wake.notify_all()
 
@@ -193,7 +194,7 @@ class Run:
         # how long everything takes that hangs on a job, itself included: the longest chain goes first
         reach = {}
         for j in reversed(self.jobs):
-            reach[j.id] = self.usual.get(j.id, 30) + max((reach.get(x.id, 0) for x in self.jobs if j.id in x.needs), default=0)
+            reach[j.id] = self.usual.get(j.id, 30) + max((reach.get(x.id, 0) for x in self.jobs if j.id in x.needs + x.after), default=0)
         with self.wake:
             while True:
                 state = {j.id: j.status for j in self.jobs}
@@ -205,7 +206,7 @@ class Run:
                 for j in waiting:
                     if any(state[n] in ('bad', 'skip', 'stopped') for n in j.needs):
                         j.status, j.note = 'skip', '前一步没有通过'
-                ready = [j for j in waiting if j.status == 'wait' and all(state[n] == 'ok' for n in j.needs)]
+                ready = [j for j in waiting if j.status == 'wait' and all(state[n] == 'ok' for n in j.needs) and not any(state[n] in ('wait', 'run') for n in j.after)]
                 # second tries come at the very end, by themselves
                 ready.sort(key=lambda j: (j.solo, j.group != '编译', -reach[j.id]))  # code that does not compile should show at once
                 for j in ready:
@@ -249,7 +250,7 @@ class Run:
 
     def order_view(self, o):
         base = self.t.baseline.get(o['id'])
-        return {k: o.get(k) for k in ('id', 'title', 'item', 'rate', 'late', 'zone', 'minutes', 'plan', 'result')} | {'place': plan.ZONES[o['zone']], 'drone': int(o['env'].get('SIM_CARRY', 200)), 'base': base}
+        return {k: o.get(k) for k in ('id', 'title', 'item', 'rate', 'late', 'zone', 'minutes', 'plan', 'stand', 'result')} | {'place': plan.ZONES[o['zone']], 'drone': int(o['env'].get('SIM_CARRY', 200)), 'base': base}
 
 
 def kill(p):
@@ -359,8 +360,23 @@ def build(run, mode):
             return True, f"{m[1]} 张图，{m[3]} 件，{m[5]} 秒排好"
         return work
 
+    def stand(o):
+        """On which rows of its zone the game lets every sheet stand."""
+        def work(job):
+            folder = run.dir / 'sheets' / o['id']
+            env = {k: v for k, v in o['env'].items() if k.startswith('SIM_')}
+            code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Stand', '-Arg1', folder, env=env)
+            r = load(folder / 'place.json', None)
+            if code or not r:
+                return False, tail(text)
+            o['stand'] = judge(r)
+            return o['stand']['ok'], o['stand']['note']
+        return work
+
     def simulate(o):
         def work(job):
+            if not o.get('stand') or len(o['stand']['at']) < len(o['stand']['sheets']):
+                return None, '没有能放的位置' if o.get('stand') else '前一步没有结果'
             env = {k: v for k, v in o['env'].items() if k.startswith('SIM_')}
             to = run.dir / 'sim' / o['id']
             if o['whole']:
@@ -393,10 +409,29 @@ def build(run, mode):
         o = run.orders[o['id']] = dict(o)
         title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '') + (f" · {o['note']}" if o['note'] else '')
         add('plan-' + o['id'], '出图', title, sheets(o), ['planner'], 3 if o['late'] else 1, order=o['id'])
-        add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'])
+        add('place-' + o['id'], '落点', title, stand(o), ['plan-' + o['id'], 'simulator'], order=o['id'])
+        add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
     if mode == 'full':
         for name, script, args in plan.ALONE:
             add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['source'], alone=True)
+
+
+def judge(r):
+    """The verdict on where the sheets of an order may stand: on the rows the plan recommends, on every row the planner allows, and all of them on one planet."""
+    many, wrong = len(r['sheets']) > 1, []
+    for n, s in enumerate(r['sheets'], 1):
+        who = f'第 {n} 张图' if many else ''
+        if not s['rows']:
+            wrong.append(who + '比这段纬度还高')
+        elif s['refused']:
+            wrong.append(who + ('在建议位置放不下' if s['good'] or s['turned'] else '哪一行都放不下'))
+        elif s['over']:
+            wrong.append(who + f"有 {len(s['over'])} 处插件说能放，游戏不让放")
+    if not wrong and len(r['at']) < len(r['sheets']):
+        wrong.append('几张图摆不到一起')
+    worst = min(r['sheets'], key=lambda s: len(s['good']) / max(1, len(s['rows'])))
+    good, rows = len(worst['good']), len(worst['rows'])
+    return {**r, 'good': good, 'rows': rows, 'ok': not wrong, 'note': '，'.join(([f"{'最少的一张 ' if many else ''}{rows} 行里能放 {good} 行"] if rows else []) + wrong)}
 
 
 def last(text):
@@ -445,7 +480,7 @@ def lines_of(run_dir, order, start=0):
 def page_text():
     """The page as one file, so that a saved report can be sent and opened anywhere."""
     part = lambda n: (HERE / 'page' / n).read_text('utf-8')
-    return part('index.html').replace('/*STYLE*/', part('style.css'), 1).replace('/*PAGE*/', '\n'.join(map(part, ('page.js', 'factory.js', 'detail.js'))), 1)
+    return part('index.html').replace('/*STYLE*/', part('style.css'), 1).replace('/*PAGE*/', '\n'.join(map(part, ('page.js', 'factory.js', 'place.js', 'detail.js'))), 1)
 
 
 def drop_old(keep=10):
@@ -676,8 +711,8 @@ def keep_baseline():
     orders = dict(old.get('orders', {}))
     for o in (o for x in done if x['version'] == s['version'] for o in x['orders']):
         if o['result'] and o['plan']:
-            r = o['result']
-            orders[o['id']] = {'ok': r['ok'], 'steady': r['steady'], 'goal': r['goal'], 'reach': r.get('reach'), 'towers': r.get('towers'), 'mw': r.get('mw'), **{k: o['plan'][k] for k in ('sheets', 'cells', 'parts')}}
+            r, p = o['result'], o.get('stand')
+            orders[o['id']] = {'ok': r['ok'], 'steady': r['steady'], 'goal': r['goal'], 'reach': r.get('reach'), 'towers': r.get('towers'), 'mw': r.get('mw'), **{k: o['plan'][k] for k in ('sheets', 'cells', 'parts')}, **({'stand': {k: p[k] for k in ('good', 'rows')}} if p else {})}
     save(HERE / 'baseline.json', {'version': s['version'].split('，')[0], 'orders': orders})
     print(f"已把 {s['version'].split('，')[0]} 存为对比基准，共 {len(orders)} 张单")
 

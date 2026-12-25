@@ -70,7 +70,8 @@ ALONE = [('Optimization-cache', 'OptimizationChecks', F + ['-Only', 'ChainTests.
 
 EARLY = {'SIM_CARRY': '25', 'SIM_SPEED': '8', 'SIM_STACK': '1'}
 LATE = {'FC_LATE': '1'}
-ROWS = {1: {'FC_ZONE': '1', 'SIM_ROW': '81', 'SIM_ROWTOP': '129'}, 2: {'FC_ZONE': '2', 'SIM_ROW': '131', 'SIM_ROWTOP': '179'}}
+# the lowest and the highest grid row of a zone, 0.36 degrees each; around the equator they are -80 to 80
+ROWS = {1: {'FC_ZONE': '1', 'SIM_ROW': '81', 'SIM_ROWTOP': '130'}, 2: {'FC_ZONE': '2', 'SIM_ROW': '131', 'SIM_ROWTOP': '180'}}
 ZONES = {0: '0–29°', 1: '29–47°', 2: '47–65°'}
 
 
