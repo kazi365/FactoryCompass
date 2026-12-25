@@ -246,9 +246,10 @@ namespace FactoryCompass {
             if(desk.Return==null&&Target==null){
                 Title(body,"生产规划",114,8,180,42,23);
                 ProductionControls(null);
-                Center(body,"先选要生产的东西",354,214,WorkWidth-380,40,21,Ice,true);
-                Center(body,"会自动算好设备、原料和占地，画出可以直接建造的蓝图",354,254,WorkWidth-380,30,13,Mute);
-                ButtonAt(body,"添加物品",354+(WorkWidth-380)/2-88,304,176,44,()=>OpenProducts(),2,15);
+                Center(body,"先选要生产的东西",354,130,WorkWidth-380,40,21,Ice,true);
+                Center(body,"会自动算好设备、原料和占地，画出可以直接建造的蓝图",354,170,WorkWidth-380,30,13,Mute);
+                StarterCards(body,354,226,WorkWidth-380);
+                ButtonAt(body,"添加物品",354+(WorkWidth-380)/2-88,490,176,42,()=>OpenProducts(),0,14);
                 return;
             }
             Selector(body,WorkWidth-230,13,105,33,"更多",delegate{

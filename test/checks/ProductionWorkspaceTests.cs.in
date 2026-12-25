@@ -97,6 +97,8 @@ namespace FactoryCompass {
         int StackFor(int id){return id==GameIds.AssemblerI?50:100;}
         bool IsBuilding(int id){return id>=GameIds.FirstBuilding;}
         bool Available(int id){return World.Item(id);}
+        bool newcomer;
+        IEnumerable<int> RecentProducts(){return newcomer?new int[0]:new[]{lineUi.Product};}
         bool CanUseBoxes(){return World.Item(GameIds.Dispenser);}
         string IngredientRestriction(int id,Formula f,bool shop){return "";}
         int LabDepth(){return 15;}int StorageDepth(){return 2;}int MaxStationStack(){return 4;}
@@ -109,6 +111,7 @@ namespace FactoryCompass {
         void RememberFeeds(){desk.Before=new object();}
         void ResetPlanTabs(){lineUi.Tab=PlanTab.Preview;lineUi.Detail=LogisticsDetail.None;}
         /*Overlay*/
+        /*Starter*/
         int looked;
         bool CloseStructure(){if(page!=Page.Structure||looked==0)return false;looked--;return true;}
         void Alert(string text){notice=text;}
@@ -340,6 +343,20 @@ namespace FactoryCompass {
             Check(offsets["production-targets"]==0,"first target restored after scrolling");
             workspace=saved;Top("production-targets");
         }
+        // Nobody has to know a product and a rate to begin with.
+        void Newcomer(){
+            int line=GameIds.BlueMatrix,a=GameIds.AssemblerI,b=GameIds.BeltI;
+            foreach(int item in new[]{line,a,b})planner.Recipes.Add(item,new List<Formula>{new Formula{Id=item}});
+            newcomer=true;OpenProduction();
+            Check(page==Page.Calc&&Target==null&&workspace.Targets.Count==0,"a newcomer starts without a product");
+            var matrix=new StarterGoal{Item=line,Rate=60};
+            UseStarter(new[]{matrix,new StarterGoal{Shelves=new[]{a,b}}});
+            Check(page==Page.Calc&&Target.Item==line&&Target.Rate=="60"&&!Target.Seconds,"the first goal is on the page");
+            Check(workspace.Targets.Count==3&&workspace.Shelves.Count()==2,"the shop of the set is on the list");
+            rateField.text="90";Schedule();
+            UseStarter(new[]{matrix});
+            Check(workspace.Targets.Count==3&&Target.Item==line&&Target.Rate=="90","a goal on the list keeps its rate");
+        }
         void Run(){
             int a=GameIds.AssemblerI,b=GameIds.BeltI,c=GameIds.SorterI,part=GameIds.Gear;
             CheckViewport(a,b,c);
@@ -484,7 +501,12 @@ namespace FactoryCompass {
         }
         public static int Main(){
             Paths.ConfigPath=Path.Combine(Path.GetTempPath(),"FC-"+Guid.NewGuid().ToString("N"));
-            try{new Assistant().Run();return 0;}
+            try{
+                new Assistant().Run();
+                if(File.Exists(WorkspacePath))File.Delete(WorkspacePath);
+                new Assistant().Newcomer();
+                return 0;
+            }
             catch(Exception e){Console.Error.WriteLine(e.GetType().Name+" "+e.Message);return 1;}
             finally{
                 if(File.Exists(WorkspacePath))File.Delete(WorkspacePath);

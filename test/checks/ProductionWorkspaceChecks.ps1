@@ -17,6 +17,7 @@ $extract=@{
     Nav=Get-WorkspaceCode 'UI\View' 'void Go(Page next)' 'void StartHome()'
     Overlay=Get-WorkspaceCode 'UI\StructureView' 'static bool Overlay(Page p)' '// Any two of these'
     Entry=Get-WorkspaceCode 'UI\ProductionTabs' 'void OpenProduction()' 'void ShopNavigation('
+    Starter=Get-WorkspaceCode 'UI\StarterView' 'void UseStarter(' '#end'
     ShopBar=Get-WorkspaceCode 'UI\ProductionTabs' 'void ShopNavigation(' '#end'
     Site=Get-WorkspaceCode 'Monitor\DirectBuild' 'void BuildJob()' '// A plan of several latitude bands'
     FeedMenu=Get-WorkspaceCode 'UI\ProductionControls' 'static string FeedName(' 'const int AccessWidth='
@@ -33,7 +34,7 @@ $extract=@{
     Pitch=Get-WorkspaceCode 'UI\ProductionControls' 'const int TargetPitch' 'void TargetRows('
 }
 foreach($key in $extract.Keys){$body=$body.Replace("/*$key*/",$extract[$key])}
-$sourceFiles=@('Core\GameIds.cs','Core\PlanSpec.cs','Planning\ProductionWorkspace.cs','UI\ProductionSession.cs') |
+$sourceFiles=@('Core\GameIds.cs','Core\PlanSpec.cs','Planning\ProductionWorkspace.cs','Planning\StarterSets.cs','UI\ProductionSession.cs') |
     ForEach-Object {Join-Path $src $_}
 $base=Join-Path ([IO.Path]::GetTempPath()) ('FactoryCompass-Workspace-'+[guid]::NewGuid().ToString('N'))
 try {

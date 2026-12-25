@@ -40,6 +40,7 @@ public static partial class ChainTests {
         Stock basic;var recipes=Vanilla(fixture,out basic);var s=basic.Fresh();
         // late research: labs 15 high, towers and sorters stacking four
         if(Setting("FC_LATE")=="1"){s.LabDepth=15;s.StationStack=4;s.StackInput=4;s.StackOutput=4;s.LegacyStack=6;}
+        int tech;if(int.TryParse(Setting("FC_TECH"),out tech))s=TechStock(basic,tech);
         // as the panel does: towers pick their own stacks, the drones are those of the research
         s.AutoStationStack=Setting("FC_STACK")!="fixed";
         s.Facilities=new FacilityProfile(Setting("SIM_SPEED",78.4),(int)Setting("SIM_CARRY",200),warpDrive:true);

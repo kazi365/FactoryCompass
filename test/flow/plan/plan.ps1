@@ -8,7 +8,7 @@ $test=Join-Path $Tree 'test\checks'
 if(!(Test-Path (Join-Path $test 'ResolveSources.ps1'))){$test=Join-Path $Tree 'test'}  # up to 0.4.4 they lay there
 . (Join-Path $test 'ResolveSources.ps1')
 $sources=Get-FactorySources
-$units=@($sources.Units)+@($sources.ByName['PowerPlant'])+@('MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark'|ForEach-Object{Join-Path $test "$_.cs"})+@(Join-Path $PSScriptRoot 'Sheets.cs')
+$units=@($sources.Units)+@($sources.ByName['PowerPlant'])+@('MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark'|ForEach-Object{Join-Path $test "$_.cs"})+@((Join-Path $PSScriptRoot '..\..\checks\TechLevels.cs'),(Join-Path $PSScriptRoot 'Sheets.cs'))
 $text=($units|ForEach-Object{[IO.File]::ReadAllText($_)}) -join "`n"
 $key=[BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).Replace('-','').Substring(0,16)
 $dll="$Bin\plan-$key.dll"
