@@ -178,7 +178,7 @@ namespace FactoryCompass
                 if (!line.Modular)
                 {
                     bool full=line.PassSupply(plan,equipment,inputs,stop,model.Product,model.PerMinute);
-                    if((full || (near==null || line.Outline<near.Outline) && line.NearGoal(model,equipment,inputs,stop)) &&
+                    if((full || !tight && (near==null || line.Outline<near.Outline) && line.NearGoal(model,equipment,inputs,stop)) &&
                         line.StableIntakes(model,equipment,inputs,stop,original))
                     {
                         if(full)line.PackedSupply=true;
@@ -205,6 +205,20 @@ namespace FactoryCompass
                     {
                         probe.TightShelves=true;
                         candidate=original.Repack(plan,probe,stop,false,ref forecasts,accept,power);
+                    }
+                    // Only then give slow ones an hour. A sheet that passes at
+                    // once can often be squeezed further than a smaller slow one.
+                    // The squeezing itself takes nothing but full, quick sheets.
+                    if(!tight && (candidate==original || near!=null && near.Outline*100L<=candidate.Outline*85L))
+                    {
+                        probe.TightShelves=false;
+                        var late=original.Repack(plan,probe,stop,false,ref forecasts,accept,power,true);
+                        if(late!=original && late.Outline*100L<=candidate.Outline*(candidate==original?85L:99L))
+                        {
+                            // It makes the full rate, so nothing less is needed.
+                            candidate=late;
+                            near=null;
+                        }
                     }
                     if(near!=null && near.Outline*100L<=candidate.Outline*85L)
                     {
@@ -358,7 +372,7 @@ namespace FactoryCompass
         // With a power factor above one only sheets the strict search left out
         // are considered, and only for a real gain in area.
         ChainSheets Repack(SupplyChain plan, Stock stock, Func<bool> stop, bool module, ref int forecasts, Func<ChainSheets,bool> accept,
-            double power=1)
+            double power=1,bool patient=false)
         {
             if (IntegratedMall || SpecialLine || Planar || !(Single || Modular && !module) || !AutoPlan.Verified(this) ||
                 stock.Outlet == 1 || stock.Outlet == 2 || stock.Feed != 0 || stock.DockSide != 0)
@@ -423,7 +437,7 @@ namespace FactoryCompass
                         pick.ForecastLine(plan,stock,stop,false,true);
                     // The short window can end while long shared belts still
                     // fill. Look again after an hour before giving up.
-                    if (!module && !AutoPlan.Safe(pick.Trial) && pick.Trial.SideBlocked==0)
+                    if (patient && !module && !AutoPlan.Safe(pick.Trial) && pick.Trial.SideBlocked==0)
                         pick.Trial = pick.Forecast(plan,stock,stop,false,3600,true);
                     if (!AutoPlan.Verified(pick) || plan.Steps.Where(n=>module||n.IsFinal).Any(n =>
                         PlantBalance.At(pick.Trial.Delivered,n.Id) + 1e-6 < n.Rate * FlowResult.Target)) continue;
