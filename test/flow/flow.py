@@ -338,6 +338,11 @@ def build(run, mode):
         code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Ready')
         return code == 0, '' if code == 0 else tail(text)
 
+    def verdict(job):
+        """The rule that decides whether an order keeps its rate, tried on lines that do and lines that do not."""
+        code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Verdicts')
+        return code == 0, last(text) if code == 0 else tail(text)
+
     def check(script, args):
         def work(job):
             at = {'out': str(run.dir / 'out'), 'game': str(t.game), 'fixture': str(t.fixture)}
@@ -403,6 +408,7 @@ def build(run, mode):
     add('plugin', '编译', '整个插件', plugin, ['source'], 2)
     add('planner', '编译', '出图程序', planner, ['source'])
     add('simulator', '编译', '模拟程序', simulator, ['engine'])
+    add('verdict', '检查', '产量判定', verdict, ['simulator'])
     for name, script, args in plan.QUICK + (plan.LONG if mode == 'full' else []):
         add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['plugin'] if name == 'UpdateFile' else ['source'], 2 if name.startswith(('Sorter', 'Early', 'Module', 'Parallel')) else 1)
     for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if mode == 'full' else []):
