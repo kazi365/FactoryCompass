@@ -11,6 +11,22 @@ namespace FactoryCompass {
         internal float Shrunk=-99;
         internal void Hide(){Form=TagForm.Hidden;Crowded=false;}
     }
+    // Tells a view that turns from one that stands still, at any frame rate.
+    internal sealed class TagTurn {
+        // Quaternion.Angle says 0 for less than 0.16 degrees, and at 170 frames
+        // a second a turn of 24 degrees a second stays below that in every
+        // frame. So the turn is added up over this many seconds.
+        const float Span=.1f;
+        Quaternion from;
+        float since=-99;
+        // When the view was last seen turning.
+        internal float Last=-99;
+        internal void See(Quaternion view,float now){
+            if(Quaternion.Angle(view,from)>TagLayout.Turning*Mathf.Max(Span,now-since))Last=now;
+            else if(now-since<Span)return;
+            from=view;since=now;
+        }
+    }
     // Places labels over spots in the world, in GUI coordinates that run
     // downwards. Free of game state so that the offline checks can use it.
     internal static class TagLayout {

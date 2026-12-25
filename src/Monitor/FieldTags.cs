@@ -39,8 +39,8 @@ namespace FactoryCompass {
         FactoryScan taggedScan;
         RectTransform tagRoot;
         Canvas tagCanvas;
-        float nextTags,tagTurned=-99;
-        Quaternion tagView;
+        float nextTags;
+        readonly TagTurn tagTurn=new TagTurn();
         int siteTagKey,tagFrame=-1;
         bool tagHook;
 
@@ -195,9 +195,7 @@ namespace FactoryCompass {
             var eye=cam.transform.position;
             float ground=Mathf.Min(GameMain.localPlanet.realRadius,GameMain.mainPlayer.position.magnitude)-.5f;
             bool pinned=pinPlanet!=null&&PinValid();int shown=0;
-            float now=Time.unscaledTime;var view=cam.transform.rotation;
-            if(Quaternion.Angle(view,tagView)>TagLayout.Turning*Time.unscaledDeltaTime)tagTurned=now;
-            tagView=view;
+            float now=Time.unscaledTime;tagTurn.See(cam.transform.rotation,now);
             foreach(var t in nearTags){
                 bool tried=false;
                 Vector3 edge;
@@ -209,7 +207,7 @@ namespace FactoryCompass {
                         var small=t.Small.Size*size*ui;
                         tried=true;
                         var form=TagLayout.Place(tagBoxes,t.State,spot,t.Far?small:t.Full.Size*size*ui,small,10*ui*size,screen,ui,
-                            shown<TagLimit,now,tagTurned,out box);
+                            shown<TagLimit,now,tagTurn.Last,out box);
                         if(form!=TagForm.Hidden){
                             shown++;
                             var face=form==TagForm.Full?t.Full:t.Small;

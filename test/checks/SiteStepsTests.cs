@@ -162,24 +162,47 @@ namespace FactoryCompass {
                 put(900,990,TagForm.Hidden,false,false)==TagForm.Hidden&&put(900,20,TagForm.Hidden,false,false)==TagForm.Hidden,"off the screen");
             int before=taken.Count;state=new TagState();
             Check(TagLayout.Place(taken,state,new Vector2(500,900),full,small,10,screen,1,false,10,0,out box)==TagForm.Hidden&&state.Crowded&&taken.Count==before,"no more than the limit");
-            foreach(float speed in new[]{10f,40f,90f})Turn(speed);
+            Still();
+            foreach(float speed in new[]{10f,40f,90f})Turn(speed,60);
+            Turn(24,170);Turn(10,240);
             Window();
+        }
+        static Quaternion Yaw(float degrees){
+            float half=degrees*Mathf.Deg2Rad/2;return new Quaternion(Mathf.Sin(half),0,0,Mathf.Cos(half));
+        }
+        // A slow turn counts as one at any frame rate, a walk does not. The walk
+        // comes in 60 steps a second here, so that at 500 frames a whole step
+        // falls into one of them.
+        static void Still(){
+            foreach(int fps in new[]{10,30,60,120,170,240,500})foreach(float speed in new[]{0f,3f,6f,10f,24f,90f}){
+                var view=new TagTurn();bool turns=speed>TagLayout.Turning;string at=speed+" degrees a second, "+fps+" frames";
+                for(int frame=0;frame<=2*fps;frame++){
+                    float now=5+frame/(float)fps;
+                    view.See(Yaw(speed*(turns?now:Mathf.Floor(now*60+.01f)/60)),now);
+                    if(!turns)Check(view.Last<0,"still, but seen turning: "+at);
+                    else if(now>5.21f)Check(now-view.Last<=.11f,"turns, but seen still: "+at);
+                }
+                float last=view.Last;
+                for(int frame=1;frame<=fps;frame++)view.See(Yaw(speed*7),7+frame/(float)fps);
+                Check(view.Last-last<=.11f,"stopped, but seen turning: "+at);
+            }
         }
         // Machines round the player, and a camera that turns for six seconds and
         // then stands still for two.
-        static void Turn(float speed){
-            const float radius=200.2f,high=205;const int fps=60,seconds=6,still=2,limit=14;
+        static void Turn(float speed,int fps){
+            const float radius=200.2f,high=205;const int seconds=6,still=2,limit=14;
             var me=new Vector3(radius,0,0);var spots=new List<Vector3>();
             for(int i=0;i<12;i++)for(int j=0;j<4;j++){
                 float lon=(i-5.5f)*3.77f/radius,lat=(j-1.5f)*8.8f/radius;
                 spots.Add(new Vector3(Mathf.Cos(lat)*Mathf.Cos(lon),Mathf.Sin(lat),Mathf.Cos(lat)*Mathf.Sin(lon))*high);
             }
             spots=spots.OrderBy(p=>(p-me).sqrMagnitude).Take(2*limit).ToList();
-            var state=spots.Select(p=>new TagState()).ToArray();
+            var state=spots.Select(p=>new TagState()).ToArray();var view=new TagTurn();
             Rect window=new Rect(36,300,344,260);
-            int all=0,changes=0,late=0,texts=0;string at=" at "+speed+" degrees a second";
+            int all=0,changes=0,late=0,texts=0;string at=" at "+speed+" degrees a second, "+fps+" frames";
             for(int frame=0;frame<fps*(seconds+still);frame++){
                 float now=frame/(float)fps,end=Mathf.Min(now,seconds),turn=end*speed*Mathf.Deg2Rad,tilt=34*Mathf.Deg2Rad;
+                view.See(Yaw(end*speed),now);
                 // The planet's up is x here.
                 var flat=new Vector3(0,Mathf.Cos(turn),Mathf.Sin(turn));
                 var back=new Vector3(Mathf.Sin(tilt),-flat.y*Mathf.Cos(tilt),-flat.z*Mathf.Cos(tilt));
@@ -193,14 +216,14 @@ namespace FactoryCompass {
                     var was=state[i].Form;bool waited=was==TagForm.Small||state[i].Crowded;
                     if(deep<=.1f){state[i].Hide();continue;}
                     var spot=new Vector2(960+Vector3.Dot(d,right)/deep*lens,540-Vector3.Dot(d,up)/deep*lens);Rect box;
-                    var next=TagLayout.Place(taken,state[i],spot,new Vector2(150,30),new Vector2(46,30),10,new Vector2(1920,980),1,shown<limit,now,end,out box);
+                    var next=TagLayout.Place(taken,state[i],spot,new Vector2(150,30),new Vector2(46,30),10,new Vector2(1920,980),1,shown<limit,now,view.Last,out box);
                     if(next!=TagForm.Hidden){
                         shown++;
                         Check(Mathf.Abs(box.center.x-spot.x)<.01f&&Mathf.Abs(box.yMax-spot.y+10)<.01f,"label "+i+" left its machine"+at);
                     }
                     if(next==TagForm.Full)texts++;
                     if(next==was)continue;
-                    if(next>was&&waited)Check(now>seconds+TagLayout.Rest,"label "+i+" flickers"+at);
+                    if(next>was&&waited)Check(now>seconds+TagLayout.Rest-.1f,"label "+i+" flickers"+at);
                     // Leaving the screen or coming into view is no change to look at.
                     if(now<seconds){if(next!=TagForm.Hidden&&was!=TagForm.Hidden||state[i].Crowded)changes++;}
                     else if(now>seconds+2*TagLayout.Rest+.1f)late++;
