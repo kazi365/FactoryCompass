@@ -49,6 +49,26 @@ namespace FactoryCompass {
             return Math.Max(20,10*(int)Math.Ceiling((Airborne(drones,rate,metres)+rate)/10-1e-9));
         }
 
+        // Ships. Ten light years, as the panel sizes the fleet, or four times
+        // the distance to the sun without the warp drive.
+        const double Stars=10,Planets=4;
+        static double Voyage(FacilityProfile ships){
+            return ships.WarpDrive?TowerEstimate.RoundTrip(ships,Stars):2*(Planets*GalaxyData.AU/Math.Max(1,ships.ShipSpeed)+2);
+        }
+        // The slot of an interstellar tower without research, which adds more.
+        const int Largest=10000;
+        // What is used up while a ship is away, and its load on top. The other
+        // side needs a load more, so that a ship never waits for the next.
+        internal static int StarRoom(FacilityProfile ships,double rate,bool supply){
+            double load=Math.Max(1,ships.ShipCarry);
+            return (int)Math.Min(Largest,100*Math.Ceiling(Math.Max(1000,rate/60*Voyage(ships)+(supply?2:1)*load)/100-1e-9));
+        }
+        // StationComponent.CalcTripEnergyCost (0.10.35), there and back.
+        static double VoyageJoule(FacilityProfile ships){
+            double metres=ships.WarpDrive?Stars*GalaxyData.LY:Planets*GalaxyData.AU;
+            return 6e6+30*metres+2e5*Math.Min(3000,Math.Min(ships.ShipSpeed,.03*metres+100))+(ships.WarpDrive?1e8:0);
+        }
+
         sealed class Tower {
             internal BlueprintBuilding Part;
             internal readonly double[] Rate=new double[5];
@@ -107,8 +127,14 @@ namespace FactoryCompass {
                 var a=t.Part.parameters;
                 double fetch=0,send=0,least=1,most=0;
                 for(int i=0;i<5;i++){
-                    int way=a[6*i+1];
-                    if(a[6*i]<=0||way!=1&&way!=2||t.Rate[i]<=0)continue;
+                    int way=a[6*i+1],star=t.Part.itemId==GameIds.ILS?a[6*i+2]:0;
+                    if(a[6*i]<=0||t.Rate[i]<=0)continue;
+                    if(star==1||star==2){
+                        a[6*i+3]=StarRoom(drones,t.Rate[i],star==1);
+                        double fuel=t.Rate[i]/Math.Max(1,drones.ShipCarry)*VoyageJoule(drones);
+                        if(star==2)fetch+=fuel;else send+=fuel;
+                    }
+                    if(way!=1&&way!=2)continue;
                     double metres=Way(t,i,ends);
                     a[6*i+3]=Math.Max(a[6*i+3],Room(drones,t.Rate[i],metres,way==1));
                     if(way==2&&ends[Tuple.Create(a[6*i],1)].Any())

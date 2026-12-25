@@ -535,6 +535,18 @@ public static partial class ChainTests {
         to=tower(GameIds.ILS,0,2,12000);TowerTrips.Fit(to,drones);Eq(1000000,to[0].parameters[320]);
         to=tower(GameIds.PLS,0,2,300);to[0].parameters[320]=1000000;to[0].parameters[3]=3000;
         TowerTrips.Fit(to,drones);expect(to,1000000,3000);
+        // Goods from another star: what is used while a ship is away and its
+        // load, two loads where the ship fills up, never more than fits.
+        foreach(int way in new[]{1,2})foreach(int rate in new[]{60,600,6000}){
+            var ships=new FacilityProfile(78.4,100,1600,1600000,1000,true);
+            var star=tower(GameIds.ILS,0,0,rate);star[0].parameters[2]=way;star[0].parameters[3]=5000;
+            if(way==1){star[1].inputObj=null;star[1].outputObj=star[0];}
+            TowerTrips.Fit(star,ships);
+            double load=1000,use=rate/60.0*TowerEstimate.RoundTrip(ships,10)+(way==1?2:1)*load;
+            Eq((int)Math.Min(10000,100*Math.Ceiling(use/100)),star[0].parameters[3]);
+            // Six trips a minute of 1.2 GJ are more than the 60 MW it starts with.
+            A(rate<6000||way==1?star[0].parameters[320]==1000000:star[0].parameters[320]>2000000&&star[0].parameters[320]<=5000000,"charge for ships");
+        }
         Console.WriteLine("PASS tower charge and stores follow the trips");
     }
 
