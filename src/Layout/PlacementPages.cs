@@ -348,6 +348,13 @@ namespace FactoryCompass {
                 Faces=new[]{new Profile(this,cells,towers,left,right,bottom,top,false),
                     new Profile(this,cells,towers,bottom,top,left,right,true)};
             }
+            // The same block a quarter turn round, for a sheet with its grid.
+            internal BlockPrint Turned(){
+                var page=BlueprintCopy.Of(SourcePage);
+                if(page==null)throw new InvalidDataException("物流模块读取失败");
+                TurnLine(page);
+                return new BlockPrint(page,Index,true,0,false);
+            }
         }
 
         // A belt that the player connects, and the way out from it.

@@ -380,7 +380,8 @@ namespace FactoryCompass {
             while(prints.Count<groups.Count){
                 var set=groups[prints.Count].ToArray();
                 // A module on its own stays the way it was planned.
-                var sheet=set.Length==1?RoundTripModule(Layouts.Pages[set[0].Index],false,stock.Inlets):JoinedSheet(set,stock,product,stop);
+                var sheet=set.Length==1?RoundTripModule(Layouts.Pages[set[0].Index],false,stock.Inlets):
+                    stock.Closed&&moduleChecks.Count()==1?CopiesSheet(set,stock,product,stop):JoinedSheet(set,stock,product,stop);
                 if(sheet==null){
                     if(!halve)return null;
                     int half=(set.Length+1)/2;
@@ -419,6 +420,22 @@ namespace FactoryCompass {
                 if(fill(mid).Count<=sheets)hi=mid;else lo=mid+1;
             }
             return fill(hi);
+        }
+        // Copies of one long line only make a longer strip when all of them lie
+        // the same way. Some or all of them may stand across it instead, so try
+        // a few shares and keep the sheet with the best land and shape.
+        BlueprintData CopiesSheet(Layout.BlockPrint[] set,Stock stock,int product,Func<bool> stop){
+            var zone=SheetZone(stock);
+            var across=set.Select(b=>b.Turned()).ToArray();
+            int n=set.Length,most=LatitudeFit.Fits(across[0].SourcePage,zone)?n:0,step=(n+5)/6;
+            BlueprintData best=null;int cost=0;
+            for(int turned=0;turned<=most;turned=turned<most?Math.Min(most,turned+step):most+1){
+                var sheet=JoinedSheet(set.Select((b,i)=>i<turned?across[i]:b).ToArray(),stock,product,stop);
+                if(sheet==null)continue;
+                int land=Layout.Outline(sheet.dragBoxSize_x,sheet.dragBoxSize_y);
+                if(best==null||land<cost){best=sheet;cost=land;}
+            }
+            return best;
         }
         // Towers that stand close go north and south of each other. Not when
         // the turned module would be too high for its zone.
@@ -489,7 +506,7 @@ namespace FactoryCompass {
             for(int pass=buffer||inset!=null?-1:0;pass<2;pass++){
                 int spare=Math.Max(0,pass),height=pass<0&&buffer?rows-2:rows;
                 var search=pass<0&&inset!=null?new List<RowRanges>{inset}:ranges;
-                var set=spare==0?blocks:blocks.Select(b=>Print(b.SourcePage,b.Index,stock,spare)).ToArray();
+                var set=spare==0?blocks:blocks.Select(b=>new Layout.BlockPrint(b.SourcePage,b.Index,true,spare,false)).ToArray();
                 foreach(var r in search)foreach(var plan in Layout.CentreTries(set,zone,r.Band,r.From,r.To,height,longest,moves,stop).Take(16)){
                     if(stop())throw new OperationCanceledException();
                     try{
