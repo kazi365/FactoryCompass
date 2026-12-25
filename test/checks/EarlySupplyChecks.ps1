@@ -17,7 +17,7 @@ $null=[Reflection.Assembly]::LoadFrom("$mg\Assembly-CSharp.dll")
 . (Join-Path $PSScriptRoot 'ResolveSources.ps1')
 $sources=Get-FactorySources
 $units=$sources.Units
-$tests='MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark','EarlySupplyTests' |
+$tests='MallTests','BusTests','ChainTests','OutputTests','NetworkTests','Benchmark','EarlySupplyTests','EarlySheetTests' |
     ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
 $scratch=Join-Path $PSScriptRoot ('early-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $scratch
@@ -28,7 +28,10 @@ try {
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
     if($Blueprints){$Blueprints=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Blueprints)}
     if($Csv){$Csv=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Csv)}
-    [ChainTests]::EarlySupplyChecks((Resolve-Path -LiteralPath $Fixture).Path,$Csv,$Blueprints)
+    $tables=(Resolve-Path -LiteralPath $Fixture).Path
+    [ChainTests]::EarlySheetChecks($tables)
+    [ChainTests]::HandLevelChecks($tables)
+    [ChainTests]::EarlySupplyChecks($tables,$Csv,$Blueprints)
 } finally {
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
     [IO.Directory]::Delete($scratch,$false)

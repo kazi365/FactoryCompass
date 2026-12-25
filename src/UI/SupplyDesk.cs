@@ -21,17 +21,11 @@ namespace FactoryCompass {
             internal Action<bool> Return;
             internal string Split="";
             internal int Feeder,Minimum;
-            internal FlowResult Traced;
-            internal Dictionary<int,LoadInfo> Tracks;
         }
         readonly SupplyDesk desk=new SupplyDesk();
 
-        void InvalidateLoads(){
-            ClearSupplyTrial();
-            desk.Traced=null;desk.Tracks=null;
-        }
         void ClearSupplyContext(){
-            InvalidateLoads();
+            ClearSupplyTrial();
             // A monitor shortcut can open a fresh survey before the planner's
             // first LiveTick for this save. Only keep that current snapshot.
             bool keepSurvey=SurveyCurrent()&&(lineUi.CalcLocation!=Location()||!Here(lineUi.CalcSession));
@@ -96,24 +90,6 @@ namespace FactoryCompass {
             if(rate>=1000)return rate.ToString("0",CultureInfo.InvariantCulture);
             if(rate>0&&rate<.001)return "<.001";
             return rate.ToString(rate<1?"0.###":rate<100?"0.##":"0.#",CultureInfo.InvariantCulture);
-        }
-        // Preview forecasts omit individual belt loads. Inspect once on the
-        // first selection and reuse the result until the blueprint changes.
-        Dictionary<int,LoadInfo> RouteLoads(ChainSheets pick){
-            if(pick.Modular||lineUi.FocusItem==0||!lineUi.Displayed.Complete||pick.Trial.Load.Count>0)return pick.Trial.Load;
-            if(desk.Traced!=pick.Trial){
-                var model=lineUi.PreviewModel;
-                if(!pick.IsFractionator&&pick.LoopRecipe==0&&model.Chain!=null)
-                    desk.Tracks=pick.ForecastLine(model.Chain,lineUi.Displayed.Equipment,null,true).Load;
-                else{
-                    desk.Tracks=new Dictionary<int,LoadInfo>();
-                    foreach(var b in pick.Layouts.Pages[0].buildings)
-                        if(Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]>0)
-                            desk.Tracks[b.index]=new LoadInfo(b.parameters[0],0,0,-1);
-                }
-                desk.Traced=pick.Trial;
-            }
-            return desk.Tracks;
         }
         bool FeederReady(){
             if(!HasLayout||!lineUi.Displayed.Complete||lineUi.Product!=desk.Feeder)return false;

@@ -40,6 +40,20 @@ namespace FactoryCompass {
             Func<double[],double,double> edge=(b,side)=>turned?-b[0]+side*b[2]:b[1]+side*b[3];
             return Math.Max(4,(int)Math.Ceiling((body.Max(b=>edge(b,1))-body.Min(b=>edge(b,-1))+.03)/Latitude.Row));
         }
+        // Where every row stands, and the first lane of the aisle above it.
+        // Rows run from the top down. Aisle k lies above row k.
+        static int[] DenseLevels(int kind,int machine,int[] lanes,out int[] top){
+            // Rows without lanes between them stand as close as their bodies let them.
+            int close=DenseClose(machine,kind==5),near=(close+1)/2,back=close/2,rows=lanes.Length-1,y=0;
+            var level=new int[rows];top=new int[rows+1];
+            for(int k=0;k<=rows;k++){
+                int n=lanes[k];
+                if(k>0)y-=n>0?DenseSouth(kind):back;
+                top[k]=y;y-=Math.Max(0,n-1);
+                if(k<rows){y-=n>0?DenseNorth(kind):k>0?near:2;level[k]=y;}
+            }
+            return level;
+        }
 
         // Sockets of one face from west to east.
         End[] DenseFace(Band band,BlueprintBuilding machine,int side){
@@ -108,22 +122,34 @@ namespace FactoryCompass {
             return plain==null||wide!=null&&wide.Fill>plain.Fill?wide:plain;
         }
         // Two sets of lanes, the busiest ones shared out evenly. The middle
-        // of three lanes is close to both rows, so it takes the most.
-        static DenseLane[][] DenseSplit(List<DenseLane> lanes,int second){
+        // of three lanes is close to both rows, so it takes the most. Where the
+        // second set has its towers in the east it may have to do without
+        // ingredients: the proliferator comes from the west.
+        static DenseLane[][] DenseSplit(List<DenseLane> lanes,int second,bool leaving){
             var sets=new[]{new List<DenseLane>(),new List<DenseLane>()};
             var room=new[]{lanes.Count-second,second};
             var load=new double[2];
+            if(leaving&&lanes.Count(l=>l.Out)<second)return null;
             foreach(var lane in lanes.OrderByDescending(l=>l.PerMachine)){
-                int k=sets[0].Count>=room[0]?1:sets[1].Count>=room[1]?0:load[0]<=load[1]?0:1;
+                int k=sets[0].Count>=room[0]?1:sets[1].Count>=room[1]?0:leaving?lane.Out?1:0:load[0]<=load[1]?0:1;
                 sets[k].Add(lane);load[k]+=lane.PerMachine;
             }
             return sets.Select(q=>q.Count==3?new[]{q[1],q[0],q[2]}:q.ToArray()).ToArray();
+        }
+
+        static List<DenseLane> DenseLanes(Need stage,double cycles){
+            var f=stage.Recipe;var lanes=new List<DenseLane>();
+            for(int j=0;j<f.In.Length;j++)lanes.Add(new DenseLane{Item=f.In[j],PerMachine=cycles*f.Qty[j]});
+            for(int j=0;j<f.Out.Length;j++)lanes.Add(new DenseLane{Item=f.Out[j],Out=true,Side=f.Out[j]!=stage.Id,
+                PerMachine=cycles*f.Yield[j]*stage.Gain});
+            return lanes;
         }
 
         // Shapes in the order of their likely size. Only the best few are built.
         internal List<DenseForm> DenseForms(SupplyChain plan){
             SelectLineBelt();
             var stage=plan.Steps.Single();var f=stage.Recipe;
+            bool coat=s.Applies(f);
             int kind=stage.Kind,pitch=DensePitch(stage),arm=s.Fresh().Take(Stock.Arms),count=stage.Machines.Count;
             int levels=kind==2?ArmTransport.LabHeight(s,stage,plan.Data.Machines[f.Type].First(m=>m.Id==stage.Machines[0].FixedMachine)):1;
             int stacks=(count+levels-1)/levels,lanes=f.In.Length+f.Out.Length;
@@ -143,6 +169,11 @@ namespace FactoryCompass {
                 int columns=(stacks+rows-1)/rows,served=columns*(rows==1?1:2);
                 if(served*Math.Max(feed,lateral?0:drain)>1+1e-7)continue;
                 int[] n={lanes-second,second};
+                DenseLane[][] sets=null;
+                if(coat){
+                    sets=DenseSplit(DenseLanes(stage,cycles).Where(l=>!lateral||!l.Out).ToList(),lateral?3:second,sides==2);
+                    if(sets==null)continue;
+                }
                 int west=0,east=0,high=0;
                 for(int k=0;k<=rows;k++){
                     int c=n[k%2];
@@ -151,11 +182,21 @@ namespace FactoryCompass {
                     high+=c;
                 }
                 if(lateral)west++;
-                int goods=sides==1?lanes+(lateral?1:0):n[0]+(lateral?1:0);
+                if(coat)west++;
+                if(s.SiteHeight>0&&(lateral?columns/2*11:(columns-1)*pitch)>s.SiteHeight){
+                    // Too wide to stand on its side. Do not draw it when the rows alone are too tall.
+                    int[] top,level=DenseLevels(kind,stage.Machines[0].FixedMachine,Enumerable.Range(0,rows+1).Select(k=>n[k%2]).ToArray(),out top);
+                    if((n[0]>0?0:level[0])-(n[rows%2]>0?top[rows]-n[rows%2]:level[rows-1]-1)>s.SiteHeight)continue;
+                }
+                int goods=(sides==1?lanes:n[0])+(lateral?1:0)+(coat?1:0);
                 int towers=Math.Max((west+11)/12,(goods+slots-1)/slots);
                 double wide=columns*pitch+(kind==1?columns/4:kind==5?columns:kind==0?0:columns/2)+2;
                 foreach(int ports in sides==1?new[]{west}:new[]{west,east})wide+=8+Math.Min(5,ports*.5);
                 double tall=Math.Max(high+rows*(kind==2||kind==4?5:3),(towers-1)*gap+5);
+                if(coat){
+                    wide+=3;
+                    if(sets[0].Any(l=>!l.Out)&&sets[rows%2].Any(l=>!l.Out))tall+=2;
+                }
                 double score=wide*tall*(1+.02*Math.Max(0,Math.Max(wide/tall,tall/wide)-4));
                 list.Add(new DenseForm{Rows=rows,Split=second,Sides=sides,Score=score});
             }
@@ -164,7 +205,7 @@ namespace FactoryCompass {
 
         // The product of six ingredients leaves on one belt that visits every
         // pair of laboratories from east to west. It climbs over the aisles.
-        TowerLane DenseReturn(List<BlueprintBuilding>[] units,int[] level,int above,int below,int item,double rate){
+        TowerLane DenseReturn(List<BlueprintBuilding>[] units,int[] level,int above,int below,int west,int item,double rate){
             int pairs=(units.Max(r=>r.Count)+1)/2;
             var heights=new Dictionary<int,float>();
             for(int y=above;y>=below;y--){
@@ -185,10 +226,32 @@ namespace FactoryCompass {
                     }
                     if(y==to)break;
                 }
-                int next=p>0?x-11:-2;
+                int next=p>0?x-11:west;
                 for(int i=x-1;i>(p>0?next:next-1);i--)belt=FeedCell(belt,i,to,p>0?1:Math.Max(0,1-.5f*(x-i)));
             }
             return new TowerLane{End=belt,Material=item,Return=true,Order=(int)Math.Ceiling(rate-1e-7)};
+        }
+        // One coater on each lane, and one belt with proliferator over all of
+        // them. It climbs in the two rows before the edge that it is given and
+        // runs north, or south where way is -1 and the edge counts downwards.
+        TowerLane DenseCoat(int x,int west,List<int> gates,int edge,int way){
+            ink=true;
+            one.Drug=GameIds.Proliferator(s.Grade);
+            if(!s.Unlocked(one.Drug)||!s.Unlocked(GameIds.SprayCoater))throw new InvalidOperationException("喷涂机或增产剂尚未解锁");
+            one.PlainBottles=doseCount/Math.Max(1,s.Doses);
+            one.Bottles=doseCount/s.NetDoses;
+            if(one.Bottles>bandwidth)throw new InvalidOperationException("增产剂超过单带运力");
+            foreach(int y in gates){
+                var gate=Piece(s.Take(new[]{GameIds.SprayCoater}),x,y,90);
+                gate.inputFromSlot=gate.outputFromSlot=15;gate.inputToSlot=gate.outputToSlot=14;
+            }
+            one.Coaters=gates.Count;
+            int column=x-1,from=edge-(s.SelfSpray?1:2),to=gates.Max(y=>y*way)+1,first=parts.Count;
+            BlueprintBuilding belt=null;
+            if(s.SelfSpray)belt=SelfSprayLoop(column,from,one.Drug,true);
+            else for(int i=west;i<column;i++)belt=FeedCell(belt,i,from*way);
+            for(int y=from;y<=to;y++)belt=FeedCell(belt,column,y*way,s.SelfSpray?1:Math.Min(1,(y-from)*.5f));
+            return new TowerLane{End=parts[first],Material=one.Drug,Order=(int)Math.Ceiling(one.Bottles-1e-7)};
         }
         void DenseDock(List<TowerLane> bank,int product){
             var main=new Dictionary<int,int>(one.Discharge);var side=new Dictionary<int,int>(one.SideOutlets);
@@ -229,19 +292,15 @@ namespace FactoryCompass {
             int stacks=(jobs.Count+levels-1)/levels,columns=(stacks+form.Rows-1)/form.Rows;
             double cycles=stage.Rate/(stage.Gain*f.Amount(stage.Id))/stacks;
             double peak=stage.InstalledMinimum>0 ? Math.Max(1,stage.Capacity/stage.Rate) : 1;
-            var lanes=new List<DenseLane>();
-            for(int j=0;j<f.In.Length;j++)lanes.Add(new DenseLane{Item=f.In[j],PerMachine=cycles*f.Qty[j]});
-            for(int j=0;j<f.Out.Length;j++)lanes.Add(new DenseLane{Item=f.Out[j],Out=true,Side=f.Out[j]!=stage.Id,
-                PerMachine=cycles*f.Yield[j]*(f.Out[j]==stage.Id?stage.Gain:1)});
+            var lanes=DenseLanes(stage,cycles);
             bool lateral=kind==2&&lanes.Count==7;
             int shift=0;
-            var sets=DenseSplit(lateral?lanes.Where(l=>!l.Out).ToList():lanes,lateral?3:form.Split);
+            var sets=DenseSplit(lateral?lanes.Where(l=>!l.Out).ToList():lanes,lateral?3:form.Split,s.Applies(f)&&form.Sides==2);
             int[] gapAt={0,4,2,2,2,2},gapWide={0,1,1,1,1,2};
             // Two laboratories face one belt between them, and stand back to
             // back with the next pair.
             Func<int,int,int> column=(row,c)=>lateral?c/2*11+c%2*6:
                 c*pitch+(gapAt[kind]>0?c/gapAt[kind]*gapWide[kind]:0)+(row%2)*shift;
-            // Rows run from the top down. Aisle k lies above row k.
             // Rows stand in line, or half a pitch apart where that saves a
             // lane or makes room for a sorter.
             DenseAisle[] aisles=null;
@@ -266,17 +325,7 @@ namespace FactoryCompass {
                 fill=low;tracks=count;aisles=trial;shift=move;
             }
             if(aisles==null)throw new InvalidOperationException("走道放不下分拣器");
-            var level=new int[form.Rows];
-            var top=new int[form.Rows+1];
-            // Rows without lanes between them stand as close as their bodies let them.
-            int near=(DenseClose(jobs[0].FixedMachine,kind==5)+1)/2,back=DenseClose(jobs[0].FixedMachine,kind==5)/2;
-            int y=0;
-            for(int k=0;k<=form.Rows;k++){
-                int n=aisles[k]==null?0:aisles[k].Lanes.Length;
-                if(k>0)y-=n>0?DenseSouth(kind):back;
-                top[k]=y;y-=Math.Max(0,n-1);
-                if(k<form.Rows){y-=n>0?DenseNorth(kind):k>0?near:2;level[k]=y;}
-            }
+            int[] top,level=DenseLevels(kind,jobs[0].FixedMachine,aisles.Select(a=>a==null?0:a.Lanes.Length).ToArray(),out top);
             var units=new List<BlueprintBuilding>[form.Rows];
             int placed=0;
             for(int r=0;r<form.Rows;r++){
@@ -297,11 +346,19 @@ namespace FactoryCompass {
             // Keep the extra clearance at the end of the row too, where
             // the tower bank can otherwise clip the last machine.
             int margin=pitch-densePitch[kind];
-            int far=units.Max(r=>r.Count==0?0:(int)r.Last().localOffset_x)+(kind==2?3:2)+margin;
+            int far=units.Max(r=>r.Count==0?0:(int)r.Last().localOffset_x)+(kind==2?3:2)+margin,outer=-2-margin;
+            // Coaters stand clear of the first sorters. The drug belt crosses
+            // the lanes a cell further out, and they need another straight one.
+            var gates=new List<int>();
+            int coater=0;
+            if(s.Applies(f)){
+                coater=units.Where(r=>r.Count>0).SelectMany(r=>new[]{0,2}.Select(side=>(int)Math.Round(DenseFace(band,r[0],side)[0].X))).Min()-2;
+                outer=Math.Min(outer,coater-(s.SelfSpray?3:2));
+            }
             if(lateral){
                 double rate=cycles*stacks*stage.Gain*f.Amount(stage.Id);
                 if(rate>bandwidth*ArmTransport.Layers(s,arm)+1e-6)throw new InvalidOperationException("单条带运力不足");
-                docks[0].Add(DenseReturn(units,level,top[0]+1,top[form.Rows]-(aisles[form.Rows]==null?0:aisles[form.Rows].Lanes.Length),stage.Id,rate));
+                docks[0].Add(DenseReturn(units,level,top[0]+1,top[form.Rows]-(aisles[form.Rows]==null?0:aisles[form.Rows].Lanes.Length),outer,stage.Id,rate));
             }
             for(int k=0;k<=form.Rows;k++){
                 var taps=aisles[k];
@@ -324,7 +381,7 @@ namespace FactoryCompass {
                         rate+=lane.PerMachine*under.Count*taps.Lower.Count(v=>v==j)/taps.Lower.Count(v=>v>=0&&items[v]==lane);
                     }
                     if(ends.Count==0)continue;
-                    int start=east?far:-2-margin,last=east?ends.Min(e=>(int)Math.Round(e.X)):ends.Max(e=>(int)Math.Round(e.X));
+                    int start=east?far:outer,last=east?ends.Min(e=>(int)Math.Round(e.X)):ends.Max(e=>(int)Math.Round(e.X));
                     int step=start<last?1:-1;
                     if(rate*peak>bandwidth*(lane.Out?ArmTransport.Layers(s,arm):Math.Max(1,s.StationStack))+1e-6)
                         throw new InvalidOperationException("单条带运力不足");
@@ -339,8 +396,24 @@ namespace FactoryCompass {
                         if(lane.Out)Arm(e,tap,lane.Item);else Arm(tap,e,lane.Item);
                     }
                     if(lane.Side)Plan.Add(one.Surplus,lane.Item,rate);
+                    if(!lane.Out&&s.Applies(f)){
+                        if(east)throw new InvalidOperationException("东侧进料没有喷涂位置");
+                        gates.Add(row);doseCount+=rate;
+                    }
                     docks[east?1:0].Add(new TowerLane{End=cells[start],Material=lane.Item,Return=lane.Out,Order=(int)Math.Ceiling(rate-1e-7)});
                 }
+            }
+            if(gates.Count>0){
+                // Rows between two aisles are free in the west. Without such a
+                // row the drug belt has to climb outside of the module. The
+                // product of six ingredients leaves in the south.
+                Func<int,bool> coated=k=>aisles[k]!=null&&aisles[k].Lanes.Any(l=>!l.Out);
+                var fed=Enumerable.Range(0,form.Rows+1).Where(coated).ToArray();
+                int low=fed.Last(),high=fed.First();
+                bool south=s.SelfSpray||!lateral&&(low<form.Rows||high==0);
+                int edge=south?top[low]-aisles[low].Lanes.Length+1:top[high];
+                if(s.SelfSpray)edge=(int)parts.Min(b=>b.localOffset_y);
+                docks[0].Add(DenseCoat(coater,outer,gates,south?edge:-edge,south?1:-1));
             }
             s.WestBank=true;
             foreach(var side in docks){
@@ -367,7 +440,7 @@ namespace FactoryCompass {
         static bool DenseReady(Stock s,Need n){
             var f=n.Recipe;
             return s.Dock>0&&s.DockSide==0&&s.Feed==0&&s.Outlet==0&&s.Inlets==null&&!s.KeepLanes&&!s.KeepOrder&&
-                !s.Applies(f)&&f.Out.Length<=2&&(f.In.Length+f.Out.Length<=6||n.Kind==2&&f.In.Length==6&&f.Out.Length==1);
+                f.Out.Length<=2&&(f.In.Length+f.Out.Length<=6||n.Kind==2&&f.In.Length==6&&f.Out.Length==1);
         }
         // The smallest verified sheet of a few promising shapes.
         internal static ChainSheets DensePick(SupplyChain plan,Stock setup,Func<bool> stop,ref int candidates,ref int trials){

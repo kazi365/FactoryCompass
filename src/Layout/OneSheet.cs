@@ -441,26 +441,25 @@ namespace FactoryCompass {
                     if(!up&&!down)return null;
                 }
             }
-            // The sheet needs a place in every band. Counted from the edge of
-            // the band, use the rows that are good in all of them. It may
-            // stand on its head in some.
-            int bands=ranges.Count,edge=ranges[0].Band.Low;
-            var shared=new List<RowRanges>();
-            for(int heads=0;bands>1&&heads<1<<bands;heads+=2){
+            // The sheet has to fit in the middle of every band, whichever way
+            // up it stands. Counted from the edge of the band, keep each block
+            // to the rows that are good in all of these places. Some blocks
+            // only fit near the middle, so they need to stand side by side.
+            // Both ways up are the same thing on the band over the equator.
+            if(!zone.Middle){
                 var all=new RowRanges{Band=ranges[0].Band,From=new int[2*half],To=new int[2*half]};
                 foreach(var b in blocks)for(int way=0;way<2;way++){
-                    int from=0,to=zone.Rows,free=zone.Rows-b.SourcePage.dragBoxSize_y;
-                    for(int k=0;k<bands;k++){
-                        bool turned=(heads>>k&1)!=0;
-                        int at=b.Index+(turned?1-way:way)*half,low=ranges[k].Band.Low;
-                        int a=ranges[k].From[at]-low,c=ranges[k].To[at]-low;
-                        from=Math.Max(from,turned?free-c:a);to=Math.Min(to,turned?free-a:c);
+                    int here=b.Index+way*half,there=b.Index+(1-way)*half;
+                    int free=zone.Rows-b.SourcePage.dragBoxSize_y,from=0,to=free;
+                    foreach(var r in ranges){
+                        int low=r.Band.Low;
+                        from=Math.Max(from,Math.Max(r.From[here]-low,free-r.To[there]+low));
+                        to=Math.Min(to,Math.Min(r.To[here]-low,free-r.From[there]+low));
                     }
-                    all.From[b.Index+way*half]=edge+from;all.To[b.Index+way*half]=edge+to;
+                    all.From[here]=all.Band.Low+from;all.To[here]=all.Band.Low+to;
                 }
-                if(blocks.All(b=>all.From[b.Index]<=all.To[b.Index]||all.From[b.Index+half]<=all.To[b.Index+half]))shared.Add(all);
+                ranges=new List<RowRanges>{all};
             }
-            if(shared.Count>0)ranges=shared;
             // Near the equator tall joined sheets can be squeezed between
             // two separately valid modules. Keep the modules three rows
             // inside their reach (rounding, trimming and a manual offset).

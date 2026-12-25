@@ -12,6 +12,8 @@ namespace FactoryCompass {
         internal readonly long Drones, Ships;
         internal readonly double Power, TotalMW, Raw, Feed, Warpers, Readability, Rate;
         internal readonly bool NoDrone, NoWarp;
+        readonly FacilityReport facilities;
+        internal int Crew { get { return facilities.Staffed().Sum(t=>t.Crew); } }
         internal readonly int Preset;
         internal bool Unavailable { get { return NoDrone || NoWarp; } }
 
@@ -25,7 +27,7 @@ namespace FactoryCompass {
             foreach(var flow in line.NetInlets.Values)
                 if(flow>0){Inputs++;Feed+=flow;}
             Couriers=line.Couriers;
-            Towers=line.Facilities.Towers.Count; Warnings=line.Facilities.Warnings;
+            Towers=line.Facilities.Towers.Count; Warnings=line.Facilities.Warnings; facilities=line.Facilities;
             foreach(var tower in line.Facilities.Towers){
                 Drones+=tower.Drones; Ships+=tower.Ships10; Warpers+=tower.WarperRate;
                 NoDrone|=tower.NoDrone; NoWarp|=tower.NoWarp;
@@ -173,7 +175,9 @@ namespace FactoryCompass {
                     var cost=new ConstructionCost(q,o.Model.Product,Array.IndexOf(published,q),stop);
                     costs.Add(q,cost);
                     if(q.Modular)pageOwners[q]=o;
-                    if(i<constructionCount && (leaders.Contains(q)||q.PackedSupply)){
+                    // A compact sheet is easier to place than the strip it
+                    // comes from. Let it stand for the easy build as well.
+                    if(i<constructionCount && (leaders.Contains(q)||q.PackedSupply) || roomSavers.Contains(q)){
                         points.Add(cost);
                         options.Add(cost,o);
                     }

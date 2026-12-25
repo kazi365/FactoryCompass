@@ -55,7 +55,7 @@ $v031 = 'FacilityEstimates','PlanKey','PlanCache'
     if ($root -eq $current -or $byName.ContainsKey('BlueprintCopy')) { $units += 'BlueprintCopy' }
     if ($root -eq $current -or $byName.ContainsKey('OneSheet')) { $units += 'DenseModule','OneSheet' }
     if ($root -eq $current -or $byName.ContainsKey('RecipeGraph')) { $units += 'RecipeGraph','RecipeGraphLayout' }
-    foreach ($name in 'TowerTrips','RouteRefinement','ModuleRefinement','LeaderRefinement','SheetChoice','ConstructionFront','DeliveryAudit','BoardRoutes','RowCompaction','PlacementPages','PageBudget','JointShelves','ProcessPages') {
+    foreach ($name in 'TowerTrips','RouteRefinement','ModuleRefinement','LeaderRefinement','SheetChoice','ConstructionFront','DeliveryAudit','BoardRoutes','RowCompaction','PlacementPages','PageBudget','JointShelves','ProcessPages','SheetFlow','StarterSets','StarterNeeds') {
         if ($root -eq $current -or $byName.ContainsKey($name)) { $units += $name }
     }
     foreach ($name in 'MatrixRows','MatrixChannels','MatrixBus','MatrixPorts','MatrixContour','MatrixSeams','MatrixBid') {

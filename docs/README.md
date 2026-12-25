@@ -6,7 +6,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [UiRefresh](UiRefresh.md) | 0.4.4 的界面、直接建造、按纬度出图和大图，附 19 条实机核验清单 |
+| [UiRefresh](UiRefresh.md) | 0.4.4 以来的界面、直接建造、施工跟进、按纬度出图和大图，附 25 条实机核验清单 |
 | [FactoryLocator](FactoryLocator.md) | 设备定位和工厂诊断，附实机核验清单 |
 | [UnifiedProduction](UnifiedProduction.md) | 统一生产规划和超市混接的验收，设计见 [UnifiedProductionPlan](UnifiedProductionPlan.md) |
 | [NativePreflight](NativePreflight.md) | 怎样在游戏里批量检查蓝图能不能放 |

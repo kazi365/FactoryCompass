@@ -68,7 +68,10 @@ namespace FactoryCompass {
         internal readonly int Page,Number,Item;
         internal readonly List<string> Busy=new List<string>();
         internal double Local,Remote,WarperRate;
-        internal int Drones,Ships5,Ships10;
+        // Drones: for a flight around a quarter of the planet, whatever the
+        // shape of the plan. The choice between plans keeps to that. Crew is
+        // what the player is told, by the distances of this very sheet.
+        internal int Drones,Ships5,Ships10,Crew;
         internal bool MissingWarper,NoWarp,NoDrone,OverBays;
         internal bool Warning { get{return Busy.Count>0||MissingWarper||NoWarp||NoDrone||OverBays;} }
         internal TowerEstimate(int page,int number,BlueprintBuilding t){
@@ -127,10 +130,12 @@ namespace FactoryCompass {
         internal readonly FacilityProfile Profile;
         internal readonly List<TowerEstimate> Towers=new List<TowerEstimate>();
         internal readonly int Warnings;
+        readonly Draft drawn;
+        bool staffed;
         internal double SorterMW,CoaterMW,PilerMW,DispenserMW,TowerMW;
         internal double AuxiliaryMW {get{return SorterMW+CoaterMW+PilerMW+DispenserMW+TowerMW;}}
         internal FacilityReport(Draft layout,FacilityProfile profile,double includedCourierMW=0){
-            Bill=layout.Bill;Pages=layout.Pages.Count;Profile=profile;
+            Bill=layout.Bill;Pages=layout.Pages.Count;Profile=profile;drawn=layout;
             for(int i=0;i<Pages;i++)
                 Page(layout.Pages[i].buildings,i+1,i<layout.Strips.Count?layout.Strips[i]:null);
             // The legacy Power metric already pays for flight energy on
@@ -138,6 +143,24 @@ namespace FactoryCompass {
             DispenserMW=Math.Max(0,DispenserMW-includedCourierMW);
             Warnings=Towers.Count(t=>t.Warning);
         }
+        // Only for the plan that is shown, not for every candidate.
+        internal List<TowerEstimate> Staffed(){
+            if(staffed)return Towers;
+            for(int i=0,n=0;i<Pages&&n<Towers.Count;i++){
+                var parts=drawn.Pages[i].buildings;var row=i<drawn.Strips.Count?drawn.Strips[i]:null;
+                var crews=TowerTrips.Crews(parts,Profile,row!=null&&row.Form==8?(Func<BlueprintBuilding,double>)(b=>PlantBalance.At(row.InputRates,b.parameters[0])):null);
+                foreach(var b in parts){
+                    if(!Layout.Tower(b.itemId))continue;
+                    var t=Towers[n++];
+                    crews.TryGetValue(b,out t.Crew);
+                }
+            }
+            staffed=true;return Towers;
+        }
+        internal bool Crowded(TowerEstimate t){
+            return t.Crew>(t.Item==GameIds.PLS?Profile.LocalBays:Profile.StellarBays)||t.Ships10>Profile.ShipBays;
+        }
+        internal bool Alert(TowerEstimate t){return t.Busy.Count>0||t.MissingWarper||t.NoWarp||t.NoDrone||Crowded(t);}
         void Page(BlueprintBuilding[] parts,int page,StripInfo row){
             var stations=new Dictionary<BlueprintBuilding,TowerEstimate>();
             bool piled=false;

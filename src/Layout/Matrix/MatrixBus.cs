@@ -249,6 +249,8 @@ namespace FactoryCompass {
                     if(begin==end)end+=dir;
                     var cells=new Dictionary<int,BlueprintBuilding>();
                     if(start!=null){cells.Add(begin+1,start);begin+=2;}
+                    var partings=lane.Producer && lane.Taps.Any(t=>!t.Out)?
+                        Partings(lane.Taps.Single(t=>t.Out),lane.Taps.Single(t=>!t.Out),dir):new Dictionary<int,int>();
                     for(int x=begin;;x+=dir){
                         int distance=x<0?-x:x-matrixWidth+1;
                         float z=0;
@@ -260,6 +262,8 @@ namespace FactoryCompass {
                         if(last==null && c.External && !c.Trunk)b.parameters=new[]{c.Id,(int)Math.Ceiling(c.Rate-1e-7)};
                         cells.Add(x,b);last=b;
                         if(x==end)break;
+                        int next;
+                        if(partings.TryGetValue(x,out next)){last=null;x=next-dir;}
                     }
                     if(lane.Gate)MatrixGate(-3,lane.Y,dir);
                     foreach(var tap in lane.Taps){

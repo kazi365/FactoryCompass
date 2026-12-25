@@ -246,9 +246,10 @@ namespace FactoryCompass {
             if(desk.Return==null&&Target==null){
                 Title(body,"生产规划",114,8,180,42,23);
                 ProductionControls(null);
-                Center(body,"先选要生产的东西",354,214,WorkWidth-380,40,21,Ice,true);
-                Center(body,"会自动算好设备、原料和占地，画出可以直接建造的蓝图",354,254,WorkWidth-380,30,13,Mute);
-                ButtonAt(body,"添加物品",354+(WorkWidth-380)/2-88,304,176,44,()=>OpenProducts(),2,15);
+                Center(body,"先选要生产的东西",354,130,WorkWidth-380,40,21,Ice,true);
+                Center(body,"会自动算好设备、原料和占地，画出可以直接建造的蓝图",354,170,WorkWidth-380,30,13,Mute);
+                StarterCards(body,354,226,WorkWidth-380);
+                ButtonAt(body,"添加物品",354+(WorkWidth-380)/2-88,490,176,42,()=>OpenProducts(),0,14);
                 return;
             }
             Selector(body,WorkWidth-230,13,105,33,"更多",delegate{
@@ -341,11 +342,13 @@ namespace FactoryCompass {
                 if(!valid)Center(map,"例如  180    或    60 × 3",35,156,666,37,13,Mute);
                 else if(lineUi.Invalid=="")waitLine=Label(map,WaitText(),36,155,664,32,13,Mute,TextAnchor.MiddleCenter);
                 if(valid&&lineUi.Invalid!=""&&WorkspaceIssue()==""){
-                    var lower=NextZone(lineUi.Invalid);
-                    Center(map,lower!=null?"换个纬度，或者在右边把一部分材料改成外供":"在右边把一部分材料改成外供，或者把目标调低再试",36,155,664,32,13,Mute);
+                    // Without belts or sorters no other target or supply helps.
+                    string first=ResearchFirst(lineUi.Product);
+                    var lower=first!=""?null:NextZone(lineUi.Invalid);
+                    Center(map,first!=""?first:lower!=null?"换个纬度，或者在右边把一部分材料改成外供":"在右边把一部分材料改成外供，或者把目标调低再试",36,155,664,32,13,Mute);
                     var goods=new CraftPlan(planner,theoretical,lineUi.Product).Materials.Where(e=>e.Editable&&e.Made).Select(e=>e.Item).ToList();
                     var f=planner.Get(lineUi.Product);
-                    bool ready=f!=null&&f.In.Any(goods.Contains);
+                    bool ready=first==""&&f!=null&&f.In.Any(goods.Contains);
                     if(lower!=null)ButtonAt(map,"改按 "+lower.Name+" 出图",ready?160:268,199,200,38,()=>ChooseSite(lower.Index+1),2,14);
                     if(ready)
                         HintOn(ButtonAt(map,"直接用现成的零件",lower!=null?376:268,199,200,38,delegate{
@@ -384,7 +387,7 @@ namespace FactoryCompass {
             int product=set.Modular?bp.icon0:lineUi.Product;
             bool delivery=SupplyPreview();
             Icon(map,product,12,5,30);Title(map,World.Name(product),50,4,149,34,14);
-            int sizeWidth=delivery?204:set.Modular?214:246;
+            int sizeWidth=delivery?204:set.Modular?112:246;
             // The totals below already cover a plan that is one blueprint.
             bool part=bp.buildings.Length!=set.Parts;
             Label(map,bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",205,part?2:10,sizeWidth,20,12,Mute);
@@ -393,10 +396,13 @@ namespace FactoryCompass {
                 var other=lineUi.Displayed.AlternativePages;
                 if(other!=null){
                     string title=other.ReducedPages?(other.Level.Count==1?"换成整张图":"合成 "+other.Level.Count+" 张"):"分成 "+other.Level.Count+" 张";
-                    HintOn(ButtonAt(map,title,426,6,101,29,SwitchPreviewPages,0,13),PageSwitchHint(set,other));
-                    if(layout.Pages.Count==1)Right(map,set.BeltCopies?"一次放下，分路进料":"一次放下，"+set.Docks+" 座塔",537,5,178,31,13,Mute);
-                    else Pager(map,pageIndex,layout.Pages.Count,535,4,185,k=>{modulePage=k;Dirty();});
-                }else Pager(map,pageIndex,layout.Pages.Count,487,4,234,k=>{modulePage=k;Dirty();});
+                    HintOn(ButtonAt(map,title,322,6,101,29,SwitchPreviewPages,0,13),PageSwitchHint(set,other));
+                }
+                // The number of towers stands below the drawing.
+                bool single=layout.Pages.Count==1;
+                if(single)Right(map,set.BeltCopies?"一次放下，分路进料":"一次放下",487,5,149,31,13,Mute);
+                else Pager(map,pageIndex,layout.Pages.Count,535,4,185,k=>{modulePage=k;Dirty();});
+                ButtonAt(map,"放大查看",single?644:429,6,78,29,lineUi.Displayed.Complete?(Action)(()=>OpenLarge(bp)):null,lineUi.Displayed.Complete?0:4,13);
             }else{
                 string ports=set.Docks>0&&!(set.TowerOut&&set.Pilers>0)?
                     set.Docks+" 座"+(lineUi.Displayed.Equipment.Dock==1?"行星塔":"星际塔"):OutletNote(set);

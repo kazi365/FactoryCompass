@@ -406,7 +406,7 @@ namespace FactoryCompass {
                 }
                 ChainSheets page;
                 if(finished.TryGetValue(pick,out page))pick=page;
-                var sheet=SheetChoice(pick,w);
+                var sheet=SheetChoice(pick,w)??LineChoice(pick,w);
                 if(sheet!=null){
                     choice=sheet.Owner;
                     pick=sheet.Sheets;

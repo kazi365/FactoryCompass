@@ -75,6 +75,7 @@ namespace FactoryCompass {
         }
         void WatchPlacement(int[] products){
             StopWatchingPaste();EnsureSiteSession();
+            handPlan=null;
             var build=GameMain.mainPlayer.controller.actionBuild;
             if(build.blueprintMode!=EBlueprintMode.Paste||build.blueprintPasteTool==null||build.blueprintPasteTool.blueprint==null)return;
             watching=GameMain.localPlanet.factory;
@@ -105,6 +106,7 @@ namespace FactoryCompass {
         void ObservePrebuild(int id,int change){
             if(change!=1||!InWatchedPaste()||id<=0||watching.prebuildPool==null||
                 id>=Math.Min(watching.prebuildCursor,watching.prebuildPool.Length))return;
+            NoteHandPart(id);
             var p=watching.prebuildPool[id];
             long key=SiteKey(watching.planet.id,id);
             DropSiteMember(queuedSites,key);

@@ -38,7 +38,9 @@ namespace FactoryCompass {
     }
     public sealed partial class Assistant {
 
-        bool CanEdit{get{return HasLayout&&lineUi.Displayed.Complete&&!lineUi.Displayed.Pick.IsFractionator&&lineUi.Displayed.Pick.LoopRecipe==0&&lineUi.Displayed.Pick.Layouts.Pages[0]==lineUi.Enlarged;}}
+        // Joined sheets are checked stage by stage, so parts of them cannot be
+        // changed by hand.
+        bool CanEdit{get{return HasLayout&&lineUi.Displayed.Complete&&!lineUi.Displayed.Pick.Modular&&!lineUi.Displayed.Pick.IsFractionator&&lineUi.Displayed.Pick.LoopRecipe==0&&lineUi.Displayed.Pick.Layouts.Pages[0]==lineUi.Enlarged;}}
         void OpenLarge(BlueprintData bp){
             ClearSupplyTrial();
             lineUi.Enlarged=bp;lineUi.ZoomIndex=0;lineUi.EditorPan=null;lineUi.SavedPan=Vector2.one*.5f;
@@ -65,8 +67,15 @@ namespace FactoryCompass {
             }catch(Exception e){Alert(e.Message);}
         }
         string PartStatus(int index){
-            if(index<0)return "鼠标放上去看负载，点设备或传送带可以换等级，按住能拖动图纸。"+
-                (lineUi.HeatMap?"越红越接近满载。":"")+(lineUi.GridMap?"蓝圈是供电范围，按保守值画。":"");
+            bool edit=CanEdit;
+            if(index<0){
+                if(FlowOf(lineUi.Enlarged).Goods.Contains(lineUi.MaterialTrace))return GoodText(lineUi.MaterialTrace);
+                if(!edit)return "点材料或图上的设备，看它从哪来、到哪去。按住能拖动图纸。";
+                if(lineUi.HeatMap||lineUi.GridMap)
+                    return (lineUi.HeatMap?"越红越接近满载。":"")+(lineUi.GridMap?"蓝圈是供电范围，按保守值画。":"");
+                return lineUi.UndoLine.Count>0?"改动会存进蓝图，重新规划会清掉。":"鼠标放上去看负载，点设备或传送带可以换等级，按住能拖动图纸。";
+            }
+            if(!edit)return PartText(index);
             var b=lineUi.Enlarged.buildings[index];LoadInfo info;
             string name=World.Name(b.itemId);
             if(!lineUi.Displayed.Pick.Trial.Load.TryGetValue(index,out info))return name+"    第 "+Math.Round(b.localOffset_x)+" 列，第 "+Math.Round(b.localOffset_y)+" 行";
@@ -83,17 +92,7 @@ namespace FactoryCompass {
             ButtonAt(body,"重做",596,13,58,33,lineUi.RedoLine.Count>0?(Action)(()=>ApplyChange(lineUi.RedoLine.Peek(),lineUi.UndoLine,lineUi.RedoLine)):null,lineUi.RedoLine.Count>0?0:4,13);
             bool slow=q.Trial.Fulfilment<.99999;
             Right(body,"预计每分钟 "+Num(Math.Round(q.Trial.Rate[lineUi.Product],2))+(slow?"，目标 "+lineUi.PreviewModel.PerMinute:"")+"    "+Num(Math.Round(q.Power,2))+" MW",800,533,290,31,13,slow?Gold:Teal);
-            if(lineUi.PickedIndex<0){
-                int x=100;
-                HintOn(Label(body,"追踪材料",22,577,72,35,13,Mute).rectTransform,"点一种材料，图上只亮它走过的传送带");
-                foreach(var id in q.Layouts.Strips[0].Feeds.Take(13)){
-                    int item=id;
-                    var box=Round(body,x,577,38,35,item==lineUi.MaterialTrace?Selected:Strip,5);
-                    Icon(box,item,7,5,25);HintOn(box,World.Name(item));
-                    ActionOn(box,delegate{lineUi.MaterialTrace=lineUi.MaterialTrace==item?0:item;RefreshEditor();});x+=43;
-                }
-                Right(body,"这里的改动会存进蓝图，重新规划会清掉",666,578,276,34,12,Ghost);
-            }else{
+            if(lineUi.PickedIndex>=0){
                 var b=lineUi.Enlarged.buildings[lineUi.PickedIndex];
                 bool belt=Stock.Belts.Contains(b.itemId);
                 var pool=belt?Stock.Belts:Stock.Arms.Contains(b.itemId)?Stock.Arms:Stock.Pools.FirstOrDefault(t=>t.Contains(b.itemId));
@@ -124,6 +123,66 @@ namespace FactoryCompass {
             }
             ButtonAt(body,"保存蓝图",950,572,142,42,SaveLive,2,15);
         }
+        // What a part of a sheet that is only looked at has to do with goods.
+        string PartText(int index){
+            var b=lineUi.Enlarged.buildings[index];
+            string name=World.Name(b.itemId);
+            var f=b.recipeId>0?LDB.recipes.Select(b.recipeId):null;
+            Func<IEnumerable<int>,string> list=ids=>string.Join("、",ids.Select(World.Name).ToArray());
+            if(f!=null)return name+"    "+list(f.Items)+" → "+list(f.Results);
+            var goods=FlowOf(lineUi.Enlarged).At(index);
+            return goods.Count==0?name:name+"    "+list(goods);
+        }
+        // How much of a material there is, and who makes and uses it here.
+        string GoodText(int item){
+            var flow=FlowOf(lineUi.Enlarged);
+            int makes=0,uses=0;
+            foreach(var b in lineUi.Enlarged.buildings){
+                int role=flow.Role(b,item);
+                if(role==SheetFlow.Makes)makes++;else if(role==SheetFlow.Uses)uses++;
+            }
+            double rate=GoodRate(item);
+            string where=flow.Entering.Contains(item)?"从图外送来":makes>0?"绿框 "+makes+" 台在做":"";
+            string used=uses>0?"蓝框 "+uses+" 台在用":flow.Leaving.Contains(item)?"送出图外":"";
+            return World.Name(item)+(rate>0?"    每分钟 "+Num(Math.Round(rate,1))+" 件":"")+
+                "    "+string.Join("，",new[]{where,used}.Where(t=>t!="").ToArray());
+        }
+        // Only a plan on a single sheet moves all of the material on it.
+        double GoodRate(int item){
+            if(!HasLayout||!lineUi.Displayed.Complete||lineUi.PreviewModel.Chain==null)return 0;
+            var pick=lineUi.Displayed.Pick;double rate;
+            if(pick.Layouts.Pages.Count!=1||pick.Layouts.Pages[0]!=lineUi.Enlarged)return 0;
+            var need=lineUi.PreviewModel.Chain.Active.FirstOrDefault(n=>n.Id==item);
+            return need!=null?need.Rate:pick.NetInlets!=null&&pick.NetInlets.TryGetValue(item,out rate)?rate:0;
+        }
+        // Every material of the sheet, from what comes in to what goes out.
+        // Pointing at one lights its way, a click keeps it lit.
+        Dictionary<int,Image> GoodsBar(SheetFlow flow,float x,float y,float width,Action<int> touch,Action<int> pick){
+            var cells=new Dictionary<int,Image>();
+            var goods=flow.Goods;
+            const float parting=9;
+            Func<int,int> group=item=>flow.Entering.Contains(item)?0:flow.Leaving.Contains(item)?2:1;
+            float room=width-parting*2,pitch=Mathf.Min(43,Mathf.Floor(room/Mathf.Max(1,goods.Count)));
+            int rows=1;
+            if(pitch<29){rows=2;pitch=Mathf.Min(29,Mathf.Floor(room/Mathf.Ceil(goods.Count/2f+.5f)));}
+            float high=rows==1?Mathf.Min(35,pitch-3):21,at=x;
+            int row=0;
+            for(int i=0;i<goods.Count;i++){
+                int item=goods[i];
+                if(i>0&&group(goods[i-1])!=group(item)&&at>x){
+                    Tile(body,at+parting*.5f-3,y+4,1,high-8,LineC);at+=parting;
+                }
+                if(at+pitch-3>x+width+.5f&&row+1<rows){row++;y+=high+3;at=x;}
+                var box=Round(body,at,y,pitch-3,high,item==lineUi.MaterialTrace?Selected:Strip,5);
+                float icon=Mathf.Min(25,high-4,pitch-6);
+                Icon(box,item,(pitch-3-icon)*.5f,(high-icon)*.5f,icon);
+                box.gameObject.AddComponent<ItemHover>().Touch=on=>touch(on?item:0);
+                ActionOn(box,()=>pick(item));
+                cells[item]=box.GetComponent<Image>();
+                at+=pitch;
+            }
+            return cells;
+        }
         void LargeView(){
             var bp=lineUi.Enlarged;if(bp==null){Back();return;}
             bool edit=CanEdit;
@@ -131,11 +190,11 @@ namespace FactoryCompass {
             if(edit)EditBar();
             else{
                 Title(body,"放大查看",114,8,120,42,23);
-                Label(body,bp.shortDesc,240,10,300,40,14,Mute);
-                Right(body,"按住图纸能拖动",540,10,120,40,12,Ghost);
+                Label(body,bp.shortDesc,240,10,420,40,14,Mute);
             }
             Options(body,676,13,306,33,new[]{"整图","2 倍","4 倍","8 倍"},lineUi.ZoomIndex,k=>{lineUi.ZoomIndex=k;RefreshEditor();},13);
-            int height=edit?461:557;
+            var flow=FlowOf(bp);
+            int height=flow.Goods.Count>0?461:557;
             var viewport=Round(body,18,61,1076,height,Ink,9);
             viewport.GetComponent<Image>().raycastTarget=true;
             viewport.gameObject.AddComponent<RectMask2D>();
@@ -151,28 +210,66 @@ namespace FactoryCompass {
             var pan=lineUi.EditorPan=viewport.gameObject.AddComponent<ScrollRect>();
             pan.viewport=viewport;pan.content=sheet;pan.inertia=false;pan.movementType=ScrollRect.MovementType.Clamped;
             pan.horizontal=w>1076;pan.vertical=h>height;
-            if(icons!=null){
-                // Icons for the part on screen and a little around it. They
-                // move along once the player has dragged the sheet that far.
-                RectTransform shown=null;var area=new Rect();
-                Action follow=()=>{
-                    float left=Mathf.Max(0,-sheet.anchoredPosition.x),top=Mathf.Max(0,sheet.anchoredPosition.y);
-                    if(shown!=null&&left>=area.xMin&&top>=area.yMin&&Mathf.Min(w,left+1076)<=area.xMax&&Mathf.Min(h,top+height)<=area.yMax)return;
-                    if(shown!=null)Destroy(shown.gameObject);
-                    area=new Rect(left-300,top-150,1076+600,height+300);
-                    shown=icons(area);
-                };
-                follow();pan.onValueChanged.AddListener(delegate{follow();});
+            // Icons and the lit material cover the part on screen and a little
+            // around it. They move along once the player has dragged that far.
+            var map=sheet.GetComponentInChildren<PlanDrawing>();
+            RectTransform shown=null,light=null;var area=new Rect();int lit=0;
+            Action<int> show=item=>{
+                if(light!=null)Destroy(light.gameObject);
+                lit=item;light=LightPlan(map,item,false,area);
+            };
+            Action follow=()=>{
+                float left=Mathf.Max(0,-sheet.anchoredPosition.x),top=Mathf.Max(0,sheet.anchoredPosition.y);
+                if(area.width>0&&left>=area.xMin&&top>=area.yMin&&Mathf.Min(w,left+1076)<=area.xMax&&Mathf.Min(h,top+height)<=area.yMax)return;
+                area=new Rect(left-300,top-150,1076+600,height+300);
+                if(icons!=null){if(shown!=null)Destroy(shown.gameObject);shown=icons(area);}
+                show(lit);
+            };
+            // Zoomed in, the lit part may lie elsewhere. Go to the nearest one.
+            Action seek=()=>{
+                if(lit<=0||w<=1076&&h<=height)return;
+                var middle=new Vector2(-sheet.anchoredPosition.x+538,-sheet.anchoredPosition.y-height*.5f);
+                var best=Vector2.zero;float near=float.MaxValue;
+                foreach(var b in bp.buildings){
+                    if(flow.Role(b,lit)==SheetFlow.None)continue;
+                    var spot=map.At(b.localOffset_x,b.localOffset_y);
+                    if(Mathf.Abs(spot.x-middle.x)<500&&Mathf.Abs(spot.y-middle.y)<height*.5f-30)return;
+                    if((spot-middle).sqrMagnitude<near){near=(spot-middle).sqrMagnitude;best=spot;}
+                }
+                if(near==float.MaxValue)return;
+                sheet.anchoredPosition=new Vector2(Mathf.Clamp(538-best.x,1076-w,0),Mathf.Clamp(-best.y-height*.5f,0,h-height));
+                follow();
+            };
+            map.SelectedIndex=lineUi.PickedIndex;
+            if(edit){map.ShowGrid=lineUi.GridMap;map.Heat=lineUi.HeatMap;map.Rates=lineUi.Displayed.Pick.Trial.Load;}
+            map.SetVerticesDirty();
+            lit=lineUi.MaterialTrace;
+            follow();seek();pan.onValueChanged.AddListener(delegate{follow();});
+            if(flow.Goods.Count==0)return;
+            var text=Label(body,PartStatus(lineUi.PickedIndex),22,535,edit?750:1060,32,13,Ice);
+            Dictionary<int,Image> cells=null;
+            Action<int> pick=item=>{
+                lineUi.MaterialTrace=item==lineUi.MaterialTrace?0:item;
+                if(lineUi.HeatMap){lineUi.HeatMap=false;RefreshEditor();return;}
+                if(cells!=null)foreach(var cell in cells)cell.Value.color=cell.Key==lineUi.MaterialTrace?Selected:Strip;
+                show(lineUi.MaterialTrace);seek();text.text=PartStatus(lineUi.PickedIndex);
+            };
+            if(lineUi.PickedIndex<0){
+                Label(body,"追踪材料",22,577,72,35,13,Mute);
+                cells=GoodsBar(flow,100,577,edit?842:992,item=>{
+                    if(!text)return;
+                    show(item>0?item:lineUi.MaterialTrace);
+                    text.text=item>0?GoodText(item):PartStatus(lineUi.PickedIndex);
+                },pick);
             }
-            if(edit){
-                var text=Label(body,PartStatus(lineUi.PickedIndex),22,535,750,32,13,Ice);
-                var picker=viewport.gameObject.AddComponent<MapPick>();
-                var d=picker.Drawing=sheet.GetComponentInChildren<PlanDrawing>();
-                d.ShowGrid=lineUi.GridMap;d.Heat=lineUi.HeatMap;d.SelectedIndex=lineUi.PickedIndex;d.Trace=lineUi.MaterialTrace;d.Rates=lineUi.Displayed.Pick.Trial.Load;
-                d.SetVerticesDirty();
-                picker.Click=i=>{lineUi.PickedIndex=i;RefreshEditor();};
-                picker.Hover=i=>{if(text!=null&&CanEdit)text.text=PartStatus(i>=0?i:lineUi.PickedIndex);};
-            }
+            var picker=viewport.gameObject.AddComponent<MapPick>();
+            picker.Drawing=map;
+            picker.Click=i=>{
+                if(edit){lineUi.PickedIndex=i;RefreshEditor();return;}
+                int item=i<0?0:flow.Main(bp.buildings[i]);
+                if(item!=0||lineUi.MaterialTrace!=0)pick(item!=0?item:lineUi.MaterialTrace);
+            };
+            picker.Hover=i=>{if(text!=null)text.text=PartStatus(i>=0?i:lineUi.PickedIndex);};
         }
     }
 }

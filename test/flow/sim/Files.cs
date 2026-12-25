@@ -102,7 +102,7 @@ public sealed partial class GameFiles {
         object v=t==typeof(bool)?r.Byte()!=0:t==typeof(byte)?r.Byte():t==typeof(sbyte)?(sbyte)r.Byte():t==typeof(short)?r.Short():t==typeof(ushort)?(ushort)r.Short():t==typeof(char)?(object)(char)r.Short():null;
         if(v!=null){if(align)r.Align();return v;}
         if(typeof(UnityEngine.Object).IsAssignableFrom(t)){
-            var to=Follow(f,r.Link());if(to.Item1==null)return null;if(tree.TryGetValue(to,out var part)||parts.TryGetValue(to,out part)||t.Name.EndsWith("Desc")&&typeof(MonoBehaviour).IsAssignableFrom(t)&&(part=Elsewhere(to))!=null)return t.IsInstanceOfType(part)?part:null;
+            var to=Follow(f,r.Link());if(to.Item1==null)return null;if(tree.TryGetValue(to,out var part)||parts.TryGetValue(to,out part)||(t.Name.EndsWith("Desc")||t==typeof(BuildPreviewModel))&&typeof(MonoBehaviour).IsAssignableFrom(t)&&(part=Elsewhere(to))!=null)return t.IsInstanceOfType(part)?part:null;
             return typeof(ScriptableObject).IsAssignableFrom(t)?Read(to):typeof(Mesh).IsAssignableFrom(t)?Extent(to):t==typeof(TextAsset)?Words(to):t==typeof(Material)||t==typeof(ComputeShader)||t==typeof(Shader)?Blank(to,t):null;
         }
         var e=Item(t);

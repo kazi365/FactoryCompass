@@ -48,6 +48,9 @@ namespace FactoryCompass {
         // Direct building follows the same two events for its undo.
         void TrackBuilt(PlanetFactory f,int entity,int prebuild){}
         void TrackRemoved(PlanetFactory f,int id){}
+        // So does the small window that follows a plan placed by hand.
+        internal BlueprintData handPlan;
+        void NoteHandPart(int id){}
         static bool Here(WeakReference reference){
             if(injectSiteErrors)throw new InvalidOperationException("injected event failure");
             return reference!=null&&reference.Target==GameMain.data;

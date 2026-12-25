@@ -40,11 +40,14 @@ public static partial class ChainTests {
         Stock basic;var recipes=Vanilla(fixture,out basic);var s=basic.Fresh();
         // late research: labs 15 high, towers and sorters stacking four
         if(Setting("FC_LATE")=="1"){s.LabDepth=15;s.StationStack=4;s.StackInput=4;s.StackOutput=4;s.LegacyStack=6;}
+        int tech;if(int.TryParse(Setting("FC_TECH"),out tech))s=TechStock(basic,tech);
         // as the panel does: towers pick their own stacks, the drones are those of the research
         s.AutoStationStack=Setting("FC_STACK")!="fixed";
         s.Facilities=new FacilityProfile(Setting("SIM_SPEED",78.4),(int)Setting("SIM_CARRY",200),warpDrive:true);
         int zone;if(int.TryParse(Setting("FC_ZONE"),out zone)&&zone>0){s.Zone=Latitude.Zones(200)[zone];s.SiteHeight=s.Zone.Rows;}
         int spray;if(int.TryParse(Setting("FC_SPRAY"),out spray)&&spray>0){s.Spray=spray;recipes.Spray=spray;}
+        // the panel's own choice: only steps that are worth their proliferator, and bottles that are coated themselves
+        s.AutoSpray=s.Spray==1&&Setting("FC_SPRAY_PICK")=="1";s.SelfSpray=s.Spray>0&&Setting("FC_SPRAY_BOTTLE")=="1";
         var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};
         AutoPlan.Result best=null;var clock=System.Diagnostics.Stopwatch.StartNew();
         new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>(),null).Run(()=>clock.Elapsed.TotalSeconds>540,(m,x)=>{if(x.Complete)best=x;});

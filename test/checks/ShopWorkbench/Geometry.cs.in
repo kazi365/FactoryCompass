@@ -84,6 +84,7 @@ namespace FactoryCompass {
     string ReachText(List<Blueprint> pages){return "";}
     class Ground {public int Index=0;public string Name="";}
     Ground NextZone(string issue){return null;}
+    string ResearchFirst(int product){return "";}
     void ChooseSite(int site){}
     void ActionOn(Transform target,Action callback){target.click=callback;}
     void HintOn(Transform target,string s){}

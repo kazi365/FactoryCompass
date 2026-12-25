@@ -78,6 +78,7 @@ namespace FactoryCompass {
             }
         }
         internal Objective Metrics {get{return new Objective(Area,Parts,Power,Raw);}}
+        internal int Outline {get{return Layouts.Pages.Sum(p=>Layout.Outline(p.dragBoxSize_x,p.dragBoxSize_y));}}
     }
 
     internal static class RawValuation {

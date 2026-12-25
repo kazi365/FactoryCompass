@@ -18,6 +18,9 @@ namespace FactoryCompass {
             internal Dictionary<int,long> Used=new Dictionary<int,long>();
             internal Diagnosis[] Stops;
         }
+        // A line that was built with the plugin is known part by part. Any
+        // other one is told apart by the machines that were there before.
+        readonly HashSet<int> own;
         readonly HashSet<int> previous=new HashSet<int>();
         readonly Dictionary<int,int> plan;
         readonly Queue<Reading> window=new Queue<Reading>();
@@ -35,16 +38,17 @@ namespace FactoryCompass {
         internal double Observed,Starved,Blocked,Unpowered;
         internal readonly Dictionary<int,double> WaitingFor=new Dictionary<int,double>();
         internal bool Complete {get{return !ambiguous&&Total>0&&Count==Total;}}
-        public string Status {get{return (nearby?"附近的同配方设备 ":"建造后新增的设备 ")+Count+" / "+Total+" 台"+(ambiguous?"  ·  同类太多，请靠近厂区点「就近选取」":"");}}
+        public string Status {get{return (nearby?"附近的同配方设备 ":own!=null?"这次建的设备 ":"建造后新增的设备 ")+Count+" / "+Total+" 台"+(ambiguous?"  ·  同类太多，请靠近厂区点「就近选取」":"");}}
         public Dictionary<int,double> Rates=new Dictionary<int,double>();
         internal readonly Dictionary<int,double> Consumed=new Dictionary<int,double>();
-        public Acceptance(PlanetFactory f,ChainSheets pages){
-            world=f;
+        public Acceptance(PlanetFactory f,ChainSheets pages,HashSet<int> own=null){
+            world=f;this.own=own;
             plan=pages.Layouts.Pages.SelectMany(bp=>bp.buildings).Where(b=>b.recipeId>0||b.itemId==GameIds.Fractionator)
                 .GroupBy(b=>Key(b.itemId,b.itemId==GameIds.Fractionator?115:b.recipeId)).ToDictionary(g=>g.Key,g=>g.Count());
             Total=plan.Values.Sum();
-            foreach(var m in Match())previous.Add(m.Entity);
+            if(own==null)foreach(var m in Match())previous.Add(m.Entity);
         }
+        bool Other(int entity){return !nearby&&(own!=null?!own.Contains(entity):previous.Contains(entity));}
         public void Nearby(Vector3 pos){
             center=pos;nearby=true;tick=-1;bound.Clear();Reset();
         }
@@ -77,21 +81,21 @@ namespace FactoryCompass {
             var sys=world.factorySystem;if(sys==null)yield break;
             for(int i=1;i<sys.assemblerCursor;i++){
                 var a=sys.assemblerPool[i];if(a.id!=i||a.recipeId==0)continue;
-                if(!nearby&&previous.Contains(a.entityId))continue;
+                if(Other(a.entityId))continue;
                 var m=ReadMachine(a.entityId,a.recipeId,a.cycleCount,a.extraCycleCount,a.replicating,a.served,
                     DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,a.recipeType));
                 if(m!=null)yield return m;
             }
             for(int i=1;i<sys.labCursor;i++){
                 var a=sys.labPool[i];if(a.id!=i||a.recipeId==0||a.researchMode)continue;
-                if(!nearby&&previous.Contains(a.entityId))continue;
+                if(Other(a.entityId))continue;
                 var m=ReadMachine(a.entityId,a.recipeId,a.cycleCount,a.extraCycleCount,a.replicating,a.served,
                     DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,ERecipeType.Research,a.speedOverride));
                 if(m!=null)yield return m;
             }
             if(sys.fractionatorPool!=null&&plan.ContainsKey(Key(GameIds.Fractionator,115)))for(int i=1;i<sys.fractionatorCursor;i++){
                 var fr=sys.fractionatorPool[i];if(fr.id!=i||fr.entityId<=0||fr.entityId>=world.entityCursor)continue;
-                if(!nearby&&previous.Contains(fr.entityId))continue;
+                if(Other(fr.entityId))continue;
                 var e=world.entityPool[fr.entityId];if(e.id!=fr.entityId)continue;
                 var power=FactoryScan.Power(world,fr.pcId);
                 var m=new Meter{Entity=fr.entityId,Model=GameIds.Fractionator,Recipe=115,Pos=e.pos,Cycles=fr.productOutputTotal};
@@ -214,6 +218,8 @@ namespace FactoryCompass {
         float nextRead;
         void PollLine(){
             if(!hasJob||job.Pages==null||(!job.Pages.Single&&!job.Pages.Modular)||job.Pages.IntegratedMall){liveLine=null;boundJob=null;return;}
+            // Built with this plugin: the small window keeps the count.
+            if(follow!=null&&follow.Owner==job&&follow.Watch.Meter!=null&&MonitorReady()){boundJob=job;liveLine=follow.Watch.Meter;return;}
             if(Time.unscaledTime<nextRead)return;
             nextRead=Time.unscaledTime+1.15f;
             if(!MonitorReady()){boundJob=null;liveLine=null;return;}

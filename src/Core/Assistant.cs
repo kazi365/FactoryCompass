@@ -135,7 +135,7 @@ namespace FactoryCompass {
         }
         void OnDestroy() {
             RemoveSiteHooks();
-            CloseMarker();CloseBar();
+            CloseMarker();CloseBar();CloseTags();
             StopWatchingBuild();
             FlushPendingUpdate();
             DropPreview();CancelGoalSearch();

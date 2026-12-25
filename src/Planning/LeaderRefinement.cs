@@ -39,6 +39,9 @@ namespace FactoryCompass
             // Geometry-only passes run after process selection. Their results
             // never re-normalize scores or move the comparison baseline.
             readonly Dictionary<ChainSheets,ChainSheets> finished=new Dictionary<ChainSheets,ChainSheets>();
+            // Smaller sheets that draw a little more power. They stand beside
+            // the sheet they come from and win only by SheetChoice.
+            readonly HashSet<ChainSheets> roomSavers=new HashSet<ChainSheets>();
             void FinishLeaders(List<MeasuredLayout> pool,ChainSheets[] published,Stock stock,
                 Func<bool> stop,ref int forecasts,ChainSheets.ModuleSamples samples){
                 foreach(var c in pool.Where(t=>published.Contains(t.Sheets)).ToArray()){
@@ -57,7 +60,13 @@ namespace FactoryCompass
                         next=next.RefineModules(m,stop,ref forecasts,samples,ChainSheets.ModulePass.SmallPages);
                     else
                         next=next.CloseRowGaps(m,equipment,stop,ref forecasts);
-                    if(!q.DominantLayout(next) || !CanPublish(m,next,stock) || next.Raw>q.Raw+1e-9)continue;
+                    bool tighter=q.DominantLayout(next) && CanPublish(m,next,stock) && next.Raw<=q.Raw+1e-9;
+                    if(!roomSavers.Contains(q)){
+                        var saver=(tighter?next:q).RoomSaver(m,equipment,stop,ref forecasts);
+                        if(saver!=null && CanPublish(m,saver,stock) && saver.Raw<=q.Raw+1e-9 && roomSavers.Add(saver))
+                            pool.Add(new MeasuredLayout(o,saver));
+                    }
+                    if(!tighter)continue;
                     finished.Add(q,next);
                     pool.Add(new MeasuredLayout(o,next));
                     for(int i=0;i<published.Length;i++)if(published[i]==q)published[i]=next;

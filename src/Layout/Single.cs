@@ -160,6 +160,9 @@ namespace FactoryCompass
             // Stable row identity while ImproveOrder swaps positions.
             public int OrderIndex;
             public int Layers = 1;
+            // The load of a machine here if the whole step were spread evenly,
+            // against its load in this row. Never below one.
+            public double Even = 1;
             public List<Request> Jobs = new List<Request>();
             public List<BlueprintBuilding> Units = new List<BlueprintBuilding>();
             public List<Route> Positions = new List<Route>();
@@ -233,8 +236,11 @@ namespace FactoryCompass
 
         static double UnitCapacity(SupplyChain plan, Need stage, Request machine)
         {
-            double capacity=plan.Data.Machines[stage.Recipe.Type].First(m => m.Id == machine.FixedMachine).Speed * 3600 * stage.Speed * stage.Gain * stage.Recipe.Amount(stage.Id) / stage.Recipe.Ticks;
-            return Math.Min(capacity,stage.SorterLimit);
+            return Math.Min(RatedCapacity(plan,stage,machine),stage.SorterLimit);
+        }
+        static double RatedCapacity(SupplyChain plan, Need stage, Request machine)
+        {
+            return plan.Data.Machines[stage.Recipe.Type].First(m => m.Id == machine.FixedMachine).Speed * 3600 * stage.Speed * stage.Gain * stage.Recipe.Amount(stage.Id) / stage.Recipe.Ticks;
         }
 
         List<Circuit> LinesFor(int id)
@@ -506,6 +512,8 @@ namespace FactoryCompass
                         if (amount < 1e-7 || rows.Count > 160 || cursor > LayoutLimits.PageParts)
                             throw new InvalidOperationException("一体图过大，请多选几种外接料");
                         AddBand(stage, units, path, amount, layers);
+                        if (s.Shelves > 0)
+                            rows.Last().Even = Math.Max(1, units.Sum(u => RatedCapacity(plan, stage, u)) * stage.Rate / (stage.Capacity * amount));
                         path.Peak += groupCapacity;
                         remain -= amount;
                     }
@@ -821,6 +829,9 @@ namespace FactoryCompass
                     int levels = Math.Min(owner.Layers, owner.Jobs.Count - i * owner.Layers);
                     demand = route.Rate * levels / owner.Jobs.Count;
                 }
+                // The transfer audit spreads a step evenly over its machines.
+                // Give a row with little to do the sorters for that load too.
+                demand *= owner.Even;
                 double supplied = ArmTransport.Rate(s, parts.Last());
                 // Reserve every regular socket even when its material is routed
                 // later. A second or third arm may be a different inventory tier.

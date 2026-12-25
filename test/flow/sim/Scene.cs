@@ -22,58 +22,17 @@ public static partial class Scene {
 
     // sheets (a folder), the longest time in minutes, output folder. Goods that nothing here makes are topped up, goods nothing here uses are taken away.
     public static void Plan(string sheets,string minutes,string to){
-        Directory.CreateDirectory(to);Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));var w=new World((int)Env("SIM_CARRY",200),(float)Env("SIM_SPEED",78.4)/8f,(int)Env("SIM_STACK",4));var t=Stopwatch.StartNew();
+        Directory.CreateDirectory(to);Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));
+        // where the game lets them stand: found by the step before, or now
+        var place=Path.Combine(sheets,"place.json");var spots=File.Exists(place)?JsonDocument.Parse(File.ReadAllText(place)).RootElement.GetProperty("at").Deserialize<Spot[]>():Spots(sheets);
+        var w=new World((int)Env("SIM_CARRY",200),(float)Env("SIM_SPEED",78.4)/8f,(int)Env("SIM_STACK",4));var t=Stopwatch.StartNew();
         var files=Directory.GetFiles(sheets,"*.txt").OrderBy(f=>f,StringComparer.Ordinal).ToArray();if(files.Length==0)throw new Exception("no sheets in "+Path.GetFileName(sheets));
         var first=Path.GetFileNameWithoutExtension(files[0]).Split('-');int product=int.Parse(first[0]);double goal=double.Parse(first[1],CultureInfo.InvariantCulture);
-        int row;bool limitRows=int.TryParse(Environment.GetEnvironmentVariable("SIM_ROW"),out row);
-        int top=(int)Env("SIM_ROWTOP",row),parts=0;
-        var sheetsToPlace=files.Select(f=>{
-            string text=File.ReadAllText(f).Trim();var bp=BlueprintData.CreateNew(text);
-            if(bp==null||!bp.isValid)throw new InvalidDataException("bad sheet "+f);
-            string[] limits=File.ReadAllLines(Path.ChangeExtension(f,".rows"));
-            if(limits.Length==0||limits[0]!=text.Substring(text.LastIndexOf('"')+1))throw new InvalidDataException("wrong latitude data for "+f);
-            var rows=limits.Skip(1).Select(v=>v.Split(':')).GroupBy(v=>int.Parse(v[0],CultureInfo.InvariantCulture),
-                v=>{if(v.Length!=2||v[1]!="0"&&v[1]!="180")throw new InvalidDataException("bad orientation for "+f);return v[1]=="180";}).ToArray();
-            return new{bp,rows};
-        }).ToArray();
-        // Check all sheets before committing any of them. An early placement
-        // may leave no room for a later sheet on a neighbouring ring.
-        var used=new List<(int r,int c,int w,int h,bool flip)>();
-        string why="no room";int deepest=0,tries=0;
-        bool Fit(int i){
-            if(i==files.Length)return true;
-            if(i>deepest){deepest=i;why="no room";}
-            var s=sheetsToPlace[i];int wide=s.bp.dragBoxSize_x,high=s.bp.dragBoxSize_y;
-            // SIM_ROW can narrow the planner's list, never bypass it.
-            foreach(var site in s.rows){
-                int r=site.Key;
-                int requested=row>0&&r<0?-(r+high-1):r;
-                if(limitRows&&(requested<row||requested>top))continue;
-                int ring=(int)Math.Round(2*Math.PI/BlueprintUtils.GetLongitudeRadPerGrid((r+(high-1)/2f)*BlueprintUtils.GetLatitudeRadPerGrid(200),200));
-                var side=used.Where(u=>u.r<r+high+2&&r<u.r+u.h+2).ToList();
-                int c=side.Count==0?10:side.Max(u=>u.c+u.w)+3;
-                if(c+wide-(side.Count==0?c:side.Min(u=>u.c))>ring-3)continue;
-                foreach(bool flip in site){
-                    if(++tries>4096){why="placement search limit";return false;}
-                    string error=w.Preview(s.bp,r,c,flip);
-                    if(error!=null){if(i==deepest)why=error;continue;}
-                    used.Add((r,c,wide,high,flip));
-                    if(Fit(i+1))return true;
-                    used.RemoveAt(i);
-                    if(tries>4096)return false;
-                    break; // the other orientation occupies the same rectangle
-                }
-            }
-            return false;
-        }
-        if(!Fit(0)){
-            why=Path.GetFileName(files[deepest])+": "+why;
-            Save(Path.Combine(to,"result.json"),new{ok=false,product,goal,why});Console.WriteLine("does not fit: "+why);return;
-        }
-        for(int i=0;i<used.Count;i++){
-            var u=used[i];
-            Console.WriteLine($"placing {Path.GetFileName(files[i])} row {u.r} column {u.c} yaw {(u.flip?180:0)}");
-            w.Place(sheetsToPlace[i].bp,u.r,u.c,u.flip);parts+=w.Count;
+        int parts=0;
+        foreach(var f in files){
+            var s=spots.FirstOrDefault(x=>x.file==Path.GetFileName(f));var bp=BlueprintData.CreateNew(File.ReadAllText(f).Trim());var why=s==null?"no free row where the game allows it":w.Preview(bp,s.row,s.column,s.turned);
+            if(why!=null){Save(Path.Combine(to,"result.json"),new{ok=false,product,goal,why=Path.GetFileName(f)+": "+why});Console.WriteLine("does not fit: "+Path.GetFileName(f)+" "+why);return;}
+            w.Place(bp,s.row,s.column,s.turned);parts+=w.Count;
         }
         // cut the round planet open in the middle of its widest empty strip, so no sheet is torn apart on the drawing
         var lngs=Enumerable.Range(1,w.F.entityCursor-1).Where(i=>w.F.entityPool[i].id==i).Select(i=>Math.Atan2(w.F.entityPool[i].pos.x,-w.F.entityPool[i].pos.z)).OrderBy(x=>x).ToArray();double strip=0;
@@ -95,12 +54,15 @@ public static partial class Scene {
         foreach(var b in boxes){var r=LDB.recipes.Select(b.Recipe);if(r==null)continue;foreach(int x in r.Results)makes.Add(x);foreach(int x in r.Items)uses.Add(x);}
         var kinds=boxes.Select(b=>b.Recipe).Where(r=>r>0).Distinct().OrderBy(r=>r).ToList();var kind=kinds.Select((r,i)=>(r,i)).ToDictionary(p=>p.r,p=>p.i);kind[0]=-1;
         var belts=new List<double>();for(int i=1;i<w.F.entityCursor;i++){ref var e=ref w.F.entityPool[i];if(e.id!=i||e.beltId<=0)continue;var c=Cell(e.pos);belts.Add(Math.Round(c.x,1));belts.Add(Math.Round(c.y,1));}
-        double left=belts.Where((_,i)=>i%2==0).Concat(boxes.Select(b=>b.X)).Min(),low=belts.Where((_,i)=>i%2==1).Concat(boxes.Select(b=>b.Y)).Min();
+        double left=belts.Where((_,i)=>i%2==0).Concat(boxes.Select(b=>b.X)).Min();
+        // sheets far from each other move together on the drawing, or a pair on both sides of the equator would be two thin lines on it
+        var filled=belts.Where((_,i)=>i%2==1).Concat(boxes.Select(b=>b.Y)).OrderBy(y=>y).ToArray();double low=filled[0];double Up(double y){double shut=0;for(int i=1;i<filled.Length&&filled[i]<=y;i++)shut+=Math.Max(0,filled[i]-filled[i-1]-15);return Math.Round(y-low-shut,1);}
+        var ups=new Dictionary<double,double>();double High(double y)=>ups.TryGetValue(y,out var u)?u:ups[y]=Up(y);
         double lowPower=0,power=0;var goods=towers.SelectMany(s=>s.storage).Where(q=>q.itemId>0).Select(q=>q.itemId).Distinct().OrderBy(q=>q).ToList();
-        Save(Path.Combine(to,"map.json"),new{product,name=Name(product),goal,parts,sheets=files.Length,towerCount=towers.Count,machines=boxes.Sum(b=>b.Ids.Count),left,low,
+        Save(Path.Combine(to,"map.json"),new{product,name=Name(product),goal,parts,sheets=files.Length,towerCount=towers.Count,machines=boxes.Sum(b=>b.Ids.Count),
             recipes=kinds.Select(r=>new{id=r,name=LDB.recipes.Select(r).name,n=boxes.Where(b=>b.Recipe==r).Sum(b=>b.Ids.Count)}),
-            boxes=boxes.Select(b=>new object[]{Math.Round(b.X-left,1),Math.Round(b.Y-low,1),b.W,b.H,kind.TryGetValue(b.Recipe,out int k)?k:-1,b.Ids.Count}),
-            towers=towers.Select(s=>{var b=BoxOf(w,s.entityId);return new[]{Math.Round(b.X-left,1),Math.Round(b.Y-low,1)};}),belts=belts.Select((v,i)=>Math.Round(v-(i%2==0?left:low),1)),
+            boxes=boxes.Select(b=>new object[]{Math.Round(b.X-left,1),High(b.Y),b.W,b.H,kind.TryGetValue(b.Recipe,out int k)?k:-1,b.Ids.Count}),
+            towers=towers.Select(s=>{var b=BoxOf(w,s.entityId);return new[]{Math.Round(b.X-left,1),High(b.Y)};}),belts=belts.Select((v,i)=>i%2==0?Math.Round(v-left,1):High(v)),
             goods=goods.Select(g=>new{id=g,name=Name(g)})});
         Console.WriteLine("built "+parts+" parts on "+files.Length+" sheets in "+t.ElapsedMilliseconds+" ms, towers "+towers.Count+", machines "+boxes.Sum(b=>b.Ids.Count));
 
@@ -108,6 +70,8 @@ public static partial class Scene {
         long end=(long)(double.Parse(minutes,CultureInfo.InvariantCulture)*3600);bool whole=Env("SIM_WHOLE",0)>0;const int say=1800;double begun=-1;double pause=0,still=0;var made=new List<long>{0};var rate=new List<double>();string stop="limit";
         var trips=Env("SIM_TRIPS",0)>0?new Dictionary<(int from,int to,int item),(int n,long load,int empty,float metres)>():null;
         var ledger=trips!=null?new List<string>():null;
+        // what is past the machines: taken at an outlet, or waiting in a tower. A few products an hour need a longer look.
+        var came=new List<double>{0};int window=Verdict.Window(goal);if(goal>0)end=Math.Max(end,Math.Min(180,window+25)*3600L);
         t.Restart();using var o=new StreamWriter(Path.Combine(to,"live.jsonl"));var miss=new SortedDictionary<int,int>();var shares=new List<long[][]>();var fedAt=new List<Dictionary<int,long>>();var takenAt=new List<Dictionary<int,long>>();int seen=0;var draw=new double[towers.Count];var dry=new long[towers.Count];var drawAt=new List<double[]>();
         while(w.T<end){
             if(w.T%4==0)foreach(var s in towers)for(int k=0;k<s.storage.Length;k++){ref var q=ref s.storage[k];if(q.itemId==0)continue;
@@ -139,18 +103,19 @@ public static partial class Scene {
             var stock=goods.Select(g=>{int a=0,am=0,d=0,dm=0,none=0,n=0;foreach(var s in towers)foreach(var q in s.storage){if(q.itemId!=g)continue;if(q.localLogic==ELogisticStorage.Supply){a+=q.count;am+=q.max;}else if(q.localLogic==ELogisticStorage.Demand){d+=q.count;dm+=q.max;n++;if(q.count<1)none++;}}return new[]{a,am,d,dm,none,n};}).ToArray();
             o.WriteLine(JsonSerializer.Serialize(new{t=w.T/60,rate=now,made=made[^1],fly=towers.Sum(s=>s.workDroneCount),mw=Math.Round(power,1),ms=Math.Round(t.ElapsedMilliseconds/(double)w.T,3),state,share,stock,miss=miss.OrderByDescending(p=>p.Value).Take(6).Select(p=>new object[]{Name(p.Key),Math.Round(p.Value/(double)Math.Max(1,seen),1)})},Plain));o.Flush();miss.Clear();seen=0;
             if(ledger!=null&&w.T%36000==0)foreach(int g in Enumerable.Range(1,11999))if(w.Made[g]+w.Used[g]>0)ledger.Add($"{w.T/3600}\t{g}\t{Name(g)}\t{w.Made[g]}\t{w.Used[g]}");
+            if(minute){double here=taken.GetValueOrDefault(product)+w.Used[product];foreach(var s in towers)foreach(var q in s.storage)if(q.itemId==product)here+=q.count;came.Add(here);}
             if(whole||!minute)continue;
-            // enough when five minutes in a row reach the goal, or when the rate has stood still below it for a long time
-            int n5=rate.Count;if(goal>0&&n5>=6&&rate.Skip(n5-5).Average()>=goal*.985&&rate.Skip(n5-5).Min()>=goal*.9){stop="settled";break;}
+            // enough when the last minutes reach the goal, or when the rate has stood still below it for a long time
+            int n5=rate.Count;if(Verdict.Settled(rate,goal)){stop="settled";break;}if(window>5&&n5<window+25)continue;
             if(n5>=26){double a=rate.Skip(n5-10).Average(),b=rate.Skip(n5-20).Take(10).Average();if(a>0&&a<b*1.004&&a>b*.98){stop="flat";break;}}
         }
-        int last=stop=="settled"?5:Math.Max(1,Math.Min(rate.Count,stop=="flat"?20:rate.Count/3));double steady=rate.Count==0?0:rate.Skip(rate.Count-last).Average();
+        int last=stop=="settled"?window:Math.Max(1,Math.Min(rate.Count,Math.Max(window,stop=="flat"?20:rate.Count/3)));double steady=Verdict.Mean(rate,last),received=rate.Count==0?0:(came[^1]-came[^(last+1)])/last;
         // what went in and out per minute, and which recipes stood still, over the same last minutes
         int back=Math.Min(shares.Count-1,last*2);object[] Flow(List<Dictionary<int,long>> at)=>at.Count<2?new object[0]:at[^1].Select(p=>new object[]{Name(p.Key),Math.Round((p.Value-at[^(back+1)].GetValueOrDefault(p.Key))/(back/2.0),1)}).ToArray();
         long Mean(int k,int i)=>shares.Count==0?0:(long)shares.Skip(shares.Count-Math.Max(1,back)).Average(x=>x[k][i]);
         // A line that reaches its goal in the end may still have kept the player waiting: ten minutes for the first product, five for a pause.
-        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>5?$"中途停产 {pause:0} 分钟":null;
-        Save(Path.Combine(to,"result.json"),new{ok=goal<=0||steady>=goal*.97&&slow==null,slow,pause,product,name=Name(product),goal,steady=Math.Round(steady,1),over=last,stop,minutes=w.T/3600.0,first=Math.Round(begun),reach=rate.FindIndex(r=>r>=goal*.95)+1,
+        string slow=goal<=0?null:begun<0?"没有出成品":begun>600?$"首个成品等了 {begun/60:0} 分钟":pause>Math.Max(5,3/goal)?$"中途停产 {pause:0} 分钟":Verdict.Lost(steady,received,last);
+        Save(Path.Combine(to,"result.json"),new{ok=goal<=0||Verdict.Kept(steady,goal)&&slow==null,slow,pause,product,name=Name(product),goal,steady=Math.Round(steady,goal<10?2:1),received=Math.Round(received,goal<10?2:1),over=last,stop,minutes=w.T/3600.0,first=Math.Round(begun),reach=rate.FindIndex(r=>r>=goal*.95)+1,
             parts,sheets=files.Length,towers=towers.Count,machines=boxes.Sum(b=>b.Ids.Count),mw=Math.Round(power,1),lowPower=Math.Round(lowPower/Math.Max(1,towers.Count*(w.T/60.0))*100,2),ms=Math.Round(t.ElapsedMilliseconds/(double)w.T,3),seconds=Math.Round(t.ElapsedMilliseconds/1000.0,1),
             rate,fed=Flow(fedAt),taken=Flow(takenAt),
             // per tower: what it may charge, what it drew over the last minutes (both MW), and how many seconds it had no power to send a drone

@@ -5,7 +5,8 @@ namespace FactoryCompass {
     public sealed partial class Assistant {
         void OpenProduction(){
             StartWorkspace();
-            if(!openedWorkspace)workspace.Add(lineUi.Product,StackFor(lineUi.Product));
+            // Someone who never picked a product starts from the recommended goals.
+            if(!openedWorkspace&&RecentProducts().Any())workspace.Add(lineUi.Product,StackFor(lineUi.Product));
             ShowTarget();
         }
         void OpenProductTarget(int item){

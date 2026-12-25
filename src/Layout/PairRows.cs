@@ -217,12 +217,43 @@ namespace FactoryCompass {
             var cells=new Dictionary<int,BlueprintBuilding>();
             int high=Math.Max(from.Row.Width,to.Row.Width)+2;
             int step=from.Row.Width>to.Row.Width?-1:1;
+            var partings=Partings(from,to,step);
             BlueprintBuilding last=null;
             for(int x=step<0?high:-2;x>=-2&&x<=high;x+=step){
                 last=FeedCell(last,x,from.Y);cells[x]=last;
+                int next;
+                if(partings.TryGetValue(x,out next)){last=null;x=next-step;}
             }
             Attach(from,cells);Attach(to,cells);
             one.Paired++;
+        }
+        // A sorter takes one of two goods that reach it together. The other
+        // one fills the end of the belt and keeps the last producers from
+        // working, so such a line stays below its rate for good. A belt that
+        // ends at the sorter holds both. Returns the consumers a belt can end
+        // at, because both sides make what they use, and where the next starts.
+        Dictionary<int,int> Partings(Route from,Route to,int dir){
+            var result=new Dictionary<int,int>();
+            var stops=Stops(from,from.Row.N.Capacity/from.Row.N.Machines.Count)
+                .Concat(Stops(to,-to.Rate/to.Row.Jobs.Count)).OrderBy(p=>p.Key*dir).ToArray();
+            double made=0,used=0;
+            double left=stops.Sum(p=>Math.Max(0,p.Value)),need=-stops.Sum(p=>Math.Min(0,p.Value));
+            for(int i=0;i+1<stops.Length;i++){
+                double rate=stops[i].Value;
+                if(rate>0)made+=rate;else used-=rate;
+                if(rate>0||stops[i+1].Value<0||made+1e-6<used||left-made+1e-6<need-used)continue;
+                result.Add(stops[i].Key,stops[i+1].Key);
+                left-=made;need-=used;made=used=0;
+            }
+            return result;
+        }
+        IEnumerable<KeyValuePair<int,double>> Stops(Route route,double each){
+            var band=route.Row;
+            for(int i=0;i<band.Units.Count;i++){
+                var socket=Position(band,band.Units[i],route.Dy>0?0:2,route.Port);
+                int levels=Math.Min(band.Layers,band.Jobs.Count-i*band.Layers);
+                yield return new KeyValuePair<int,double>((int)Math.Round(socket.X),each*levels);
+            }
         }
         void LinkRows(Circuit path){
             var a=path.Sources[0].Row;var b=path.Sinks[0].Row;

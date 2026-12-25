@@ -61,7 +61,9 @@ public static partial class ChainTests {
         // A request can legitimately lose on compactness. The uncoated
         // and tower-fed speed cases must still select actual matrices.
         A(q.Single && AutoPlan.Verified(q) && (!q.IsMatrix || q.PackedSupply),"unverified matrix result");
-        if(stock.Spray!=1)A(q.IsMatrix,"known compact mixed input was lost");
+        // Without coaters shared rows now make it with 79 parts on the same land.
+        if(stock.Spray!=1)A(q.IsMatrix||stock.Spray==0 && q.Area<=320 && q.Parts<=84 && q.Power<=1.89+1e-9,
+            "known compact mixed input was lost");
         A(q.Trial.Rate[task.Product]+1e-6>=task.PerMinute,"matrix target");
         var intent=new PlanSpec{Factory=true,Matrix=q.IsMatrix,Choice=q.Key,
             Grid=stock.Grid,Ports=stock.Inlets.Choices.ToDictionary(p=>p.Key,p=>p.Value),

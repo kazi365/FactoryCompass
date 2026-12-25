@@ -121,10 +121,11 @@ namespace FactoryCompass {
             }
             StartRun(e.Title,new[]{data},SavedShelves(e),null,null);
         }
-        string JobName(){
-            if(job.Pages.IntegratedMall)return "建筑超市";
-            var goods=PlanSpec.Parse(job.Spec).Orders.Keys.ToArray();
-            return World.Name(goods.Length==0?job.Pages.Layouts.Pages[0].icon0:goods[0])+(goods.Length>1?"等":"")+"产线";
+        string JobName(){return JobName(job);}
+        static string JobName(Job plan){
+            if(plan.Pages.IntegratedMall)return "建筑超市";
+            var goods=PlanSpec.Parse(plan.Spec).Orders.Keys.ToArray();
+            return World.Name(goods.Length==0?plan.Pages.Layouts.Pages[0].icon0:goods[0])+(goods.Length>1?"等":"")+"产线";
         }
         int[] ShelvesOf(ChainSheets set){
             if(set==null||!set.IntegratedMall)return null;
@@ -135,6 +136,7 @@ namespace FactoryCompass {
         }
 
         void BuildTick(){
+            FollowTick();TagTick();
             placing=building!=null||undoing!=null;
             if(undoing!=null)StepUndo();
             var run=building;
@@ -272,6 +274,7 @@ namespace FactoryCompass {
                 result.Numbers.Add(number);marked.Add(number);SetPage(number);
             }
             build.Close();
+            FollowSheet(run.Name,run.Owner!=null?(object)run.Owner:result,run.Owner,f,parts,run.Owner!=null&&run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1,run.Plans[run.Next],result.PowerGap);
             run.Open=run.Wet=run.Fill=false;run.Options=null;
             run.WaitUntil=Time.frameCount+2;
             if(++run.Next<run.Plans.Count)return;
@@ -281,8 +284,10 @@ namespace FactoryCompass {
         void ReportBuild(BuiltPlan r){
             MarkPoint(r.Center,r.Name,0,true);
             var notes=new List<string>{Whereabouts(r.Center)};
-            if(r.Lacking>0)notes.Add("背包还缺 "+r.Lacking+" 件，补上就接着建");
-            if(r.PowerGap<float.MaxValue&&r.PowerGap>0)notes.Add(r.PowerGap>999?"还没接上电网":"离电网还差 "+Math.Ceiling(r.PowerGap)+" 米");
+            // The small window in the corner names the missing parts and the way
+            // to the grid, and keeps both up to date.
+            if(r.Lacking>0&&follow==null)notes.Add("背包还缺 "+r.Lacking+" 件，补上就接着建");
+            if(r.PowerGap<float.MaxValue&&r.PowerGap>0&&follow==null)notes.Add(r.PowerGap>999?"还没接上电网":"离电网还差 "+Math.Ceiling(r.PowerGap)+" 米");
             string title="已开工  "+r.Name+(r.Pages>1?"，共 "+r.Pages+" 张":""),note=string.Join("  ·  ",notes.ToArray());
             if(r.Owner!=null&&r.Owner==job)ShowBar(title,note,"怎么接料",OpenFeeds,"撤销",UndoBuild);
             else ShowBar(title,note,"撤销",UndoBuild);
@@ -324,11 +329,11 @@ namespace FactoryCompass {
             var plan=run.Plans[run.Next];
             var build=GameMain.mainPlayer.controller.actionBuild;
             if(run.Open&&build.blueprintMode==EBlueprintMode.Paste)build.Close();
-            var shelves=run.Shelves;
+            var shelves=run.Shelves;var owner=run.Owner;int number=run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1;
             string size="图纸 "+plan.dragBoxSize_x+" × "+plan.dragBoxSize_y+" 格"+(Vast(plan)?"，要连成一片的空地。可以换颗空星球，或在规划页改成分张":"");
-            if(run.Next==0){WarnBar(reason,size,"自己选位置",()=>PasteByHand(plan,shelves));return;}
+            if(run.Next==0){WarnBar(reason,size,"自己选位置",()=>PasteByHand(plan,shelves,owner,number));return;}
             built=run.Result;MarkPoint(built.Center,built.Name,0,true);
-            WarnBar(reason,size+"，前面 "+run.Next+" 张已开工","自己选位置",()=>PasteByHand(plan,shelves),"撤销前面的",UndoBuild);
+            WarnBar(reason,size+"，前面 "+run.Next+" 张已开工","自己选位置",()=>PasteByHand(plan,shelves,owner,number),"撤销前面的",UndoBuild);
         }
         string NoRoom(BlueprintData plan){
             int segments=GridSegments();
@@ -356,12 +361,12 @@ namespace FactoryCompass {
             run.Open=false;run.Option--;
             WarnBar("附近没有干地，要铺地基",Whereabouts(site.Center)+"  ·  地基 "+blocks+" 块"+(sand>0?"，沙土 "+sand:""),"铺好并建造",()=>{
                 run.Fill=true;run.WaitUntil=Time.frameCount+2;building=run;
-            },"自己选位置",()=>PasteByHand(run.Plans[run.Next],run.Shelves));
+            },"自己选位置",()=>PasteByHand(run.Plans[run.Next],run.Shelves,run.Owner,run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1));
         }
-        void PasteByHand(BlueprintData plan,int[] shelves){
+        void PasteByHand(BlueprintData plan,int[] shelves,Job owner,int number){
             string reason=PasteBlock(new Entry{Count=plan.buildings.Length});
             if(reason!=""){WarnBar("还不能建造",reason);return;}
-            pendingShelves=shelves;pendingLayout=plan;pendingFrame=Time.frameCount+2;Hide();
+            pendingShelves=shelves;pendingOwner=owner;pendingNumber=number;pendingLayout=plan;pendingFrame=Time.frameCount+2;Hide();
         }
 
         // Undo follows parts that drones have finished in the meantime, and
@@ -370,10 +375,12 @@ namespace FactoryCompass {
             if(DropBuilt(built,f,-prebuild))built.Parts.Add(entity);
             if(DropBuilt(undoing,f,-prebuild))undoing.Parts.Add(entity);
             if(building!=null&&DropBuilt(building.Result,f,-prebuild))building.Result.Parts.Add(entity);
+            if(follow!=null&&follow.Watch.Factory==f)follow.Watch.Built(entity,prebuild);
         }
         void TrackRemoved(PlanetFactory f,int id){
             DropBuilt(built,f,id);DropBuilt(undoing,f,id);
             if(building!=null)DropBuilt(building.Result,f,id);
+            if(follow!=null&&follow.Watch.Factory==f)follow.Watch.Removed(id);
         }
         static bool DropBuilt(BuiltPlan plan,PlanetFactory f,int id){
             return plan!=null&&plan.Factory==f&&plan.Parts.Remove(id);
@@ -385,6 +392,9 @@ namespace FactoryCompass {
                 WarnBar("撤销不了","星球或存档已变化");return;
             }
             undoing=r;undone=0;pinPlanet=null;CloseMarker();
+            // Sheets that were built earlier stay, and so does their list.
+            if(follow!=null&&(follow.Key==r||follow.Numbers.IsSubsetOf(r.Numbers)))EndFollow();
+            else if(follow!=null&&follow.Key==r.Owner){follow.Numbers.ExceptWith(r.Numbers);follow.Watch.State.Placed=follow.Numbers.Count;}
             if(r.Owner!=null&&r.Owner==job&&r.Numbers.Count>0){
                 marked.ExceptWith(r.Numbers);SetPage(r.Numbers[0]);
             }

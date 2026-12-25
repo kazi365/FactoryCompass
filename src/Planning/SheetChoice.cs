@@ -26,11 +26,13 @@ namespace FactoryCompass {
                 return x!=head && Sheet(x) && !head.BeltCopies && !head.SpecialLine && !head.IntegratedMall &&
                     x.Missing<=head.Missing && x.Docks<=head.Docks && x.Raw<=head.Raw+1e-7 &&
                     (w.Area>=.42||head.Staggered||!x.Staggered) && (head.Coaters==0||x.Coaters>0) &&
-                    (w.Power>=.5 ? x.Power<=head.Power+1e-7 : w.Area>=.42||!head.Single||x.Power<=1.5*head.Power);
+                    (w.Power>=.5 ? x.Power<=head.Power+1e-7 : w.Area>=.42||!head.Single||x.Power<=ChainSheets.MostPower*head.Power);
             }
-            // Tidy belts break near ties, except where only size counts.
+            // Tidy belts break near ties, except where only size counts. A
+            // strip counts as more land than it takes.
             static double Cost(ChainSheets q,OptimizeWeights w,Objective min){
-                return q.Metrics.Score(w,min)+(w.Area>=.42?0:(w.Area+w.Parts)*q.Readability);
+                return q.Metrics.Score(w,min)+(w.Area>=.42?0:(w.Area+w.Parts)*q.Readability)+
+                    w.Area*(q.Outline-q.Area)/Math.Max(1,min.Area);
             }
             // Before folding this only shortlists. Best first.
             IEnumerable<Option> RivalSheets(ChainSheets head,Func<Option,ChainSheets> page,Stock stock,OptimizeWeights w){
@@ -64,6 +66,12 @@ namespace FactoryCompass {
                     if(next<cost){best=c;cost=next;}
                 }
                 return best;
+            }
+            // The pages of a split plan leave gaps once they share a sheet. A
+            // line of belts that lost to the pages can win against the sheet.
+            MeasuredLayout LineChoice(ChainSheets pages,OptimizeWeights w){
+                ChainSheets whole;
+                return placements.TryGetValue(pages,out whole)?SheetChoice(whole,w):null;
             }
             // How well the pages of a split plan go together shows only once
             // they share a sheet. A plan with smaller pages can end up larger.

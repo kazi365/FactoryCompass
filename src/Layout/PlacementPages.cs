@@ -373,17 +373,17 @@ namespace FactoryCompass {
             internal int AtY(int y){return Y+(Flip?Face.Height-1-y:y);}
         }
 
+        // The land of a sheet, and a third of its cells beyond three to two on
+        // top. Of two sheets on about the same land the squarer one is chosen.
+        internal static int Outline(int width,int height){
+            int shortSide=Math.Min(width,height);
+            return width*height+Math.Max(0,2*Math.Max(width,height)-3*shortSide)*shortSide/6;
+        }
         internal sealed class Imposition {
             internal readonly Landing[] Slots;
             internal int Area,Height,Span,Style;
-            // Prefer a short rectangle over a very long strip when their
-            // areas are close. Hard site limits are checked separately.
-            internal int Cost {
-                get{
-                    int w=Area/Height,shortSide=Math.Min(w,Height);
-                    return Area+Math.Max(0,Math.Max(w,Height)-3*shortSide)*shortSide/3;
-                }
-            }
+            // Hard site limits are checked separately.
+            internal int Cost {get{return Outline(Area/Height,Height);}}
             internal Imposition(int count){Slots=new Landing[count];}
         }
 

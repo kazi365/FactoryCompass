@@ -28,6 +28,7 @@ namespace FactoryCompass {
                 id==GameIds.Deuterium&&World.Item(GameIds.Fractionator)&&World.Known(115)||
                 planner.LoopRecipesFor(id).Any(z=>World.Known(z.Id)));
         }
+        const int StarterFilter=6;
         bool MatchesType(int id){
             bool building=Placeable(id);
             switch(lineUi.ProductFilter){
@@ -72,10 +73,12 @@ namespace FactoryCompass {
             var items=planner.Recipes.Keys.Where(id=>query!=""?
                 World.Match(World.Name(id)+" "+World.Alias(id)+" "+id,query):MatchesType(id))
                 .OrderByDescending(id=>query!=""&&(id.ToString()==query||World.Name(id)==query)).ThenBy(id=>id).ToArray();
-            string[] categories=World.Playing?new[]{"全部","常用","材料","建筑","矩阵","已解锁"}:new[]{"全部","常用","材料","建筑","矩阵"};
-            Options(body,380,72,500,36,categories,query==""?lineUi.ProductFilter:-1,k=>{
-                productSearch.text="";lineUi.ProductFilter=k;Top("products");Dirty();
+            string[] names={"全部","常用","材料","建筑","矩阵","已解锁","推荐"};
+            int[] shown=World.Playing?new[]{0,1,2,3,4,5,StarterFilter}:new[]{0,1,2,3,4,StarterFilter};
+            Options(body,380,72,500,36,shown.Select(k=>names[k]).ToArray(),query==""?Array.IndexOf(shown,lineUi.ProductFilter):-1,k=>{
+                productSearch.text="";lineUi.ProductFilter=shown[k];Top("products");Dirty();
             },13);
+            if(query==""&&lineUi.ProductFilter==StarterFilter){StarterCards(body,24,140,856);return;}
             Grid(body,"products",24,124,856,448,ProductGroups(items,query!=""),6,37,(slot,id,w)=>{
                 bool on=id==lineUi.Product;
                 bool locked=World.Playing&&!UnlockedProduct(id);

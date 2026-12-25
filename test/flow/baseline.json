@@ -1,5 +1,5 @@
 {
- "version": "5fa0d5b 加上未提交的改动",
+ "version": "c6f70ff",
  "orders": {
   "white-60": {
    "ok": true,
@@ -10,7 +10,11 @@
    "mw": 402.9,
    "sheets": 1.0,
    "cells": 11554.0,
-   "parts": 3295.0
+   "parts": 3295.0,
+   "stand": {
+    "good": 45,
+    "rows": 53
+   }
   },
   "blue-120": {
    "ok": true,
@@ -21,7 +25,11 @@
    "mw": 11.7,
    "sheets": 1.0,
    "cells": 198.0,
-   "parts": 44.0
+   "parts": 44.0,
+   "stand": {
+    "good": 144,
+    "rows": 144
+   }
   },
   "red-60": {
    "ok": true,
@@ -32,7 +40,11 @@
    "mw": 6.8,
    "sheets": 1.0,
    "cells": 63.0,
-   "parts": 24.0
+   "parts": 24.0,
+   "stand": {
+    "good": 153,
+    "rows": 153
+   }
   },
   "yellow-120": {
    "ok": true,
@@ -43,7 +55,11 @@
    "mw": 93.2,
    "sheets": 1.0,
    "cells": 2537.0,
-   "parts": 984.0
+   "parts": 984.0,
+   "stand": {
+    "good": 119,
+    "rows": 119
+   }
   },
   "purple-120": {
    "ok": true,
@@ -54,7 +70,11 @@
    "mw": 183,
    "sheets": 1.0,
    "cells": 4452.0,
-   "parts": 1768.0
+   "parts": 1768.0,
+   "stand": {
+    "good": 106,
+    "rows": 109
+   }
   },
   "green-60": {
    "ok": true,
@@ -65,7 +85,11 @@
    "mw": 223.5,
    "sheets": 1.0,
    "cells": 5589.0,
-   "parts": 2376.0
+   "parts": 2376.0,
+   "stand": {
+    "good": 93,
+    "rows": 93
+   }
   },
   "white-1000": {
    "ok": true,
@@ -76,40 +100,56 @@
    "mw": 7194,
    "sheets": 1.0,
    "cells": 107019.0,
-   "parts": 39772.0
+   "parts": 39772.0,
+   "stand": {
+    "good": 10,
+    "rows": 21
+   }
   },
   "green-1000": {
    "ok": true,
-   "steady": 996.4,
+   "steady": 996,
    "goal": 1000,
-   "reach": 9,
+   "reach": 8,
    "towers": 34,
-   "mw": 4144.1,
+   "mw": 4119,
    "sheets": 1.0,
-   "cells": 50540.0,
-   "parts": 18907.0
+   "cells": 51744.0,
+   "parts": 18910.0,
+   "stand": {
+    "good": 8,
+    "rows": 8
+   }
   },
   "purple-1000": {
    "ok": true,
-   "steady": 987,
+   "steady": 986.8,
    "goal": 1000,
    "reach": 8,
    "towers": 17,
-   "mw": 1693.5,
+   "mw": 1713.2,
    "sheets": 1.0,
-   "cells": 22533.0,
-   "parts": 9317.0
+   "cells": 24738.0,
+   "parts": 9314.0,
+   "stand": {
+    "good": 9,
+    "rows": 29
+   }
   },
   "yellow-1000": {
    "ok": true,
-   "steady": 992.6,
+   "steady": 986.8,
    "goal": 1000,
-   "reach": 4,
-   "towers": 8,
-   "mw": 778.3,
+   "reach": 5,
+   "towers": 10,
+   "mw": 781.2,
    "sheets": 1.0,
-   "cells": 16093.0,
-   "parts": 5835.0
+   "cells": 15886.0,
+   "parts": 5638.0,
+   "stand": {
+    "good": 28,
+    "rows": 68
+   }
   },
   "chip-60": {
    "ok": true,
@@ -120,18 +160,26 @@
    "mw": 189.6,
    "sheets": 1.0,
    "cells": 7347.0,
-   "parts": 2414.0
+   "parts": 2414.0,
+   "stand": {
+    "good": 83,
+    "rows": 83
+   }
   },
   "rocket-60": {
    "ok": true,
-   "steady": 59.4,
+   "steady": 59.6,
    "goal": 60,
-   "reach": 7,
+   "reach": 12,
    "towers": 30,
-   "mw": 1251.4,
+   "mw": 1262.7,
    "sheets": 1.0,
-   "cells": 26496.0,
-   "parts": 9211.0
+   "cells": 26600.0,
+   "parts": 9210.0,
+   "stand": {
+    "good": 10,
+    "rows": 10
+   }
   },
   "purple-1000-z1": {
    "ok": true,
@@ -142,29 +190,41 @@
    "mw": 1685.7,
    "sheets": 1.0,
    "cells": 25296.0,
-   "parts": 9128.0
+   "parts": 9128.0,
+   "stand": {
+    "good": 3,
+    "rows": 3
+   }
   },
   "green-1000-z1": {
    "ok": true,
-   "steady": 990.8,
+   "steady": 996,
    "goal": 1000,
-   "reach": 9,
+   "reach": 10,
    "towers": 32,
-   "mw": 4154.4,
+   "mw": 4162.7,
    "sheets": 2.0,
-   "cells": 51991.0,
-   "parts": 18855.0
+   "cells": 51868.0,
+   "parts": 18855.0,
+   "stand": {
+    "good": 7,
+    "rows": 10
+   }
   },
   "purple-1000-z2": {
    "ok": true,
-   "steady": 985.4,
+   "steady": 989.6,
    "goal": 1000,
    "reach": 8,
-   "towers": 17,
-   "mw": 1678.1,
+   "towers": 16,
+   "mw": 1688.5,
    "sheets": 3.0,
-   "cells": 27392.0,
-   "parts": 9568.0
+   "cells": 27056.0,
+   "parts": 9495.0,
+   "stand": {
+    "good": 2,
+    "rows": 2
+   }
   },
   "white-60-fixed": {
    "ok": true,
@@ -175,7 +235,11 @@
    "mw": 405.6,
    "sheets": 1.0,
    "cells": 11554.0,
-   "parts": 3295.0
+   "parts": 3295.0,
+   "stand": {
+    "good": 45,
+    "rows": 53
+   }
   },
   "purple-500-mid": {
    "ok": true,
@@ -186,7 +250,146 @@
    "mw": 840.8,
    "sheets": 1.0,
    "cells": 13287.0,
-   "parts": 4985.0
+   "parts": 4985.0,
+   "stand": {
+    "good": 27,
+    "rows": 59
+   }
+  },
+  "yellow-1000-spray": {
+   "ok": true,
+   "steady": 987.2,
+   "goal": 1000,
+   "reach": 15,
+   "towers": 9,
+   "mw": 585.1,
+   "sheets": 1.0,
+   "cells": 14076.0,
+   "parts": 5048.0,
+   "stand": {
+    "good": 37,
+    "rows": 70
+   }
+  },
+  "yellow-1000-spray-z1": {
+   "ok": true,
+   "steady": 997,
+   "goal": 1000,
+   "reach": 10,
+   "towers": 9,
+   "mw": 690.6,
+   "sheets": 1.0,
+   "cells": 10500.0,
+   "parts": 3707.0,
+   "stand": {
+    "good": 9,
+    "rows": 9
+   }
+  },
+  "plane-filter-240-spray": {
+   "ok": true,
+   "steady": 243,
+   "goal": 240,
+   "reach": 6,
+   "towers": 0,
+   "mw": 383.8,
+   "sheets": 1.0,
+   "cells": 5750.0,
+   "parts": 2367.0,
+   "stand": {
+    "good": 112,
+    "rows": 112
+   }
+  },
+  "warper-600-spray-z2": {
+   "ok": true,
+   "steady": 591.2,
+   "goal": 600,
+   "reach": 10,
+   "towers": 17,
+   "mw": 2255.6,
+   "sheets": 2.0,
+   "cells": 17951.0,
+   "parts": 4724.0,
+   "stand": {
+    "good": 14,
+    "rows": 14
+   }
+  },
+  "start-blue": {
+   "ok": true,
+   "steady": 60,
+   "goal": 60,
+   "reach": 2,
+   "towers": 0,
+   "mw": 3.4,
+   "sheets": 1.0,
+   "cells": 238.0,
+   "parts": 69.0,
+   "stand": {
+    "good": 144,
+    "rows": 145
+   }
+  },
+  "start-red": {
+   "ok": true,
+   "steady": 60,
+   "goal": 60,
+   "reach": 2,
+   "towers": 0,
+   "mw": 4.5,
+   "sheets": 1.0,
+   "cells": 144.0,
+   "parts": 56.0,
+   "stand": {
+    "good": 146,
+    "rows": 150
+   }
+  },
+  "start-yellow": {
+   "ok": true,
+   "steady": 59.6,
+   "goal": 60,
+   "reach": 5,
+   "towers": 0,
+   "mw": 30.7,
+   "sheets": 1.0,
+   "cells": 2340.0,
+   "parts": 860.0,
+   "stand": {
+    "good": 115,
+    "rows": 123
+   }
+  },
+  "start-purple": {
+   "ok": true,
+   "steady": 59.4,
+   "goal": 60,
+   "reach": 4,
+   "towers": 0,
+   "mw": 55.4,
+   "sheets": 1.0,
+   "cells": 4284.0,
+   "parts": 1604.0,
+   "stand": {
+    "good": 111,
+    "rows": 111
+   }
+  },
+  "start-green": {
+   "ok": true,
+   "steady": 60.4,
+   "goal": 60,
+   "reach": 9,
+   "towers": 3,
+   "mw": 203.9,
+   "sheets": 1.0,
+   "cells": 6688.0,
+   "parts": 2853.0,
+   "stand": {
+    "good": 86,
+    "rows": 86
+   }
   }
  }
 }

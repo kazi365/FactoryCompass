@@ -233,17 +233,18 @@ public static partial class ChainTests {
     }
     // Use the panel search with late research and automatic station stacking,
     // as in flow/plan/Sheets.cs. Keep the control order independent of the first.
-    static void LateCentres(string fixture,LatitudeZone zone,int product,int rate,bool single){
+    static void LateCentres(string fixture,LatitudeZone zone,int product,int rate,bool single,int spray=0){
         Stock basic;var recipes=Vanilla(fixture,out basic);var s=basic.Fresh();
         s.Zone=zone;s.SiteHeight=zone.Rows;
         s.LabDepth=15;s.StationStack=s.StackInput=s.StackOutput=4;s.LegacyStack=6;
         s.AutoStationStack=true;s.Facilities=new FacilityProfile(78.4,200,warpDrive:true);
+        s.Spray=recipes.Spray=spray;
         var task=new AutoPlan{Recipes=recipes,Product=product,PerMinute=rate,Stock=s,
             Family=i=>i,Outside=new HashSet<int>{1120,1121,1208}};
         AutoPlan.Result best=null;
         new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>()).Run(
             ()=>false,(m,r)=>{if(r.Complete)best=r;});
-        string name="late "+product+" "+rate+" in "+zone.Name;
+        string name="late "+product+" "+rate+(spray>0?" sprayed":"")+" in "+zone.Name;
         A(best!=null&&best.Pick!=null,name+" has no complete plan");
         var pick=best.Pick;
         A(AutoPlan.Safe(pick.Trial)&&pick.Trial.Rate[product]>=rate-1e-6,name+" misses its goal");
@@ -294,6 +295,9 @@ public static partial class ChainTests {
         if(index==1){
             LateCentres(fixture,zone,6004,1000,true);
             LateCentres(fixture,zone,6003,120,false);
+            // Rows of colliders only fit near the middle of this zone. They
+            // still go on one sheet, side by side.
+            LateCentres(fixture,zone,1127,90,true,1);
         }
         return "Latitude PASS "+zone.Name+": "+lines+" line pages, "+shops+" shops, "+power+" power pages on "+places+" places, "+
             after/1000+" + "+(later-after)/1000+" + "+(timer.ElapsedMilliseconds-later)/1000+" s";

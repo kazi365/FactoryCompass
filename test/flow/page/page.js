@@ -7,7 +7,7 @@ const dur = s => (s = Math.round(s)) < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 
 const put = (el, html) => { if (el.dataset.now !== html) { el.innerHTML = html; el.dataset.now = html } };
 
 const WORD = {wait: '排队', run: '进行中', ok: '通过', bad: '没过', known: '已知问题', skip: '跳过', stopped: '已停止'};
-const STAGES = ['准备', '编译', '检查', '出图', '模拟'];
+const STAGES = ['准备', '编译', '检查', '出图', '落点', '模拟'];
 const RING = 351.9;  // length of the circle
 let state = null, rows = {}, maps = {}, asked = new Set(), seen = '', shown = null, busy = false;
 
@@ -15,9 +15,10 @@ const job = id => state.jobs.find(j => j.id === id);
 const ended = j => j.status !== 'wait' && j.status !== 'run';
 
 function statusOf(o) {
-  const p = job('plan-' + o.id), s = job('sim-' + o.id);
-  if (!s) return p?.status || 'wait';
+  const p = job('plan-' + o.id), c = job('place-' + o.id), s = job('sim-' + o.id);
+  if (!s) return (c || p)?.status || 'wait';
   if (p && p.status !== 'ok') return p.status;
+  if (c && c.status !== 'ok' && c.status !== 'wait') return c.status;  // no place to stand outweighs any output
   return s.status === 'ok' && o.result?.known ? 'known' : s.status;
 }
 

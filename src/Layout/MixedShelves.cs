@@ -93,7 +93,7 @@ namespace FactoryCompass
                 var a = c.Sources[0].Row; var b = c.Sinks[0].Row;
                 var left = map[a]; var right = map[b];
                 if (a.N.Kind > 1 || b.N.Kind > 1 || a.Jobs.Count != 1 || b.Jobs.Count != 1 ||
-                    c.Sinks[0].Rate>ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2)+1e-7 ||
+                    c.Sinks[0].Rate*Math.Max(a.Even,b.Even)>ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2)+1e-7 ||
                     left == right || left.Width + right.Width + 1 > targetSpan) continue;
                 if (left.Stages.Last() == a && right.Stages.First() == b)
                     left.Stages.AddRange(right.Stages);
@@ -417,12 +417,12 @@ namespace FactoryCompass
             int side = tap.Dy > 0 ? 0 : 2;
             int x = (int)Math.Round(Position(b,b.Units.First(),side,tap.Port).X);
             int end = x + b.Width;
-            // Keep the adjacent south socket on the same output run when a
-            // two-cell sorter alone cannot evacuate the collider co-product.
-            if(tap.Extra && b.N.Kind==4 &&
-                ColliderSidePeak(tap)>ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2,true)+1e-6){
-                int spare=(int)Math.Round(Position(b,b.Units.First(),side,2).X);
+            // Attach puts more sorters beside one that is too slow. The belt
+            // has to pass their sockets at both ends of the row as well.
+            foreach(int port in SparePorts(tap,side)){
+                int spare=(int)Math.Round(Position(b,b.Units.First(),side,port).X);
                 x=Math.Min(x,spare);
+                end=Math.Max(end,spare+b.Width);
             }
             if (aligned && tap.Spray)
             {
@@ -433,6 +433,28 @@ namespace FactoryCompass
             }
             for (int i = x; i <= end; i++) board.Reserve(board.At(i,tap.Y));
             return new TapRun { Tap = tap, Lo = board.At(x,tap.Y), Hi = board.At(end,tap.Y) };
+        }
+
+        // The sockets that Attach takes besides the regular one, in the same
+        // order and up to the same number.
+        IEnumerable<int> SparePorts(Route tap,int side)
+        {
+            var row=tap.Row;
+            if(tap.Twin!=null || tap.Shared)yield break;
+            double demand=tap.Rate/row.Units.Count;
+            if(tap.Extra)demand=Math.Max(demand,ColliderSidePeak(tap));
+            if(row.Layers>1)demand=tap.Rate*Math.Min(row.Layers,row.Jobs.Count)/row.Jobs.Count;
+            demand*=row.Even;
+            int arm=s.Fresh().Take(Stock.Arms),count=row.N.Kind==3?4:3;
+            Func<int,double> rate=port=>ArmTransport.Rate(s,arm,
+                (int)Math.Round(Math.Abs(tap.Y-Position(row,row.Units.First(),side,port).Y)),tap.Out);
+            double supplied=rate(tap.Port);
+            for(int port=0;port<count && demand>supplied+1e-6;port++){
+                if(row.Positions.Any(q=>q.Dy*tap.Dy>0 && q.Port==port))continue;
+                supplied+=rate(port);
+                yield return port;
+                if(row.N.Kind>=3)yield break;
+            }
         }
 
         double GateTarget(Circuit c)
