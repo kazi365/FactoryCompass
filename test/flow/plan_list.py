@@ -166,9 +166,13 @@ SWEEPS = [
     ('white', '白糖 30–120/分', 6006, [30, 60, 90, 120], LATE),
 ]
 
+# Most seconds until the first sheet, each order planned by itself at the end of a full run. Half as much again as version 0.4.7 took on
+# a laptop that was saving power, which is twice as slow as when it is not.
+SPEED = {'yellow-120': 5, 'white-60': 10, 'purple-1000-z1': 18, 'white-1000': 25, 'purple-1000-closed': 22}
+
 # how the page calls them
 TITLES = {
-    'source': '取代码', 'engine': '模拟引擎', 'plugin': '整个插件', 'planner': '出图程序', 'simulator': '模拟程序',
+    'speed': '出图耗时', 'source': '取代码', 'engine': '模拟引擎', 'plugin': '整个插件', 'planner': '出图程序', 'simulator': '模拟程序',
     'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
     'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
     'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget': '双产物',

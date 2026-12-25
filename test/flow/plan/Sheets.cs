@@ -64,6 +64,9 @@ public static partial class ChainTests {
             s.CanDeliver=true;s.Carry=100;s.CourierSpeed=24;s.CourierMaxAngle=180;
         }
         var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Concat(Setting("FC_OUT").Split(new[]{'+'},StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)).Where(x=>x!=id))};
+        // threads that help, 0 for none; versions before 0.4.7 have no helpers
+        var workers=typeof(AutoPlan).Assembly.GetType("FactoryCompass.Workers");
+        if(workers!=null&&Setting("FC_HELPERS")!="")workers.GetProperty("Helpers",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).SetValue(null,(int)Setting("FC_HELPERS",0),null);
         var clock=System.Diagnostics.Stopwatch.StartNew();
         if(s.Closed)task.Trace=x=>{if(x.StartsWith("COPIES")||x.StartsWith("SECTIONS"))Console.WriteLine(clock.Elapsed.TotalSeconds.ToString("0.0")+" s "+x);};
         AutoPlan.Result best=null;string first="";

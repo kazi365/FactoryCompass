@@ -185,13 +185,14 @@ class Kept:
 
 
 class Job:
-    """One step. `work` returns (ok, note), with None for a step that has nothing to do; `needs` are the steps that must have passed before it, `after` those that only must be over."""
-    def __init__(self, id, group, title, work, needs=(), weight=1, alone=False, order=None, after=()):
+    """One step. `work` returns (ok, note), with None for a step that has nothing to do; `needs` are the steps that must have passed before it, `after` those that only must be over.
+    `solo` steps run at the very end, one at a time. An `alone` step that failed beside the others gets a second try there."""
+    def __init__(self, id, group, title, work, needs=(), weight=1, alone=False, order=None, after=(), solo=False):
         self.id, self.group, self.title, self.work = id, group, title, work
         self.needs, self.after, self.weight, self.alone, self.order = list(needs), list(after), weight, alone, order
         self.status, self.note, self.begun, self.seconds = 'wait', '', None, None
+        self.solo = solo
         self.kept = False  # the result of an earlier run, nothing in it has changed
-        self.solo = False  # an `alone` step that failed beside the others and gets a second, undisturbed try
 
     def view(self, now, usual):
         spent = self.seconds if self.seconds is not None else (now - self.begun if self.begun else 0)
@@ -386,6 +387,8 @@ def build(run, mode):
             code, text = run.command(job, [t.pwsh, '-NoProfile', '-NonInteractive', '-Command', f". '{where / 'ResolveSources.ps1'}'; (Get-FactorySources).Units"])
             files = [Path(x.strip()) for x in text.splitlines() if x.strip()]
             if code == 0 and files and all(f.is_file() for f in files):
+                # listed once, because some checks put files there for a moment
+                run.near = [f for top in ('src', 'test') for f in (tree / top).rglob('*') if f.is_file()]
                 run.units = files
         return ok, run.version
 
@@ -393,7 +396,7 @@ def build(run, mode):
         """The planner files, and all files of src and test that the script names, also by way of another script."""
         if not run.units:
             return None
-        near = [f for top in ('src', 'test') for f in (tree / top).rglob('*') if f.is_file()]
+        near = run.near
         found, todo = {}, [script]
         while todo:
             f = todo.pop()
@@ -480,7 +483,7 @@ def build(run, mode):
             Kept.files(key, folder)
             return old['plan'], ''
         code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
-                              '-Order', f'{item},{rate}', '-Out', folder, env=env)
+                              '-Order', f'{item},{rate}', '-Out', folder, env={'FC_HELPERS': '1', **env})  # the other steps want their cores as well
         m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts (\S+) MW (\S+) s', text)
         if code or not m:
             return None, '没有排出图' if 'PLAN none' in text else tail(text)
@@ -506,6 +509,23 @@ def build(run, mode):
                     shutil.copyfile(p, p.with_name(f'{p.stem}-copy{n}{p.suffix}'))
             return True, f"{r['sheets']:g} 张图，{r['parts']:g} 件，{r['seconds']:g} 秒排好"
         return work
+
+    def speed(job):
+        """Seconds to the first sheet, with the computer to itself. A slower computer, or one that saves power, gets more time."""
+        notes, late, worst = [], False, 1
+        for name, most in plan.SPEED.items():
+            o = next(x for x in plan.QUICK_ORDERS + plan.LONG_ORDERS if x['id'] == name)
+            before, begun = lap(), len(text_of(run.dir / 'log' / (job.id + '.txt')))
+            code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
+                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'speed' / name, env=o['env'])
+            m = re.search(r'first_s (\S+)', text[begun:])
+            if code or not m:
+                return False, tail(text)
+            slow = max(1, (before + lap()) / 2 / .54)
+            took, worst = float(m[1]) / slow, max(worst, slow)
+            late |= took > most
+            notes.append(f'{name} {took:.1f}/{most} 秒')
+        return not late, '，'.join(notes) + (f'（电脑慢 {worst:.1f} 倍，已折算）' if worst > 1.15 else '')
 
     def one_rate(item, rate, env, sizes):
         def work(job):
@@ -605,6 +625,8 @@ def build(run, mode):
             for rate in rates:
                 add(f'rate-{name}-{rate}', '出图', f'{plan.ITEMS.get(item, item)} {rate}/分，只比大小', one_rate(item, rate, env, sizes), ['planner'])
             add('sweep-' + name, '检查', title + ' 有没有突变', sweep(sizes), [f'rate-{name}-{rate}' for rate in rates])
+        if not run.ref:
+            add('speed', '检查', plan.TITLES['speed'], speed, ['planner'], solo=True)
         for name, script, args in plan.ALONE:
             add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], alone=True)
 
@@ -625,6 +647,14 @@ def judge(r):
     worst = min(r['sheets'], key=lambda s: len(s['good']) / max(1, len(s['rows'])))
     good, rows = len(worst['good']), len(worst['rows'])
     return {**r, 'good': good, 'rows': rows, 'ok': not wrong, 'note': '，'.join(([f"{'最少的一张 ' if many else ''}{rows} 行里能放 {good} 行"] if rows else []) + wrong)}
+
+
+def lap():
+    """Seconds for a fixed piece of work, .54 on the computer the time limits were set with."""
+    began, x = time.perf_counter(), 0
+    for i in range(6000000):
+        x += i * i % 7
+    return time.perf_counter() - began
 
 
 def last(text):
