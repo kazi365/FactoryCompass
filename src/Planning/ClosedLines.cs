@@ -35,6 +35,8 @@ namespace FactoryCompass {
             if(settled||stop())return;
             // The shortest line decides whether the order can be done at all.
             Copy least=null,open=null;
+            if(best==null)best=Sections(1,stop);
+            if(stop())return;
             if(best==null){
                 int cut=LongestBranch();
                 // A recipe that cannot be made at all gains nothing from copies.
@@ -44,9 +46,16 @@ namespace FactoryCompass {
                 open=Stages(stop);
                 if(stop())return;
                 if(least==null&&open!=null){publish(open.Model,open.Result);return;}
+                for(int k=0;least==null&&best==null&&k<3;k++){best=Sections(CopySteps[k],stop);if(stop())return;}
+                least=least??best;
                 if(least==null){publish(root,new AutoPlan.Result{Complete=true,Problem=Oversized(problem,cut)});return;}
             }
-            foreach(int n in CopySteps){
+            // Copies of a line in sections gain nothing over fewer and longer
+            // ones. Only a line that fits into a single block may.
+            bool folded=best!=null&&best.Result.Pick.InSections;
+            if(folded&&least==null)least=LineOf(MostCopies,stop);
+            if(stop())return;
+            foreach(int n in folded&&(least==null||least.Result.Pick.InSections)?new int[0]:CopySteps){
                 var next=n==MostCopies&&least!=null?least:LineOf(n,stop);
                 if(stop())return;
                 if(root.Trace!=null)root.Trace("COPIES "+n+(next==null?" none":" of "+next.Result.Pick.Area+" cells"));
@@ -58,7 +67,11 @@ namespace FactoryCompass {
                 else if(best.Count>1||n>2)break;
             }
             if(open!=null&&open.Cost<=best.Cost)best=open;
-            if(best.Count==1){publish(best.Model,best.Result);return;}
+            if(best.Count==1){
+                if(best.Result.Pick.InSections)best.Model.PublishChecked(best.Result,r=>publish(best.Model,r),stop);
+                else publish(best.Model,best.Result);
+                return;
+            }
             PublishCopies(best,stop,publish);
         }
         // Without towers no other factory can reach the goods, so repeating
@@ -89,6 +102,35 @@ namespace FactoryCompass {
                     found=new Copy{Count=n,Model=m,Result=r};
             });
             return found;
+        }
+        // A line that is too long for one block of rows, cut into sections
+        // that hand their goods on by belt.
+        Copy Sections(int n,Func<bool> stop){
+            if(stop())return null;
+            var plain=root.Stock.Fresh();
+            var bag=plain.Bag;plain.Bag=id=>bag(id)/n;
+            if(n>1)plain.DockSide=0;
+            // Long belts are shared by many goods, so the best ones it is.
+            if(plain.BeltTier==0)plain.BeltTier=1+Array.FindLastIndex(Stock.Belts,id=>plain.Unlocked(id));
+            if(plain.ArmTier==0)plain.ArmTier=1+Array.FindLastIndex(Stock.Arms,id=>plain.Unlocked(id));
+            try{
+                // Of the processes worth drawing, the one that suits the
+                // weights best. A line this long has no time for more.
+                var run=new RecipeSearch(new AutoPlan{Product=root.Product,PerMinute=root.PerMinute/n,Recipes=root.Recipes,Family=root.Family,
+                    Stock=plain,Outside=new HashSet<int>(root.Outside)},n==1?local:new Dictionary<int,LocalFeed>(),inside);
+                run.Generate(stop);
+                var ways=run.options.Count==0?null:run.Frontier(stop).Concat(run.options.Take(1)).Where(o=>o.Demand!=null&&!o.Model.Stock.Fractionate&&o.Model.Stock.LoopRecipe==0)
+                    .Select(o=>new{Option=o,Size=ChainSheets.LineSize(o.Model,o.Feeds)}).Where(o=>o.Size.Area>0).ToList();
+                if(ways==null||ways.Count==0)return null;
+                var floor=Objective.Min(ways.Select(o=>o.Size));
+                var way=ways.OrderBy(o=>o.Size.Score(plain.Weights,floor)).First().Option;
+                var model=way.Model;var s=model.Stock;model.Trace=root.Trace;
+                ChainSheets pick;
+                using(Layout.BeginRouting())pick=ChainSheets.Sectioned(model,s,stop,root.Trace);
+                return pick==null?null:new Copy{Count=n,Model=model,
+                    Result=new AutoPlan.Result{Pick=pick,Equipment=s,Complete=true,Tested=1,Forecasts=1,AutomaticFeeds=way.Auto}};
+            }catch(InvalidOperationException){return null;}
+             catch(OperationCanceledException){return null;}
         }
         void PublishCopies(Copy line,Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             var s=line.Model.Stock.Fresh();s.Bag=root.Stock.Bag;

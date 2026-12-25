@@ -305,7 +305,7 @@ namespace FactoryCompass
             }
             // RecipeSearch owns the final bid when probing several processes.
             // A standalone request has no front and publishes here instead.
-            if(Probes==null && Stock.Single && result.Complete && q!=null && !q.IsMatrix && !q.IsSeam &&
+            if(Probes==null && Stock.Single && result.Complete && q!=null && !q.IsMatrix && !q.IsSeam && !q.InSections &&
                 !q.SpecialLine && !q.IntegratedMall && q.Single && result.Equipment!=null &&
                 result.AlternativePages==null)
                 result.Pick=q.MatrixBid(this,result.Equipment,canceled,ref result.Forecasts);

@@ -124,6 +124,26 @@ namespace FactoryCompass {
             internal PatchBoard.Gap Path;
             internal bool Exit;
         }
+        // What stands on the ground, and what a raised belt has to avoid.
+        HashSet<int> MarkParts(PatchBoard board,int l,int d0,int r,int top){
+            var occupied=new HashSet<int>();
+            foreach(var b in parts){
+                if(Stock.IsArm(b.itemId))continue;
+                bool belt=Stock.IsBelt(b.itemId);
+                int padx=belt?0:Math.Max(1,BodyPadding(b,true)),pady=belt?0:Math.Max(1,BodyPadding(b,false));
+                // The native collider extends through the third cell on
+                // every face. Only the tower's own leads may enter this zone.
+                if(Tower(b.itemId))padx=pady=3;
+                int bx=(int)Math.Round(b.localOffset_x),by=(int)Math.Round(b.localOffset_y);
+                for(int i=Math.Max(l,bx-padx);i<=Math.Min(r,bx+padx);i++)
+                for(int j=Math.Max(d0,by-pady);j<=Math.Min(top,by+pady);j++){
+                    int cell=board.At(i-l,j-d0);
+                    if(occupied.Add(cell))board.Reserve(cell);
+                    if(!belt||b.localOffset_z!=0)board.Roof(cell);
+                }
+            }
+            return occupied;
+        }
         // Prepare real endpoints BEFORE compaction. The original belts are
         // immutable obstacles on a routing board. The new exterior leads use
         // precisely the same negotiated connector solver as folded shelves.
@@ -136,12 +156,15 @@ namespace FactoryCompass {
             var boxes=heads.Where(b=>InletPolicy.Kind(s,b.parameters[0])==InletKind.Box).ToList();
             var towers=heads.Where(b=>InletPolicy.Kind(s,b.parameters[0])==InletKind.Station).ToList();
             var direct=heads.Except(towers).Except(boxes).ToList();
-            one.TowerOut=s.Dock!=0&&s.DockSide!=1&&exits.Count!=0;
+            // Goods for the next section of a closed line leave on their belts.
+            Func<int,bool> open=id=>s.BeltGoods!=null&&s.BeltGoods.Contains(id);
+            one.TowerOut=s.Dock!=0&&s.DockSide!=1&&exits.Values.Any(id=>!open(id));
+            bool cut=exits.Values.Any(open);
             one.TowerIn=towers.Count!=0;
-            if(towers.Count==0&&boxes.Count==0&&!one.TowerOut)return;
+            if(towers.Count==0&&boxes.Count==0&&!one.TowerOut&&!cut)return;
             // Pages with ordinary tower ports only still use the original
             // bank and all its direct connectors, including inter-page goods.
-            if(s.Dock!=0 && s.DockSide==0 && direct.Count==0 && boxes.Count==0){
+            if(s.Dock!=0 && s.DockSide==0 && direct.Count==0 && boxes.Count==0 && !cut){
                 TowerPorts();return;
             }
             int savedDock=s.Dock;
@@ -149,7 +172,7 @@ namespace FactoryCompass {
             if(s.Dock==0 && towers.Count>0)s.Dock=s.Unlocked(GameIds.PLS)?1:2;
             if((one.TowerIn||one.TowerOut)&&!s.Unlocked(s.Dock==1?GameIds.PLS:GameIds.ILS))
                 throw new InvalidOperationException("未解锁所需物流塔");
-            var targets=towers.Concat(one.TowerOut?exits.Keys.Select(i=>parts[i]):Enumerable.Empty<BlueprintBuilding>())
+            var targets=towers.Concat(one.TowerOut?exits.Where(p=>!open(p.Value)).Select(p=>parts[p.Key]):Enumerable.Empty<BlueprintBuilding>())
                 .OrderBy(b=>b.localOffset_y).ThenBy(b=>b.index).ToList();
             int x0=(int)Math.Floor(parts.Min(b=>b.localOffset_x));
             int x1=(int)Math.Ceiling(parts.Max(b=>b.localOffset_x));
@@ -233,24 +256,9 @@ namespace FactoryCompass {
             int top=(int)Math.Ceiling(parts.Max(b=>b.localOffset_y))+3;
             var board=new PatchBoard(r-l+1,top-d0+1,false);
             Func<BlueprintBuilding,int> at=b=>board.At((int)Math.Round(b.localOffset_x)-l,(int)Math.Round(b.localOffset_y)-d0);
-            var occupied=new HashSet<int>();
-            foreach(var b in parts){
-                if(Stock.IsArm(b.itemId))continue;
-                bool belt=Stock.IsBelt(b.itemId);
-                int padx=belt?0:Math.Max(1,BodyPadding(b,true)),pady=belt?0:Math.Max(1,BodyPadding(b,false));
-                // The native collider extends through the third cell on
-                // every face. Only the tower's own leads may enter this zone.
-                if(Tower(b.itemId))padx=pady=3;
-                int bx=(int)Math.Round(b.localOffset_x),by=(int)Math.Round(b.localOffset_y);
-                for(int i=Math.Max(l,bx-padx);i<=Math.Min(r,bx+padx);i++)
-                for(int j=Math.Max(d0,by-pady);j<=Math.Min(top,by+pady);j++){
-                    int cell=board.At(i-l,j-d0);
-                    if(occupied.Add(cell))board.Reserve(cell);
-                    if(!belt||b.localOffset_z!=0)board.Roof(cell);
-                }
-            }
+            MarkParts(board,l,d0,r,top);
             foreach(var b in direct)leads.Add(new PortLead{Target=b});
-            if(!one.TowerOut)foreach(var p in exits)leads.Add(new PortLead{Target=parts[p.Key],Exit=true});
+            foreach(var p in exits.Where(p=>!one.TowerOut||open(p.Value)))leads.Add(new PortLead{Target=parts[p.Key],Exit=true});
             foreach(var run in leads){
                 int from=run.Stub==null?0:at(run.Stub),to=at(run.Target);
                 run.Path=run.Exit?board.Join(to,from):board.Join(from,to);

@@ -109,6 +109,7 @@ QUICK_ORDERS = [
 ]
 # As the game plans for a player who has everything but the buildings of the Dark Fog: other machines, and with them another sheet.
 GAME = {'FC_BAG': '99999', 'FC_LOCK': '2318+2319+2902'}
+RIVAL = {'FC_LOCK': '2318+2319+2902', 'FC_DOCK': '1', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}
 # `both`: also built from the last part to the first. The tower that stands first is served first, so one way may hide what the other shows.
 LONG_ORDERS = [
     order('white-60', 6006, 60, True, minutes=180, whole=True, both=True),  # every step just meets its rate, so a pause shows for hours
@@ -144,6 +145,11 @@ LONG_ORDERS = [
     order('purple-1000-closed', 6004, 1000, True, minutes=30, whole=True, note='半成品不进塔，旁边有塔抢料', more={'FC_DOCK': '1', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}),
     order('purple-500-closed-star', 6004, 500, True, minutes=30, whole=True, copies=2, note='星际塔，半成品不进塔，同图两份', more={'FC_DOCK': '2', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}),
     order('yellow-1000-closed-belt', 6003, 1000, True, note='全部传送带', more={'FC_BELT': '1', 'FC_CLOSED': '1'}),
+    # too long for one block of rows: cut into sections that hand on by belt
+    order('green-60-closed', 6005, 60, True, minutes=40, whole=True, both=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),
+    order('white-60-closed', 6006, 60, True, minutes=80, whole=True, both=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),
+    order('rocket-60-closed', 1503, 60, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),
+    order('miner-6-closed', 2316, 6, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),
     # the recommended first goals, with no more technology than their matrix takes
     order('start-blue', 6001, 60, False, note='开局科技', more={'FC_TECH': '0'}),
     order('start-red', 6002, 60, False, note='蓝糖科技', more={'FC_TECH': '1'}),

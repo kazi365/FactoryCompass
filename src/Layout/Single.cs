@@ -131,6 +131,13 @@ namespace FactoryCompass
                 MaxArea=maxArea,MaxParts=maxParts,Joint=joint,Sketch=sketch };
             var whole = floor != null ? layout.FloorLine(floor,set) : compactBlue ? layout.BlueLine(plan, set) : layout.FactoryLine(plan, set, compact, dense);
             set.Append(whole, 0);
+            set.Complete(plan, inventory);
+            return set;
+        }
+        // What every finished line is measured and checked for.
+        void Complete(SupplyChain plan, Stock inventory)
+        {
+            var set = this;
             set.ReadUnits(plan);
             if (set.Flights.Count == 0) set.Flights.Add("");
             set.Missing = set.Layouts.Short = inventory.Miss;
@@ -146,8 +153,6 @@ namespace FactoryCompass
                 if (PlantBalance.At(set.Capacity, stage.Id) + 1e-6 < stage.Rate)
                     throw new InvalidOperationException("工序产能不足，请换更快的设备");
             }
-
-            return set;
         }
     }
 
@@ -218,16 +223,9 @@ namespace FactoryCompass
         int Pitch(int kind)
         {
             if (denseSmelting && kind == 1) return 3;
-            return new[]
-            {
-                4,
-                4,
-                6,
-                8,
-                10,
-                8
-            }[kind];
+            return Pitches[kind];
         }
+        static readonly int[] Pitches = { 4, 4, 6, 8, 10, 8 };
 
         static int PadY(int kind)
         {
@@ -396,6 +394,12 @@ namespace FactoryCompass
                 if (stage.IsFinal)
                 {
                     double left = stage.Final;
+                    double[] exits;
+                    if (s.ExitLanes != null && s.ExitLanes.TryGetValue(stage.Id, out exits))
+                    {
+                        foreach (double rate in exits) lines.Add(new Circuit { Id = stage.Id, Finish = true, Rate = rate });
+                        left = 0;
+                    }
                     double exitRate = bandwidth;
                     // Keep full-width, single-level and direct-link shapes in
                     // the search. The packing shape divides evenly before

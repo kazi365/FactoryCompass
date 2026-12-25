@@ -288,7 +288,7 @@ namespace FactoryCompass {
         // Consumers precede their suppliers. Sum the input of the rounded rows
         // before sizing a shared producer. Do not compound a flat safety factor
         // down the tree, or promise the by-products of idle reserve machines.
-        internal Dictionary<int,double> SizeStationModules(Dictionary<int,double> selected=null){
+        internal Dictionary<int,double> SizeStationModules(Dictionary<int,double> selected=null,double most=1.10){
             var demand=new Dictionary<int,double>();
             var targets=new Dictionary<int,double>();
             var uses=Steps.SelectMany(n=>n.Recipe.In.Distinct()).ToLookup(id=>id);
@@ -301,7 +301,7 @@ namespace FactoryCompass {
                     goal=Math.Max(floor,PlantBalance.At(demand,n.Id)-n.Reused-n.Borrow);
                     // A slow recipe may be rounded to one whole machine for
                     // a trickle. Bound how far that propagates to a common feed.
-                    goal=Math.Min(goal,n.Rate*1.10);
+                    goal=Math.Min(goal,n.Rate*most);
                 }
                 targets[n.Id]=goal;
                 double one=Math.Min(n.SorterLimit,n.Capacity/n.Machines.Count);

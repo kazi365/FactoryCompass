@@ -37,7 +37,7 @@ function Get-FactorySources {
     foreach ($name in 'CraftPlan','CraftProjection','FoldedLines','FoldRows','FoldSketch','InletPorts','FoldRepair') {
         if ($root -eq $current -or $byName.ContainsKey($name)) { $units += $name }
     }
-$v031 = 'FacilityEstimates','PlanKey','PlanCache','ClosedLines'
+$v031 = 'FacilityEstimates','PlanKey','PlanCache','ClosedLines','LineSections'
     $previous = $AllowMissing -and $root -ne $current -and $byName.ContainsKey('Assistant') -and
         (Get-Content -LiteralPath $byName.Assistant -Raw) -match 'AssemblyVersion\("0\.3\.0\.0"\)' -and
         !($v031 | Where-Object { $byName.ContainsKey($_) })

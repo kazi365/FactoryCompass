@@ -35,6 +35,7 @@ public static partial class ChainTests {
         }
         File.WriteAllLines(Path.ChangeExtension(path,".rows"),rows);
     }
+    static string Took(System.Diagnostics.Stopwatch clock){return clock.Elapsed.TotalSeconds.ToString("0.0",CultureInfo.InvariantCulture);}
     public static void Sheets(string fixture,string order,string folder){
         var part=order.Split(',');int id=int.Parse(part[0]);double rate=double.Parse(part[1],CultureInfo.InvariantCulture);
         Stock basic;var recipes=Vanilla(fixture,out basic);var s=basic.Fresh();
@@ -63,10 +64,11 @@ public static partial class ChainTests {
             s.CanDeliver=true;s.Carry=100;s.CourierSpeed=24;s.CourierMaxAngle=180;
         }
         var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Concat(Setting("FC_OUT").Split(new[]{'+'},StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)).Where(x=>x!=id))};
-        if(s.Closed)task.Trace=x=>{if(x.StartsWith("COPIES"))Console.WriteLine(x);};
-        AutoPlan.Result best=null;var clock=System.Diagnostics.Stopwatch.StartNew();
-        new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>(),null).Run(()=>clock.Elapsed.TotalSeconds>540,(m,x)=>{if(x.Complete)best=x;});
-        string took=(clock.ElapsedMilliseconds/1000.0).ToString("0.0",CultureInfo.InvariantCulture);
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        if(s.Closed)task.Trace=x=>{if(x.StartsWith("COPIES")||x.StartsWith("SECTIONS"))Console.WriteLine(clock.Elapsed.TotalSeconds.ToString("0.0")+" s "+x);};
+        AutoPlan.Result best=null;string first="";
+        new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>(),null).Run(()=>clock.Elapsed.TotalSeconds>540,(m,x)=>{if(first==""&&x.Pick!=null)first=Took(clock);if(x.Complete)best=x;});
+        string took=Took(clock);
         if(best==null||best.Pick==null){Console.WriteLine("PLAN none "+took+" s "+(best==null?"":(best.Problem??"").Replace('\n',' ')));return;}
         Directory.CreateDirectory(folder);foreach(var old in Directory.GetFiles(folder,"*.txt"))File.Delete(old);
         var pages=best.Pick.Layouts.Pages;int n=0;
@@ -82,6 +84,6 @@ public static partial class ChainTests {
         var made=new HashSet<int>(best.Pick.Units.Keys);made.Remove(id);
         var towers=pages.SelectMany(b=>b.buildings).Where(b=>b.itemId==GameIds.PLS||b.itemId==GameIds.ILS).ToArray();
         Console.WriteLine("TOWERS "+towers.Length+" slots with goods made here "+towers.Sum(t=>Enumerable.Range(0,t.itemId==GameIds.PLS?4:5).Count(k=>made.Contains(t.parameters[6*k])))+" copies "+(best.Pick.Modular?best.Pick.LogicalPages.Level.Count:1)+(best.Pick.Modular?" modular":" line")+" steps "+made.Count);
-        Console.WriteLine("PLAN "+n+" sheets "+best.Pick.Area+" cells "+best.Pick.Parts+" parts "+best.Pick.Power.ToString("0.0",CultureInfo.InvariantCulture)+" MW "+took+" s");
+        Console.WriteLine("PLAN "+n+" sheets "+best.Pick.Area+" cells "+best.Pick.Parts+" parts "+best.Pick.Power.ToString("0.0",CultureInfo.InvariantCulture)+" MW "+took+" s first_s "+first+" total_s "+took);
     }
 }
