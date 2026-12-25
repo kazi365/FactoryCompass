@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.Serialization;
 using FactoryCompass;
 
 // The recommended first goals. They follow the technology of the save, and each
@@ -84,6 +85,102 @@ public static partial class ChainTests {
         A(NeedsWith(recipes,1001,1201,1601).Line(1301).Length==0,"nothing left to research");
         Console.WriteLine("The way to the first sheet OK");
     }
+    // One row of the game's technology table: what comes before it, the recipes
+    // and the blueprint limit it brings, and the dearest matrix it costs.
+    sealed class TechRow {
+        internal readonly int Id,Limit,Matrix;
+        internal readonly int[] Before,Brings;
+        internal TechRow(string line){
+            var part=line.Split('|');
+            Func<string,int[]> list=s=>s.Split(new[]{','},StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToArray();
+            Id=int.Parse(part[0]);Before=list(part[1]);Brings=list(part[2]);Limit=int.Parse(part[3]);
+            Matrix=list(part[4]).Where(i=>i>=GameIds.BlueMatrix&&i<=GameIds.WhiteMatrix).DefaultIfEmpty(0).Max();
+        }
+    }
+    // A save that researches one technology after the other. The stage is the
+    // plugin's own rule, asked of the game's own record of the research.
+    sealed class ResearchLog {
+        readonly Dictionary<int,TechRow> table;
+        readonly Planner recipes;
+        readonly GameHistoryData history=(GameHistoryData)FormatterServices.GetUninitializedObject(typeof(GameHistoryData));
+        int limit;
+        internal ResearchLog(Planner recipes,Dictionary<int,TechRow> table,IEnumerable<int> done){
+            this.recipes=recipes;this.table=table;
+            history.recipeUnlocked=new HashSet<int>();history.featureKeys=new HashSet<int>();
+            history.techStates=new Dictionary<int,TechState>();
+            foreach(int id in done)Add(id);
+        }
+        internal bool Has(int id){return history.TechUnlocked(id);}
+        internal void Add(int id){
+            history.techStates[id]=new TechState(true,0,0,0,0,0);
+            foreach(int r in table[id].Brings)history.recipeUnlocked.Add(r);
+            limit=Math.Max(limit,table[id].Limit);
+        }
+        int Bringer(int recipe){return table.Values.Where(t=>t.Brings.Contains(recipe)).Select(t=>t.Id).FirstOrDefault();}
+        internal List<StarterSet> Sets(){
+            // As GameHistoryData.ItemUnlocked: one recipe of it is enough.
+            Func<int,IEnumerable<int>> makes=i=>recipes.Recipes.ContainsKey(i)?recipes.Recipes[i].Select(f=>f.Id):new int[0];
+            var needs=new StarterNeeds{Recipes=i=>recipes.Ranked(i),Kind=i=>i,Tech=Has,Recipe=history.RecipeUnlocked,
+                Item=i=>makes(i).Any(history.RecipeUnlocked),ItemTech=i=>makes(i).Select(Bringer).FirstOrDefault(),RecipeTech=Bringer,
+                Before=t=>table[t].Before,Blueprints=limit>0?0:table.Values.Where(t=>t.Limit>0).Min(t=>t.Id)};
+            return StarterSet.For(World.Stage(history),limit,needs.For);
+        }
+    }
+    // Round 509c6fc in the game: the solar sail orbit (1503) and the purple matrix
+    // (1312) together moved the recommendation to the last phase, where nothing was
+    // open yet, and no card said any more what suits the save.
+    static void ResearchOrders(Planner recipes,string[] rows){
+        var table=rows.Select(l=>new TechRow(l)).ToDictionary(t=>t.Id);
+        int[] sail={1501,1502,1503,1312},purple={1312,1501,1502,1503};
+        // The save of that round: all that costs no more than the yellow matrix,
+        // apart from these four and what stands behind them.
+        Func<int,Func<TechRow,bool>,bool> any=null;
+        any=(id,test)=>test(table[id])||table[id].Before.Any(b=>any(b,test));
+        var first=table.Keys.Where(id=>!any(id,t=>t.Matrix>GameIds.YellowMatrix||sail.Contains(t.Id))).ToArray();
+        foreach(var order in new[]{sail,purple}){
+            var save=new ResearchLog(recipes,table,first);
+            string done="yellow technology";
+            for(int i=0;;i++){
+                var sets=save.Sets();var now=sets.Where(s=>s.Now).ToArray();
+                A(now.Length==1&&now[0]==sets[1]&&now[0].Open,"after "+done+" the panel recommends "+
+                    string.Join(" ",now.Select(s=>s.Name+(s.Open?"":", which waits for "+s.Needs.Length+" technologies")).ToArray()));
+                if(i==order.Length)break;
+                save.Add(order[i]);done+=", "+order[i];
+            }
+            var last=save.Sets();
+            A(last[1].Taken.Count()==3&&!last[2].Open,"purple is part of the set: "+SetText(last[1])+"|"+SetText(last[2]));
+            int far=last[2].Needs.Length;
+            foreach(int id in last[2].Needs)save.Add(id);
+            last=save.Sets();
+            A(last[2].Now&&last[2].Open,"the last phase is open and not recommended: "+SetText(last[2]));
+            Console.WriteLine("Research "+Ids(order)+": the middle set all the way, the last one after "+far+" more");
+        }
+        // Any other way through the table, from the red matrix on. Whatever can be
+        // built, one card says so.
+        var basics=new[]{1111,1201,1401,1601,2101,2701};
+        var start=new HashSet<int>();
+        Action<int> with=null;
+        with=id=>{if(start.Add(id))foreach(int b in table[id].Before)with(b);};
+        foreach(int id in basics)with(id);
+        int steps=0;
+        for(int seed=1;seed<=12;seed++){
+            var random=new Random(seed);var save=new ResearchLog(recipes,table,start);int at=0;
+            while(true){
+                var ready=table.Values.Where(t=>!save.Has(t.Id)&&t.Before.All(save.Has)).ToArray();
+                if(ready.Length==0)break;
+                // Upgrades change nothing here.
+                foreach(var t in ready.Where(t=>t.Brings.Length==0&&t.Limit==0))save.Add(t.Id);
+                ready=ready.Where(t=>!save.Has(t.Id)).ToArray();
+                if(ready.Length==0)continue;
+                int next=ready[random.Next(ready.Length)].Id;save.Add(next);steps++;
+                var sets=save.Sets();int now=sets.FindIndex(s=>s.Now);
+                A(sets.Count(s=>s.Now)==1&&sets[now].Open&&now>=at,"way "+seed+", after "+next+": "+string.Join("|",sets.Select(s=>SetText(s)).ToArray()));
+                at=now;
+            }
+            A(at==2,"way "+seed+" ends in the last phase");
+        }
+        Console.WriteLine("Twelve other ways through "+table.Count+" technologies, "+steps+" steps OK");
+    }
     static void SetLine(Planner recipes,Stock s,int level,int item,double rate){
         var task=new AutoPlan{Recipes=recipes,Product=item,PerMinute=rate,Stock=s,Family=i=>i,
             Outside=new HashSet<int>(new[]{1120,1121,1208})};
@@ -117,10 +214,12 @@ public static partial class ChainTests {
         if(ores)A(q.NetInlets.Keys.All(i=>i<=GameIds.LastRawResource),"level "+level+", the shop needs "+string.Join(" ",q.NetInlets.Keys.Select(i=>i.ToString()).ToArray()));
         Console.WriteLine("level "+level+"  shop of "+shelves.Length+": "+q.Parts+" of "+s.Limit+" parts, all in stock after "+run.First.Values.Max()+" s");
     }
-    public static void StarterSetChecks(string fixture,int[] levels){
+    // `techs`: the technology table of the game, a line for each, see TechRow.
+    public static void StarterSetChecks(string fixture,int[] levels,string[] techs){
         SetRules();
         Stock basic;var recipes=Vanilla(fixture,out basic);
         FirstSteps(recipes);
+        ResearchOrders(recipes,techs);
         foreach(int level in levels){
             var now=SetsAt(level).Single(s=>s.Now);
             // What an earlier level had already is planned there. The two orders of

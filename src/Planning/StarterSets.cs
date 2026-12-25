@@ -23,7 +23,7 @@ namespace FactoryCompass {
             FullShop={GameIds.BeltI,GameIds.SorterI,GameIds.SmallStorage,GameIds.TeslaTower,GameIds.WindTurbine,GameIds.AssemblerI,GameIds.ArcSmelter},
             TowerShop={GameIds.BeltIII,GameIds.SorterIII,GameIds.AssemblerII,GameIds.PLS,GameIds.ILS};
         internal readonly string Name;
-        // The part of the game the save is in.
+        // The one to start with. See Recommend.
         internal bool Now;
         internal readonly List<StarterGoal> Goals=new List<StarterGoal>();
         StarterSet(string name){Name=name;}
@@ -54,8 +54,17 @@ namespace FactoryCompass {
             // Green is a step on the way. A white line makes its own.
             if(needs(GameIds.GreenMatrix).Length==0&&needs(GameIds.WhiteMatrix).Length>0)late.Line(GameIds.GreenMatrix,Matrix,needs);
             late.Line(GameIds.WhiteMatrix,Universe,needs).Line(GameIds.SmallRocket,Rockets,needs);
-            (stage<=3?early:stage<=5?middle:late).Now=true;
-            return new List<StarterSet>{early,middle,late};
+            var sets=new List<StarterSet>{early,middle,late};
+            Recommend(sets,stage<=3?0:stage<=5?1:2);
+            return sets;
+        }
+        // The last set up to the present part of the game that has something to
+        // build. World.Stage goes by single technologies and can run ahead: the
+        // solar sail orbit (1503) with the purple matrix (1312) already counts as
+        // late, where nothing can be laid before the green matrix or the rocket.
+        // With nothing open at all the present set stays and names its research.
+        static void Recommend(List<StarterSet> sets,int present){
+            (sets.Take(present+1).LastOrDefault(s=>s.Open)??sets[present]).Now=true;
         }
     }
 }

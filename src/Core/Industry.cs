@@ -18,9 +18,9 @@ namespace FactoryCompass {
         }
         public static int Limit { get { return Playing ? GameMain.history.blueprintLimit : 0; } }
         public static bool Fits(int n) { return Limit<0 || Limit>=n; }
-        public static int Stage() {
-            if(!Playing) return 1;
-            var h=GameMain.history;
+        public static int Stage() {return Playing?Stage(GameMain.history):1;}
+        // Apart from the running game, so that a check can replay the research.
+        internal static int Stage(GameHistoryData h) {
             if(h.RecipeUnlocked(75) || h.ultraPhotonUnlocked) return 7;
             if(h.RecipeUnlocked(102) || h.dysonSphereSystemUnlocked && h.RecipeUnlocked(55)) return 6;
             if(h.interstellarStationUnlocked || h.RecipeUnlocked(55)) return 5;
