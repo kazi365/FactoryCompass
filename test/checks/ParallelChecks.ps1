@@ -1,6 +1,7 @@
 #requires -Version 7.0
 # Planning on worker threads. The plan is shown before its alternatives are
-# ready, and must not change afterwards. Then four searches run at once, next to
+# ready, and must not change afterwards. Helpers draw parts of one plan side by
+# side and must not change it either. Then four searches run at once, next to
 # the game's own signing of its files. Each plan must match the one made alone,
 # and no signature may be spoiled.
 param(

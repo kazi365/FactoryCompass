@@ -55,8 +55,13 @@ namespace FactoryCompass {
             bool folded=best!=null&&best.Result.Pick.InSections;
             if(folded&&least==null)least=LineOf(MostCopies,stop);
             if(stop())return;
-            foreach(int n in folded&&(least==null||least.Result.Pick.InSections)?new int[0]:CopySteps){
-                var next=n==MostCopies&&least!=null?least:LineOf(n,stop);
+            // One count on its own seldom settles it, so two are drawn at a time.
+            var pair=new Copy[2];
+            for(int k=folded&&(least==null||least.Result.Pick.InSections)?CopySteps.Length:0;k<CopySteps.Length;k++){
+                int n=CopySteps[k],from=k;
+                if(k%2==0)pair=Workers.Map(Math.Min(2,CopySteps.Length-k),i=>
+                    CopySteps[from+i]==MostCopies&&least!=null?least:LineOf(CopySteps[from+i],stop));
+                var next=pair[k%2];
                 if(stop())return;
                 if(root.Trace!=null)root.Trace("COPIES "+n+(next==null?" none":" of "+next.Result.Pick.Area+" cells"));
                 if(next==null)continue;

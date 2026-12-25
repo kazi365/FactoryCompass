@@ -70,12 +70,36 @@ namespace FactoryCompass {
             readonly int left,right,bottom,top,height;
             readonly float radius;
             readonly PowerScale scale;
-            internal readonly int[] Delta;
+            readonly int[] Delta;
+            // Loads within reach of every cell. Only columns that a change
+            // went through are counted again.
+            internal readonly int[] Count;
+            readonly int[] most;
+            int first,last;
 
             internal PowerCoverage(int x0,int x1,int y0,int y1,float reach,PowerScale grid){
                 left=x0;right=x1;bottom=y0;top=y1;radius=reach;scale=grid;
                 height=top-bottom+1;
                 Delta=new int[(right-left+1)*height+1];
+                Count=new int[Delta.Length-1];
+                most=new int[right-left+1];
+                first=left;last=right;
+            }
+            // The best free cell of a column, never too low.
+            internal int Most(int x){return most[x-left];}
+            internal void Refresh(byte[] blocked,byte mask){
+                for(int x=first;x<=last;x++){
+                    // An interval that ends in the top row is taken back in
+                    // the first cell of the next column.
+                    int cell=(x-left)*height,count=cell==0?0:Count[cell-1],best=0;
+                    for(int end=cell+height;cell<end;cell++){
+                        count+=Delta[cell];
+                        Count[cell]=count;
+                        if(count>best&&(blocked[cell]&mask)==0)best=count;
+                    }
+                    most[x-left]=best;
+                }
+                first=right+1;last=left-1;
             }
 
             internal bool Covers(float[] target,int x,int y){
@@ -100,6 +124,8 @@ namespace FactoryCompass {
                         int index=(x-left)*height-bottom;
                         Delta[index+lo]+=amount;
                         Delta[index+hi+1]-=amount;
+                        if(x<first)first=x;
+                        if(x>last)last=x;
                     }
                 }
             }
@@ -325,6 +351,8 @@ namespace FactoryCompass {
 
             var chosen=new List<Site>();
             var seen=new List<bool>(new bool[targets.Count]);int remain=targets.Count;
+            var columns=new int[right-left+1];
+            var bounds=new int[right-left+1];
             var candidate=new Site(scale){CenterX2=l+r,CenterY2=bottom+top};
             while(true){
                 if(remain==0){
@@ -347,15 +375,29 @@ namespace FactoryCompass {
                 bool allowSat=wide&&!(grid==0&&tower&&noSat);
                 int poleBias=tower&&s.InGame&&s.Left(GameIds.TeslaTower)<=0?-1000000:0;
                 int satBias=(grid==2?1000000:noSat?-1000000:0)-(tower?135:0);
-                int small=0,large=0,cell=0;
-                // X, Y, then pole before satellite. Keep the first equal
-                // score, including the original connection tie break.
-                for(int x=left;x<=right;x++)for(int y=low;y<=upper;y++,cell++){
-                    if(tower)small+=poles.Delta[cell];
-                    if(allowSat)large+=satellites.Delta[cell];
-                    // Edge and connection penalties can only reduce a score.
-                    if((small==0 || small*100+poleBias<=score) &&
-                       (large==0 || large*100+satBias<=score))continue;
+                if(tower)poles.Refresh(blocked,pole);
+                if(wide)satellites.Refresh(blocked,sat);
+                for(int x=left;x<=right;x++){
+                    int near=tower?poles.Most(x):0,far=allowSat?satellites.Most(x):0;
+                    bounds[x-left]=Math.Max(near==0?Int32.MinValue:near*100+poleBias,far==0?Int32.MinValue:far*100+satBias);
+                    columns[x-left]=x;
+                }
+                Array.Sort(columns,(a,b)=>{int c=bounds[b-left].CompareTo(bounds[a-left]);return c!=0?c:a.CompareTo(b);});
+                int found=0;
+                // Edge and connection penalties can only reduce a score, so
+                // the most promising columns settle the choice. Of equal
+                // scores the first counts: by X, then Y, then the pole.
+                foreach(int x in columns){
+                    if(bounds[x-left]==Int32.MinValue||bounds[x-left]<score)break;
+                    int cell=(x-left)*height;
+                    if(bounds[x-left]==score&&cell>found)continue;
+                    for(int y=low;y<=upper;y++,cell++){
+                    int small=tower?poles.Count[cell]:0,large=allowSat?satellites.Count[cell]:0;
+                    // One more point than the score so far, unless this cell
+                    // comes before the one that has it.
+                    int least=best!=null&&cell<found?score-1:score;
+                    if((small==0 || small*100+poleBias<=least) &&
+                       (large==0 || large*100+satBias<=least))continue;
                     if(blocked[cell]==(pole|sat))continue;
                     int edge=x<l||x>r||y<bottom||y>top?(compactEnds?100050:50):0;
                     for(int kind=0;kind<=1;kind++){
@@ -363,7 +405,7 @@ namespace FactoryCompass {
                         int count=kind==0?small:large;
                         if(count==0||(blocked[cell]&mask)!=0)continue;
                         int value=count*100+(kind==0?poleBias:satBias)-edge;
-                        if(value<=score)continue;
+                        if(value<=least)continue;
                         candidate.X=x;candidate.Y=y;
                         candidate.Id=kind==0?GameIds.TeslaTower:GameIds.SatelliteSubstation;
                         bool ok=true,link=chosen.Count==0;
@@ -373,9 +415,10 @@ namespace FactoryCompass {
                         }
                         if(!ok){blocked[cell]|=mask;continue;}
                         if(!link)value-=80;
-                        if(value<=score)continue;
+                        if(value<=least)continue;
                         if(best==null)best=new Site(scale);
-                        score=value;best.X=x;best.Y=y;best.Id=candidate.Id;
+                        score=least=value;found=cell;best.X=x;best.Y=y;best.Id=candidate.Id;
+                    }
                     }
                 }
                 if(best==null)throw new InvalidOperationException(grid==3?"仅用卫星配电站无法覆盖，试试卫星优先":"没有可覆盖全部设备的供电位置");

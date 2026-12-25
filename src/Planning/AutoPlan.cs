@@ -210,6 +210,8 @@ namespace FactoryCompass
             internal HashSet<int> AutomaticFeeds=new HashSet<int>();
             internal Stock Equipment;
             internal bool Complete;
+            // One sheet is far too small for this line, whatever its shape.
+            internal bool Hopeless;
             // The plan is final, but its comparison is still being drawn up.
             internal bool Preparing;
             // Off and sprayed fractionation use different probabilities. Both
@@ -475,6 +477,8 @@ namespace FactoryCompass
             if (first.Pick != null && Safe(first.Pick.Trial) && first.Pick.TransportBound>=.999999 && ChainSheets.FitsPage(first.Pick.Layouts.Pages[0], Stock))
                 return first;
 
+            if(first.Hopeless)throw new InvalidOperationException(first.Problem);
+
             var original = FitSingle(SearchSingle(size, stop, true),stop);
             CheckSorterSupply(original,stop);
             TraceChoice("KeepOrder+KeepLanes", original);
@@ -603,44 +607,68 @@ namespace FactoryCompass
             var failures = new List<string>();
             var shared=Probes==null?null:original?Probes.Original:Probes.Normal;
             var samples=new Dictionary<ChainSheets,ProbeBank.Probe>();
+            // Lines that the search is about to ask for, drawn side by side.
+            // It still takes them one by one, so one that it does not reach
+            // after all changes nothing.
+            var drawn=new Dictionary<SearchOption,ProbeBank.Probe>();
+            double over=double.PositiveInfinity;
+            Func<SearchOption,ProbeBank.Probe> draw=option=>{
+                var state=option.Apply(Stock,original);
+                try{
+                    var line=ChainSheets.One(Chain,state,Probes==null?null:Probes.Coverage);
+                    if(stop())return null;
+                    // Shortlist only. Never publish an analytical estimate.
+                    line.Trial=Screen(Chain,line);
+                    line.Raw=RawValuation.Total(Recipes,line.NetInlets);
+                    return new ProbeBank.Probe{Layout=line,Settings=state};
+                }catch(InvalidOperationException ex){
+                    var large=ex as TooLarge;
+                    return new ProbeBank.Probe{Error=DescribeFailure(ex),Over=large==null?0:large.Over};
+                }catch(System.IO.InvalidDataException ex){return new ProbeBank.Probe{Error=DescribeFailure(ex)};}
+            };
+            Action<IEnumerable<SearchOption>> ahead=options=>{
+                if(Workers.Helpers==0)return;
+                var open=options.Distinct().Where(o=>!seen.Contains(o)&&!drawn.ContainsKey(o)&&
+                    (shared==null||!shared.ContainsKey(o))).ToArray();
+                if(open.Length<2)return;
+                var lines=Workers.Map(open.Length,i=>stop()?null:draw(open[i]));
+                for(int i=0;i<open.Length;i++)if(lines[i]!=null)drawn.Add(open[i],lines[i]);
+            };
+            // A line that cannot be drawn is tried once more with serial routing.
+            Action<IEnumerable<SearchOption>> bothWays=options=>{
+                var all=options.ToArray();
+                ahead(all);
+                ProbeBank.Probe line;
+                ahead(all.Where(o=>o.Routing==0&&drawn.TryGetValue(o,out line)&&line.Error!=null).Select(o=>o.WithRouting(1)));
+            };
             Action<SearchOption> probe = option =>
             {
                 if (stop() || !seen.Add(option))
                     return;
                 ProbeBank.Probe saved;
                 if(shared!=null&&shared.TryGetValue(option,out saved)){
-                    if(saved.Error!=null){failures.Add(saved.Error);return;}
+                    if(saved.Error!=null){failures.Add(saved.Error);if(saved.Over>0)over=Math.Min(over,saved.Over);return;}
                     var copy=saved.Layout.RankingCopy();
                     var settingsCopy=saved.Settings.Fresh();
                     settingsCopy.Weights=Stock.Weights;
                     settings[copy]=settingsCopy;samples[copy]=saved;candidates.Add(copy);
                     return;
                 }
-                var state = option.Apply(Stock, original);
-                try
-                {
-                    var result = ChainSheets.One(Chain, state, Probes==null ? null : Probes.Coverage);
-                    if (stop())
-                        return;
-                    // Shortlist only. Never publish an analytical estimate.
-                    result.Trial = Screen(Chain,result);
-                    result.Raw = RawValuation.Total(Recipes,result.NetInlets);
-                    settings[result] = state;
-                    candidates.Add(result);
-                    if(shared!=null&&Probes.Parts+result.Parts<=32000){
-                        Probes.Parts+=result.Parts;
-                        shared[option]=samples[result]=new ProbeBank.Probe{Layout=result.RankingCopy(),Settings=state};
-                    }
+                ProbeBank.Probe line;
+                if(!drawn.TryGetValue(option,out line))line=draw(option);
+                if(line==null)return;
+                if(line.Error!=null){
+                    failures.Add(line.Error);
+                    if(line.Over>0)over=Math.Min(over,line.Over);
+                    if(shared!=null)shared[option]=line;
+                    return;
                 }
-                catch (InvalidOperationException ex)
-                {
-                    failures.Add(DescribeFailure(ex));
-                    if(shared!=null)shared[option]=new ProbeBank.Probe{Error=failures.Last()};
-                }
-                catch (System.IO.InvalidDataException ex)
-                {
-                    failures.Add(DescribeFailure(ex));
-                    if(shared!=null)shared[option]=new ProbeBank.Probe{Error=failures.Last()};
+                var result=line.Layout;
+                settings[result]=line.Settings;
+                candidates.Add(result);
+                if(shared!=null&&Probes.Parts+result.Parts<=32000){
+                    Probes.Parts+=result.Parts;
+                    shared[option]=samples[result]=new ProbeBank.Probe{Layout=result.RankingCopy(),Settings=line.Settings};
                 }
             };
             Action<SearchOption> check = option =>
@@ -662,6 +690,7 @@ namespace FactoryCompass
                 beltTiers.Insert(0, Stock.BeltTier);
             }
 
+            bothWays(beltTiers.SelectMany(b=>new[]{arms[0],arms.Last()},(b,a)=>new SearchOption(b,a,0,Stock.Routing)));
             foreach (int beltTier in beltTiers)
             {
                 if (stop())
@@ -674,6 +703,11 @@ namespace FactoryCompass
 
             if (stop())
                 throw new OperationCanceledException();
+            // Far too large with every belt and sorter. The steps go on their
+            // own sheets then, and the other shapes only cost time.
+            if(candidates.Count==0 && over>=TooLarge.Hopeless && over<double.PositiveInfinity &&
+                (ChainSheets.MaySplit(Stock) || ChainSheets.MayRepeat(Stock)))
+                return new Result{Problem=MainProblem(failures,"当前原料和设备无法组成一张图"),Hopeless=true};
             if (candidates.Count == 0)
             {
                 foreach (int beltTier in beltTiers)
@@ -693,15 +727,25 @@ namespace FactoryCompass
             if (candidates.Count == 0)
                 return new Result { Problem = MainProblem(failures, "当前原料和设备无法组成一张图") };
             var lead = settings[BestSingle(candidates)];
+            ahead(arms.Select(a=>new SearchOption(lead.BeltTier,a,lead.Variant,Stock.Routing,cluster:lead.Cluster)));
             foreach (int arm in arms)
                 check(new SearchOption(lead.BeltTier, arm, lead.Variant, Stock.Routing, cluster: lead.Cluster));
             if(stop())throw new OperationCanceledException();
             var first = BestSingle(candidates);
             lead=settings[first];
             int rounds=size<=110?6:size<=220?4:3;
+            bool shorter=Stock.RowPolicy==0 && Stock.RowSpan==0 && size>=4 && first.FeedPilers==0 && Stock.Routing==0;
+            ahead(Enumerable.Range(1,rounds-1).Select(shape=>new SearchOption(lead.BeltTier,lead.ArmTier,shape,Stock.Routing)).Concat(
+                !shorter?new SearchOption[0]:new[]{
+                    new SearchOption(lead.BeltTier,lead.ArmTier,0,Stock.Routing,rowSpan:24),
+                    new SearchOption(lead.BeltTier,lead.ArmTier,1,Stock.Routing,rowSpan:32),
+                    new SearchOption(lead.BeltTier,lead.ArmTier,2,Stock.Routing,rowSpan:20),
+                    new SearchOption(lead.BeltTier,lead.ArmTier,0,Stock.Routing,cluster:true,rowSpan:24)}).Concat(
+                Stock.Cluster || Stock.RowPolicy==1 || first.FeedPilers!=0 || Stock.Routing!=0?new SearchOption[0]:
+                    new[]{0,1,2}.Take(size>150?1:3).Select(v=>new SearchOption(lead.BeltTier,lead.ArmTier,v,Stock.Routing,cluster:true))));
             for (int shape = 1; shape < rounds && !stop(); shape++)
                 check(new SearchOption(lead.BeltTier, lead.ArmTier, shape, Stock.Routing));
-            if(Stock.RowPolicy==0 && Stock.RowSpan==0 && size>=4 && first.FeedPilers==0 && Stock.Routing==0) {
+            if(shorter) {
                 // Shorter rows may fit where a long run hits a site edge.
                 probe(new SearchOption(lead.BeltTier, lead.ArmTier, 0, Stock.Routing, rowSpan: 24));
                 probe(new SearchOption(lead.BeltTier, lead.ArmTier, 1, Stock.Routing, rowSpan: 32));
@@ -715,7 +759,9 @@ namespace FactoryCompass
             if(stop())throw new OperationCanceledException();
             first=BestSingle(candidates);lead=settings[first];
             if(Stock.Routing==0&&candidates.Any(c=>c.FeedSplitters>0)){
-                foreach(int v in Enumerable.Range(0,first.FeedPilers>0?6:3).Concat(new[]{first.Variant,5}).Distinct()){
+                var forms=Enumerable.Range(0,first.FeedPilers>0?6:3).Concat(new[]{first.Variant,5}).Distinct().ToArray();
+                ahead(forms.SelectMany(v=>first.FeedPilers>0?new[]{1,2}:new[]{1},(v,r)=>new SearchOption(lead.BeltTier,lead.ArmTier,v,r)));
+                foreach(int v in forms){
                     probe(new SearchOption(lead.BeltTier, lead.ArmTier, v, 1));
                     if(first.FeedPilers>0)probe(new SearchOption(lead.BeltTier, lead.ArmTier, v, 2));
                 }
@@ -743,6 +789,8 @@ namespace FactoryCompass
             var ranked=Shortlist(PreferFitting(candidates),Stock.Limit,Stock.Narrow);
             var full=new List<ChainSheets>();
             int forecasts=0;
+            var untried=new ChainSheets[0];
+            FlowResult[] flows=null;
             Action<ChainSheets> simulate=q=>{
                 if(stop())throw new OperationCanceledException();
                 if(full.Contains(q))return;
@@ -750,7 +798,8 @@ namespace FactoryCompass
                 samples.TryGetValue(q,out saved);
                 if(saved!=null&&saved.Sample!=null)q.Trial=saved.Sample;
                 else{
-                    q.Trial=q.ForecastLine(Chain,settings[q],stop,false,true);
+                    int i=Array.IndexOf(untried,q);
+                    q.Trial=i>=0&&flows[i]!=null?flows[i]:q.ForecastLine(Chain,settings[q],stop,false,true);
                     forecasts++;
                     if(saved!=null)saved.Sample=q.Trial;
                 }
@@ -769,7 +818,13 @@ namespace FactoryCompass
                 var close=ranked.Where(c=>settings[c].PreferHistory).OrderBy(HistoryDistance).FirstOrDefault();
                 if(close!=null)priority.Insert(0,close);
             }
-            foreach(var q in priority.Concat(ranked).Distinct().Take(k))simulate(q);
+            var shortlist=priority.Concat(ranked).Distinct().Take(k).ToArray();
+            untried=shortlist.Where(q=>{
+                ProbeBank.Probe saved;
+                return !samples.TryGetValue(q,out saved)||saved.Sample==null;
+            }).ToArray();
+            flows=Workers.Map(untried.Length,i=>stop()?null:untried[i].ForecastLine(Chain,settings[untried[i]],stop,false,true));
+            foreach(var q in shortlist)simulate(q);
             var best=BestSingle(full);
             if(!Safe(best.Trial)||best.TransportBound<.999999){
                 // Fallback for dynamic starvation. Keep a separate, bounded
@@ -825,9 +880,12 @@ namespace FactoryCompass
                     var attempts = !keepLanes ? alternatives : retry
                         .OrderByDescending(o => o.BeltTier == fast && o.ArmTier != arms[0] && o.Routing == direct)
                         .Take(k).ToList();
+                    int turn=0;
                     foreach (var opt in attempts)
                     {
                         if (stop()) throw new OperationCanceledException();
+                        // One of these often settles it, so only a few at once.
+                        if(turn++%3==0)ahead(attempts.Skip(turn-1).Take(3));
                         int previous = candidates.Count;
                         probe(opt);
                         var q = previous == candidates.Count ? null : candidates.Last();

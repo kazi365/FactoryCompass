@@ -131,10 +131,24 @@ namespace FactoryCompass {
             readonly Dictionary<ChainSheets,Observation> rows=new Dictionary<ChainSheets,Observation>();
             // Only identical frozen pairs from this cold pack can reuse a
             // negative placement. A changed page or cap is a new trial.
-            internal readonly HashSet<Tuple<SupplyChain,ModulePage,ModulePage,int>> EmptyPairs=
+            readonly HashSet<Tuple<SupplyChain,ModulePage,ModulePage,int>> emptyPairs=
                 new HashSet<Tuple<SupplyChain,ModulePage,ModulePage,int>>();
-            internal readonly Dictionary<Tuple<ModulePage,bool>,ChainSheets> Polished=
+            readonly Dictionary<Tuple<ModulePage,bool>,ChainSheets> polished=
                 new Dictionary<Tuple<ModulePage,bool>,ChainSheets>();
+            // Several plans are finished side by side and share these notes.
+            // Every note is what a new trial would give, so the only thing
+            // that can differ is who does the work.
+            internal bool Empty(Tuple<SupplyChain,ModulePage,ModulePage,int> pair){lock(rows)return emptyPairs.Contains(pair);}
+            internal void AddEmpty(Tuple<SupplyChain,ModulePage,ModulePage,int> pair){lock(rows)emptyPairs.Add(pair);}
+            internal bool TryPolished(Tuple<ModulePage,bool> key,out ChainSheets page){lock(rows)return polished.TryGetValue(key,out page);}
+            internal ChainSheets AddPolished(Tuple<ModulePage,bool> key,ChainSheets page){
+                lock(rows){
+                    ChainSheets first;
+                    if(polished.TryGetValue(key,out first))return first;
+                    if(polished.Count<256)polished.Add(key,page);
+                    return page;
+                }
+            }
             internal int Hits {get;private set;}
 
             // A tower module has neither courier trips nor storage bins.
@@ -144,12 +158,12 @@ namespace FactoryCompass {
                 Dictionary<int,double> cap,Func<bool> stop,bool limited){
                 var bp=pick.Layouts.Pages[0];
                 Observation old;
-                if(rows.TryGetValue(pick,out old)&&old.Matches(sub,bp,stock,cap,limited)){
+                lock(rows)if(rows.TryGetValue(pick,out old)&&old.Matches(sub,bp,stock,cap,limited)){
                     Hits++;
                     return old.Flow;
                 }
                 var flow=pick.ForecastModuleSample(sub,stock,cap,stop,limited);
-                if(old!=null||rows.Count<256)
+                lock(rows)if(old!=null||rows.Count<256)
                     rows[pick]=new Observation(sub,bp,stock,cap,limited,flow);
                 return flow;
             }
@@ -192,28 +206,48 @@ namespace FactoryCompass {
             // coproducts actually vented. Revisit earlier pages if necessary.
             var limits=new Dictionary<ModulePage,Dictionary<int,double>>();
             var flows=new Dictionary<ModulePage,FlowResult>();
+            Func<ModulePage,Dictionary<int,double>> share=page=>{
+                var cap=new Dictionary<int,double>();
+                foreach(var n in page.Sub.Active.Where(n=>n.Recipe==null&&n.Import>0)){
+                    // Only explicitly supplied external surplus may exceed
+                    // nominal demand. Do not invent extra internal transfers.
+                    double available=Math.Min(demands[n.Id]+PlantBalance.At(extra,n.Id),PlantBalance.At(budget,n.Id));
+                    cap[n.Id]=n.Import*Math.Max(0,available/demands[n.Id]);
+                }
+                return cap;
+            };
+            Func<ModulePage,Dictionary<int,double>,FlowResult> measure=(page,cap)=>{
+                var pick=page.Pick;
+                return samples!=null&&duration==SupplyWindow&&sampleSeconds==SupplyWindow/2&&
+                    pick.TowerIn&&pick.TowerOut&&pick.Couriers==0&&pick.BillCount(GameIds.SmallStorage)==0 ?
+                    samples.Measure(pick,page.Sub,inventory,cap,cancel,page.Exports.Count>1) :
+                    pick.ForecastSupply(page.Sub,inventory,cap,cancel,duration,page.Exports.Count>1,sampleSeconds);
+            };
+            // A page that gets what it was planned to get does not depend on
+            // the pages before it. Measure all of them that way at once. The
+            // loop below takes a result only if the limits are the very same.
+            var ahead=new Dictionary<ModulePage,KeyValuePair<Dictionary<int,double>,FlowResult>>();
+            if(Workers.Helpers>0&&moduleChecks.Count>1){
+                var queue=moduleChecks.Distinct().OrderByDescending(p=>p.Pick.Parts).ToArray();
+                var caps=queue.Select(share).ToArray();
+                var found=Workers.Map(queue.Length,i=>measure(queue[i],caps[i]));
+                for(int i=0;i<queue.Length;i++)
+                    ahead[queue[i]]=new KeyValuePair<Dictionary<int,double>,FlowResult>(caps[i],found[i]);
+            }
             for(int pass=0;;pass++){
                 bool changed=false;
                 foreach(var page in moduleChecks){
                     if(cancel!=null&&cancel())throw new OperationCanceledException();
-                    var cap=new Dictionary<int,double>();
-                    foreach(var n in page.Sub.Active.Where(n=>n.Recipe==null&&n.Import>0)){
-                        // Only explicitly supplied external surplus may exceed
-                        // nominal demand. Do not invent extra internal transfers.
-                        double available=Math.Min(demands[n.Id]+PlantBalance.At(extra,n.Id),PlantBalance.At(budget,n.Id));
-                        cap[n.Id]=n.Import*Math.Max(0,available/demands[n.Id]);
-                    }
+                    var cap=share(page);
                     Dictionary<int,double> previous;
                     if(limits.TryGetValue(page,out previous)&&cap.All(p=>Math.Abs(p.Value-previous[p.Key])<1e-9))continue;
                     FlowResult old;
                     flows.TryGetValue(page,out old);
                     // Only exported demand drains a shared outlet. Unlimited
                     // storage here would starve the page's own consumers.
-                    var pick=page.Pick;
-                    var sample=samples!=null&&duration==SupplyWindow&&sampleSeconds==SupplyWindow/2&&
-                        pick.TowerIn&&pick.TowerOut&&pick.Couriers==0&&pick.BillCount(GameIds.SmallStorage)==0 ?
-                        samples.Measure(pick,page.Sub,inventory,cap,cancel,page.Exports.Count>1) :
-                        pick.ForecastSupply(page.Sub,inventory,cap,cancel,duration,page.Exports.Count>1,sampleSeconds);
+                    KeyValuePair<Dictionary<int,double>,FlowResult> early;
+                    var sample=ahead.TryGetValue(page,out early)&&cap.All(p=>early.Key[p.Key]==p.Value)?
+                        early.Value:measure(page,cap);
                     UpdateTransfers(budget,page.Exports,old==null?null:old.Rate,sample.Rate,page.Copies);
                     UpdateTransfers(budget,page.Pick.Surplus,old==null?null:old.Vented,sample.Vented,page.Copies);
                     flows[page]=sample;
@@ -317,7 +351,7 @@ namespace FactoryCompass {
             // Only try a denser shelf family if the normal tower approaches
             // could not fit the pair. Stop once a verified shape is available.
             var key=refine && samples!=null ? Tuple.Create(plan,old[0],old[1],setup.Limit) : null;
-            bool skip=pack && key!=null && samples.EmptyPairs.Contains(key);
+            bool skip=pack && key!=null && samples.Empty(key);
             int maxArea=refine?area:(int)(area*1.12);
             int maxParts=refine?parts:(int)(parts*1.1);
             if(setup.Limit>0)maxParts=Math.Min(maxParts,setup.Limit);
@@ -347,7 +381,7 @@ namespace FactoryCompass {
                 catch(InvalidOperationException){}
                 catch(InvalidDataException){}
             }
-            if(choices.Count==0 && !pack && key!=null)samples.EmptyPairs.Add(key);
+            if(choices.Count==0 && !pack && key!=null)samples.AddEmpty(key);
             foreach(var pick in choices.OrderBy(BankCost).ThenBy(p=>p.Parts).Take(2))
             {
                 if(stop()) throw new OperationCanceledException();

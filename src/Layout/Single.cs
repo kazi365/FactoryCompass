@@ -5,24 +5,41 @@ using System.Collections.Generic;
 
 namespace FactoryCompass
 {
-    internal sealed class SiteTooSmall : InvalidOperationException
+    internal class TooLarge : InvalidOperationException
     {
-        internal SiteTooSmall(string message) : base(message) {}
+        // How many times over the limit. Other shapes of the same line and
+        // closer rows save a third at best, so nothing helps from Hopeless on.
+        internal readonly double Over;
+        internal const double Hopeless = 2;
+        // Another shape changes the bill far less than the outline.
+        // Ends, ports and gaps weigh most in a small line and can all but go.
+        internal static double Height(int cells, int limit) { return cells < 60 ? 1 : cells / (double)limit; }
+        internal static double Bill(int parts) { return 1 + 4 * (parts / (double)LayoutLimits.PageParts - 1); }
+        internal TooLarge(string message, double over = 1) : base(message) { Over = over; }
+    }
+    internal sealed class SiteTooSmall : TooLarge
+    {
+        internal SiteTooSmall(string message, double over = 1) : base(message, over) {}
     }
 
     public sealed partial class ChainSheets
     {
         internal static string SiteProblem(BlueprintData page, Stock stock)
         {
-            bool wide = stock.SiteWidth > 0 && page.dragBoxSize_x > stock.SiteWidth;
-            bool tall = stock.SiteHeight > 0 && page.dragBoxSize_y > stock.SiteHeight;
+            return SizeProblem(page.dragBoxSize_x, page.dragBoxSize_y, stock) ??
+                (HasPlace(page, stock) ? null : "这张图放不进南北纬 " + SheetZone(stock).Name + "。");
+        }
+        internal static string SizeProblem(int across, int high, Stock stock)
+        {
+            bool wide = stock.SiteWidth > 0 && across > stock.SiteWidth;
+            bool tall = stock.SiteHeight > 0 && high > stock.SiteHeight;
             if (!wide && !tall)
-                return HasPlace(page, stock) ? null : "这张图放不进南北纬 " + SheetZone(stock).Name + "。";
+                return null;
             // Nobody can widen a band of latitude, so do not suggest it.
             if (!wide && stock.Zone != null && stock.SiteHeight == stock.Zone.Rows)
-                return "南北纬 " + stock.Zone.Name + " 最高放 " + stock.SiteHeight + " 格，这张图要 " + page.dragBoxSize_y + " 格。";
-            string width = wide ? "宽 " + page.dragBoxSize_x + " 格（限 " + stock.SiteWidth + " 格）" : "";
-            string height = tall ? "高 " + page.dragBoxSize_y + " 格（限 " + stock.SiteHeight + " 格）" : "";
+                return "南北纬 " + stock.Zone.Name + " 最高放 " + stock.SiteHeight + " 格，这张图要 " + high + " 格。";
+            string width = wide ? "宽 " + across + " 格（限 " + stock.SiteWidth + " 格）" : "";
+            string height = tall ? "高 " + high + " 格（限 " + stock.SiteHeight + " 格）" : "";
             return "超出场地范围，蓝图" + width + (wide && tall ? "、" : "") + height + "，请放宽场地或外接中间品。";
         }
 
@@ -75,8 +92,9 @@ namespace FactoryCompass
         internal static ChainSheets One(SupplyChain plan, Stock source, Layout.PowerMemo memo)
         {
             try { return One(plan, source, false, false, memo); }
-            catch (SiteTooSmall)
+            catch (SiteTooSmall ex)
             {
+                if (ex.Over >= TooLarge.Hopeless) throw;
                 // The uncompressed envelope can exceed a width/height
                 // constraint even when all rigid machine footprints fit.
                 // A failed rearrangement must not replace the original,
@@ -528,7 +546,7 @@ namespace FactoryCompass
                         if(requested>units.Count)amount=Math.Min(amount,remain*units.Count/requested);
                         if(s.IntegratedMall && path.Finish)storedMachines+=units.Count;
                         if (amount < 1e-7 || rows.Count > 160 || cursor > LayoutLimits.PageParts)
-                            throw new InvalidOperationException("一体图过大，请多选几种外接料");
+                            throw new TooLarge("一体图过大，请多选几种外接料", amount < 1e-7 ? 1 : TooLarge.Hopeless);
                         AddBand(stage, units, path, amount, layers);
                         if (s.Shelves > 0)
                             rows.Last().Even = Math.Max(1, units.Sum(u => RatedCapacity(plan, stage, u)) * stage.Rate / (stage.Capacity * amount));
@@ -661,7 +679,7 @@ namespace FactoryCompass
         void CheckSite(int width, int height)
         {
             if (s.SiteHeight > 0 && !s.IntegratedMall && Math.Min(width, height) > s.SiteHeight * 5 / 4)
-                throw new SiteTooSmall("产线超出场地范围，请放宽场地或外接中间品。");
+                throw new SiteTooSmall("产线超出场地范围，请放宽场地或外接中间品。", TooLarge.Height(Math.Min(width, height), s.SiteHeight));
         }
 
         BlueprintBuilding FeedCell(BlueprintBuilding prior, int x, int y, float z = 0)
@@ -1094,14 +1112,29 @@ namespace FactoryCompass
         void CheckRoom(){
             if(parts.Count>MaxParts)throw new InvalidOperationException("超过候选件数上限");
             if(MaxArea==int.MaxValue)return;
-            float left=float.PositiveInfinity,right=float.NegativeInfinity;
-            float low=left,high=right;
+            float left,right,low,high;
+            Envelope(out left,out right,out low,out high);
+            if((Math.Ceiling(right)-Math.Floor(left)+1)*(Math.Ceiling(high)-Math.Floor(low)+1)>MaxArea)
+                throw new InvalidOperationException("超过候选占地上限");
+        }
+
+        void Envelope(out float left,out float right,out float low,out float high){
+            left=low=float.PositiveInfinity;right=high=float.NegativeInfinity;
             foreach(var b in parts){
                 left=Math.Min(left,b.localOffset_x);right=Math.Max(right,b.localOffset_x);
                 low=Math.Min(low,b.localOffset_y);high=Math.Max(high,b.localOffset_y);
             }
-            if((Math.Ceiling(right)-Math.Floor(left)+1)*(Math.Ceiling(high)-Math.Floor(low)+1)>MaxArea)
-                throw new InvalidOperationException("超过候选占地上限");
+        }
+
+        // Too large for its site either way round, so OrientLine cannot save
+        // it. Placing the poles would take longer than the line itself.
+        void CheckEnvelope(){
+            if(s.SiteHeight==0 || s.IntegratedMall)return;
+            float left,right,low,high;
+            Envelope(out left,out right,out low,out high);
+            int width=(int)(right-left)+1,height=(int)(high-low)+1;
+            if(Math.Min(width,height)>s.SiteHeight)
+                throw new SiteTooSmall(ChainSheets.SizeProblem(width,height,s),TooLarge.Height(Math.Min(width,height),s.SiteHeight));
         }
 
         void SelectLineBelt()
@@ -1168,7 +1201,8 @@ namespace FactoryCompass
             StretchLines();
             if(MaxParts!=int.MaxValue || MaxArea!=int.MaxValue)CheckRoom();
             if (parts.Count > LayoutLimits.PageParts)
-                throw new InvalidOperationException(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品");
+                throw new TooLarge(s.IntegratedMall?"一体图超过 12,500 件，请减少建筑种类或降低产量。":"图纸过大，建议多外接中间品", TooLarge.Bill(parts.Count));
+            CheckEnvelope();
             if (compact || Coverage==null || shortShop || s.IntegratedMall) GridPower(compactEnds:compact || Refinement!=0);
             else Coverage.Apply(this);
             var finalStage = plan.Steps.First(n => n.IsFinal);

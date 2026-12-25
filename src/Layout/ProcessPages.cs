@@ -31,14 +31,18 @@ namespace FactoryCompass {
             if(s.PreferHistory || s.KeepOrder || s.KeepLanes || s.DockSide!=0 ||
                 s.Outlet!=0 || s.Feed!=0 || s.Routing>1 || !MaySplit(s))return JoinSheets(s,model.Product,stop);
             var search=new PageSearch(this,model,stop);
-            var result=search.Run();
+            // Merged modules may take a quarter more ground to save a sheet.
+            // That buys nothing where the modules go on one sheet anyway, so
+            // that sheet is needed in any case.
+            ChainSheets result=null,loose=null;
+            Workers.Each(2,i=>{
+                if(i==0)result=search.Run();
+                else loose=JoinSheets(s,model.Product,stop);
+            });
             tested+=search.Tested;
             forecasts+=search.Forecasts;
+            if(result==this)return loose;
             var sheet=result.JoinSheets(s,model.Product,stop);
-            if(result==this)return sheet;
-            // Merged modules may take a quarter more ground to save a sheet.
-            // That buys nothing where the modules go on one sheet anyway.
-            var loose=JoinSheets(s,model.Product,stop);
             return loose.Layouts.Pages.Count<=sheet.Layouts.Pages.Count &&
                 !LosesReadyBuild(sheet.Missing,loose.Missing) && SheetCost(loose)<=SheetCost(sheet)?loose:sheet;
         }
@@ -54,7 +58,7 @@ namespace FactoryCompass {
             readonly Func<bool> stop;
             readonly Dictionary<int,double> feed;
             readonly List<ModulePage> pages;
-            readonly ModuleSamples samples=new ModuleSamples();
+            ModuleSamples samples=new ModuleSamples();
             readonly Dictionary<int,double> reference=new Dictionary<int,double>();
             internal int Tested,Forecasts;
             int reserved;
@@ -451,19 +455,27 @@ namespace FactoryCompass {
             internal ChainSheets Run(){
                 // Spare machines may be what does not fit. A sheet without
                 // them saves more towers than it loses.
-                var ways=plan.Spares==null?new[]{false}:new[]{false,true};
-                foreach(bool way in ways){
-                    lean=way;
-                    var full=Attempt(0,pages.Count,6);
-                    if(full!=null)return full.Pick;
-                }
-                if(pages.Count<3)return original;
-                foreach(bool way in ways){
-                    lean=way;balancedCut=false;
-                    var parts=Partitioned();
-                    if(parts!=original)return parts;
-                }
-                return original;
+                int ways=plan.Spares==null?1:2,best=int.MaxValue;
+                // All ways at once. The first that works in this order counts,
+                // and the ones behind it stop.
+                var searches=new PageSearch[pages.Count<3?ways:2*ways];
+                var found=Workers.Map(searches.Length,i=>{
+                    Func<bool> late=()=>stop()||System.Threading.Volatile.Read(ref best)<i;
+                    if(late())return null;
+                    var part=searches[i]=new PageSearch(original,model,late){samples=samples,lean=i%ways!=0};
+                    ChainSheets pick=null;
+                    try{
+                        if(i<ways){
+                            var full=part.Attempt(0,pages.Count,6);
+                            if(full!=null)pick=full.Pick;
+                        }else pick=part.Partitioned();
+                    }catch(OperationCanceledException){if(stop())throw;return null;}
+                    if(pick==null||pick==original)return null;
+                    lock(searches)best=Math.Min(best,i);
+                    return pick;
+                });
+                foreach(var part in searches.Where(x=>x!=null)){Tested+=part.Tested;Forecasts+=part.Forecasts;}
+                return best<found.Length?found[best]:original;
             }
             ChainSheets Partitioned(){
                 // Whole-page routing attempts do not consume the separate

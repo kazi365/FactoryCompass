@@ -30,21 +30,28 @@ namespace FactoryCompass {
             if(trace!=null)trace("SECTIONS cells "+cells+" from "+middle);
             foreach(double most in SectionReserve){
                 ChainSheets best=null;
-                foreach(int count in new[]{middle,middle+1,middle-1,middle+2}){
-                    if(count<2||count>MostSections||count>steps)continue;
+                var counts=new[]{middle,middle+1,middle-1,middle+2}.Where(n=>n>=2&&n<=MostSections&&n<=steps).ToArray();
+                // Every try notes its own reuse of by-products on the chain.
+                var plans=new SupplyChain[counts.Length];
+                var reasons=new string[counts.Length];
+                var picks=Workers.Map(counts.Length,i=>{
                     if(stop())throw new OperationCanceledException();
-                    // Every try notes its own reuse of by-products on the chain.
-                    plan=chain();
-                    string why;
-                    var pick=JoinSections(plan,source,count,plan.SizeStationModules(null,most),stop,out why);
-                    if(pick!=null){
-                        pick.Trial=pick.ForecastLine(plan,source,stop,false,true);
-                        if(!AutoPlan.Verified(pick))why="makes "+pick.Trial.Fulfilment.ToString("0.000");
+                    plans[i]=chain();
+                    var q=JoinSections(plans[i],source,counts[i],plans[i].SizeStationModules(null,most),stop,out reasons[i]);
+                    if(q!=null){
+                        q.Trial=q.ForecastLine(plans[i],source,stop,false,true);
+                        if(!AutoPlan.Verified(q))reasons[i]="makes "+q.Trial.Fulfilment.ToString("0.000");
                     }
+                    return q;
+                });
+                for(int i=0;i<counts.Length;i++){
+                    int count=counts[i];
+                    var pick=picks[i];
+                    string why=reasons[i];
                     if(trace!=null)trace("SECTIONS "+count+" reserve "+most+(pick==null?" none, ":" "+pick.Layouts.Pages[0].dragBoxSize_x+"x"+
                         pick.Layouts.Pages[0].dragBoxSize_y+" towers "+pick.Docks+" parts "+pick.Parts+" ")+why);
                     if(why!="")continue;
-                    if(best==null||SectionCost(pick)<SectionCost(best)){best=pick;model.Chain=plan;}
+                    if(best==null||SectionCost(pick)<SectionCost(best)){best=pick;model.Chain=plans[i];}
                 }
                 if(best!=null)return best;
             }

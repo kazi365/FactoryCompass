@@ -155,9 +155,9 @@ namespace FactoryCompass {
                 // demand graph. Reassembly still validates actual transfers.
                 var key=Tuple.Create(p,shared);
                 ChainSheets q;
-                if(samples==null || !samples.Polished.TryGetValue(key,out q)){
+                if(samples==null || !samples.TryPolished(key,out q)){
                     q=p.Pick.PolishPage(p.Sub,p.Setup,stop,true,ref forecasts,null,shared);
-                    if(samples!=null && samples.Polished.Count<256)samples.Polished.Add(key,q);
+                    if(samples!=null)q=samples.AddPolished(key,q);
                 }
                 if(q==p.Pick||!AutoPlan.Verified(q)||!q.IntakeNetwork||!q.TowerOut||
                     !ModuleOutputs(q.Layouts.Pages.Single()).SetEquals(p.Exports.Keys.Concat(q.Surplus.Keys))||

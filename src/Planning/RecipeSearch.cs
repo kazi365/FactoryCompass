@@ -294,10 +294,61 @@ namespace FactoryCompass {
             Assess(o);
             return null;
         }
+        void Draw(Option o,ProbeBank bank,Func<bool> stop){
+            o.Model.Trace=root.Trace;
+            o.Model.Probes=bank;
+            o.Model.CompareSplit=bank!=null;
+            try{
+                o.Model.Run(stop,r=>{
+                    if(r.Complete)o.Result=r;
+                });
+            }finally{o.Model.Probes=null;o.Model.CompareSplit=false;}
+        }
+        // The processes of all directions, drawn side by side before the
+        // directions are judged in turn. Those that share a bank read each
+        // other's probes and keep their order. A failure is left for the
+        // direction itself, which draws the process again and reports it.
+        List<Option> drafted;
+        static void DrawAhead(IEnumerable<RecipeSearch> runs,Func<bool> stop){
+            var queues=new Dictionary<ProbeBank,List<Action>>();
+            foreach(var run in runs){
+                var search=run;
+                try{
+                    var timer=System.Diagnostics.Stopwatch.StartNew();
+                    search.Generate(stop);
+                    if(stop())return;
+                    if(search.options.Count==0)continue;
+                    var all=search.Frontier(stop);
+                    search.ProcessMs=timer.Elapsed.TotalMilliseconds;
+                    foreach(var option in all){
+                        var o=option;
+                        var bank=search.Bank(o.Model);
+                        List<Action> queue;
+                        if(!queues.TryGetValue(bank,out queue))queues.Add(bank,queue=new List<Action>());
+                        queue.Add(()=>search.Draw(o,bank,stop));
+                    }
+                    search.drafted=all;
+                }catch(OperationCanceledException){return;}
+                 catch(InvalidOperationException){search.options.Clear();}
+                 catch(System.IO.InvalidDataException){search.options.Clear();}
+            }
+            // The longest queue first, so that it does not end up alone.
+            var order=queues.Values.OrderByDescending(q=>q.Count).ToArray();
+            Workers.Each(order.Length,i=>{
+                foreach(var draw in order[i]){
+                    if(stop())return;
+                    try{draw();}
+                    catch(OperationCanceledException){return;}
+                    catch(InvalidOperationException){}
+                    catch(System.IO.InvalidDataException){}
+                }
+            });
+        }
         void RunDirection(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish,List<Option> verified){
             try{
                 var timer=System.Diagnostics.Stopwatch.StartNew();
-                Generate(stop);
+                var candidates=drafted;
+                if(candidates==null)Generate(stop);
                 if(stop())return;
                 if(options.Count==0){
                     root.Run(stop,result=>{
@@ -307,8 +358,8 @@ namespace FactoryCompass {
                     });return;
                 }
                 var eligible=new List<Option>();
-                var candidates=Frontier(stop);
-                ProcessMs=timer.Elapsed.TotalMilliseconds;
+                if(candidates==null)candidates=Frontier(stop);
+                ProcessMs+=timer.Elapsed.TotalMilliseconds;
                 CandidateCount=candidates.Count;
                 // A tentative cut or a denser process may fail at the belt
                 // level. Retry the original source only when needed.
@@ -318,14 +369,7 @@ namespace FactoryCompass {
                     if(stop())return;
                     if(i>=CandidateCount&&eligible.Count>0)break;
                     var o=candidates[i];
-                    o.Model.Trace=root.Trace;
-                    if(probes!=null)o.Model.Probes=Bank(o.Model);
-                    o.Model.CompareSplit=probes!=null;
-                    try{
-                        o.Model.Run(stop,r=>{
-                            if(r.Complete)o.Result=r;
-                        });
-                    }finally{o.Model.Probes=null;o.Model.CompareSplit=false;}
+                    if(o.Result==null)Draw(o,probes==null?null:Bank(o.Model),stop);
                     if(stop())return;
                     if(o.Result!=null){tested+=o.Result.Tested;forecasts+=o.Result.Forecasts;}
                     if(o.Result==null||o.Result.Pick==null||!string.IsNullOrEmpty(o.Result.Problem)){

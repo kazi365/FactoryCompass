@@ -473,9 +473,13 @@ namespace FactoryCompass
             {
                 var parts=layout.parts;
                 int n=parts.Count;
-                List<Entry> group;
-                if(shapes.TryGetValue(n,out group)){
-                    foreach(var entry in group){
+                Entry[] known=null;
+                lock(shapes){
+                    List<Entry> group;
+                    if(shapes.TryGetValue(n,out group))known=group.ToArray();
+                }
+                if(known!=null){
+                    foreach(var entry in known){
                         int i=0;
                         while(i<n && entry.Cells[i].Same(new Position(parts[i])))i++;
                         if(i!=n)continue;
@@ -485,11 +489,14 @@ namespace FactoryCompass
                     }
                 }
                 layout.GridPower();
-                if(cells+n>32000)return;
-                if(group==null)shapes.Add(n,group=new List<Entry>());
-                group.Add(new Entry{Cells=parts.Take(n).Select(b=>new Position(b)).ToArray(),
-                    Poles=parts.Skip(n).Select(b=>new Position(b)).ToArray()});
-                cells+=n;
+                lock(shapes){
+                    if(cells+n>32000)return;
+                    List<Entry> group;
+                    if(!shapes.TryGetValue(n,out group))shapes.Add(n,group=new List<Entry>());
+                    group.Add(new Entry{Cells=parts.Take(n).Select(b=>new Position(b)).ToArray(),
+                        Poles=parts.Skip(n).Select(b=>new Position(b)).ToArray()});
+                    cells+=n;
+                }
             }
         }
 

@@ -244,44 +244,48 @@ namespace FactoryCompass {
                 var a=StackBlocks(order,width,true,style,stop,limits[0],limits[1],pitch);
                 return a!=null&&a.Height<=rows&&a.Area/a.Height<=limit?a:null;
             };
-            for(int step=0;step<24;step++){
-                if(step==12){
-                    if(options.Count>0)break;
-                    limit=longest*5/4;
-                }
-                int width=most-step%12*Math.Max(4,most/20);
-                if(width<first)continue;
-                for(int style=0;style<3;style++)for(int late=0;late<2;late++){
-                    // Blocks that must stay near the equator go first, or by size.
-                    var order=profiles.OrderBy(f=>late==0&&to[f.Block.Index]-from[f.Block.Index]<rows*.6?0:1)
-                        .ThenByDescending(f=>style==0?f.Height:style==1?f.Width*f.Height:f.Width).ToArray();
-                    var a=place(order,width,style);
-                    if(a==null)continue;
-                    options.Add(a);orders[a]=order;
-                }
+            var starts=new Profile[6][];
+            for(int style=0;style<3;style++)for(int late=0;late<2;late++){
+                // Blocks that must stay near the equator go first, or by size.
+                int by=style,last=late;
+                starts[2*style+late]=profiles.OrderBy(f=>last==0&&to[f.Block.Index]-from[f.Block.Index]<rows*.6?0:1)
+                    .ThenByDescending(f=>by==0?f.Height:by==1?f.Width*f.Height:f.Width).ToArray();
+            }
+            for(int round=0;round<2&&options.Count==0;round++){
+                if(round>0)limit=longest*5/4;
+                var widths=Enumerable.Range(0,12).Select(step=>most-step*Math.Max(4,most/20)).Where(w=>w>=first).ToArray();
+                var found=Workers.Map(widths.Length*6,i=>place(starts[i%6],widths[i/6],i%6/2));
+                for(int i=0;i<found.Length;i++)if(found[i]!=null){options.Add(found[i]);orders[found[i]]=starts[i%6];}
             }
             // Swap or move single blocks in the best orders. A fixed seed
             // keeps the sheet the same from one run to the next.
             var random=new Random(blocks.Length*31+7);
-            Action<Imposition,int,Func<Profile[],int,int,Imposition>> improve=(best,count,pack)=>{
-                var order=orders[best];
-                for(int k=0;k<count;k++){
-                    if(stop())throw new OperationCanceledException();
-                    var next=order.ToList();
-                    int i=random.Next(next.Count),j=random.Next(next.Count);
-                    if(i==j)continue;
-                    var block=next[i];
-                    if(k%2==0){next[i]=next[j];next[j]=block;}
-                    else{next.RemoveAt(i);next.Insert(j,block);}
-                    var trial=next.ToArray();
-                    var a=pack(trial,best.Span,best.Style);
-                    if(a==null||a.Cost>best.Cost)continue;
-                    if(a.Cost<best.Cost)options.Add(a);
-                    best=a;order=trial;orders[a]=trial;
-                }
+            Action<Imposition[],int,Func<Profile[],int,int,Imposition>> improve=(seeds,count,pack)=>{
+                // Draw the moves of all seeds first, in turn.
+                var draws=seeds.Select(s=>Enumerable.Range(0,2*count).Select(k=>random.Next(profiles.Length)).ToArray()).ToArray();
+                var better=Workers.Map(seeds.Length,n=>{
+                    var found=new List<KeyValuePair<Imposition,Profile[]>>();
+                    var best=seeds[n];var order=orders[best];
+                    for(int k=0;k<count;k++){
+                        if(stop())throw new OperationCanceledException();
+                        int i=draws[n][2*k],j=draws[n][2*k+1];
+                        if(i==j)continue;
+                        var next=order.ToList();
+                        var block=next[i];
+                        if(k%2==0){next[i]=next[j];next[j]=block;}
+                        else{next.RemoveAt(i);next.Insert(j,block);}
+                        var trial=next.ToArray();
+                        var a=pack(trial,best.Span,best.Style);
+                        if(a==null||a.Cost>best.Cost)continue;
+                        if(a.Cost<best.Cost)found.Add(new KeyValuePair<Imposition,Profile[]>(a,trial));
+                        best=a;order=trial;
+                    }
+                    return found;
+                });
+                foreach(var found in better)foreach(var a in found){options.Add(a.Key);orders[a.Key]=a.Value;}
             };
             Func<int,Imposition[]> leaders=n=>options.OrderBy(a=>a.Cost).GroupBy(a=>a.Span*4+a.Style).Select(g=>g.First()).Take(n).ToArray();
-            foreach(var seed in leaders(4))improve(seed,moves/4,place);
+            improve(leaders(4),moves/4,place);
             if(blocks.Length>2){
                 Func<Profile[],int,int,Imposition> fill=(order,width,style)=>{
                     var limits=range(width);
@@ -289,12 +293,12 @@ namespace FactoryCompass {
                     return a!=null&&a.Height<=rows?a:null;
                 };
                 var tight=new List<Imposition>();
-                foreach(var seed in leaders(6))for(int style=0;style<4;style++){
-                    var a=fill(orders[seed],seed.Span,style);
-                    if(a==null)continue;
-                    tight.Add(a);options.Add(a);orders[a]=orders[seed];
+                var ahead=leaders(6);
+                var filled=Workers.Map(ahead.Length*4,i=>fill(orders[ahead[i/4]],ahead[i/4].Span,i%4));
+                for(int i=0;i<filled.Length;i++)if(filled[i]!=null){
+                    tight.Add(filled[i]);options.Add(filled[i]);orders[filled[i]]=orders[ahead[i/4]];
                 }
-                foreach(var seed in tight.OrderBy(a=>a.Cost).Take(3))improve(seed,moves/24,fill);
+                improve(tight.OrderBy(a=>a.Cost).Take(3).ToArray(),moves/24,fill);
             }
             return options.Where(a=>a.Area/a.Height<=longest).OrderBy(a=>a.Cost).ThenBy(a=>a.Area).ToList();
         }
@@ -503,26 +507,39 @@ namespace FactoryCompass {
             // module or a full sheet can still use every available row.
             bool buffer=!zone.Middle&&rows==zone.Rows&&blocks.All(b=>b.SourcePage.dragBoxSize_y<=rows-2)
                 &&blocks.Sum(b=>(double)b.Area)<=(rows-2)*longest;
+            // A checked sheet, and whether it leaves a margin.
+            Func<Layout.Imposition,RowRanges,KeyValuePair<BlueprintData,bool>> mount=(plan,r)=>{
+                var none=new KeyValuePair<BlueprintData,bool>(null,false);
+                if(stop())throw new OperationCanceledException();
+                try{
+                    int groups;
+                    var page=new Layout(stock.Fresh()).MountGrids(plan,r.Band,rows,product,stop,out groups);
+                    if(groups>1||page.buildings.Length>SheetBudget(stock)||page.dragBoxSize_y>rows)return none;
+                    // The way between two modules is known only now.
+                    TowerTrips.Fit(page.buildings,stock.Facilities);
+                    var sheet=RoundTripModule(page,false,stock.Inlets);
+                    var finalFit=new LatitudeFit(sheet,false,zone.Segments);
+                    if(!finalFit.Fits(zone)||HasMixedPorts&&!InletPolicy.Reachable(sheet))return none;
+                    return new KeyValuePair<BlueprintData,bool>(sheet,finalFit.HasMargin(zone));
+                }catch(InvalidDataException){return none;}
+                 catch(InvalidOperationException){return none;}
+            };
             for(int pass=buffer||inset!=null?-1:0;pass<2;pass++){
                 int spare=Math.Max(0,pass),height=pass<0&&buffer?rows-2:rows;
                 var search=pass<0&&inset!=null?new List<RowRanges>{inset}:ranges;
                 var set=spare==0?blocks:blocks.Select(b=>new Layout.BlockPrint(b.SourcePage,b.Index,true,spare,false)).ToArray();
-                foreach(var r in search)foreach(var plan in Layout.CentreTries(set,zone,r.Band,r.From,r.To,height,longest,moves,stop).Take(16)){
-                    if(stop())throw new OperationCanceledException();
-                    try{
-                        int groups;
-                        var page=new Layout(stock.Fresh()).MountGrids(plan,r.Band,rows,product,stop,out groups);
-                        if(groups>1||page.buildings.Length>SheetBudget(stock)||page.dragBoxSize_y>rows)continue;
-                        // The way between two modules is known only now.
-                        TowerTrips.Fit(page.buildings,stock.Facilities);
-                        var sheet=RoundTripModule(page,false,stock.Inlets);
-                        var finalFit=new LatitudeFit(sheet,false,zone.Segments);
-                        if(!finalFit.Fits(zone)||HasMixedPorts&&!InletPolicy.Reachable(sheet))continue;
-                        if(finalFit.HasMargin(zone))return sheet;
-                        if(centred==null)centred=sheet;
-                        if(++centredTrials>=4)return centred;
-                    }catch(InvalidDataException){}
-                     catch(InvalidOperationException){}
+                foreach(var r in search){
+                    var plans=Layout.CentreTries(set,zone,r.Band,r.From,r.To,height,longest,moves,stop).Take(16).ToArray();
+                    // The first one is mostly good. Only then look at several.
+                    for(int done=0,many=1;done<plans.Length;done+=many,many=Workers.Helpers+1){
+                        int from=done;
+                        foreach(var one in Workers.Map(Math.Min(many,plans.Length-done),i=>mount(plans[from+i],r))){
+                            if(one.Key==null)continue;
+                            if(one.Value)return one.Key;
+                            if(centred==null)centred=one.Key;
+                            if(++centredTrials>=4)return centred;
+                        }
+                    }
                 }
             }
             return centred;

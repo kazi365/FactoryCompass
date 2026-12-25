@@ -14,6 +14,10 @@ namespace FactoryCompass
             return new PatchBoard.Session(overflow,stop);
         }
 
+        // Every thread keeps its own solved boards. A helper starts a session
+        // of the same kind as the one it helps.
+        internal static Func<IDisposable> ShareRouting() { return PatchBoard.Session.Share(); }
+
         sealed partial class PatchBoard
         {
             [ThreadStatic] static Session session;
@@ -30,6 +34,13 @@ namespace FactoryCompass
                 internal Session() { previous = session; session = this; }
                 internal Session(bool overflow,Func<bool> stop):this(){Overflow=overflow;Stop=stop;}
                 public void Dispose() { session = previous; }
+                internal static Func<IDisposable> Share()
+                {
+                    var own = session;
+                    bool overflow = own != null && own.Overflow;
+                    var stop = own == null ? null : own.Stop;
+                    return () => new Session(overflow, stop);
+                }
 
                 internal string Solve(PatchBoard board)
                 {

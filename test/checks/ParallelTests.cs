@@ -104,8 +104,13 @@ public static partial class ChainTests {
         var alone=new string[orders.Length];
         int pages=0;
         for(int i=0;i<orders.Length;i++){
+            // One after another first, then with helpers.
+            int helpers=Workers.Helpers;
+            Workers.Helpers=0;
             var plan=PlanPages(recipes,basic,orders[i]);
+            Workers.Helpers=helpers;
             alone[i]=PageText(plan);
+            A(PageText(PlanPages(recipes,basic,orders[i]))==alone[i],orders[i].Name+": helpers change the plan");
             foreach(var page in plan){
                 pages++;
                 string text=page.ToBase64String();

@@ -34,7 +34,7 @@ function Get-FactorySources {
         'ArmTransport','FlowAudit','Fractionator','SelfLoop','FractionFlow','TowerModules',
         'Objectives','StretchLines','PackedTrunk','ProcessSearch','Geometry','CourierLinks'
     )
-    foreach ($name in 'CraftPlan','CraftProjection','FoldedLines','FoldRows','FoldSketch','InletPorts','FoldRepair') {
+    foreach ($name in 'Workers','CraftPlan','CraftProjection','FoldedLines','FoldRows','FoldSketch','InletPorts','FoldRepair') {
         if ($root -eq $current -or $byName.ContainsKey($name)) { $units += $name }
     }
 $v031 = 'FacilityEstimates','PlanKey','PlanCache','ClosedLines','LineSections'

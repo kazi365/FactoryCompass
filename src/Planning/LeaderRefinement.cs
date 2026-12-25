@@ -44,29 +44,41 @@ namespace FactoryCompass
             readonly HashSet<ChainSheets> roomSavers=new HashSet<ChainSheets>();
             void FinishLeaders(List<MeasuredLayout> pool,ChainSheets[] published,Stock stock,
                 Func<bool> stop,ref int forecasts,ChainSheets.ModuleSamples samples){
-                foreach(var c in pool.Where(t=>published.Contains(t.Sheets)).ToArray()){
+                var open=pool.Where(t=>published.Contains(t.Sheets) && !finished.ContainsKey(t.Sheets) &&
+                    !finished.ContainsValue(t.Sheets) && t.Owner.Model.Chain!=null && !t.Sheets.SpecialLine &&
+                    !t.Sheets.IntegratedMall).GroupBy(t=>t.Sheets).Select(g=>g.First()).ToArray();
+                var trials=new int[open.Length];
+                var savers=new ChainSheets[open.Length];
+                var better=Workers.Map(open.Length,i=>{
                     if(stop())throw new OperationCanceledException();
-                    var q=c.Sheets;
-                    if(finished.ContainsKey(q)||finished.ContainsValue(q))continue;
-                    var o=c.Owner;
+                    var q=open[i].Sheets;
+                    var o=open[i].Owner;
                     var m=o.Model;
-                    if(m.Chain==null || q.SpecialLine || q.IntegratedMall)continue;
+                    int used=0;
                     var equipment=o.Result.Pick.Modular && q.Single?m.Stock:o.Result.Equipment;
                     var next=q;
                     if(q.Coaters>0)
-                        next=q.Modular?q.RefineModules(m,stop,ref forecasts,samples,ChainSheets.ModulePass.SharedCoating):
-                            q.PolishPage(m.Chain,equipment,stop,false,ref forecasts,m,true);
+                        next=q.Modular?q.RefineModules(m,stop,ref used,samples,ChainSheets.ModulePass.SharedCoating):
+                            q.PolishPage(m.Chain,equipment,stop,false,ref used,m,true);
                     if(next.Modular)
-                        next=next.RefineModules(m,stop,ref forecasts,samples,ChainSheets.ModulePass.SmallPages);
+                        next=next.RefineModules(m,stop,ref used,samples,ChainSheets.ModulePass.SmallPages);
                     else
-                        next=next.CloseRowGaps(m,equipment,stop,ref forecasts);
+                        next=next.CloseRowGaps(m,equipment,stop,ref used);
                     bool tighter=q.DominantLayout(next) && CanPublish(m,next,stock) && next.Raw<=q.Raw+1e-9;
                     if(!roomSavers.Contains(q)){
-                        var saver=(tighter?next:q).RoomSaver(m,equipment,stop,ref forecasts);
-                        if(saver!=null && CanPublish(m,saver,stock) && saver.Raw<=q.Raw+1e-9 && roomSavers.Add(saver))
-                            pool.Add(new MeasuredLayout(o,saver));
+                        var saver=(tighter?next:q).RoomSaver(m,equipment,stop,ref used);
+                        if(saver!=null && CanPublish(m,saver,stock) && saver.Raw<=q.Raw+1e-9)savers[i]=saver;
                     }
-                    if(!tighter)continue;
+                    trials[i]=used;
+                    return tighter?next:null;
+                });
+                forecasts+=trials.Sum();
+                for(int n=0;n<open.Length;n++){
+                    var o=open[n].Owner;
+                    var q=open[n].Sheets;
+                    var next=better[n];
+                    if(savers[n]!=null && roomSavers.Add(savers[n]))pool.Add(new MeasuredLayout(o,savers[n]));
+                    if(next==null)continue;
                     finished.Add(q,next);
                     pool.Add(new MeasuredLayout(o,next));
                     for(int i=0;i<published.Length;i++)if(published[i]==q)published[i]=next;
@@ -115,14 +127,21 @@ namespace FactoryCompass
                                 new AutoPlan.Result{Pick=Page(rival),Equipment=rival.Result.Equipment}));
                     });
                 }
-                foreach(var leader in leaders){
+                var trials=new int[leaders.Count];
+                var refined=Workers.Map(leaders.Count,i=>{
                     if(stop())throw new OperationCanceledException();
-                    var model=leader.Key;
-                    var result=leader.Value;
-                    var old=result.Pick;
-                    if(model.Chain==null || old.SpecialLine || old.IntegratedMall || old.BeltCopies)continue;
-                    var next=old.Modular?old.RefineModules(model,stop,ref count,samples):
-                        old.PolishPage(model.Chain,result.Equipment,stop,false,ref count,model);
+                    var model=leaders[i].Key;
+                    var old=leaders[i].Value.Pick;
+                    if(model.Chain==null || old.SpecialLine || old.IntegratedMall || old.BeltCopies)return null;
+                    return old.Modular?old.RefineModules(model,stop,ref trials[i],samples):
+                        old.PolishPage(model.Chain,leaders[i].Value.Equipment,stop,false,ref trials[i],model);
+                });
+                count+=trials.Sum();
+                for(int i=0;i<leaders.Count;i++){
+                    var model=leaders[i].Key;
+                    var old=leaders[i].Value.Pick;
+                    var next=refined[i];
+                    if(next==null)continue;
                     double rate;
                     if(old.DominantLayout(next) && AutoPlan.Verified(next) && Buildable(next,stock) &&
                        next.Raw<=old.Raw+1e-9 && next.Trial.Rate.TryGetValue(model.Product,out rate) &&

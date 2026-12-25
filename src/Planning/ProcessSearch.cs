@@ -194,9 +194,7 @@ namespace FactoryCompass {
 
         Option MeasureProcess(Option option,Func<bool> stop,ref int tested,ref int forecasts,ChainSheets.ModuleSamples samples){
             var m=option.Model;
-            m.Probes=Bank(m);
             option.Result=null;
-            CandidateCount++;
             try{
                 m.Run(stop,r=>{if(r.Complete)option.Result=r;});
             }finally{m.Probes=null;}
@@ -258,10 +256,21 @@ namespace FactoryCompass {
                             var ranked=plans.OrderBy(o=>o.Missing).ThenBy(o=>o.Estimate.Score(OptimizeWeights.Balanced,min)).ToList();
                             // A measured bare peer is mandatory for the comparison.
                             // Also sample the best as-yet unseen spray mask.
-                            foreach(bool paint in new[]{false,true}){
-                                var probe=ranked.FirstOrDefault(o=>(o.Model.Stock.Spray!=0)==paint && !masks.Contains(Mask(o)));
-                                if(probe==null)continue;
-                                var option=search.MeasureProcess(probe,stop,ref tested,ref forecasts,samples);
+                            var probes=new[]{false,true}.Select(paint=>ranked.FirstOrDefault(o=>
+                                (o.Model.Stock.Spray!=0)==paint && !masks.Contains(Mask(o)))).Where(o=>o!=null).ToArray();
+                            var tries=new int[probes.Length];var flows=new int[probes.Length];
+                            var problems=new InvalidOperationException[probes.Length];
+                            search.CandidateCount+=probes.Length;
+                            foreach(var probe in probes)probe.Model.Probes=search.Bank(probe.Model);
+                            var found=Workers.Map(probes.Length,i=>{
+                                try{return search.MeasureProcess(probes[i],stop,ref tries[i],ref flows[i],samples);}
+                                catch(OperationCanceledException){throw;}
+                                catch(InvalidOperationException ex){problems[i]=ex;return null;}
+                            });
+                            for(int i=0;i<probes.Length;i++){
+                                tested+=tries[i];forecasts+=flows[i];
+                                if(problems[i]!=null)throw problems[i];
+                                var option=found[i];
                                 if(option==null || !option.Auto.SetEquals(seed.Auto) ||
                                     !CanPublish(option.Model,option.Result.Pick,search.root.Stock))continue;
                                 var item=new MeasuredLayout(option,option.Result.Pick);

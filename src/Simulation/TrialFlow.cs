@@ -117,12 +117,52 @@ namespace FactoryCompass
         // completed cycles before withdrawing any of the input materials.
         static void AdvancePlant(Plant plant, FlowResult result, int second, int measureFrom, double toMinute, ref int mainStops, bool passOnly)
         {
-            var recipe = plant.Item.Recipe;
-            double possible = plant.Cycles;
-            int missing = -1;
-            for (int j = 0; j < plant.Input.Length; j++)
+            int missing, stop;
+            double possible = Turn(plant, out missing, out stop);
+            if (stop != 0)
             {
-                double inputCycles = plant.Input[j].Qty / recipe.Qty[j];
+                if (second > measureFrom)
+                {
+                    if (stop == SideFull)
+                    {
+                        result.SteadySideBlocked++;
+                        result.FatalBlocked++;
+                    }
+                    else mainStops++;
+                }
+            }
+            else if (!passOnly && missing >= 0 && second > 60)
+            {
+                result.Waiting++;
+                double loss = 1 - possible / plant.Cycles;
+                if(second>measureFrom)
+                {
+                    result.SteadyWaiting++;
+                    if(plant.InputLoss!=null)plant.InputLoss[missing]+=loss;
+                }
+                Plan.Add(result.Lost, plant.Item.Recipe.In[missing], loss);
+            }
+            if (!passOnly && second > measureFrom)
+            {
+                plant.Made += possible * plant.Yield;
+                // Preserve the exact interleaving of additions from machines
+                // producing the same item. Summing per-machine totals changes FP.
+                plant.Total.Delivered += possible * plant.Yield * toMinute;
+            }
+        }
+
+        const int MainFull=1, SideFull=2;
+        // One second of one machine. Returns the cycles it completes.
+        static double Turn(Plant plant, out int missing, out int stop)
+        {
+            var needs = plant.Item.Recipe.Qty;
+            var inputs = plant.Input;
+            double possible = plant.Cycles;
+            missing = -1;
+            stop = 0;
+            for (int j = 0; j < inputs.Length; j++)
+            {
+                double inputCycles = inputs[j].Qty / needs[j];
                 if (inputCycles + 1e-8 < possible)
                 {
                     possible = inputCycles;
@@ -143,42 +183,79 @@ namespace FactoryCompass
             if (room + 1e-8 < possible)
             {
                 possible = Math.Max(0, room);
-                if (second > measureFrom)
-                {
-                    if (sideFull)
-                    {
-                        result.SteadySideBlocked++;
-                        result.FatalBlocked++;
-                    }
-                    else mainStops++;
-                }
-            }
-            else if (!passOnly && missing >= 0 && second > 60)
-            {
-                result.Waiting++;
-                double loss = 1 - possible / plant.Cycles;
-                if(second>measureFrom)
-                {
-                    result.SteadyWaiting++;
-                    if(plant.InputLoss!=null)plant.InputLoss[missing]+=loss;
-                }
-                Plan.Add(result.Lost, recipe.In[missing], loss);
+                stop = sideFull ? SideFull : MainFull;
             }
 
-            for (int j = 0; j < plant.Input.Length; j++){
-                var bin=plant.Input[j];
-                double left=bin.Qty-possible*recipe.Qty[j];
+            for (int j = 0; j < inputs.Length; j++){
+                var bin=inputs[j];
+                double left=bin.Qty-possible*needs[j];
                 bin.Qty=left<0?0:left;
             }
             plant.Output.Qty += possible * yield;
             if (plant.Side != null)
                 plant.Side.Qty += possible * plant.SideYield;
-            if (!passOnly && second > measureFrom)
-            {
-                plant.Made += possible * yield;
-                // Preserve the exact interleaving of additions from machines
-                // producing the same item. Summing per-machine totals changes FP.
-                plant.Total.Delivered += possible * yield * toMinute;
+            return possible;
+        }
+
+        // A second that leaves every store as it found it repeats for good.
+        // Run it once more and add up the rest, in the same order as the ticks
+        // would have, so that the totals keep every bit.
+        static void Replay(Plant[] units, OutletMeter[] meters, FlowResult result, int second, int measureFrom,
+            double toMinute, ref int mainStops, Func<bool> cancel)
+        {
+            int ticks=result.Seconds-second, steady=result.Seconds-Math.Max(second,measureFrom);
+            int counted=result.Seconds-Math.Max(second,60), late=result.Seconds-Math.Max(Math.Max(second,60),measureFrom);
+            var lack=new List<KeyValuePair<int,double>>();
+            var lost=new List<int>();
+            var groups=new Dictionary<Plant,List<double>>();
+            for(int i=0;i<units.Length;i++){
+                var plant=units[i];
+                int missing,stop;
+                double possible=Turn(plant,out missing,out stop);
+                if(stop==SideFull){result.SteadySideBlocked+=steady;result.FatalBlocked+=steady;}
+                else if(stop!=0)mainStops+=steady;
+                else if(missing>=0){
+                    double loss=1-possible/plant.Cycles;
+                    result.Waiting+=counted;result.SteadyWaiting+=late;
+                    if(plant.InputLoss!=null){
+                        double sum=plant.InputLoss[missing];
+                        for(int n=0;n<late;n++)sum+=loss;
+                        plant.InputLoss[missing]=sum;
+                    }
+                    int slot=lost.IndexOf(plant.Item.Recipe.In[missing]);
+                    if(slot<0){slot=lost.Count;lost.Add(plant.Item.Recipe.In[missing]);}
+                    lack.Add(new KeyValuePair<int,double>(slot,loss));
+                }
+                List<double> group;
+                if(!groups.TryGetValue(plant.Total,out group))groups.Add(plant.Total,group=new List<double>());
+                group.Add(possible*plant.Yield*toMinute);
+            }
+            foreach(var pair in groups){
+                if(cancel!=null && cancel())throw new OperationCanceledException();
+                double sum=pair.Key.Delivered;
+                var parts=pair.Value.ToArray();
+                for(int n=0;n<steady;n++)
+                    for(int i=0;i<parts.Length;i++)sum+=parts[i];
+                pair.Key.Delivered=sum;
+            }
+            for(int slot=0;slot<lost.Count && counted>0;slot++){
+                var parts=lack.Where(p=>p.Key==slot).Select(p=>p.Value).ToArray();
+                double sum;
+                result.Lost.TryGetValue(lost[slot],out sum);
+                for(int n=0;n<counted;n++)
+                    for(int i=0;i<parts.Length;i++)sum+=parts[i];
+                result.Lost[lost[slot]]=sum;
+            }
+            foreach(var meter in meters){
+                double shipped=Ship(meter.Tank,meter.Reserved,meter.Limit);
+                for(int n=1;n<=ticks;n++){
+                    meter.Made+=shipped;
+                    if(second+n>measureFrom)meter.Rate+=shipped*toMinute;
+                    if(!meter.Started && meter.Made>=1){
+                        result.First[meter.Item]=second+n;
+                        meter.Started=true;
+                    }
+                }
             }
         }
 
@@ -277,6 +354,34 @@ namespace FactoryCompass
             for (int i = 0; i < cells.Length; i++)
                 if (cells[i].Qty != previous[i]) return false;
             return true;
+        }
+
+        static double Change(Buffer[] cells, double[] before)
+        {
+            double most=0;
+            for(int i=0;i<cells.Length;i++)most=Math.Max(most,Math.Abs(cells[i].Qty-before[i]));
+            return most;
+        }
+
+        // Rounding alone moves a balanced store by some 1e-12 a second, so half
+        // of the trials never repeat exactly. Two spans in a row must stay
+        // within Still, and the second may not grow: a loop that slowly runs
+        // dry, or a store that slowly fills, moves thousands of times more.
+        const int StillSpan=1024;
+        const double Still=1e-8;
+        sealed class Calm
+        {
+            double[] mark;
+            double last=double.PositiveInfinity;
+            internal bool Check(Buffer[] cells, double[] previous)
+            {
+                double moved=mark==null?double.PositiveInfinity:Change(cells,mark);
+                bool calm=moved<=Still && last<=Still && moved<=2*last+Still/100 && Change(cells,previous)<=Still/10;
+                if(mark==null)mark=new double[cells.Length];
+                for(int i=0;i<cells.Length;i++)mark[i]=cells[i].Qty;
+                last=moved;
+                return calm;
+            }
         }
 
         static double Ship(Buffer tank, double reserved, double maximum)
@@ -834,14 +939,13 @@ namespace FactoryCompass
             double rateSum = 0, increment = 0;
             // After all waits expire, quantities are the entire state of a
             // non-courier line. Sent resets each tick and vents are emptied.
-            // Probe every 32 ticks. No epsilon: tiny drift can starve a tail.
-            // At a fixed point, the same ordered withdrawals give the exact
-            // same post-transfer quantities. Reuse only these quantities.
-            // Plants, exports, waiting and all totals still run every second.
-            bool fixedInputs=omitLoads && !passOnly && !refill && courier==null && replay==null &&
+            // Probe every 32 ticks. No epsilon here: tiny drift can starve a
+            // tail. Calm looks at much longer spans instead. From then on every
+            // later second is the same, and Replay adds up what is left.
+            bool fixedInputs=omitLoads && !rejectBlocked && !passOnly && !refill && courier==null && replay==null &&
                 byproductSinks.Count==0 && borrowers.Length==0;
             var afterLinks=fixedInputs ? new double[cells.Length] : null;
-            bool repeat=false;
+            var calm=fixedInputs ? new Calm() : null;
             var previous = (outlet != null && courier == null) || fixedInputs ? new double[cells.Length] : null;
             int lastWait = previous == null || ordered.Length == 0 ? 0 : ordered.Max(l => l.Wait);
             bool steady = false;
@@ -862,51 +966,47 @@ namespace FactoryCompass
                         continue;
                     }
                 }
-                bool probe = previous != null && !repeat && !steady && (second & 31) == 0 && second >= lastWait;
+                bool probe = previous != null && !steady && (second & 31) == 0 && second >= lastWait;
                 if (probe)
                     for (int i = 0; i < cells.Length; i++) previous[i] = cells[i].Qty;
-                if(repeat){
-                    for(int i=0;i<cells.Length;i++)cells[i].Qty=afterLinks[i];
-                } else {
-                    // Read last tick's actual withdrawals before resetting Sent.
-                    if (replay != null) replay.Arrive(second);
-                    foreach (var buffer in reset)
-                    {
-                        buffer.Sent = 0;
-                        if (buffer.Source)
-                            buffer.Qty = buffer.Room;
-                    }
-
-                    foreach (var stage in borrowers)
-                    {
-                        var buffer = joins[stage.Id];
-                        buffer.Qty = Math.Min(buffer.Room, buffer.Qty + stage.Borrow / 60);
-                    }
-
-                    bool measureLinks=collectLoads && second>measureFrom;
-                    foreach (var link in ordered)
-                        if (second >= link.Wait)
-                        {
-                            double rate = link.Drain ? link.From.Rate : link.Speed;
-                            if (link.Half)
-                                rate = Math.Min(rate, Math.Min(link.From.Qty, link.From.Rate - link.From.Sent) * .5);
-                            if(link.OtherOutput!=null){
-                                var other=link.OtherOutput;
-                                double available=Math.Min(link.From.Qty,link.From.Rate-link.From.Sent);
-                                double reserve=Math.Min(available*.5,Math.Min(other.Speed,other.To.Room-other.To.Qty));
-                                rate=Math.Min(rate,available-Math.Max(0,reserve));
-                            }
-                            double sent = link.From.Move(link.To, rate);
-                            if (measureLinks)
-                            {
-                                link.Flow += sent;
-                                link.From.Flow += sent;
-                            }
-                        }
-
-                    if(probe && fixedInputs)
-                        for(int i=0;i<cells.Length;i++)afterLinks[i]=cells[i].Qty;
+                // Read last tick's actual withdrawals before resetting Sent.
+                if (replay != null) replay.Arrive(second);
+                foreach (var buffer in reset)
+                {
+                    buffer.Sent = 0;
+                    if (buffer.Source)
+                        buffer.Qty = buffer.Room;
                 }
+
+                foreach (var stage in borrowers)
+                {
+                    var buffer = joins[stage.Id];
+                    buffer.Qty = Math.Min(buffer.Room, buffer.Qty + stage.Borrow / 60);
+                }
+
+                bool measureLinks=collectLoads && second>measureFrom;
+                foreach (var link in ordered)
+                    if (second >= link.Wait)
+                    {
+                        double rate = link.Drain ? link.From.Rate : link.Speed;
+                        if (link.Half)
+                            rate = Math.Min(rate, Math.Min(link.From.Qty, link.From.Rate - link.From.Sent) * .5);
+                        if(link.OtherOutput!=null){
+                            var other=link.OtherOutput;
+                            double available=Math.Min(link.From.Qty,link.From.Rate-link.From.Sent);
+                            double reserve=Math.Min(available*.5,Math.Min(other.Speed,other.To.Room-other.To.Qty));
+                            rate=Math.Min(rate,available-Math.Max(0,reserve));
+                        }
+                        double sent = link.From.Move(link.To, rate);
+                        if (measureLinks)
+                        {
+                            link.Flow += sent;
+                            link.From.Flow += sent;
+                        }
+                    }
+
+                if(probe && fixedInputs)
+                    for(int i=0;i<cells.Length;i++)afterLinks[i]=cells[i].Qty;
                 if (courier != null) courier.Tick(second);
                 foreach (var plant in units)
                     AdvancePlant(plant, result, second, measureFrom, toMinute, ref mainStops, passOnly);
@@ -969,7 +1069,13 @@ namespace FactoryCompass
                         meter.Started=true;
                     }
                 }
-                if(probe && fixedInputs)repeat=SameContents(cells,previous);
+                if(probe && fixedInputs && (SameContents(cells,previous) ||
+                    second%StillSpan==0 && calm.Check(cells,previous))){
+                    if(second==result.Seconds)break;
+                    for(int i=0;i<cells.Length;i++)cells[i].Qty=afterLinks[i];
+                    Replay(units,meters,result,second,measureFrom,toMinute,ref mainStops,cancel);
+                    break;
+                }
             }
 
             if (outlet != null) result.Rate[terminal.Id] = rateSum;

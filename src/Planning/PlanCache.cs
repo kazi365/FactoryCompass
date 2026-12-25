@@ -17,6 +17,8 @@ namespace FactoryCompass {
             internal ChainSheets Layout;
             internal FlowResult Sample;
             internal string Error;
+            // How far a line was over its limits, or 0.
+            internal double Over;
         }
         internal readonly Dictionary<SearchOption,Probe> Normal=new Dictionary<SearchOption,Probe>();
         internal readonly Dictionary<SearchOption,Probe> Original=new Dictionary<SearchOption,Probe>();
@@ -152,16 +154,19 @@ namespace FactoryCompass {
                 foreach(var w in OptimizeWeights.Presets.Concat(floors.Keys))
                     leaders.UnionWith(RivalSheets(Anchor(stock,w).Result.Pick,o=>o.Result.Pick,stock,w)
                         .Take(2).Select(o=>o.Result.Pick.Layouts));
-                foreach(var option in rows.Concat(floors.Values)){
+                var drafts=rows.Concat(floors.Values).GroupBy(o=>o.Result.Pick.Layouts).Select(g=>g.First()).ToArray();
+                var trials=new int[drafts.Length];
+                var compact=Workers.Map(drafts.Length,i=>{
                     if(stop())throw new OperationCanceledException();
+                    var option=drafts[i];
                     var before=option.Result.Pick;
-                    if(fitted.ContainsKey(before.Layouts))continue;
                     ChainSheets after;
-                    if(prior==null||!prior.fitted.TryGetValue(before.Layouts,out after))
-                        after=leaders.Contains(before.Layouts) || before.Parts<180 ?
-                            before.CompactFinal(option.Model,option.Result.Equipment,stop,ref count,samples) : before;
-                    fitted.Add(before.Layouts,after);
-                }
+                    if(prior!=null&&prior.fitted.TryGetValue(before.Layouts,out after))return after;
+                    return leaders.Contains(before.Layouts) || before.Parts<180 ?
+                        before.CompactFinal(option.Model,option.Result.Equipment,stop,ref trials[i],samples) : before;
+                });
+                count+=trials.Sum();
+                for(int i=0;i<drafts.Length;i++)fitted.Add(drafts[i].Result.Pick.Layouts,compact[i]);
                 var measured=rows;
                 var unique=rows.OrderBy(x=>Page(x).Layouts.Pages.Count)
                     .ThenBy(x=>Page(x).Readability).ThenBy(x=>Page(x).FeedSplitters)
@@ -535,15 +540,17 @@ namespace FactoryCompass {
                 var verified=new List<Option>();
                 var floors=new Dictionary<OptimizeWeights,Option>();
                 var shared=probes=new Dictionary<string,ProbeBank>();
-                Action<OptimizeWeights> sample=w=>{
-                    if(stop())throw new OperationCanceledException();
+                Func<OptimizeWeights,RecipeSearch> direction=w=>{
                     var input=root.Stock.Fresh();input.Weights=w;
                     // An explicit matrix request still needs the exact same
                     // fallback as Auto when the chosen DAG has no legal page.
                     if(input.RowPolicy==5)input.RowPolicy=0;
                     var model=new AutoPlan{Product=root.Product,PerMinute=root.PerMinute,Recipes=root.Recipes,
                         Family=root.Family,Stock=input,Outside=new HashSet<int>(root.Outside),Trace=root.Trace};
-                    var run=new RecipeSearch(model,local,inside){probes=shared};
+                    return new RecipeSearch(model,local,inside){probes=shared};
+                };
+                Action<OptimizeWeights,RecipeSearch> sample=(w,run)=>{
+                    if(stop())throw new OperationCanceledException();
                     run.RunDirection(stop,(m,r)=>{
                         if(!r.Complete)return;
                         var incumbent=verified.FirstOrDefault(o=>o.Result==r);
@@ -558,7 +565,9 @@ namespace FactoryCompass {
                 Front front=cache==null?null:cache.Lookup(key,0,epoch);
                 Front seed=null;
                 if(front==null){
-                    foreach(var w in OptimizeWeights.Presets)sample(w);
+                    var runs=OptimizeWeights.Presets.Select(direction).ToArray();
+                    DrawAhead(runs,stop);
+                    for(int i=0;i<runs.Length;i++)sample(OptimizeWeights.Presets[i],runs[i]);
                     if(stop())return;
                     if(verified.Count>0){
                         seed=front=MeasuredFront(verified,floors,0);
@@ -569,7 +578,7 @@ namespace FactoryCompass {
                     verified.Clear();floors.Clear();
                     if(front!=null)front.IncludeIn(verified);
                     int previous=verified.Count;
-                    sample(root.Stock.Weights);
+                    sample(root.Stock.Weights,direction(root.Stock.Weights));
                     if(stop())return;
                     if(verified.Count>0){
                         var prior=front;
