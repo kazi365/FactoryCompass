@@ -1,5 +1,5 @@
 {
- "version": "c6f70ff",
+ "version": "v0.4.6（c521a03） 加上未提交的改动",
  "orders": {
   "white-60": {
    "ok": true,
@@ -389,6 +389,51 @@
    "stand": {
     "good": 86,
     "rows": 86
+   }
+  },
+  "purple-1000-belt": {
+   "ok": true,
+   "steady": 986,
+   "goal": 1000,
+   "reach": 11,
+   "towers": 17,
+   "mw": 1653.3,
+   "sheets": 1.0,
+   "cells": 24384.0,
+   "parts": 9413.0,
+   "stand": {
+    "good": 6,
+    "rows": 35
+   }
+  },
+  "purple-1000-belt-z1": {
+   "ok": true,
+   "steady": 985,
+   "goal": 1000,
+   "reach": 14,
+   "towers": 17,
+   "mw": 1666,
+   "sheets": 1.0,
+   "cells": 26150.0,
+   "parts": 9466.0,
+   "stand": {
+    "good": 1,
+    "rows": 1
+   }
+  },
+  "white-1000-belt": {
+   "ok": true,
+   "steady": 988,
+   "goal": 1000,
+   "reach": 42,
+   "towers": 65,
+   "mw": 6992.5,
+   "sheets": 1.0,
+   "cells": 113088.0,
+   "parts": 39895.0,
+   "stand": {
+    "good": 7,
+    "rows": 10
    }
   }
  }

@@ -48,6 +48,11 @@ public static partial class ChainTests {
         int spray;if(int.TryParse(Setting("FC_SPRAY"),out spray)&&spray>0){s.Spray=spray;recipes.Spray=spray;}
         // the panel's own choice: only steps that are worth their proliferator, and bottles that are coated themselves
         s.AutoSpray=s.Spray==1&&Setting("FC_SPRAY_PICK")=="1";s.SelfSpray=s.Spray>0&&Setting("FC_SPRAY_BOTTLE")=="1";
+        // goods with an entry picked by hand, as 1000:1+1005:2 with 1 belt, 2 box, 3 tower
+        if(Setting("FC_IN")!=""){
+            s.Inlets=new InletPolicy(Setting("FC_IN").Split('+').Select(x=>x.Split(':')).ToDictionary(x=>int.Parse(x[0]),x=>int.Parse(x[1])),30);
+            s.CanDeliver=true;s.Carry=100;s.CourierSpeed=24;s.CourierMaxAngle=180;
+        }
         var task=new AutoPlan{Recipes=recipes,Product=id,PerMinute=rate,Stock=s,Family=i=>i,Outside=new HashSet<int>(new[]{1120,1121,1208}.Where(x=>x!=id))};
         AutoPlan.Result best=null;var clock=System.Diagnostics.Stopwatch.StartNew();
         new RecipeSearch(task,new Dictionary<int,LocalFeed>(),new HashSet<int>(),null).Run(()=>clock.Elapsed.TotalSeconds>540,(m,x)=>{if(x.Complete)best=x;});

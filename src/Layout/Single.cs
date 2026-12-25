@@ -625,6 +625,7 @@ namespace FactoryCompass
             // allocating thousands of conveyor cells. OrientLine checks again.
             if (!s.Narrow && s.SiteHeight == 0 && rows.Max(b => b.Y + b.Top) - rows.Min(b => b.Y - b.Bottom) > 155)
                 throw new InvalidOperationException("产线过宽，请选择更多外接材料或提升设备等级");
+            CheckSite(rightEdge, rows.Max(b => b.Y + b.Top) - rows.Min(b => b.Y - b.Bottom));
             foreach (var link in joinsDirect)
                 LinkRows(link);
             foreach (var link in localTransfers)
@@ -635,6 +636,14 @@ namespace FactoryCompass
             drugLeft = -5;
             drugRight = rightEdge + 5;
             AllocateLanes(ordered);
+        }
+
+        // A line far over the limit of its site either way round is not worth
+        // routing. Compaction can still close gaps, so the limit is not exact.
+        void CheckSite(int width, int height)
+        {
+            if (s.SiteHeight > 0 && !s.IntegratedMall && Math.Min(width, height) > s.SiteHeight * 5 / 4)
+                throw new SiteTooSmall("产线超出场地范围，请放宽场地或外接中间品。");
         }
 
         BlueprintBuilding FeedCell(BlueprintBuilding prior, int x, int y, float z = 0)

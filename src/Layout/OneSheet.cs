@@ -335,7 +335,7 @@ namespace FactoryCompass {
         // sheets, then as few as possible.
         internal ChainSheets JoinSheets(Stock stock,int product,Func<bool> stop){
             var source=Grouped?LogicalPages:this;
-            if(!Modular||BeltCopies||HasMixedPorts||Level.Count<2||source==null||source.Grouped||source.BeltCopies||
+            if(!Modular||BeltCopies||Level.Count<2||source==null||source.Grouped||source.BeltCopies||
                 source.moduleChecks.Sum(m=>m.Copies)!=source.Level.Count)return this;
             var pages=source.Layouts.Pages;
             int cap=SheetBudget(stock);
@@ -390,7 +390,9 @@ namespace FactoryCompass {
                 }
                 if(set.Length>1){
                     sheet.shortDesc="联合产线 "+stock.Name(product);
-                    sheet.desc=Layout.FactoryHint(sheet,stock);
+                    sheet.desc=(HasMixedPorts&&InletPolicy.Ports(sheet).Any(p=>p.Value!=InletKind.Station)?PortNote(stock):"")+
+                        Layout.FactoryHint(sheet,stock);
+                    if(sheet.desc.Length>185)sheet.desc=sheet.desc.Substring(0,184)+"…";
                 }
                 prints.Add(sheet);
             }
@@ -498,7 +500,7 @@ namespace FactoryCompass {
                         TowerTrips.Fit(page.buildings,stock.Facilities);
                         var sheet=RoundTripModule(page,false,stock.Inlets);
                         var finalFit=new LatitudeFit(sheet,false,zone.Segments);
-                        if(!finalFit.Fits(zone))continue;
+                        if(!finalFit.Fits(zone)||HasMixedPorts&&!InletPolicy.Reachable(sheet))continue;
                         if(finalFit.HasMargin(zone))return sheet;
                         if(centred==null)centred=sheet;
                         if(++centredTrials>=4)return centred;

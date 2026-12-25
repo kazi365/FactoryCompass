@@ -32,6 +32,18 @@ namespace FactoryCompass {
         internal static bool TowerFeed(Stock s,int item){
             return s.Inlets==null?s.Dock!=0&&s.DockSide!=2:Kind(s,item)==InletKind.Station;
         }
+        // Whether towers bring every ingredient, and the proliferator too.
+        internal static bool TowerFed(Stock s,Formula f){
+            return s.Inlets==null||f.In.All(id=>TowerFeed(s,id))&&(!s.Applies(f)||TowerFeed(s,GameIds.Proliferator(s.Grade)));
+        }
+        // A joined sheet puts other modules around a belt head. Its straight
+        // way out has to stay free, and no belt may run into a tower.
+        internal static bool Reachable(BlueprintData bp){
+            if(!Layout.AccessibleEnds(bp))return false;
+            try{CheckStationAisles(bp);Ports(bp);return true;}
+            catch(InvalidOperationException){return false;}
+            catch(InvalidDataException){return false;}
+        }
         internal static string Name(InletKind k){
             return k==InletKind.Box?"配送箱":k==InletKind.Station?"物流塔":k==InletKind.Belt?"传送带":"自动";
         }
@@ -143,6 +155,7 @@ namespace FactoryCompass {
             int x1=(int)Math.Ceiling(parts.Max(b=>b.localOffset_x));
             int y0=(int)Math.Floor(parts.Min(b=>b.localOffset_y));
             int y1=(int)Math.Ceiling(parts.Max(b=>b.localOffset_y));
+            CheckSite(x1-x0,y1-y0);
             var leads=new List<PortLead>();
             if(targets.Count>0){
                 var lanes=new List<TowerLane>();

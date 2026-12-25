@@ -439,7 +439,7 @@ namespace FactoryCompass {
         }
         static bool DenseReady(Stock s,Need n){
             var f=n.Recipe;
-            return s.Dock>0&&s.DockSide==0&&s.Feed==0&&s.Outlet==0&&s.Inlets==null&&!s.KeepLanes&&!s.KeepOrder&&
+            return s.Dock>0&&s.DockSide==0&&s.Feed==0&&s.Outlet==0&&InletPolicy.TowerFed(s,f)&&!s.KeepLanes&&!s.KeepOrder&&
                 f.Out.Length<=2&&(f.In.Length+f.Out.Length<=6||n.Kind==2&&f.In.Length==6&&f.Out.Length==1);
         }
         // The smallest verified sheet of a few promising shapes.

@@ -21,6 +21,7 @@ namespace FactoryCompass {
                 Paired=Paired,Linked=Linked,Routing=Routing,Docks=Docks,TowerIn=TowerIn,TowerOut=TowerOut,
                 Splitters=Splitters,Pilers=Pilers,FeedSplitters=FeedSplitters,FeedPilers=FeedPilers,
                 Coaters=Coaters,Drug=Drug,Bottles=Bottles,PlainBottles=PlainBottles,
+                HasMixedPorts=HasMixedPorts,Couriers=Couriers,
                 ModuleTrials=ModuleTrials,ModuleCandidates=ModuleCandidates
             };
             next.moduleChecks.AddRange(moduleChecks);
@@ -30,6 +31,9 @@ namespace FactoryCompass {
             foreach(var p in Surplus)next.Surplus.Add(p.Key,p.Value);
             foreach(var p in Capacity)next.Capacity.Add(p.Key,p.Value);
             foreach(var p in Units)next.Units.Add(p.Key,p.Value);
+            foreach(var p in BoxSupplies)next.BoxSupplies.Add(p.Key,p.Value);
+            // The drawings do not hold the bots of the delivery boxes.
+            if(Couriers>0)AddBill(next.Layouts.Bill,GameIds.LogisticsBot,Couriers);
             return next;
         }
 
@@ -291,6 +295,7 @@ namespace FactoryCompass {
             internal readonly Profile[] Faces;
             internal readonly BlueprintData SourcePage;
             internal readonly bool KeepAxis;
+            internal readonly List<OpenEnd> Ends=new List<OpenEnd>();
             internal BlockPrint(BlueprintData page,int index,bool grid=false,int spare=0,bool mayTurn=true){
                 var rotation=LatitudeTurn(page);
                 KeepAxis=rotation.HasValue;
@@ -303,6 +308,7 @@ namespace FactoryCompass {
                 SourcePage=page;Index=index;Area=page.dragBoxSize_x*page.dragBoxSize_y;
                 var floor=new HashSet<int>();
                 var towers=new List<Pin>();
+                var fed=new HashSet<int>(page.buildings.Where(b=>b.outputObj!=null).Select(b=>b.outputObj.index));
                 int left=Int32.MaxValue,right=Int32.MinValue,bottom=left,top=right;
                 foreach(var b in page.buildings){
                     if(!grid&&GridPiece(b))continue;
@@ -312,7 +318,13 @@ namespace FactoryCompass {
                     right=Math.Max(right,(int)Math.Ceiling(b.localOffset_x));
                     bottom=Math.Min(bottom,(int)Math.Floor(b.localOffset_y));
                     top=Math.Max(top,(int)Math.Ceiling(b.localOffset_y));
-                    if(Stock.IsBelt(b.itemId)){ReserveBelt(floor,b);continue;}
+                    if(Stock.IsBelt(b.itemId)){
+                        ReserveBelt(floor,b);
+                        if(grid&&b.parameters!=null&&b.parameters.Length>1&&b.parameters[0]>0&&
+                            (b.outputObj==null||b.inputObj==null&&!fed.Contains(b.index)))
+                            Ends.Add(new OpenEnd{X=x,Y=y,Way=((int)Math.Round(b.yaw/90)+(b.outputObj==null?0:2))&3});
+                        continue;
+                    }
                     if(Stock.IsArm(b.itemId)){
                         for(int k=0;k<=10;++k)
                             floor.Add(GridKey((int)Math.Round(b.localOffset_x+(b.localOffset_x2-b.localOffset_x)*k/10),
@@ -338,6 +350,8 @@ namespace FactoryCompass {
             }
         }
 
+        // A belt that the player connects, and the way out from it.
+        internal struct OpenEnd {internal int X,Y,Way;}
         internal struct Pin {
             internal readonly int X,Y;
             internal readonly bool Stellar;
@@ -382,9 +396,42 @@ namespace FactoryCompass {
         internal sealed class Imposition {
             internal readonly Landing[] Slots;
             internal int Area,Height,Span,Style;
-            // Hard site limits are checked separately.
-            internal int Cost {get{return Outline(Area/Height,Height);}}
+            int shut=-1;
+            // Hard site limits are checked separately. A plan that leaves the
+            // open belts a way out comes before every plan that does not.
+            internal int Cost {get{
+                if(shut<0)shut=Shut();
+                return Outline(Area/Height,Height)+Math.Min(1000,shut)*1000000;
+            }}
             internal Imposition(int count){Slots=new Landing[count];}
+            // Open belts with another block on their straight way out. The
+            // contour of a block is a little larger than what stands in it.
+            int Shut(){
+                int count=0;
+                for(int i=0;i<Slots.Length;i++){
+                    var own=Slots[i];var f=own.Face;
+                    foreach(var end in f.Block.Ends){
+                        int x=own.AtX((f.Swap?end.Y:end.X)-f.X),y=own.AtY((f.Swap?end.X:end.Y)-f.Y);
+                        int dx=(f.Swap?AxisY:AxisX)[end.Way],dy=(f.Swap?AxisX:AxisY)[end.Way];
+                        if(own.Flip){dx=-dx;dy=-dy;}
+                        for(int j=0;j<Slots.Length;j++)if(j!=i&&InWay(Slots[j],x,y,dx,dy)){count++;break;}
+                    }
+                }
+                return count;
+            }
+            static bool InWay(Landing s,int x,int y,int dx,int dy){
+                var f=s.Face;
+                int first=dx==0?x-s.X:0,last=dx==0?first:f.Width-1;
+                if(dx==0?first<0||first>=f.Width:y<s.Y||y>=s.Y+f.Height)return false;
+                for(int k=first;k<=last;k++){
+                    if(dx!=0&&(s.X+k-x)*dx<=0)continue;
+                    int c=s.Flip?f.Width-1-k:k;
+                    if(f.High[c]<=f.Low[c])continue;
+                    int low=s.Y+(s.Flip?f.Height-f.High[c]:f.Low[c]),high=s.Y+(s.Flip?f.Height-f.Low[c]:f.High[c]);
+                    if(dx!=0?y>=low&&y<high:dy>0?high>y:low<=y)return true;
+                }
+                return false;
+            }
         }
 
         // Scan a short list of widths in both directions. The column

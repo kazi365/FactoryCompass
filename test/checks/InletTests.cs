@@ -62,6 +62,51 @@ public static partial class ChainTests {
         throw new Exception("missing guard "+reason);
     }
 
+    // A picked entry must not take a large line back to loose modules.
+    // `part` 0 pins one good to the tower it uses anyway, 1 brings one good
+    // on belts and one in delivery boxes. 2 and 3 do so beyond 29 degrees,
+    // where a line too tall for the band once used up the whole search.
+    public static void InletSheets(string file,string dest,int part){
+        if(dest!="")Directory.CreateDirectory(dest);
+        Stock basic;var p=Vanilla(file,out basic);
+        Func<Stock> late=()=>{
+            var s=basic.Fresh();
+            s.LabDepth=15;s.StationStack=4;s.StackInput=4;s.StackOutput=4;s.LegacyStack=6;
+            s.AutoStationStack=true;s.Dock=1;s.Facilities=new FacilityProfile(78.4,200,warpDrive:true);
+            s.CanDeliver=true;s.Carry=100;s.CourierSpeed=24;s.CourierMaxAngle=180;
+            if(part>1){s.Zone=FactoryCompass.Latitude.Zones(200)[1];s.SiteHeight=s.Zone.Rows;}
+            return s;
+        };
+        var outside=new HashSet<int>{1120,1121,1208};
+        if(part%2==0){
+            var plain=CheckInletCase(p,late(),6004,1000,null,"sheet-auto",dest,new RecipeSearch.Cache(),outside);
+            var tower=CheckInletCase(p,late(),6004,1000,new Dictionary<int,int>{{1002,3}},"sheet-tower",dest,new RecipeSearch.Cache(),outside);
+            A(plain.Grouped&&plain.Layouts.Pages.Count==1&&tower.Layouts.Pages.Count==1&&tower.Area==plain.Area&&
+                tower.Parts==plain.Parts&&tower.Docks==plain.Docks,"a tower picked by hand changes the sheet");
+            Console.WriteLine("Inlet sheets passed "+part);
+            return;
+        }
+        var mixed=CheckInletCase(p,late(),6004,1000,part==3?new Dictionary<int,int>{{1000,1}}:new Dictionary<int,int>{{1000,1},{1005,2}},"sheet-mixed",dest,new RecipeSearch.Cache(),outside);
+        var bp=mixed.Layouts.Pages[0];
+        A(mixed.Grouped&&mixed.HasMixedPorts&&mixed.Layouts.Pages.Count==1,"mixed entries split the sheet "+mixed.Layouts.Pages.Count);
+        A(Layout.AccessibleEnds(bp)&&InletPolicy.Reachable(bp),"belt head without a way out");
+        if(part==1)A(mixed.Couriers>0&&mixed.Couriers==mixed.BillCount(GameIds.LogisticsBot)&&mixed.BoxSupplies.ContainsKey(1005),"bots missing from the bill");
+        A(bp.desc.Contains("按物品标记接入"),"entries not described");
+        // Close the way out of one head with a pole.
+        var copy=BlueprintCopy.Of(bp);
+        var fed=new HashSet<int>(copy.buildings.Where(b=>b.outputObj!=null).Select(b=>b.outputObj.index));
+        var head=copy.buildings.First(b=>Stock.IsBelt(b.itemId)&&b.parameters!=null&&b.parameters.Length>1&&b.parameters[0]==1000&&
+            b.inputObj==null&&!fed.Contains(b.index));
+        var pole=copy.buildings.First(b=>b.itemId==GameIds.TeslaTower);
+        int way=((int)Math.Round(head.yaw/90)+2)&3;
+        pole.localOffset_x=pole.localOffset_x2=head.localOffset_x+new[]{0,1,0,-1}[way];
+        pole.localOffset_y=pole.localOffset_y2=head.localOffset_y+new[]{1,0,-1,0}[way];
+        copy.dragBoxSize_x+=2;copy.dragBoxSize_y+=2;
+        foreach(var b in copy.buildings){b.localOffset_x++;b.localOffset_x2++;b.localOffset_y++;b.localOffset_y2++;}
+        A(!InletPolicy.Reachable(copy),"a closed head passes");
+        Console.WriteLine("Inlet sheets passed "+part);
+    }
+
     public static void InletChecks(string file,string dest){
         if(dest!="")Directory.CreateDirectory(dest);
         Stock s;var p=Vanilla(file,out s);
