@@ -246,7 +246,7 @@ namespace FactoryCompass {
                 }
             }
             if(top-low>=rows)throw new InvalidOperationException("各段放不进场地高度");
-            site.Cost=(right-left+1.0)*(top-low+1)+.4*belts;
+            site.Cost=(right-left+1.0)*(top-low+1)*StripFactor(right-left+1,top-low+1)+.4*belts;
             return site;
         }
 

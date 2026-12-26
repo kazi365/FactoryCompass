@@ -61,7 +61,7 @@ namespace FactoryCompass
                     aspect=Math.Max(.5,Math.Min(2,(double)s.SiteWidth/s.SiteHeight));
                 aspect*=Refinement==2?.85:Refinement==3?1.25:1;
             }
-            return Math.Max(9, (int)Math.Round(Math.Max(Math.Sqrt(cells * aspect), cells / 43.0)));
+            return Math.Max(9, (int)Math.Round(Math.Max(Math.Sqrt(cells * aspect), cells / 43.0)*(s.RowScale>0?s.RowScale:1)));
         }
 
         // Direct links use only lateral sockets. Remove their old belt

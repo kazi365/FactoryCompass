@@ -163,6 +163,8 @@ LONG_ORDERS = [
     order('white-60-closed-game', 6006, 60, True, minutes=60, whole=True, note='长线分段，半成品不进塔，没有黑雾建筑', more=RIVAL),
     order('white-30-closed', 6006, 30, True, minutes=80, whole=True, note='长线分段，半成品不进塔', more=CLOSED),
     order('green-60-closed-z1', 6005, 60, True, 1, 100, minutes=60, whole=True, note='长线分段，半成品不进塔', more=CLOSED),
+    order('white-60-closed-z1', 6006, 60, True, 1, 100, minutes=80, whole=True, note='长线分段，半成品不进塔', more=CLOSED),
+    order('green-60-closed-z2', 6005, 60, True, 2, 100, minutes=60, whole=True, paste=2, note='同一张图贴 2 份，半成品不进塔', more=CLOSED),
     order('green-60-closed-early', 6005, 60, False, minutes=60, whole=True, note='长线分段，半成品不进塔，紫糖科技', more={**CLOSED, 'FC_TECH': '4'}),
     order('rocket-60-closed', 1503, 60, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=CLOSED),
     order('miner-6-closed', 2316, 6, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=CLOSED),
@@ -190,8 +192,8 @@ LONG_ORDERS = [
 
 # Orders that have no place. The panel shows the reason and offers a way out, and never draws another kind of plan instead.
 REFUSED = [
-    {'id': 'white-z1', 'title': '白糖 60/分 · 29–47° · 放不下，说明原因', 'item': 6006, 'rate': 60, 'env': {**LATE, **START, 'FC_ZONE': '1'}, 'says': '南北纬 29–47° 放不下'},
-    {'id': 'green-z2', 'title': '绿糖 60/分 · 47–65° · 放不下，说明原因', 'item': 6005, 'rate': 60, 'env': {**LATE, **CLOSED, 'FC_ZONE': '2'}, 'says': '南北纬 47–65° 放不下'},
+    {'id': 'white-z2', 'title': '白糖 60/分 · 47–65° · 放不下，说明原因', 'item': 6006, 'rate': 60, 'env': {**LATE, **START, 'FC_ZONE': '2'}, 'says': '南北纬 47–65° 放不下'},
+    {'id': 'green-z3', 'title': '绿糖 60/分 · 65–76° · 放不下，说明原因', 'item': 6005, 'rate': 60, 'env': {**LATE, **CLOSED, 'FC_ZONE': '3'}, 'says': '南北纬 65–76° 放不下'},
 ]
 
 # Shops that run in the game until one stack of every building is on its shelf. Not slower than the forecast shown to the player.

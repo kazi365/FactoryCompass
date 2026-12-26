@@ -36,10 +36,10 @@ namespace FactoryCompass {
                 // Every try notes its own reuse of by-products on the chain.
                 var plans=new SupplyChain[counts.Length];
                 var reasons=new string[counts.Length];
-                var picks=Workers.Map(counts.Length,i=>{
+                Func<int,double[],ChainSheets> draw=(i,spans)=>{
                     if(stop())throw new OperationCanceledException();
                     plans[i]=chain();
-                    var q=JoinSections(plans[i],source,counts[i],plans[i].SizeStationModules(null,most),stop,out reasons[i]);
+                    var q=JoinSections(plans[i],source,counts[i],plans[i].SizeStationModules(null,most),spans,stop,out reasons[i]);
                     if(q!=null){
                         q.Trial=q.ForecastLine(plans[i],source,stop,false,true);
                         // A long chain may still be filling when it is measured.
@@ -48,16 +48,21 @@ namespace FactoryCompass {
                         if(!AutoPlan.Verified(q))reasons[i]="makes "+q.Trial.Fulfilment.ToString("0.000")+" blocked "+q.Trial.SideBlocked+" stop "+q.Trial.HasFatalStop+" s "+q.Trial.Seconds;
                     }
                     return q;
-                });
-                for(int i=0;i<counts.Length;i++){
+                };
+                int found=-1;
+                Action<int,ChainSheets> judge=(i,pick)=>{
                     int count=counts[i];
-                    var pick=picks[i];
                     string why=reasons[i];
                     if(trace!=null)trace("SECTIONS "+count+" reserve "+most+(pick==null?" none, ":" "+pick.Layouts.Pages[0].dragBoxSize_x+"x"+
                         pick.Layouts.Pages[0].dragBoxSize_y+" towers "+pick.Docks+" parts "+pick.Parts+" ")+why);
-                    if(why!="")continue;
-                    if(best==null||SectionCost(pick)<SectionCost(best)){best=pick;model.Chain=plans[i];}
-                }
+                    if(why!=""||best!=null&&SectionCost(pick)>=SectionCost(best))return;
+                    best=pick;model.Chain=plans[i];found=i;
+                };
+                bool big=cells>BigLine;
+                var picks=Workers.Map(counts.Length,i=>draw(i,big?FewSpans:RowSpans));
+                for(int i=0;i<counts.Length;i++)judge(i,picks[i]);
+                // Look closer at the number of sections that did best.
+                if(found>=0&&!big){int i=found;judge(i,draw(i,FineSpans));}
                 if(best!=null)return best;
             }
             return null;
@@ -76,10 +81,11 @@ namespace FactoryCompass {
         }
         // Ground that belts and machines close in counts twice, nobody can use it.
         static double SectionCost(ChainSheets q){
-            return q.Area+.4*q.Parts+55*q.Docks+Layout.RingedYards(q.Layouts.Pages[0],Layout.WideYard)[1];
+            var page=q.Layouts.Pages[0];
+            return q.Area*Layout.StripFactor(page.dragBoxSize_x,page.dragBoxSize_y)+.4*q.Parts+55*q.Docks+Layout.RingedYards(page,Layout.WideYard)[1];
         }
 
-        static ChainSheets JoinSections(SupplyChain plan,Stock source,int count,Dictionary<int,double> reserve,Func<bool> stop,out string why){
+        static ChainSheets JoinSections(SupplyChain plan,Stock source,int count,Dictionary<int,double> reserve,double[] spans,Func<bool> stop,out string why){
             why="";
             int rows=SheetRows(SheetZone(source),source);
             var made=new HashSet<int>(plan.Steps.Select(n=>n.Id));
@@ -91,9 +97,9 @@ namespace FactoryCompass {
                 if(stop())throw new OperationCanceledException();
                 var local=SectionStock(plan,source,group,made,wanted,rows);
                 var outside=new HashSet<int>(group.SelectMany(n=>n.Recipe.In).Where(id=>group.All(n=>n.Id!=id)));
-                var sub=new SupplyChain(plan.Data,local,kind=>group.First(n=>n.Recipe.Type==kind).Kind,
+                Func<SupplyChain> sub=()=>new SupplyChain(plan.Data,local,kind=>group.First(n=>n.Recipe.Type==kind).Kind,
                     local.Rates.Keys.ToDictionary(id=>id,id=>1),local.Rates.Values.First(),outside,new PlantBalance(),false,false,reserve);
-                var shapes=SectionShapes(sub,local,stop,out why);
+                var shapes=SectionShapes(sub,local,spans,stop,out why);
                 if(shapes.Count==0){why="step "+group[0].Id+": "+why;return null;}
                 foreach(var head in Heads(shapes[0].Layouts.Pages[0]).Where(b=>made.Contains(b.parameters[0]))){
                     List<double> lanes;
@@ -109,6 +115,9 @@ namespace FactoryCompass {
             foreach(var n in plan.Active.Where(n=>n.Recipe==null&&n.Reused>0))
                 n.Reused=sections.Sum(x=>PlantBalance.At(x[0].Reuse,n.Id));
             var forms=sections.Select(x=>x.Select(q=>Layout.OutlineSection(q,plan,source,made)).ToList()).ToList();
+            // The estimate does not know how far the sections can be pushed
+            // together afterwards. Draw the best few and measure them.
+            ChainSheets best=null;string problem="";
             foreach(var site in Layout.SectionSites(source,forms,made,rows,stop,out why)){
                 if(stop())throw new OperationCanceledException();
                 try{
@@ -116,12 +125,13 @@ namespace FactoryCompass {
                         TowerIn=sections.Any(x=>x[0].TowerIn),TowerOut=sections.Any(x=>x[0].TowerOut)};
                     set.Append(new Layout(source.Fresh()).MountSections(plan,set,site,made,rows),0);
                     set.Complete(plan,source);
-                    why="";
-                    return set;
-                }catch(InvalidOperationException ex){why=ex.Message;}
-                 catch(InvalidDataException ex){why=ex.Message;}
+                    if(best==null||SectionCost(set)<SectionCost(best))best=set;
+                }catch(InvalidOperationException ex){problem=ex.Message;}
+                 catch(InvalidDataException ex){problem=ex.Message;}
             }
-            return null;
+            if(best!=null)why="";
+            else if(problem!="")why=problem;
+            return best;
         }
 
         // One section as an order of its own: it makes what the rest of the
@@ -165,42 +175,79 @@ namespace FactoryCompass {
         // The ground a section may waste to fit better beside the others.
         const double ShapeSlack=1.25;
         const int MostShapes=5;
+        // How the rows of a section are laid out: the way of filling them, how
+        // close they stand, how long they are against a square block, and how
+        // they are drawn together afterwards.
+        struct RowTry { internal int Mode; internal bool Tight; internal double Span; internal RowFit Fit; }
+        // A row that is only half full leaves the ground beside it bare. Which
+        // length fills the last one shows only when the rows are drawn.
+        static readonly double[] FewSpans={1.5,1.9,.9,1.2},RowSpans={1.5,1.9,.9,1.2,.8,1.35,1.1,1.7},
+            FineSpans=RowSpans.Concat(new[]{.7,.85,.95,1.05,1.15,1.27,1.42,1.6,1.8,2.1,2.4}).ToArray();
+        // A line of this many cells takes long to draw as it is, and gains the
+        // least from more rows to choose from.
+        const double BigLine=15000;
+        static readonly int[] TightModes={1,2,3,4},LooseModes={1,2};
+        static readonly RowFit[] SectionFits={RowFit.Original,RowFit.Flush,RowFit.OneLane,RowFit.ShorterRows};
+        const int BestTries=4,TryBatch=10;
+        sealed class Shaped { internal RowTry Try; internal ChainSheets Sheet; internal double Makes=1; internal string Why=""; }
+
         // The smallest drawing of a section comes first, and then others that
         // are narrower or lower and trade the same goods on as many belts.
-        static List<ChainSheets> SectionShapes(SupplyChain sub,Stock local,Func<bool> stop,out string why){
-            ChainSheets close=null;why="";
-            var good=new List<ChainSheets>();
-            double near=0;
-            foreach(bool tight in new[]{false,true})for(int mode=tight?1:0;mode<=8;mode++){
-                if(stop())throw new OperationCanceledException();
-                var s=local.Fresh();s.Shelves=mode;s.TightShelves=tight;
-                try{
-                    int least=good.Count==0?int.MaxValue:good.Min(x=>x.Area);
-                    var pick=AssembleOne(sub,s,false,true,null,true,maxArea:least==int.MaxValue?least:(int)(least*ShapeSlack));
-                    if(pick.TransportBound<.999999||pick.Layouts.Pages[0].dragBoxSize_y>s.SiteHeight)continue;
-                    if(good.Any(x=>Covers(x,pick)))continue;
-                    var flow=pick.ForecastLine(sub,s,stop,false,true);
-                    if(!AutoPlan.Safe(flow)){
-                        // Judge by what it makes once its belts are full.
-                        flow=pick.Forecast(sub,s,stop,false,7200);
-                        if(flow.SideBlocked>0)continue;
-                        // Open exits take all they can get, unlike the next
-                        // section. The trial of the whole line decides.
-                        if(flow.Fulfilment<.97&&sub.Steps.Any(n=>PlantBalance.At(flow.Delivered,n.Id)<n.Rate*.995)){
-                            if(flow.Fulfilment>near+.01){near=flow.Fulfilment;close=pick;}
-                            continue;
-                        }
+        static List<ChainSheets> SectionShapes(Func<SupplyChain> chain,Stock local,double[] spans,Func<bool> stop,out string why){
+            Shaped close=null;string last="";
+            var good=new List<Shaped>();
+            Action<IEnumerable<RowTry>> run=all=>{
+                var list=all.ToArray();
+                // Later batches know the smallest one so far. The size of a
+                // batch is fixed, so the sheet is the same on every computer.
+                for(int from=0;from<list.Length;from+=TryBatch){
+                    if(stop())throw new OperationCanceledException();
+                    int most=good.Count==0?int.MaxValue:(int)(good.Min(x=>x.Sheet.Area)*ShapeSlack);
+                    foreach(var x in Workers.Map(Math.Min(TryBatch,list.Length-from),i=>DrawShape(chain(),local,list[from+i],most,good,stop))){
+                        if(x.Why!="")last=x.Why;
+                        if(x.Sheet==null)continue;
+                        if(x.Makes<1){if(close==null||x.Makes>close.Makes+.01)close=x;continue;}
+                        if(good.Any(y=>Covers(y.Sheet,x.Sheet)))continue;
+                        good.RemoveAll(y=>Covers(x.Sheet,y.Sheet));
+                        good.Add(x);
                     }
-                    good.RemoveAll(x=>Covers(pick,x));
-                    good.Add(pick);
-                }catch(InvalidOperationException ex){why=ex.Message;}
-                 catch(InvalidDataException ex){why=ex.Message;}
+                }
+            };
+            run(new[]{false,true}.SelectMany(tight=>Enumerable.Range(tight?1:0,tight?8:9).Select(mode=>new RowTry{Mode=mode,Tight=tight,Span=1,Fit=RowFit.Slide})));
+            foreach(double span in spans){
+                // Low ground needs long rows. When those fail as well, it is
+                // the belts that find no way, and shorter rows will not help.
+                if(good.Count==0&&span<1)break;
+                run(new[]{true,false}.SelectMany(tight=>(tight?TightModes:LooseModes).Select(mode=>new RowTry{Mode=mode,Tight=tight,Span=span,Fit=RowFit.Slide})));
             }
-            if(good.Count==0){if(close!=null)good.Add(close);return good;}
-            good=good.OrderBy(x=>x.Area).ToList();
-            var first=good[0];
+            run(good.OrderBy(x=>x.Sheet.Area).Take(BestTries).ToArray().SelectMany(x=>SectionFits.Select(fit=>{var t=x.Try;t.Fit=fit;return t;})));
+            why=last;
+            if(good.Count==0)return close==null?new List<ChainSheets>():new List<ChainSheets>{close.Sheet};
+            var sheets=good.Select(x=>x.Sheet).OrderBy(x=>x.Area).ToList();
+            var first=sheets[0];
             string trade=Trade(first);
-            return good.Where(x=>x==first||x.Area<=first.Area*ShapeSlack&&x.Docks<=first.Docks&&Trade(x)==trade).Take(MostShapes).ToList();
+            return sheets.Where(x=>x==first||x.Area<=first.Area*ShapeSlack&&x.Docks<=first.Docks&&Trade(x)==trade).Take(MostShapes).ToList();
+        }
+        static Shaped DrawShape(SupplyChain sub,Stock local,RowTry t,int most,List<Shaped> good,Func<bool> stop){
+            var x=new Shaped{Try=t};
+            if(stop())return x;
+            var s=local.Fresh();s.Shelves=t.Mode;s.TightShelves=t.Tight;s.RowScale=t.Span;
+            try{
+                var pick=AssembleOne(sub,s,false,true,null,true,maxArea:most,fit:t.Fit);
+                if(pick.TransportBound<.999999||pick.Layouts.Pages[0].dragBoxSize_y>s.SiteHeight||good.Any(y=>Covers(y.Sheet,pick)))return x;
+                var flow=pick.ForecastLine(sub,s,stop,false,true);
+                if(!AutoPlan.Safe(flow)){
+                    // Judge by what it makes once its belts are full.
+                    flow=pick.Forecast(sub,s,stop,false,7200);
+                    if(flow.SideBlocked>0)return x;
+                    // Open exits take all they can get, unlike the next
+                    // section. The trial of the whole line decides.
+                    if(flow.Fulfilment<.97&&sub.Steps.Any(n=>PlantBalance.At(flow.Delivered,n.Id)<n.Rate*.995))x.Makes=Math.Min(.999,flow.Fulfilment);
+                }
+                x.Sheet=pick;
+            }catch(InvalidOperationException ex){x.Why=ex.Message;}
+             catch(InvalidDataException ex){x.Why=ex.Message;}
+            return x;
         }
         static bool Covers(ChainSheets a,ChainSheets b){
             var x=a.Layouts.Pages[0];var y=b.Layouts.Pages[0];
@@ -276,6 +323,11 @@ namespace FactoryCompass {
     }
 
     internal sealed partial class Layout {
+        // A long strip is hard to find room for and to walk along. Up to twice
+        // as long as wide costs nothing.
+        internal static double StripFactor(int wide,int high){
+            return 1+.05*Math.Max(0,(double)Math.Max(wide,high)/Math.Max(1,Math.Min(wide,high))-2);
+        }
         internal static int StepCells(Need n){
             int across=n.Kind==2?Math.Max(1,n.Machines.Count/8):n.Machines.Count;
             return (Pitches[n.Kind]*across+6)*(2*PadY(n.Kind)+n.Recipe.In.Length+2);

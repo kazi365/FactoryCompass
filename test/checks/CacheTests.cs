@@ -317,6 +317,7 @@ public static partial class ChainTests {
         miss("tower bank",m=>m.Stock.WestBank=true);
         miss("coating space",m=>m.Stock.NarrowCoating=true);
         miss("shelf spacing",m=>m.Stock.TightShelves=true);
+        miss("row length",m=>m.Stock.RowScale=1.2);
         miss("recipe",m=>m.Stock.RecipeIds=new Dictionary<int,int>{{1804,1}});
         A(p.ChooseRecipe(1124,35),"select ingredient for cache check");
         miss("ingredient recipe",m=>{});
