@@ -88,10 +88,25 @@ namespace FactoryCompass {
         }
         void RunCopies(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             Copy best=null;string problem="";
-            bool settled=false,held=false;
+            bool settled=false,held=false,early=false;
+            // The shortest line decides whether the order can be done at all,
+            // and whether copies are worth a look. It is always asked for, so
+            // look for it while the sections are drawn.
+            Copy least=null,open=null;
+            Action fold=()=>{
+                var two=Workers.Map(2,i=>i==0?Sections(1,stop):LineOf(MostCopies,stop));
+                best=two[0];least=two[1];
+            };
+            // Low ground takes long to refuse a line in one block of rows, and
+            // one of this size hardly ever fits. Try the sections first.
+            double cells=ChainSheets.LineSize(root,new Dictionary<int,double>()).Area;
+            if(cells>=TowerLine&&cells<=WideLine&&!ChainSheets.SheetZone(root.Stock).Middle){
+                early=true;fold();
+                if(stop())return;
+            }
             // A short line is the answer. Only then does the search go on to
             // prepare the sliders, like that of any other line.
-            RunLine(()=>stop()||held,(m,r)=>{
+            if(best==null)RunLine(()=>stop()||held,(m,r)=>{
                 if(!r.Complete)return;
                 if(r.Pick==null||!string.IsNullOrEmpty(r.Problem)){problem=r.Problem;held=true;return;}
                 if(!AutoPlan.LargeLine(r.Pick)){settled=true;publish(m,r);return;}
@@ -99,18 +114,17 @@ namespace FactoryCompass {
                 best=new Copy{Count=1,Model=m,Result=r};
             });
             if(settled||stop())return;
-            // The shortest line decides whether the order can be done at all.
-            Copy least=null,open=null;
             // Many rows of the same machines gain nothing from sections, and
             // drawing them takes longest. Such an order tries copies first.
-            bool wide=best==null&&ChainSheets.LineSize(root,new Dictionary<int,double>()).Area>WideLine;
-            if(best==null&&!wide)best=Sections(1,stop);
+            bool wide=best==null&&cells>WideLine;
+            bool looked=early;
+            if(best==null&&!wide&&!early){looked=true;fold();}
             if(stop())return;
             if(best==null){
                 int cut=LongestBranch();
                 // A recipe that cannot be made at all gains nothing from copies.
                 if(cut<0){publish(root,new AutoPlan.Result{Complete=true,Problem=problem});return;}
-                least=LineOf(MostCopies,stop);
+                if(!looked)least=LineOf(MostCopies,stop);
                 if(stop())return;
                 open=OpenStages(stop);
                 if(stop())return;
@@ -122,7 +136,7 @@ namespace FactoryCompass {
             // Copies of a line in sections gain nothing over fewer and longer
             // ones. Only a line that fits into a single block may.
             bool folded=best!=null&&best.Result.Pick.InSections;
-            if(folded&&least==null)least=LineOf(MostCopies,stop);
+            if(folded&&least==null&&!looked)least=LineOf(MostCopies,stop);
             if(stop())return;
             // One count on its own seldom settles it, so two are drawn at a time.
             var pair=new Copy[2];

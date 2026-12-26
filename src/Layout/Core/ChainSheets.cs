@@ -290,6 +290,10 @@ namespace FactoryCompass {
             if(Couriers>0)AddBill(Layouts.Bill,GameIds.LogisticsBot,Couriers);
             Missing=Layouts.Short=!s.InGame?0:Layouts.Bill.Sum(p=>Math.Max(0,p.Value-s.Bag(p.Key)));
         }
+        // What has to be done once the plant stands, such as taking away a
+        // by-product or bringing the missing towers, does not hold up the
+        // construction. A line that makes too little does.
+        internal bool CanStart {get{return Constraints.All(x=>x.Contains("取走")||x.Contains("背包里不够"));}}
         void Warn(int k,string msg) {
             string str="第 "+(k+1)+" 张   "+msg;
             if(!Constraints.Contains(str))Constraints.Add(str);

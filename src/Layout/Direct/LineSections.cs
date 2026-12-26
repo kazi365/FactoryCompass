@@ -36,10 +36,11 @@ namespace FactoryCompass {
                 // Every try notes its own reuse of by-products on the chain.
                 var plans=new SupplyChain[counts.Length];
                 var reasons=new string[counts.Length];
+                var drawn=counts.Select(n=>new Dictionary<string,Rows>()).ToArray();
                 Func<int,double[],ChainSheets> draw=(i,spans)=>{
                     if(stop())throw new OperationCanceledException();
                     plans[i]=chain();
-                    var q=JoinSections(plans[i],source,counts[i],plans[i].SizeStationModules(null,most),spans,stop,out reasons[i]);
+                    var q=JoinSections(plans[i],source,counts[i],plans[i].SizeStationModules(null,most),spans,drawn[i],stop,out reasons[i]);
                     if(q!=null){
                         q.Trial=q.ForecastLine(plans[i],source,stop,false,true);
                         // A long chain may still be filling when it is measured.
@@ -85,7 +86,7 @@ namespace FactoryCompass {
             return q.Area*Layout.StripFactor(page.dragBoxSize_x,page.dragBoxSize_y)+.4*q.Parts+55*q.Docks+Layout.RingedYards(page,Layout.WideYard)[1];
         }
 
-        static ChainSheets JoinSections(SupplyChain plan,Stock source,int count,Dictionary<int,double> reserve,double[] spans,Func<bool> stop,out string why){
+        static ChainSheets JoinSections(SupplyChain plan,Stock source,int count,Dictionary<int,double> reserve,double[] spans,Dictionary<string,Rows> drawn,Func<bool> stop,out string why){
             why="";
             int rows=SheetRows(SheetZone(source),source);
             var made=new HashSet<int>(plan.Steps.Select(n=>n.Id));
@@ -99,7 +100,10 @@ namespace FactoryCompass {
                 var outside=new HashSet<int>(group.SelectMany(n=>n.Recipe.In).Where(id=>group.All(n=>n.Id!=id)));
                 Func<SupplyChain> sub=()=>new SupplyChain(plan.Data,local,kind=>group.First(n=>n.Recipe.Type==kind).Kind,
                     local.Rates.Keys.ToDictionary(id=>id,id=>1),local.Rates.Values.First(),outside,new PlantBalance(),false,false,reserve);
-                var shapes=SectionShapes(sub,local,spans,stop,out why);
+                Rows rough;string key=string.Join(" ",group.Select(n=>n.Id.ToString()).Concat(local.ExitLanes.SelectMany(p=>
+                    new[]{p.Key+":"}.Concat(p.Value.Select(x=>x.ToString("R"))))).ToArray());
+                if(!drawn.TryGetValue(key,out rough))drawn[key]=rough=new Rows();
+                var shapes=SectionShapes(sub,local,spans,rough,stop,out why);
                 if(shapes.Count==0){why="step "+group[0].Id+": "+why;return null;}
                 foreach(var head in Heads(shapes[0].Layouts.Pages[0]).Where(b=>made.Contains(b.parameters[0]))){
                     List<double> lanes;
@@ -117,18 +121,24 @@ namespace FactoryCompass {
             var forms=sections.Select(x=>x.Select(q=>Layout.OutlineSection(q,plan,source,made)).ToList()).ToList();
             // The estimate does not know how far the sections can be pushed
             // together afterwards. Draw the best few and measure them.
-            ChainSheets best=null;string problem="";
-            foreach(var site in Layout.SectionSites(source,forms,made,rows,stop,out why)){
+            string problem="";
+            var sites=Layout.SectionSites(source,forms,made,rows,stop,out why).ToArray();
+            var faults=new string[sites.Length];
+            var sets=Workers.Map(sites.Length,i=>{
                 if(stop())throw new OperationCanceledException();
+                var site=sites[i];
                 try{
                     var set=new ChainSheets(source.Facilities){Joined=true,Variant=source.Variant,InSections=true,
                         TowerIn=sections.Any(x=>x[0].TowerIn),TowerOut=sections.Any(x=>x[0].TowerOut)};
                     set.Append(new Layout(source.Fresh()).MountSections(plan,set,site,made,rows),0);
                     set.Complete(plan,source);
-                    if(best==null||SectionCost(set)<SectionCost(best))best=set;
-                }catch(InvalidOperationException ex){problem=ex.Message;}
-                 catch(InvalidDataException ex){problem=ex.Message;}
-            }
+                    return set;
+                }catch(InvalidOperationException ex){faults[i]=ex.Message;}
+                 catch(InvalidDataException ex){faults[i]=ex.Message;}
+                return null;
+            });
+            problem=faults.LastOrDefault(x=>x!=null)??"";
+            var best=sets.Where(x=>x!=null).OrderBy(SectionCost).FirstOrDefault();
             if(best!=null)why="";
             else if(problem!="")why=problem;
             return best;
@@ -189,13 +199,17 @@ namespace FactoryCompass {
         static readonly int[] TightModes={1,2,3,4},LooseModes={1,2};
         static readonly RowFit[] SectionFits={RowFit.Original,RowFit.Flush,RowFit.OneLane,RowFit.ShorterRows};
         const int BestTries=4,TryBatch=10;
+        // What the first look at a section found. The closer look goes on from
+        // there instead of drawing the same rows again.
+        sealed class Rows { internal int Spans; internal bool Ended; internal List<Shaped> Good; internal Shaped Close; internal string Last; }
         sealed class Shaped { internal RowTry Try; internal ChainSheets Sheet; internal double Makes=1; internal string Why=""; }
 
         // The smallest drawing of a section comes first, and then others that
         // are narrower or lower and trade the same goods on as many belts.
-        static List<ChainSheets> SectionShapes(Func<SupplyChain> chain,Stock local,double[] spans,Func<bool> stop,out string why){
-            Shaped close=null;string last="";
-            var good=new List<Shaped>();
+        static List<ChainSheets> SectionShapes(Func<SupplyChain> chain,Stock local,double[] spans,Rows rough,Func<bool> stop,out string why){
+            bool more=rough.Good!=null;
+            Shaped close=rough.Close;string last=rough.Last??"";
+            var good=more?new List<Shaped>(rough.Good):new List<Shaped>();
             Action<IEnumerable<RowTry>> run=all=>{
                 var list=all.ToArray();
                 // Later batches know the smallest one so far. The size of a
@@ -213,13 +227,15 @@ namespace FactoryCompass {
                     }
                 }
             };
-            run(new[]{false,true}.SelectMany(tight=>Enumerable.Range(tight?1:0,tight?8:9).Select(mode=>new RowTry{Mode=mode,Tight=tight,Span=1,Fit=RowFit.Slide})));
-            foreach(double span in spans){
+            if(!more)run(new[]{false,true}.SelectMany(tight=>Enumerable.Range(tight?1:0,tight?8:9).Select(mode=>new RowTry{Mode=mode,Tight=tight,Span=1,Fit=RowFit.Slide})));
+            bool ended=rough.Ended;
+            foreach(double span in spans.Skip(rough.Spans)){
                 // Low ground needs long rows. When those fail as well, it is
                 // the belts that find no way, and shorter rows will not help.
-                if(good.Count==0&&span<1)break;
+                if(ended|=good.Count==0&&span<1)break;
                 run(new[]{true,false}.SelectMany(tight=>(tight?TightModes:LooseModes).Select(mode=>new RowTry{Mode=mode,Tight=tight,Span=span,Fit=RowFit.Slide})));
             }
+            rough.Spans=spans.Length;rough.Ended=ended;rough.Good=new List<Shaped>(good);rough.Close=close;rough.Last=last;
             run(good.OrderBy(x=>x.Sheet.Area).Take(BestTries).ToArray().SelectMany(x=>SectionFits.Select(fit=>{var t=x.Try;t.Fit=fit;return t;})));
             why=last;
             if(good.Count==0)return close==null?new List<ChainSheets>():new List<ChainSheets>{close.Sheet};

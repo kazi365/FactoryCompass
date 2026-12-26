@@ -173,16 +173,27 @@ namespace FactoryCompass {
             var wide=shapes.Select(x=>x.Select(q=>q.Wide).ToArray()).ToArray();
             var high=shapes.Select(x=>x.Select(q=>q.High).ToArray()).ToArray();
             var found=new List<SectionSite>();
+            Func<SectionPacking.Plan,bool> hopeless=plan=>found.Count>=MostSites&&(double)plan.Across*plan.Tall>=found[MostSites-1].Cost;
             foreach(int gap in new[]{2,3,4,6,8,12,18,26}){
-                foreach(var plan in SectionPacking.Place(wide,high,links,gap,rows+4)){
-                    if(stop())throw new OperationCanceledException();
-                    if(!TowersApart(shapes,plan))continue;
-                    if(found.Count>=MostSites&&(double)plan.Across*plan.Tall>=found[MostSites-1].Cost)continue;
-                    try{
-                        found.Add(RouteSections(shapes,plan,made,rows));
+                var plans=SectionPacking.Place(wide,high,links,gap,rows+4).Where(plan=>TowersApart(shapes,plan)).ToArray();
+                // A few at a time, side by side. They are judged in their own
+                // order, so the choice is the same as one after the other.
+                for(int from=0;from<plans.Length;from+=SiteBatch){
+                    var batch=plans.Skip(from).Take(SiteBatch).Where(plan=>!hopeless(plan)).ToArray();
+                    var faults=new string[batch.Length];
+                    var routed=Workers.Map(batch.Length,i=>{
+                        if(stop())throw new OperationCanceledException();
+                        try{return RouteSections(shapes,batch[i],made,rows);}
+                        catch(InvalidOperationException ex){faults[i]=ex.Message;}
+                        catch(InvalidDataException ex){faults[i]=ex.Message;}
+                        return null;
+                    });
+                    for(int i=0;i<batch.Length;i++){
+                        if(hopeless(batch[i]))continue;
+                        if(routed[i]==null){why="gap "+gap+": "+faults[i];continue;}
+                        found.Add(routed[i]);
                         found=found.OrderBy(x=>x.Cost).Take(MostSites).ToList();
-                    }catch(InvalidOperationException ex){why="gap "+gap+": "+ex.Message;}
-                     catch(InvalidDataException ex){why="gap "+gap+": "+ex.Message;}
+                    }
                 }
             }
             return found;
@@ -198,7 +209,7 @@ namespace FactoryCompass {
             return true;
         }
         // Power or the site can still rule out a way when it is drawn in full.
-        const int MostSites=4;
+        const int MostSites=4,SiteBatch=6;
 
         static SectionSite RouteSections(List<List<SectionForm>> shapes,SectionPacking.Plan plan,HashSet<int> made,int rows){
             var site=new SectionSite{Plan=plan,Links=new List<SectionLink>(),RimX=SectionRim,RimY=Math.Max(0,Math.Min(SectionRim,(rows-plan.Tall)/2)),

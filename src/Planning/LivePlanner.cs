@@ -346,8 +346,9 @@ namespace FactoryCompass {
             else{
                 if(!TryBeginJob()||!build||!World.Playing)return;
                 // A plan with a caveat stops at the building page to show it.
+                // A by-product is named in the bar once the work has begun.
                 if(byHand)PreviewPage(sheets.Layouts.Pages[stagePage]);
-                else if(sheets.Constraints.Count==0)BuildJob();
+                else if(sheets.CanStart)BuildJob();
             }
         }
         void SetFamily(int type,int index){

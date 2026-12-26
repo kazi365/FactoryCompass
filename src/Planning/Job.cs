@@ -137,14 +137,27 @@ namespace FactoryCompass {
                 Alert("科技或背包有变化，保留原图。可返回规划重新计算。");
         }
         string ProgressPath(){
-            string key=job.World+"|"+job.Key;
-            if(job.Copies>1){
-                // One planet may be too small for all copies. The count goes
-                // along to the next one, where the sheet can look different.
-                var spec=PlanSpec.Parse(job.Spec);
-                key=job.World.Substring(0,job.World.LastIndexOf('-'))+"|"+job.Copies+"x"+job.Pages.Layouts.Pages.Count+"|"+
-                    string.Join(",",spec.Rates.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).ToArray());
-            }
+            return ProgressFile(job.Copies>1?CopiesKey(job.World,job.Copies,job.Pages.Layouts.Pages.Count,PlanSpec.Parse(job.Spec).Rates):job.World+"|"+job.Key);
+        }
+        // One planet may be too small for all copies. The count goes along to
+        // the next one, where the sheet can look different.
+        static string CopiesKey(string world,int copies,int pages,Dictionary<int,double> rates){
+            return world.Substring(0,world.LastIndexOf('-'))+"|"+copies+"x"+pages+"|"+
+                string.Join(",",rates.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+        }
+        // Sheets of a repeated plan that stand already, on any planet. The
+        // planning page shows it before the plan becomes a job.
+        int SheetsBuilt(int copies,int pages,int product,double rate){
+            if(!World.Playing||copies<2)return 0;
+            try{
+                string path=ProgressFile(CopiesKey(Location(),copies,pages,new Dictionary<int,double>{{product,rate}}));
+                if(!File.Exists(path)||new FileInfo(path).Length>12L*(LayoutLimits.Pages+copies+1))return 0;
+                int v;
+                return File.ReadAllText(path).Split(',').Skip(1).Where(x=>int.TryParse(x,out v)&&v>=0&&v<copies*pages).Distinct().Count();
+            }catch(IOException){return 0;}
+             catch(UnauthorizedAccessException){return 0;}
+        }
+        static string ProgressFile(string key){
             return Path.Combine(Path.Combine(Paths.ConfigPath,"FactoryCompass"),PlanSpec.Hash(key)+".progress");
         }
         void LoadProgress(){

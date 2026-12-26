@@ -329,6 +329,8 @@ namespace FactoryCompass {
             bool warn=false;
             var pick=done?lineUi.Displayed.Pick:null;
             int times=done&&desk.Return==null?lineUi.Displayed.Repeat:1;
+            // Copies that stand already, maybe on another planet, are not built again.
+            int sheetsAll=done?times*pick.Layouts.Pages.Count:1,stand=done?SheetsBuilt(times,pick.Layouts.Pages.Count,lineUi.Product,lineUi.PreviewModel.PerMinute):0;
             if(done){
                 var pages=pick.Layouts.Pages;
                 string reaches=ReachText(pages);
@@ -341,7 +343,7 @@ namespace FactoryCompass {
             if(lineUi.FocusItem!=0&&lineUi.Tab==PlanTab.Preview)
                 ButtonAt(body,World.Name(lineUi.FocusItem)+"已高亮  ·  点击取消",358,621,300,33,()=>FocusRoute(0),1,13);
             else{
-                if(done&&status=="")BuildStatus(pick,358,614,316,times);
+                if(done&&status=="")BuildStatus(pick,358,614,316,stand>=sheetsAll?times:(sheetsAll-stand+pick.Layouts.Pages.Count-1)/pick.Layouts.Pages.Count);
                 else Label(body,status,358,614,320,24,14,warn?Gold:Ice);
                 var tip=Label(body,note,358,638,320,20,12,Ghost);
                 if(done&&desk.Return==null)HintOn(tip.rectTransform,"按最大的一张 "+pick.LargestPage+" 件计算。批量建造 Lv.1 最多 150 件，Lv.2 300 件，Lv.3 900 件，Lv.4 3600 件，Lv.5 不限。");
@@ -350,7 +352,8 @@ namespace FactoryCompass {
                 if(World.Playing&&desk.Return==null)HintOn(ButtonAt(body,"自己选位置",797,617,96,42,()=>UseLive(false,true,true),0,14),HandTip);
                 ButtonAt(body,desk.Return!=null?"保存补产图":"保存蓝图",685,617,104,42,SaveLive,0,14);
             }
-            string mainText=HasLayout&&!done?"计算中…":!World.Playing?"建造预览":times>1?"建造 "+times*pick.Layouts.Pages.Count+" 张":"建造";
+            string mainText=HasLayout&&!done?"计算中…":!World.Playing?"建造预览":times<2?"建造":
+                stand>=sheetsAll?"再建一套":stand>0?"建剩下的 "+(sheetsAll-stand)+" 张":"建造 "+sheetsAll+" 张";
             var main=ButtonAt(body,mainText,901,617,190,42,done?(Action)(()=>UseLive(false,true)):null,done?2:4,15);
             if(times>1&&World.Playing)HintOn(main,"依次找空地全部建好。这颗星球放不下的，到别的星球打开同一份规划再点一次，会接着建");
         }
@@ -571,7 +574,9 @@ namespace FactoryCompass {
             if(times>1&&!limited&&!slow){
                 int room=SheetsPerPlanet(r.Layouts.Pages[0],SiteZone());
                 note=tip;
-                tip=(cap!=""?cap:"一张放不下")+"。每张 "+Num(Math.Round(lineUi.PreviewModel.PerMinute,2))+" / 分，共要 "+times+" 张"+
+                int stand=SheetsBuilt(times,r.Layouts.Pages.Count,lineUi.Product,lineUi.PreviewModel.PerMinute);
+                // The figure above is what the sheet makes, often a little more.
+                tip=(cap!=""?cap:"一张放不下")+"。每张至少 "+Num(Math.Round(lineUi.PreviewModel.PerMinute,2))+" / 分，共要 "+times+" 张"+(stand>0?"，已建 "+stand+" 张":"")+
                     (room<times?"。这个纬度一颗星球只放得下 "+Math.Max(1,room)+" 张":"，这颗星球放得下");
             }
             Label(body,tip,358,566,open?590:729,22,12,limited||slow||r.Constraints.Count>0||times>1?Gold:Mute);

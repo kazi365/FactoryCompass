@@ -92,6 +92,13 @@ namespace FactoryCompass {
             Check(SiteSteps.Finished(SiteSteps.Of(s))&&SiteSteps.Now(SiteSteps.Of(s))==null,"finished");
             s.Pages=3;
             Same(Show(SiteSteps.Of(s).Take(1).ToList()),"~施工 已放 1 / 3 张","sheets left");
+            // Round 4e4b515 in the game: with both sheets down the window no longer said so.
+            s.Placed=3;
+            Same(Show(SiteSteps.Of(s).Take(1).ToList()),"+施工 已放 3 / 3 张","all sheets down");
+            s.Sites=15;
+            Same(Show(SiteSteps.Of(s).Take(1).ToList()),"~施工 3 / 3 张，25 / 40 件","several sheets under construction");
+            s.Away=true;
+            Same(Show(SiteSteps.Of(s).Take(1).ToList()),"!施工 3 / 3 张，走近才会接着建 >Go","several sheets, the last one far away");
 
             // Rows that the plan has no use for are left out.
             s=new SiteState{Parts=5,Sites=5,NeedsPower=false};

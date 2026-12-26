@@ -68,11 +68,12 @@ namespace FactoryCompass {
         }
         static SiteStep Build(SiteState s){
             var step=new SiteStep{Kind=SiteStepKind.Build,Done=s.Sites==0&&s.Placed>=s.Pages};
-            if(step.Done)return step;
-            if(s.Sites==0){step.Note="已放 "+s.Placed+" / "+s.Pages+" 张";return step;}
+            // Several sheets go down with one press. Say how many of them stand.
+            string sheets=s.Pages>1?s.Placed+" / "+s.Pages+" 张":"";
+            if(step.Done||s.Sites==0){step.Note=sheets==""?"":"已放 "+sheets;return step;}
             foreach(var m in s.Missing.Where(m=>m.Value>0).OrderByDescending(m=>m.Value).ThenBy(m=>m.Key))step.Items.Add(m);
             step.Warn=step.Items.Count>0||s.Away;
-            step.Note=s.Away?"走近才会接着建":(s.Parts-s.Sites)+" / "+s.Parts+" 件";
+            step.Note=(sheets==""?"":sheets+"，")+(s.Away?"走近才会接着建":(s.Parts-s.Sites)+" / "+s.Parts+" 件");
             if(s.Away)step.Act=SiteAct.Go;
             return step;
         }
