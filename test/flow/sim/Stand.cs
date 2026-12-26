@@ -42,14 +42,15 @@ public static partial class Scene {
             Console.WriteLine($"{s.file}: {s.good.Count} of {s.rows.Count} rows, {Runs(s.good)}"+(middle?"":$"; turned {Runs(s.turned)}")+$"; centre {Runs(s.centre)}{(s.refused.Count>0?" refused "+s.refused.Count+" times":" fine")}; planner allows {s.claimed}, wrongly {s.over.Count}");
         }
         // all of them on one planet, as near to the middle of their bands as they go together
-        var used=new List<(int r,int c,int w,int h)>();var at=new Spot[all.Count];int looks=0;
+        var used=new List<(int r,int c,int w,int h,Paste.Ground ground)>();var at=new Spot[all.Count];int looks=0;
         bool Fit(int i){
             if(i==all.Count)return true;var s=all[i];
             foreach(var (r,flip,_) in s.free.OrderBy(x=>x.off).ThenBy(x=>x.row<0).ThenBy(x=>x.flip)){
-                int ring=BlueprintUtils.GetLongitudeSegmentCount(r,200)*5;var side=used.Where(u=>u.r<r+s.high+2&&r<u.r+u.h+2).ToList();
+                int ring=BlueprintUtils.GetLongitudeSegmentCount(r,200)*5;var side=used.Where(u=>u.r<r+s.high&&r<u.r+u.h).ToList();
                 int column=side.Count==0?10:side.Max(u=>u.c+u.w)+3;if(column+s.wide-(side.Count==0?column:side.Min(u=>u.c))>ring-3)continue;
                 if(++looks>200)return false;if(paste.Look(s.text,r,flip,column)?.All(Paste.Fine)!=true)continue;
-                used.Add((r,column,s.wide,s.high));at[i]=new Spot{file=s.file,row=r,column=column,turned=flip};if(Fit(i+1))return true;used.RemoveAt(i);
+                var ground=paste.Last;if(used.Any(u=>!ground.Clears(u.ground)))continue;
+                used.Add((r,column,s.wide,s.high,ground));at[i]=new Spot{file=s.file,row=r,column=column,turned=flip};if(Fit(i+1))return true;used.RemoveAt(i);
             }
             return false;
         }

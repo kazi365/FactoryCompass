@@ -22,6 +22,17 @@ public class Paste {
             bodies.Add(b);model.previewTransforms.Add(n.Tr);model.previewMeshFilters.Add(b.mf);
         }
     }
+    /// <summary>What the sheet of the last look takes up, to hold it against another sheet.</summary>
+    public class Ground {
+        public readonly List<Block> Bodies=new();public readonly List<Dot> Belts=new(),Poles=new();public readonly List<(Dot at,bool far)> Towers=new();
+        /// <summary>Whether two sheets can stand side by side: no bodies in each other, and the distances the game asks for in CheckBuildConditions:
+        /// 3.5 m between poles, 15 m between towers, 29 m from an interstellar one. Belts are not bodies here, so they keep the width of a cell.</summary>
+        public bool Clears(Ground o)=>!Poles.Any(p=>o.Poles.Any(q=>(p-q).Length<3.5))&&!Towers.Any(p=>o.Towers.Any(q=>(p.at-q.at).Length<(p.far||q.far?29:15)))&&
+            !Belts.Any(p=>o.Belts.Any(q=>(p-q).Length<.9))&&!Belts.Any(p=>o.Bodies.Any(b=>Near(b,p)))&&!o.Belts.Any(p=>Bodies.Any(b=>Near(b,p)))&&
+            !Bodies.Any(b=>o.Bodies.Any(c=>(b.C-c.C).Length<=b.Reach+c.Reach&&b.Depth(c)>=0));
+        static bool Near(Block b,Dot p)=>(b.C-p).Length<=b.Reach+.3&&b.Away(p)<.3;
+    }
+    public Ground Last;
     /// <summary>The verdict on every part with the lower left cell of the sheet on this row. Null when the sheet cannot even be laid out there.</summary>
     public EBuildCondition[] Look(string text,int row,bool turned=false,int column=250){
         Pairs.Clear();var b=BlueprintData.CreateNew(text);if(w.Preview(b,row,column,turned)!=null)return null;
@@ -32,6 +43,11 @@ public class Paste {
         for(int i=0;i<model.previewModelCursor;i++){
             var m=bodies[i];var at=Mat.Of(Host.N(m));var q=m.trans.localRotation;int k=place[m.buildPreview];
             foreach(var c in m.cols){if(Host.Of(c).Off)continue;var s=(Shape)Host.Of(c).Data;var v=at.Point(s.Center);Crowd.Add(c,18,v,q,s.Size*.5f);up.Add((k,new Block(v,q,s.Size*.5f)));part[c]=k;}
+        }
+        Last=new Ground();Last.Bodies.AddRange(up.Select(x=>x.box));
+        for(int i=0;i<w.Count;i++){
+            var d=w.Bp[i].desc;Dot p=w.Bp[i].lpos;
+            if(d.isBelt)Last.Belts.Add(p);if(d.isPowerNode)Last.Poles.Add(p);if(d.isStation)Last.Towers.Add((p,d.isStellarStation));
         }
         tool.CheckBuildConditions();
         // for the reader: which two stand in each other

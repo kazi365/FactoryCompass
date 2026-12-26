@@ -10,7 +10,7 @@
 
 Needs the game's own files, which must never be put into this repository. See README.md beside this file.
 """
-import argparse, ctypes, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request, webbrowser
+import argparse, ctypes, gzip, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request, webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -187,6 +187,41 @@ class Kept:
                 shutil.rmtree(p, ignore_errors=True)
 
 
+class Ran:
+    """Which methods of the planner a passed step ran. While those are the same, it gives the same answer, whatever else has changed in the planner."""
+    at = WORK / 'kept'
+
+    @classmethod
+    def file(cls, key):
+        return cls.at / key / 'ran.gz'
+
+    @classmethod
+    def lists(cls, key):
+        try:
+            return json.loads(gzip.decompress(cls.file(key).read_bytes()))
+        except (OSError, ValueError):
+            return []
+
+    @staticmethod
+    def mark(names, marks):
+        return Kept.key([[n, marks.get(n, '')] for n in names])
+
+    @classmethod
+    def find(cls, key, marks):
+        """The keys under which this step may have been kept."""
+        return [Kept.key(key, cls.mark(names, marks)) for names in cls.lists(key)]
+
+    @classmethod
+    def put(cls, key, names, marks):
+        old = [x for x in cls.lists(key) if x != names]
+        try:
+            cls.file(key).parent.mkdir(parents=True, exist_ok=True)
+            cls.file(key).write_bytes(gzip.compress(json.dumps([names, *old][:6]).encode()))
+        except OSError:
+            pass
+        return Kept.key(key, cls.mark(names, marks))
+
+
 class Job:
     """One step. `work` returns (ok, note), with None for a step that has nothing to do; `needs` are the steps that must have passed before it, `after` those that only must be over.
     `solo` steps run at the very end, one at a time. An `alone` step that failed beside the others gets a second try there."""
@@ -205,8 +240,10 @@ class Job:
 
 class Run:
     """The jobs of one run. Starts what is ready as long as cores and memory are free."""
-    def __init__(self, tools, mode, ref='', only=(), fresh=False):
-        self.t, self.mode, self.ref, self.fresh = tools, mode, ref, fresh
+    def __init__(self, tools, mode, ref='', only=(), fresh=False, first=False):
+        self.t, self.mode, self.ref, self.fresh, self.first = tools, mode, ref, fresh, first
+        self.worry = set(load(WORK / 'failed.json', []))  # failed last time, so they go first
+        self.marks, self.seen = None, None  # a mark for every method of the planner, and the recorder that lists those a step ran
         self.units = None  # the planner files of this version; without them nothing is taken from an earlier run
         self.id = time.strftime('%y%m%d-%H%M%S')
         self.dir = WORK / 'runs' / self.id
@@ -260,6 +297,27 @@ class Run:
         job.kept = r is not None
         return r
 
+    def reuse_ran(self, job, key):
+        """The same for a step that runs the planner: (result, the key it was kept under)."""
+        for k in Ran.find(key, self.marks) if key and self.marks and not self.fresh else []:
+            r = self.reuse(job, k)
+            if r is not None:
+                return r, k
+        return None, None
+
+    def recorder(self, job):
+        """Settings for a program that runs the planner: list its methods, and compile each once instead of twice, which takes a third less time."""
+        env = {'DOTNET_TieredCompilation': '0'}
+        if self.marks and self.seen:
+            (self.dir / 'seen').mkdir(exist_ok=True)
+            env.update(DOTNET_STARTUP_HOOKS=str(self.seen), FC_SEEN=str(self.dir / 'seen' / job.id))
+        return env
+
+    def ran(self, job, key):
+        """The key to keep the result of this step under, or None when nothing reliable was recorded."""
+        names = {x for f in (self.dir / 'seen').glob(job.id + '.*') for x in f.read_text('utf-8').splitlines()} if key and self.marks else ()
+        return Ran.put(key, sorted(names), self.marks) if len(names) > 50 else None
+
     def work(self, job):
         try:
             ok, note = job.work(job)
@@ -281,8 +339,15 @@ class Run:
         reach = {}
         for j in reversed(self.jobs):
             reach[j.id] = self.usual.get(j.id, 30) + max((reach.get(x.id, 0) for x in self.jobs if j.id in x.needs + x.after), default=0)
+        worry = set(self.worry)
+        for j in reversed(self.jobs):  # and so do the steps before them
+            if j.id in worry:
+                worry.update(j.needs)
         with self.wake:
             while True:
+                if self.first and not self.stop and any(j.status == 'bad' for j in self.jobs):
+                    threading.Thread(target=self.cancel, daemon=True).start()
+                    self.stop = True
                 state = {j.id: j.status for j in self.jobs}
                 waiting = [j for j in self.jobs if j.status == 'wait']
                 if self.stop:
@@ -294,7 +359,7 @@ class Run:
                         j.status, j.note = 'skip', '前一步没有通过'
                 ready = [j for j in waiting if j.status == 'wait' and all(state[n] == 'ok' for n in j.needs) and not any(state[n] in ('wait', 'run') for n in j.after)]
                 # second tries come at the very end, by themselves
-                ready.sort(key=lambda j: (j.solo, j.group != '编译', -reach[j.id]))  # code that does not compile should show at once
+                ready.sort(key=lambda j: (j.solo, j.group != '编译', j.id not in worry, -reach[j.id]))  # code that does not compile should show at once
                 for j in ready:
                     now = busy()
                     if j.solo and (now or len(waiting) > sum(x.solo for x in waiting)) or any(x.solo for x in now):
@@ -311,6 +376,8 @@ class Run:
             if j.status == 'ok' and not j.kept:
                 self.usual[j.id] = round(j.seconds, 1)
         save(WORK / 'usual.json', self.usual)
+        over = {j.id for j in self.jobs if j.status in ('ok', 'bad')}
+        save(WORK / 'failed.json', sorted(self.worry - over | {j.id for j in self.jobs if j.status == 'bad'}))
         save(self.dir / 'summary.json', self.view())
 
     def cancel(self):
@@ -410,7 +477,9 @@ def build(run, mode):
                 words = set(re.findall(r'[\w.-]+', f.read_text('utf-8-sig')))
                 words |= {w.split('.')[-1] for w in words}  # ByName.PlanningView
                 todo += [x for x in near if x.name in words or x.stem in words]
-        return Kept.key(*[[f.name, hashlib.sha256(f.read_bytes()).hexdigest()] for f in sorted({*found, *run.units})])
+        # The planner itself counts by the methods that a step ran. What the compiler may leave out is not in the marks, so such a file counts whole.
+        whole = [f for f in sorted({*found, *run.units}) if f not in run.units or re.search(rb'^\s*#if', f.read_bytes(), re.M)]
+        return Kept.key('ran', digest(sorted((HERE / 'seen').glob('*.*'))), [[f.name, hashlib.sha256(f.read_bytes()).hexdigest()] for f in whole])
 
     def simulator_key():
         return Kept.key(digest(sorted((HERE / 'sim').glob('*.*'))), (engine / 'built.txt').read_text(), t.key)
@@ -447,6 +516,16 @@ def build(run, mode):
         dll = tree / 'build/public/FactoryCompass.dll'
         return (True, f'{dll.stat().st_size // 1024} KB') if code == 0 and dll.exists() else (False, tail(text))
 
+    def methods(job):
+        """A mark for every method of the plugin."""
+        out = run.dir / 'methods.txt'
+        code, text = run.pwsh(job, HERE / 'seen/seen.ps1', '-Bin', bins, '-Managed', t.managed, '-Stubs', stubs, '-Dll', tree / 'build/public/FactoryCompass.dll', '-Out', out)
+        tool = re.search(r'^TOOL (.+)$', text, re.M)
+        if code or not tool or not out.exists():
+            return False, tail(text)
+        run.seen, run.marks = Path(tool[1].strip()), dict(x.split('\t') for x in out.read_text('utf-8').splitlines())
+        return True, f'{len(run.marks)} 个方法'
+
     def planner(job):
         code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins)
         return code == 0, '' if code == 0 else tail(text)
@@ -468,11 +547,12 @@ def build(run, mode):
                 where = tree / f'test/{script}.ps1'  # up to 0.4.4 they lay there
             files = depends(where) if keep and where.is_file() else None
             key = files and Kept.key('check', script, args, files, t.key)
-            old = run.reuse(job, key)
+            old, _ = run.reuse_ran(job, key)
             if old:
                 return True, old['note']
-            code, text = run.pwsh(job, where, *[a.format(**at) for a in args])
-            if code == 0 and key:
+            code, text = run.pwsh(job, where, *[a.format(**at) for a in args], env=run.recorder(job) if keep else None)
+            key = run.ran(job, key) if code == 0 and keep else None
+            if key:
                 Kept.put(key, {'note': last(text)})
             return code == 0, last(text) if code == 0 else tail(text)
         return work
@@ -480,13 +560,13 @@ def build(run, mode):
     def draw(job, item, rate, env, folder):
         """Plan one order. Returns its numbers, or None and what went wrong."""
         files = depends(HERE / 'plan/plan.ps1')
-        key = files and Kept.key('plan', item, rate, env, files, digest([HERE / 'plan/Sheets.cs']), t.key)
-        old = run.reuse(job, key)
+        key = files and Kept.key('plan', item, rate, env, plan.RINGED, files, digest([HERE / 'plan/Sheets.cs']), t.key)
+        old, at = run.reuse_ran(job, key)
         if old:
-            Kept.files(key, folder)
+            Kept.files(at, folder)
             return old['plan'], ''
         code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
-                              '-Order', f'{item},{rate}', '-Out', folder, env={'FC_HELPERS': '1', **env})  # the other steps want their cores as well
+                              '-Order', f'{item},{rate}', '-Out', folder, env={'FC_HELPERS': '1', **run.recorder(job), **env})  # the other steps want their cores as well
         m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts (\S+) MW (\S+) s', text)
         if code or not m:
             return None, '没有排出图' if 'PLAN none' in text else tail(text)
@@ -494,7 +574,11 @@ def build(run, mode):
         inner = re.search(r'TOWERS \d+ slots with goods made here (\d+)', text)
         if env.get('FC_CLOSED') == '1' and (not inner or int(inner[1])):
             return None, f'塔里有半成品，占了 {inner[1] if inner else "?"} 格'
+        ringed = re.search(r'RINGED (\S+) (\S+)', text)
+        if ringed and any(float(x) > most for x, most in zip(ringed.groups(), plan.RINGED)):
+            return None, f'传送带围着大片空地：最大一块占 {ringed[1]}%，一共 {ringed[2]}%，上限 {plan.RINGED[0]}% 和 {plan.RINGED[1]}%'
         r = dict(zip(('sheets', 'cells', 'parts', 'mw', 'seconds'), map(float, m.groups())))
+        key = run.ran(job, key)
         if key:
             Kept.put(key, {'plan': r}, folder)
         return r, ''
@@ -515,12 +599,17 @@ def build(run, mode):
 
     def speed(job):
         """Seconds to the first sheet, with the computer to itself. A slower computer, or one that saves power, gets more time."""
+        files = depends(HERE / 'plan/plan.ps1')
+        key = files and Kept.key('speed', plan.SPEED, [o for o in plan.QUICK_ORDERS + plan.LONG_ORDERS if o['id'] in plan.SPEED], files, digest([HERE / 'plan/Sheets.cs']), t.key)
+        old, _ = run.reuse_ran(job, key)
+        if old:
+            return True, old['note']
         notes, late, worst = [], False, 1
         for name, most in plan.SPEED.items():
             o = next(x for x in plan.QUICK_ORDERS + plan.LONG_ORDERS if x['id'] == name)
             before, begun = lap(), len(text_of(run.dir / 'log' / (job.id + '.txt')))
             code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
-                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'speed' / name, env=o['env'])
+                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'speed' / name, env={**run.recorder(job), 'DOTNET_TieredCompilation': '1', **o['env']})
             m = re.search(r'first_s (\S+)', text[begun:])
             if code or not m:
                 return False, tail(text)
@@ -528,7 +617,11 @@ def build(run, mode):
             took, worst = float(m[1]) / slow, max(worst, slow)
             late |= took > most
             notes.append(f'{name} {took:.1f}/{most} 秒')
-        return not late, '，'.join(notes) + (f'（电脑慢 {worst:.1f} 倍，已折算）' if worst > 1.15 else '')
+        note = '，'.join(notes) + (f'（电脑慢 {worst:.1f} 倍，已折算）' if worst > 1.15 else '')
+        key = None if late else run.ran(job, key)
+        if key:
+            Kept.put(key, {'note': note})
+        return not late, note
 
     def one_rate(item, rate, env, sizes):
         def work(job):
@@ -627,13 +720,14 @@ def build(run, mode):
     add('source', '准备', '取代码', sources)
     add('engine', '准备', '模拟引擎', stand_in)
     add('plugin', '编译', '整个插件', plugin, ['source'], 2)
-    add('planner', '编译', '出图程序', planner, ['source'])
+    add('methods', '编译', '方法指纹', methods, ['plugin'])
+    add('planner', '编译', '出图程序', planner, ['source'], after=['methods'])
     add('simulator', '编译', '模拟程序', simulator, ['engine'])
     add('verdict', '检查', '产量判定', verdict, ['simulator'])
     for name, script, args in plan.QUICK:  # short, and some of them read the pages, so they always run
         add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['plugin'] if name == 'UpdateFile' else ['source'])
     for name, script, args in plan.LONG if mode == 'full' else []:
-        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], 2 if name == 'Parallel' else 1)
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], 2 if name == 'Parallel' else 1, after=['methods'])
     for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if mode == 'full' else []):
         o = run.orders[o['id']] = dict(o)
         title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '') + (f" · {o['note']}" if o['note'] else '')
@@ -656,7 +750,7 @@ def build(run, mode):
         if not run.ref:
             add('speed', '检查', plan.TITLES['speed'], speed, ['planner'], solo=True)
         for name, script, args in plan.ALONE:
-            add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], alone=True)
+            add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], alone=True, after=['methods'])
 
 
 def judge(r):
@@ -701,11 +795,11 @@ class Site:
     def __init__(self, tools):
         self.t, self.run, self.lock = tools, None, threading.Lock()
 
-    def start(self, mode, ref='', only=(), fresh=False):
+    def start(self, mode, ref='', only=(), fresh=False, first=False):
         with self.lock:
             if self.run and not self.run.finished:
                 raise RuntimeError('已经有一次测试在跑')
-            self.run = run = Run(self.t, mode, ref, only, fresh)
+            self.run = run = Run(self.t, mode, ref, only, fresh, first)
         def work():
             run.go()
             write_report(run)
@@ -817,7 +911,7 @@ def serve(site, port):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
                 if self.path == '/run':
-                    run = site.start('full' if body.get('mode') == 'full' else 'quick', str(body.get('ref') or ''), [str(x) for x in body.get('only') or ()], bool(body.get('fresh')))
+                    run = site.start('full' if body.get('mode') == 'full' else 'quick', str(body.get('ref') or ''), [str(x) for x in body.get('only') or ()], bool(body.get('fresh')), bool(body.get('first')))
                     return self.send({'run': run.id})
                 if self.path == '/stop':
                     if site.run and not site.run.finished:
@@ -850,9 +944,9 @@ class Shared:
         except (OSError, ValueError):
             return False
 
-    def start(self, mode, ref='', only=(), fresh=False):
+    def start(self, mode, ref='', only=(), fresh=False, first=False):
         try:
-            self.ask('/run', {'mode': mode, 'ref': ref, 'only': list(only), 'fresh': fresh})
+            self.ask('/run', {'mode': mode, 'ref': ref, 'only': list(only), 'fresh': fresh, 'first': first})
         except urllib.error.HTTPError as e:
             sys.exit(json.loads(e.read())['error'])
         self.mode, self.ref = mode, ref
@@ -921,6 +1015,7 @@ def main():
     a.add_argument('--ref', default='', help='测试某个提交或分支，而不是当前文件')
     a.add_argument('--only', default='', help='只跑这些步骤或订单，用逗号分开')
     a.add_argument('--fresh', action='store_true', help='全部重新跑，不沿用上次通过的结果')
+    a.add_argument('--first', action='store_true', help='有一项没过就停下')
     a.add_argument('--game', default=None, help='含有 DSPGAME_Data/Managed 的目录')
     a.add_argument('--port', type=int, default=8787)
     a.add_argument('--keep', action='store_true', help='跑完后网页继续开着')
@@ -953,7 +1048,7 @@ def main():
                 follow(seen)
             time.sleep(1)
     say(f'网页：{url}')
-    left = follow(site.start(o.mode, o.ref, [x for x in o.only.split(',') if x], o.fresh))
+    left = follow(site.start(o.mode, o.ref, [x for x in o.only.split(',') if x], o.fresh, o.first))
     while o.keep:
         time.sleep(3600)
     time.sleep(.5)

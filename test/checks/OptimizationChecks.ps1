@@ -26,6 +26,7 @@ try {
     [ChainTests]::FacilityChecks($fixtureFile,$ScaleBlueprints)
     [ChainTests]::CacheRuleChecks($fixtureFile)
     [ChainTests]::CacheChecks($fixtureFile)
+    [ChainTests]::CacheColdChecks($fixtureFile)
     [ChainTests]::OptimizationChecks($fixtureFile)
     [ChainTests]::ScaleChecks($fixtureFile,$ScaleBlueprints)
 } finally {

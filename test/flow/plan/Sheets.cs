@@ -97,7 +97,14 @@ public static partial class ChainTests {
             File.WriteAllText(path,text);
             SaveRows(path,text,s.Zone??Latitude.Zones(Latitude.Stock)[0]);
         }
+        // versions before 0.4.7 do not measure it
+        var ringed=typeof(AutoPlan).Assembly.GetType("FactoryCompass.Layout").GetMethod("RingedYards",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
         Console.WriteLine("SIZE "+string.Join(" ",pages.Select(b=>b.dragBoxSize_x+"x"+b.dragBoxSize_y).ToArray()));
+        // ground that belts and machines close in: the share of the largest piece and of all of it, on the worst sheet
+        if(ringed!=null){
+            var yards=pages.Select(b=>((int[])ringed.Invoke(null,new object[]{b,7})).Select(x=>100.0*x/(b.dragBoxSize_x*b.dragBoxSize_y)).ToArray()).ToArray();
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture,"RINGED {0:0.0} {1:0.0}",yards.Max(x=>x[0]),yards.Max(x=>x[1])));
+        }
         // how full every step runs, and what it makes with its spare machines
         if(Setting("FC_STEPS")=="1")foreach(var step in best.Equipment==null?new Need[0]:new SupplyChain(recipes,best.Equipment,i=>i,new Dictionary<int,int>{{id,1}},rate,task.Outside,new PlantBalance(),false).Steps.ToArray())
             Console.WriteLine("STEP "+step.Id+" recipe "+step.Recipe.Id+" rate "+step.Rate.ToString("0.#",CultureInfo.InvariantCulture)+" machines "+step.Machines.Count+" load "+step.Load.ToString("0.000",CultureInfo.InvariantCulture)+" on the sheet "+(best.Pick.Capacity.ContainsKey(step.Id)?best.Pick.Capacity[step.Id]/step.Capacity:0).ToString("0.000",CultureInfo.InvariantCulture)+" from "+string.Join("+",step.Recipe.In.Select(i=>i.ToString()).ToArray()));

@@ -49,6 +49,7 @@ LONG = [
     ('StarterShop', 'StarterShopChecks', F + ['-Blueprints', '{out}/starter']),
     ('Optimization-plans', 'OptimizationChecks', F + ['-Only', 'ChainTests.OptimizationChecks']),
     ('Optimization-pool', 'OptimizationChecks', F + ['-Only', 'ChainTests.CacheRuleChecks']),
+    ('Optimization-cold', 'OptimizationChecks', F + ['-Only', 'ChainTests.CacheColdChecks']),
     ('Optimization-scale', 'OptimizationChecks', F + ['-Only', 'ChainTests.ScaleChecks']),
     ('Parallel', 'ParallelChecks', F),
     ('Inlet', 'InletChecks', F),
@@ -82,8 +83,11 @@ LONG = [
 # measures times: runs beside the others first, and once more by itself when that failed
 ALONE = [('Optimization-cache', 'OptimizationChecks', F + ['-Only', 'ChainTests.CacheChecks'])]
 
-EARLY = {'SIM_CARRY': '25', 'SIM_SPEED': '8', 'SIM_STACK': '1'}
-LATE = {'FC_LATE': '1'}
+# FC_BAG: plan as the plugin does in a game, here with an empty bag. Without it the search goes other ways and draws a sheet that no player gets.
+EARLY = {'FC_BAG': '0', 'SIM_CARRY': '25', 'SIM_SPEED': '8', 'SIM_STACK': '1'}
+LATE = {'FC_BAG': '0', 'FC_LATE': '1'}
+# Most ground that belts and machines may close in, in percent of a sheet: the largest piece, and all pieces of 7 by 7 cells and more.
+RINGED = (7, 15)
 # the lowest and the highest grid row of a zone, 0.36 degrees each; around the equator they are -80 to 80
 ROWS = {1: {'FC_ZONE': '1', 'SIM_ROW': '81', 'SIM_ROWTOP': '130'}, 2: {'FC_ZONE': '2', 'SIM_ROW': '131', 'SIM_ROWTOP': '180'}}
 ZONES = {0: '0–29°', 1: '29–47°', 2: '47–65°'}
@@ -108,9 +112,10 @@ QUICK_ORDERS = [
     order('purple-120', 6004, 120, False),
     order('green-60', 6005, 60, False),
 ]
-# As the game plans for a player who has everything but the buildings of the Dark Fog: other machines, and with them another sheet.
+# A player who has everything but the buildings of the Dark Fog: other machines, and with them another sheet.
 GAME = {'FC_BAG': '99999', 'FC_LOCK': '2318+2319+2902'}
-RIVAL = {'FC_LOCK': '2318+2319+2902', 'FC_DOCK': '1', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}
+CLOSED = {'FC_DOCK': '1', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}
+RIVAL = {**CLOSED, 'FC_LOCK': '2318+2319+2902'}
 # `both`: also built from the last part to the first. The tower that stands first is served first, so one way may hide what the other shows.
 LONG_ORDERS = [
     order('white-60', 6006, 60, True, minutes=180, whole=True, both=True),  # every step just meets its rate, so a pause shows for hours
@@ -151,10 +156,14 @@ LONG_ORDERS = [
     order('purple-60-closed-star', 6004, 60, True, minutes=40, whole=True, note='两座星际塔共用翘曲器，半成品不进塔，水走传送带', more={'FC_DOCK': '2', 'FC_CLOSED': '1', 'FC_IN': '1000:1', 'SIM_GUEST': '1'}),
     order('yellow-1000-closed-belt', 6003, 1000, True, note='全部传送带', more={'FC_BELT': '1', 'FC_CLOSED': '1'}),
     # too long for one block of rows: cut into sections that hand on by belt
-    order('green-60-closed', 6005, 60, True, minutes=40, whole=True, both=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),
-    order('white-60-closed', 6006, 60, True, minutes=80, whole=True, both=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),
-    order('rocket-60-closed', 1503, 60, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),
-    order('miner-6-closed', 2316, 6, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=RIVAL),
+    order('green-60-closed', 6005, 60, True, minutes=40, whole=True, both=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=CLOSED),
+    order('white-60-closed', 6006, 60, True, minutes=80, whole=True, both=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=CLOSED),
+    order('white-60-closed-game', 6006, 60, True, minutes=60, whole=True, note='长线分段，半成品不进塔，没有黑雾建筑', more=RIVAL),
+    order('white-30-closed', 6006, 30, True, minutes=80, whole=True, note='长线分段，半成品不进塔', more=CLOSED),
+    order('green-60-closed-z1', 6005, 60, True, 1, 100, minutes=60, whole=True, note='长线分段，半成品不进塔', more=CLOSED),
+    order('green-60-closed-early', 6005, 60, False, minutes=60, whole=True, note='长线分段，半成品不进塔，紫糖科技', more={**CLOSED, 'FC_TECH': '4'}),
+    order('rocket-60-closed', 1503, 60, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=CLOSED),
+    order('miner-6-closed', 2316, 6, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=CLOSED),
     # the recommended first goals, with no more technology than their matrix takes
     order('start-blue', 6001, 60, False, note='开局科技', more={'FC_TECH': '0'}),
     order('start-red', 6002, 60, False, note='蓝糖科技', more={'FC_TECH': '1'}),
@@ -189,7 +198,7 @@ TITLES = {
     'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'OddTech': '跳着点科技，非默认偏好', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
     'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget': '双产物',
     'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
-    'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'Optimization-pool': '缓存规则', 'EarlySupply': '前期供料', 'EarlySupply-sheets': '前期大图', 'EarlySupply-levels': '手选等级', 'ModuleSupply': '物流塔供料',
+    'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'Optimization-pool': '缓存规则', 'Optimization-cold': '缓存与重新搜索一致', 'EarlySupply': '前期供料', 'EarlySupply-sheets': '前期大图', 'EarlySupply-levels': '手选等级', 'ModuleSupply': '物流塔供料',
     'StarterShop': '前期超市', 'Parallel': '并行出图', 'Inlet': '指定入口', 'Inlet-tower': '指定物流塔的大图', 'Inlet-mixed': '混接的大图', 'Inlet-tower-z1': '指定物流塔的高纬大图', 'Inlet-mixed-z1': '混接的高纬大图', 'ShopCombination': '超市组合', 'SharedFeed': '共用进料', 'Topology': '连线',
     'Steel': '钢材', 'ShopPort': '超市入口', 'Matrix': '矩阵', 'ShopEquipment': '超市设备', 'StarterMatrix': '前期矩阵',
     'SorterCapacity-Offline': '分拣器运力 1', 'SorterCapacity-InGame': '分拣器运力 2', 'SorterCapacity-regular-Offline': '分拣器运力 3', 'SorterCapacity-regular-InGame': '分拣器运力 4',

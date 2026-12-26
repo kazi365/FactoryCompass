@@ -225,7 +225,11 @@ public static partial class ChainTests {
             Outside=new HashSet<int>{1120,1121,1208},ItemIds=items,Technology="1001=1+"};
     }
 
-    public static void CacheChecks(string file){
+    public static void CacheChecks(string file){CacheRun(file,false);}
+    // Every weight setting searched again from nothing. Takes as long as all
+    // the rest, so it can run beside it.
+    public static void CacheColdChecks(string file){CacheRun(file,true);}
+    static void CacheRun(string file,bool fromNothing){
         Stock basic;
         var p=Vanilla(file,out basic);p.Preference=RoutePreference.Standard;
         int[] items=File.ReadLines(file).Where(x=>x.StartsWith("I|")).Select(x=>int.Parse(x.Split('|')[1])).OrderBy(i=>i).ToArray();
@@ -248,7 +252,7 @@ public static partial class ChainTests {
         int buildHits=0;
         // Interleave all six weight settings. Time construction, exact input
         // signature, LRU lookup, ranking and publication on the frozen model.
-        for(int pass=0;pass<22;pass++)for(int i=0;i<profiles.Length;i++){
+        for(int pass=0;pass<(fromNothing?1:22);pass++)for(int i=0;i<profiles.Length;i++){
             var model=setup(profiles[i]);
             model.Outside=new HashSet<int>{1208,1121,1120};
             clock.Restart();
@@ -267,8 +271,7 @@ public static partial class ChainTests {
                 buildHits++;
             }
         }
-        Console.WriteLine("CACHE interleaved Construction hits={0}/{1}",buildHits,21*profiles.Length);
-        for(int i=0;i<profiles.Length;i++){
+        if(fromNothing)for(int i=0;i<profiles.Length;i++){
             var cold=new RecipeSearch(setup(profiles[i]),local,inside);
             AutoPlan.Result independent=null;
             cold.Run(()=>false,(m,r)=>independent=r);
@@ -276,6 +279,10 @@ public static partial class ChainTests {
             A(independent!=null&&AutoPlan.Verified(independent.Pick)&&!ReferenceEquals(q,independent.Pick)&&
                 q.Metrics.Equals(independent.Pick.Metrics)&&PagePayload(q)==PagePayload(independent.Pick),"independent "+names[i]);
             Eq(q.Trial.Fulfilment,independent.Pick.Trial.Fulfilment);
+        }
+        if(fromNothing){Console.WriteLine("PASS {0} searches from nothing agree with the pool",profiles.Length);return;}
+        Console.WriteLine("CACHE interleaved Construction hits={0}/{1}",buildHits,21*profiles.Length);
+        for(int i=0;i<profiles.Length;i++){
             times[i].Sort();
             Console.WriteLine("CACHE {0} hits=21/21 median={1:F4} p95={2:F4} max={3:F4} ms",names[i],times[i][10],times[i][19],times[i][20]);
             A(times[i][19]<5,"slow cached weight switch "+names[i]);
