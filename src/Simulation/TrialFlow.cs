@@ -267,13 +267,13 @@ namespace FactoryCompass
         // Reuse the same finite inlet in planning, the inspector and after
         // equipment changes. A full-feed retry must not hide a failed target.
         internal FlowResult ForecastLine(SupplyChain plan,Stock stock,Func<bool> cancel=null,
-            bool inspect=false,bool rejectBlocked=false){
+            bool inspect=false,bool rejectBlocked=false,int duration=0){
             Need steel;
             if(plan!=null&&Single&&!IntegratedMall&&!SpecialLine&&stock.Spray==0&&stock.Dock==0&&
                 plan.Nodes.TryGetValue(GameIds.Steel,out steel)&&steel.IsFinal&&
                 NetInlets.Count==1&&NetInlets.ContainsKey(GameIds.IronOre))
                 return ForecastSupply(plan,stock,NetInlets,cancel);
-            var reference=Forecast(plan,stock,cancel,inspect,0,rejectBlocked);
+            var reference=Forecast(plan,stock,cancel,inspect,duration,rejectBlocked);
             // A priority merge can fill with outside makeup before the other
             // ingredients arrive. Then the co-product has nowhere to go and
             // its producer cannot make the missing ingredient. Full belts alone
@@ -647,6 +647,15 @@ namespace FactoryCompass
                         outs[0].Room=Math.Max(outs[0].Room,outs[0].Rate);
                         changed=true;
                     }
+                }
+                // CargoTraffic takes from the rear of the inlet and fills the
+                // outlet, whatever else happens, until 10000 are in the tank.
+                foreach (var tank in parts.Where(x => x.itemId == GameIds.StorageTank))
+                {
+                    var from = lines[inPorts[tank].Single().index]; var to = lines[outPorts[tank].Single().index];
+                    var held = add(0, 10000, 1e6);
+                    links.Add(new FeedLink { From = from, To = held, Speed = from.Rate, Rank = 7999 });
+                    links.Add(new FeedLink { From = held, To = to, Speed = to.Rate, Rank = 8000 });
                 }
                 foreach (var device in devices)
                 {

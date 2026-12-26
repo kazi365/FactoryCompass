@@ -20,6 +20,9 @@ namespace FactoryCompass {
         }
         bool Repeats {get{var s=root.Stock;return s.Closed&&s.Factory&&s.Single&&!s.IntegratedMall&&!s.Fractionate&&s.LoopRecipe==0;}}
 
+        // Cells of machines and their belts. White matrix at 60 per minute
+        // needs 10 thousand, purple at 1000 needs 30 thousand.
+        const double WideLine=20000;
         void RunClosed(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             Copy best=null;string problem="";
             bool settled=false,held=false;
@@ -35,7 +38,10 @@ namespace FactoryCompass {
             if(settled||stop())return;
             // The shortest line decides whether the order can be done at all.
             Copy least=null,open=null;
-            if(best==null)best=Sections(1,stop);
+            // Many rows of the same machines gain nothing from sections, and
+            // drawing them takes longest. Such an order tries copies first.
+            bool wide=best==null&&ChainSheets.LineSize(root,new Dictionary<int,double>()).Area>WideLine;
+            if(best==null&&!wide)best=Sections(1,stop);
             if(stop())return;
             if(best==null){
                 int cut=LongestBranch();
@@ -46,7 +52,7 @@ namespace FactoryCompass {
                 open=Stages(stop);
                 if(stop())return;
                 if(least==null&&open!=null){publish(open.Model,open.Result);return;}
-                for(int k=0;least==null&&best==null&&k<3;k++){best=Sections(CopySteps[k],stop);if(stop())return;}
+                for(int k=wide?-1:0;least==null&&best==null&&k<3;k++){best=Sections(k<0?1:CopySteps[k],stop);if(stop())return;}
                 least=least??best;
                 if(least==null){publish(root,new AutoPlan.Result{Complete=true,Problem=Oversized(problem,cut)});return;}
             }

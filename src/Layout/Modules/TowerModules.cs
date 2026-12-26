@@ -899,7 +899,7 @@ namespace FactoryCompass {
         // or an output sorter, and must end at a consumer or a supply port.
         internal static void ValidateModule(BlueprintData bp,InletPolicy inlets=null){
             var a=bp.buildings;
-            var belts=a.Where(b=>Stock.Belts.Contains(b.itemId)||b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler).ToList();
+            var belts=a.Where(b=>Stock.Belts.Contains(b.itemId)||b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler||b.itemId==GameIds.StorageTank).ToList();
             var edges=belts.ToDictionary(b=>b,b=>new List<BlueprintBuilding>());
             var ins=belts.ToDictionary(b=>b,b=>0);
             var goods=belts.ToDictionary(b=>b,b=>new HashSet<int>());

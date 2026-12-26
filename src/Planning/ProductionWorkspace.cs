@@ -15,6 +15,13 @@ namespace FactoryCompass {
         internal int Shelf;
         // Session-only overrides restored from a legacy single-line blueprint.
         internal Dictionary<int,int> MachinePins=new Dictionary<int,int>();
+        // How the line gets its materials, kept with the saved list.
+        internal Dictionary<int,int> Ports=new Dictionary<int,int>();
+        internal int Metres=NearMetres;
+        internal bool Sender,Closed;
+        internal const int NearMetres=30;
+        internal bool Supplied {get{return !Inventory&&(Ports.Count>0||Metres!=NearMetres||Sender||Closed);}}
+        internal void ClearPorts(){Ports=new Dictionary<int,int>();Metres=NearMetres;Sender=false;}
         internal ProductionTarget(int key,int item,int stack){
             Key=key;Item=item;Shelf=stack;
         }
@@ -34,9 +41,10 @@ namespace FactoryCompass {
     }
 
     internal sealed class ProductionWorkspace {
-        // A chosen latitude needs one more number. Without it the file stays
-        // readable for older versions.
-        const int Format=2,PlacedFormat=3,RangedFormat=4,MaxRows=4096;
+        // A chosen latitude needs one more number, and supply chosen for a
+        // single line a few more. Without them the file stays readable for
+        // older versions.
+        const int Format=2,PlacedFormat=3,RangedFormat=4,SuppliedFormat=5,MaxRows=4096,MaxPorts=256;
         internal readonly HashSet<int> MissingRecipes=new HashSet<int>();
         internal readonly List<ProductionTarget> Targets=new List<ProductionTarget>();
         internal readonly Dictionary<int,int> Machines=new Dictionary<int,int>();
@@ -141,19 +149,23 @@ namespace FactoryCompass {
         }
         internal void Save(string path){
             Directory.CreateDirectory(Path.GetDirectoryName(path));
+            bool supplied=Targets.Any(t=>t.Supplied);
             string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
                 using(var w=new BinaryWriter(File.Create(temp))){
-                    w.Write(0x574346);w.Write(Site>9?RangedFormat:Site>0?PlacedFormat:Format);
+                    w.Write(0x574346);w.Write(supplied?SuppliedFormat:Site>9?RangedFormat:Site>0?PlacedFormat:Format);
                     w.Write((int)Feed);w.Write(Wide);w.Write(Belt);w.Write(Arm);
                     w.Write(Spray);w.Write(Grade);w.Write(Coat);
-                    if(Site>0)w.Write(Site);
+                    if(Site>0||supplied)w.Write(Site);
                     w.Write(Machines.Count);
                     foreach(var p in Machines.OrderBy(x=>x.Key)){w.Write(p.Key);w.Write(p.Value);}
                     w.Write(Targets.Count);w.Write(Targets.IndexOf(Selected));
                     foreach(var t in Targets){
                         w.Write(t.Item);w.Write(t.Inventory);w.Write(t.Shelf);
                         w.Write(t.Seconds);w.Write(t.Rate);
+                        if(!supplied)continue;
+                        w.Write(t.Closed);w.Write(t.Metres);w.Write(t.Sender);w.Write(t.Ports.Count);
+                        foreach(var p in t.Ports.OrderBy(x=>x.Key)){w.Write(p.Key);w.Write(p.Value);}
                     }
                 }
                 if(File.Exists(path))File.Replace(temp,path,null);
@@ -164,13 +176,14 @@ namespace FactoryCompass {
             using(var r=new BinaryReader(File.OpenRead(path))){
                 Require(r.BaseStream.Length<=1048576&&r.ReadInt32()==0x574346);
                 int version=r.ReadInt32();
-                Require(version==1||version==Format||version==PlacedFormat||version==RangedFormat);
+                Require(version==1||version==Format||version==PlacedFormat||version==RangedFormat||version==SuppliedFormat);
                 var state=new ProductionWorkspace{Feed=(SupplyPreset)r.ReadInt32(),Wide=r.ReadBoolean(),
                     Belt=r.ReadInt32(),Arm=r.ReadInt32(),Spray=r.ReadInt32(),Grade=r.ReadInt32(),Coat=r.ReadBoolean()};
                 Require(Enum.IsDefined(typeof(SupplyPreset),state.Feed)&&state.Belt>=0&&state.Belt<=3&&
                     state.Arm>=0&&state.Arm<=4&&state.Spray>=0&&state.Spray<=2&&state.Grade>=1&&state.Grade<=3);
                 if(version==PlacedFormat)Require((state.Site=r.ReadInt32())>0&&state.Site<=9);
                 if(version==RangedFormat)Require((state.Site=r.ReadInt32())==Anywhere||SiteRange.Is(state.Site));
+                if(version==SuppliedFormat)Require((state.Site=r.ReadInt32())>=0&&state.Site<=9||state.Site==Anywhere||SiteRange.Is(state.Site));
                 int count=r.ReadInt32();Require(count>=0&&count<=4);
                 for(int i=0;i<count;i++){
                     int kind=r.ReadInt32(),machine=r.ReadInt32();
@@ -185,10 +198,23 @@ namespace FactoryCompass {
                     int id=r.ReadInt32();bool inventory=r.ReadBoolean();int amount=r.ReadInt32();
                     bool seconds=r.ReadBoolean();string rate=r.ReadString();
                     Require(id>0&&items.Add(2L*id+(version!=1&&inventory?1L:0L))&&amount>0&&rate.Length<=60);
+                    bool closed=false,sender=false;int metres=ProductionTarget.NearMetres;
+                    var ports=new Dictionary<int,int>();
+                    if(version==SuppliedFormat){
+                        closed=r.ReadBoolean();metres=r.ReadInt32();sender=r.ReadBoolean();
+                        int several=r.ReadInt32();
+                        Require(metres>0&&metres<=650&&several>=0&&several<=MaxPorts);
+                        for(int k=0;k<several;k++){
+                            int material=r.ReadInt32(),kind=r.ReadInt32();
+                            Require(material>0&&kind>0&&kind<=InletPolicy.MostKinds&&!ports.ContainsKey(material));
+                            ports.Add(material,kind);
+                        }
+                    }
                     int step=stack(id);
                     if(step<=0){state.MissingRecipes.Add(id);continue;}
                     var t=state.Add(id,step,inventory);
                     t.SetShelf(amount,step);t.Seconds=seconds;t.Rate=rate;
+                    t.Closed=closed;t.Metres=metres;t.Sender=sender;t.Ports=ports;
                     if(i==index)selected=t;
                 }
                 Require(r.BaseStream.Position==r.BaseStream.Length);

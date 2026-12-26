@@ -103,7 +103,7 @@ namespace FactoryCompass {
                     .Concat(p.Machines.Values.SelectMany(x=>x).Select(m=>m.Id))
                     .Concat(Stock.Pools.SelectMany(x=>x)).Concat(Stock.Arms).Concat(Stock.Belts)
                     .Concat(new[]{GameIds.PLS,GameIds.ILS,GameIds.Dispenser,GameIds.LogisticsBot,
-                        GameIds.TeslaTower,GameIds.SatelliteSubstation,GameIds.Piler,GameIds.Splitter,
+                        GameIds.TeslaTower,GameIds.SatelliteSubstation,GameIds.Piler,GameIds.Splitter,GameIds.StorageTank,
                         GameIds.SprayCoater,GameIds.SmallStorage,GameIds.Fractionator,GameIds.Proliferator(s.Grade)})
                     .Distinct().OrderBy(i=>i).ToArray();
                 w.Write(ids.Length);

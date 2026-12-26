@@ -206,7 +206,7 @@ namespace FactoryCompass {
             float thickness=Mathf.Clamp(Scale*.52f,1,9);
             var p=At(b.localOffset_x,b.localOffset_y);var next=b.outputObj;
             var c=BeltTone(b);
-            if(b.inputObj!=null&&(Layout.Tower(b.inputObj.itemId)||b.inputObj.itemId==GameIds.Splitter||b.inputObj.itemId==GameIds.Piler))
+            if(b.inputObj!=null&&(Layout.Tower(b.inputObj.itemId)||b.inputObj.itemId==GameIds.Splitter||b.inputObj.itemId==GameIds.Piler||b.inputObj.itemId==GameIds.StorageTank))
                 Line(vh,At(b.inputObj.localOffset_x,b.inputObj.localOffset_y),p,thickness,c);
             if(next!=null){
                 while(passed!=null&&passed[next.index]&&next.outputObj!=null)next=next.outputObj;
@@ -229,6 +229,7 @@ namespace FactoryCompass {
                 if(bw>4)Block(vh,p+Vector2.up*t*.85f,t*1.6f,t*.16f,edge);
             }else if(b.itemId==GameIds.SmallStorage&&b.localOffset_z<1)Pad(vh,p,t*2.25f,t*2.12f,Mathf.Clamp(t*.1f,.65f,1.5f),Lit?lane:slot,Lit?baseFill:new Color(.14f,.25f,.37f));
             else if(b.itemId==GameIds.SprayCoater)Pad(vh,p,Mathf.Max(3,t*1.4f),Mathf.Max(2,t*.92f),1,new Color(1,.63f,.9f),new Color(.65f,.16f,.51f));
+            else if(b.itemId==GameIds.StorageTank)Pad(vh,p,t*3.4f,t*3.4f,Mathf.Clamp(t*.1f,.65f,1.5f),Lit?lane:slot,Lit?baseFill:new Color(.14f,.25f,.37f));
             else if(b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler)Pad(vh,p,Mathf.Max(3,t*1.65f),Mathf.Max(3,t*1.65f),1.1f,
                 b.itemId==GameIds.Splitter?new Color(.44f,.91f,1f):new Color(.94f,.63f,1f),new Color(.11f,.22f,.32f));
             else if(Layout.Tower(b.itemId))Pad(vh,p,t*4,t*4,Lit?2.2f:1.5f,Lit?lane:slot,baseFill);
@@ -379,6 +380,7 @@ namespace FactoryCompass {
                 else if(!small&&b.itemId==GameIds.SatelliteSubstation&&scale>=8){item=GameIds.SatelliteSubstation;size=2.85f*scale;}
                 else if(!small&&b.itemId==GameIds.TeslaTower&&scale>=11){item=GameIds.TeslaTower;size=.96f*scale;}
                 else if(b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler){item=b.itemId;size=scale*1.48f;}
+                else if(!small&&b.itemId==GameIds.StorageTank){item=b.itemId;size=scale*2.6f;}
                 else if(Layout.Tower(b.itemId)){item=b.itemId;size=scale*3.75f;}
                 else if(b.itemId==GameIds.AnalysisBase){item=GameIds.AnalysisBase;size=scale*3.5f;}
                 else if(!small&&b.itemId==GameIds.Dispenser){item=GameIds.Dispenser;size=2*scale;}

@@ -64,7 +64,25 @@ namespace FactoryCompass
                 fixedCell[cell] = true;
                 if (up) fixedCell[cell + layer] = true;
             }
+            // Of two ways of the same length take the one beside the machines.
+            // The other one runs along the rim and rings the bare ground at
+            // the end of a short row.
+            internal bool Hug;
+            const int Beside=3;
+            void PriceOpenGround()
+            {
+                var near = new int[layer];
+                for (int y=0;y<height;y++) for (int x=0;x<width;x++)
+                {
+                    int cell = At(x,y);
+                    if (!fixedCell[cell]) continue;
+                    for (int v=Math.Max(0,y-Beside);v<=Math.Min(height-1,y+Beside);v++)
+                        for (int u=Math.Max(0,x-Beside);u<=Math.Min(width-1,x+Beside);u++) near[At(u,v)] = 1;
+                }
+                for (int p=0;p<fee.Length;p++) if (near[p%layer]==0) fee[p] = 1;
+            }
             internal void Roof(int cell) { fixedCell[cell + layer] = true; }
+            internal bool Taken(int cell, bool up) { return fixedCell[up ? cell + layer : cell]; }
 
             // 0 denotes any reachable outer port. Search outwards for both
             // directions, preserving the direction of the complete belt.
@@ -272,6 +290,7 @@ namespace FactoryCompass
                 if(n>2*layer)Array.Copy(fixedCell,layer,fixedCell,2*layer,layer);
                 used = new int[n]; fee = new int[n]; visits = new Visit[n];
                 queue = new Item[Math.Min(n,256)];
+                if (Hug) PriceOpenGround();
                 var order = links.OrderBy(g => g.Target == 0 ? Edge(g.Source) : Estimate(g.Source,g.Target)).ToArray();
                 int rise=joined?6:12;
                 for (int pass = 0; pass < (joined?58:18); ++pass)

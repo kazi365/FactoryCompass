@@ -18,37 +18,42 @@ namespace FactoryCompass {
             public int Y{get{return (int)Tail.localOffset_y;}}
         }
         readonly List<ExitLane> products=new List<ExitLane>();
-        const int Splitter=GameIds.Splitter,Piler=GameIds.Piler;
-        static bool Junction(int id){return id==Splitter||id==Piler;}
+        const int Splitter=GameIds.Splitter,Piler=GameIds.Piler,Tank=GameIds.StorageTank;
+        static bool Junction(int id){return id==Splitter||id==Piler||id==Tank;}
+        // Where a belt ends at the device, and its first cell outside, in cells
+        // from the middle. The ports of a tank are 1.4 m out, on a body of 4.5 m.
+        static float PortReach(int id){return id==Tank?1.114f:.199f;}
+        static int PortCell(int id){return id==Tank?2:1;}
         static readonly int[] AxisX={0,1,0,-1},AxisY={1,0,-1,0};
         // Normal flat splitter (N,E,S,W). Piler faces east, with its low input to the west.
         // The belt owns the connection. Its short port segment is distinct from the first grid cell.
         BlueprintBuilding Port(BlueprintBuilding node,int direction,BlueprintBuilding last=null,int level=0){
             int dx=AxisX[direction],dy=AxisY[direction];
-            int x=(int)node.localOffset_x,y=(int)node.localOffset_y;
-            int slot=node.itemId==Piler?(last==null?0:1):0;
+            int x=(int)node.localOffset_x,y=(int)node.localOffset_y,cell=PortCell(node.itemId);
+            float reach=PortReach(node.itemId);
+            int slot=node.itemId==Piler?(last==null?0:1):node.itemId==Tank?direction:0;
             if(node.itemId==Splitter){
                 while(slot<4&&(PortFace(node,slot)!=direction||PortLevel(node,slot)!=level))slot++;
                 if(slot==4)throw new InvalidDataException("分流器没有对应方向或高度的端口");
             }
             float yaw=((direction+(last==null?0:2))%4)*90;
-            var stub=Piece(s.Take(Stock.Belts),x+dx*.199f,y+dy*.199f,yaw,level);
+            var stub=Piece(s.Take(Stock.Belts),x+dx*reach,y+dy*reach,yaw,level);
             stub.inputToSlot=1;
             if(last!=null){
-                if(last.outputObj!=null||last.localOffset_x!=x+dx||last.localOffset_y!=y+dy||last.localOffset_z!=level)throw new InvalidDataException("进带端口不匹配");
+                if(last.outputObj!=null||last.localOffset_x!=x+dx*cell||last.localOffset_y!=y+dy*cell||last.localOffset_z!=level)throw new InvalidDataException("进带端口不匹配");
                 last.yaw=last.yaw2=yaw;last.outputObj=stub;last.outputToSlot=1;last.tempOutputObjIdx=stub.index;
                 stub.outputObj=node;stub.outputToSlot=slot;stub.tempOutputObjIdx=node.index;
                 return stub;
             }
             stub.inputObj=node;stub.inputFromSlot=slot;stub.tempInputObjIdx=node.index;
-            var first=FeedCell(null,x+dx,y+dy,level);
+            var first=FeedCell(null,x+dx*cell,y+dy*cell,level);
             first.yaw=first.yaw2=yaw;stub.outputObj=first;stub.outputToSlot=1;stub.tempOutputObjIdx=first.index;
             return first;
         }
         BlueprintBuilding JunctionAt(int id,int x,int y){
             var unit=Piece(s.Take(new[]{id}),x,y,id==Piler?90:0);
             if(id==Splitter){unit.modelIndex=FlatSplit;unit.parameters=new int[6];one.Splitters++;}
-            else one.Pilers++;
+            else if(id==Piler)one.Pilers++;
             return unit;
         }
         void SendOut(BlueprintBuilding last,int id,double rate){
@@ -150,8 +155,8 @@ namespace FactoryCompass {
                 int dir=PortFace(m,slot);
                 if(!Stock.Belts.Contains(b.itemId)||slot<0||slot>3||!ports[m.index].Add(slot)||
                     Math.Abs(b.localOffset_z-m.localOffset_z-PortLevel(m,slot))>.001f||
-                    Math.Abs(b.localOffset_x-m.localOffset_x-.199f*AxisX[dir])>.04f||
-                    Math.Abs(b.localOffset_y-m.localOffset_y-.199f*AxisY[dir])>.04f||
+                    Math.Abs(b.localOffset_x-m.localOffset_x-PortReach(m.itemId)*AxisX[dir])>.04f||
+                    Math.Abs(b.localOffset_y-m.localOffset_y-PortReach(m.itemId)*AxisY[dir])>.04f||
                     m.itemId==Piler&&slot!=(input?1:0))throw new InvalidDataException("集装机或分流器端口冲突");
                 if(input)ins.Add(m.index);else outs.Add(m.index);
             }
@@ -159,7 +164,7 @@ namespace FactoryCompass {
             // unused. A through belt one half-level away still clips it.
             var clearance=new Dictionary<int,int>();
             foreach(var m in machines.Values){
-                if(ports[m.index].Count!=(m.itemId==Piler?2:3)||!ins.Contains(m.index)||!outs.Contains(m.index))
+                if(ports[m.index].Count!=(m.itemId==Splitter?3:2)||!ins.Contains(m.index)||!outs.Contains(m.index))
                     throw new InvalidDataException("集装机或分流器缺少进出带");
                 if(m.itemId!=Splitter)continue;
                 for(int slot=0;slot<4;slot++){

@@ -508,7 +508,19 @@ namespace FactoryCompass
                 {
                     double one = UnitCapacity(plan, stage, stage.Machines[0]), total = lines.Sum(p => p.Rate), so = 0;
                     var need = lines.Select(p => (int)Math.Ceiling(p.Rate / one - 1e-7)).ToArray();
-                    for (int i = 0; i < last.Length; i++)
+                    // In a section every lane feeds its own customers. One that
+                    // just meets its rate starves the last of them while the
+                    // first one takes more, whatever the lanes beside it make.
+                    // So there each lane gets the whole reserve, and what is
+                    // left goes, one by one, to the lane with the least room.
+                    if (s.ExitLanes != null)
+                    {
+                        for (int spare = stage.InstalledMinimum - need.Sum(); spare > 0; spare--)
+                            need[Enumerable.Range(0, need.Length).OrderBy(i => need[i] / lines[i].Rate).First()]++;
+                        for (int i = 0, all = 0; i < last.Length; i++)
+                            last[i] = all += Math.Max(need[i], (int)Math.Ceiling(lines[i].Rate * stage.Reserve / stage.Rate / one - 1e-7));
+                    }
+                    else for (int i = 0; i < last.Length; i++)
                     {
                         so += lines[i].Rate;
                         last[i] = Math.Min((int)Math.Round(stage.InstalledMinimum * so / total), stage.InstalledMinimum - need.Skip(i + 1).Sum());
@@ -577,8 +589,35 @@ namespace FactoryCompass
             var sources = paths.Where(p => p.Byproduct && p.Id == n.Id).ToArray();
             double supply = sources.Sum(p => p.Rate);
             var sink = inputs.OrderByDescending(p => p.Rate).FirstOrDefault();
+            if (sink != null && (supply > bandwidth + 1e-7 || sink.Rate + 1e-7 < n.Reused) && ShareReuse(n,inputs,sources))
+                return;
             if (sink == null || supply > bandwidth + 1e-7 || sink.Rate + 1e-7 < n.Reused)
                 throw new InvalidOperationException(s.Name(n.Id) + " 回用跨多条满带，请升级传送带或外接精炼品");
+            JoinReuse(sink,sources,inputs);
+            one.Reuse[n.Id] = n.Reused;
+        }
+
+        // No belt takes all of a by-product. Give each group of its makers to
+        // a belt that uses more than the group makes.
+        bool ShareReuse(Need n,List<Circuit> inputs,Circuit[] sources)
+        {
+            var room = inputs.ToDictionary(p => p, p => Math.Min(p.Rate,bandwidth));
+            var groups = inputs.ToDictionary(p => p, p => new List<Circuit>());
+            foreach (var source in sources.OrderByDescending(p => p.Rate))
+            {
+                var sink = inputs.OrderByDescending(p => room[p]).First();
+                if (room[sink] <= source.Rate + 1e-7) return false;
+                room[sink] -= source.Rate;
+                groups[sink].Add(source);
+            }
+            foreach (var group in groups.Where(g => g.Value.Count > 0)) JoinReuse(group.Key,group.Value,inputs);
+            one.Reuse[n.Id] = n.Reused;
+            return true;
+        }
+
+        void JoinReuse(Circuit sink,IList<Circuit> sources,List<Circuit> inputs)
+        {
+            double supply = sources.Sum(p => p.Rate);
             inputs.Remove(sink);
             foreach (var source in sources)
             {
@@ -599,7 +638,6 @@ namespace FactoryCompass
             }
 
             paths.Add(sink);
-            one.Reuse[n.Id] = n.Reused;
         }
 
         void Arrange()

@@ -198,6 +198,12 @@ namespace FactoryCompass {
         // first hours. One more machine settles that. Only ores behind many
         // goods need it: a short line is full before it matters.
         const int SharedBy=9,LongRow=6;
+        // While a line fills, the shared stages also make what the stores below
+        // them take. With a tenth to spare white matrix at 60/min made 52 for
+        // more than an hour when the towers were built in the other order. With
+        // a fifth it is steady after a quarter of an hour, on no more ground.
+        // Three tenths made small orders a third larger.
+        const double MostReserve=1.20;
         // The same race runs for every item with several consumers. One whose
         // machines are rounded up runs flat out until its own store is full and
         // takes the share of the others: white matrix at 60/min stood still for
@@ -228,7 +234,7 @@ namespace FactoryCompass {
             // sheet, so the reserve stays where it was measured.
             bool low=stock.Zone==null || stock.Zone.Middle;
             if(low && !heavy && above.Values.Any(g=>g.Count>=SharedBy)){
-                var sized=SizeStationModules();
+                var sized=SizeStationModules(null,MostReserve);
                 var uses=Steps.SelectMany(n=>n.Recipe.In.Distinct()).ToLookup(id=>id);
                 var scarce=new HashSet<int>();
                 if(sized!=null)foreach(var n in Steps){

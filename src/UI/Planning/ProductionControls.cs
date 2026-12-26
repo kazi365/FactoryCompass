@@ -146,6 +146,7 @@ namespace FactoryCompass {
                     (Target.Inventory?"仅按产量":"仅按库存"):"";
                 entries.Add(new MenuEntry(FeedName(option),reason!=""?null:(Action)delegate{
                     ResetInlets();lineUi.DockSide=0;
+                    foreach(var row in workspace.Targets)row.ClearPorts();
                     workspace.Feed=option;SettingsChanged();
                 },workspace.Feed==option,i>=3&&i<=5?ShopDevice(i):0,reason));
             }

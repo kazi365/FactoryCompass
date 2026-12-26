@@ -171,6 +171,7 @@ namespace FactoryCompass {
             Size(new[]{new[]{.008,-.3,1.753,3.6,-.55,10.35}},GameIds.Refinery);
             Size(new[]{new[]{-.7,-.056,5.15,2.96,1.37,13.03},new[]{-.4,0,4.8,2.78,0,2}},GameIds.ParticleCollider);
             Size(2.25,2.25,0,9,GameIds.Fractionator);
+            Size(new[]{new[]{0,0,2.25,2.25,0,1.4},new[]{0,0,2.25,1.5,0,3.94}},GameIds.StorageTank);
             Size(2.8,2.8,.1,3.9,GameIds.MatrixLab,GameIds.SelfEvolutionLab);
             Size(new[]{new[]{0,0,4,2.75,0,26},new[]{0,0,2.75,4,0,26}},GameIds.PLS,GameIds.ILS);
             Size(1.5,1.5,.1,2.5,GameIds.SmallStorage);

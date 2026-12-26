@@ -9,6 +9,8 @@ function Invoke-ShopFixture([string]$name,[string]$body){
     $file=$base+'.cs'
     $target=$base+'.exe'
     try {
+        # The saved list only asks how many ways in there are.
+        $body+="`nnamespace FactoryCompass { internal static class InletPolicy { internal const int MostKinds=5; } }"
         Set-Content -LiteralPath $file -Value $body -Encoding utf8
         $spec=Join-Path $src 'Core\PlanSpec.cs'
         $workspace=Join-Path $src 'Planning\ProductionWorkspace.cs'

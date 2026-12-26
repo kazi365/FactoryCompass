@@ -160,6 +160,8 @@ namespace FactoryCompass
             readonly int[,] owner;
             readonly int low, left;
             internal readonly bool[] Fixed;
+            // The first ones are whole blocks. They keep an aisle between them.
+            internal int Bodies;
             internal TrackSpace(int count,int min,int max,int lo,int hi)
             {
                 low=min; left=lo;
@@ -223,7 +225,8 @@ namespace FactoryCompass
                     {
                         int i=owner[x,y]-1;
                         if(i<0)continue;
-                        if(prev>=0 && prev!=i && collapse[i]!=prev)Limit(prev,i,x-at-1);
+                        if(prev>=0 && prev!=i && collapse[i]!=prev)
+                            Limit(prev,i,Math.Max(0,x-at-(prev<Bodies && i<Bodies?2:1)));
                         prev=i; at=x;
                     }
                 }

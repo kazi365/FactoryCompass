@@ -16,6 +16,7 @@ namespace FactoryCompass
         {
             int turns = ((int)Math.Round(machine.yaw / 90) + 4) % 4;
             if (machine.itemId == Piler) return (turns + 2 * slot) % 4;
+            if (machine.itemId == Tank) return (turns + slot) % 4;
             switch (machine.modelIndex)
             {
                 case ParallelSplit: return (turns + (slot < 2 ? 0 : 2)) % 4;

@@ -25,7 +25,7 @@ namespace FactoryCompass
                 }
                 if (Junction(p.itemId) || p.itemId == GameIds.SprayCoater || Tower(p.itemId))
                 {
-                    int radius = Tower(p.itemId) ? 3 : 1;
+                    int radius = Tower(p.itemId) ? 3 : p.itemId == Tank ? 2 : 1;
                     for (int dx = -radius; dx <= radius; dx++)
                         for (int dy = -radius; dy <= radius; dy++)
                             protectedCells.Add(GridKey((int)p.localOffset_x + dx, (int)p.localOffset_y + dy));

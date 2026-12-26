@@ -79,7 +79,7 @@ namespace FactoryCompass {
                 mallUi.Confirmed.Clear();borrowLocal=false;
                 if(changedSave){
                     lineRoutes.Clear();
-                    foreach(var row in workspace.Targets)row.MachinePins.Clear();
+                    foreach(var row in workspace.Targets){row.MachinePins.Clear();row.ClearPorts();row.Closed=false;}
                     buy.Clear();ResetShopRoute();ResetLineChoices();ResetPlanTabs();
                     lineUi.RouteTab=0;ApplySharedSettings();
                 }
@@ -114,6 +114,8 @@ namespace FactoryCompass {
         void SyncLineSettings(){
             if(bindingTarget||!AtWorkspace||Target==null||Target.Inventory||lineUi.Product!=Target.Item)return;
             Target.Rate=rateField.text;Target.Seconds=lineUi.Seconds;
+            Target.Ports=new Dictionary<int,int>(lineUi.Ports);Target.Closed=lineUi.ClosedLine;
+            Target.Metres=lineUi.DeliveryMetres;Target.Sender=lineUi.SenderDispatch;
             bool changed=workspace.Arm!=lineUi.CalcArm||workspace.Belt!=lineUi.CalcBelt||
                 workspace.Spray!=planner.Spray||workspace.Grade!=lineUi.CalcGrade||workspace.Coat!=lineUi.CoatFeed;
             workspace.Arm=lineUi.CalcArm;workspace.Belt=lineUi.CalcBelt;
@@ -235,6 +237,10 @@ namespace FactoryCompass {
                     lineUi.Product=row.Item;planner.Chain=true;
                     Action restore;
                     if(lineRoutes.TryGetValue(row.Key,out restore))restore();
+                    else{
+                        lineUi.Ports=new Dictionary<int,int>(row.Ports);lineUi.ClosedLine=row.Closed;
+                        lineUi.DeliveryMetres=row.Metres;lineUi.SenderDispatch=row.Sender;
+                    }
                     lineUi.CalcLocation=Location();lineUi.CalcSession=SessionRef();
                     lineUi.Seconds=row.Seconds;rateField.text=row.Rate;RememberProduct(row.Item);
                     Top("entries");Top("route");Top("materials");Top("intakes");ResetLists();
@@ -334,7 +340,7 @@ namespace FactoryCompass {
                     foreach(var p in spec.Trade)lineUi.Trades[p.Key]=p.Value;
                     lineUi.DockSide=spec.DockSide;lineUi.DockStack=spec.DockStack;
                     lineUi.Ports=new Dictionary<int,int>(spec.Ports);lineUi.DeliveryMetres=spec.DeliveryMetres;
-                    lineUi.SenderDispatch=spec.SenderDispatch;manualLoop=spec.Fractionate?115:spec.LoopRecipe;
+                    lineUi.SenderDispatch=spec.SenderDispatch;lineUi.ClosedLine=spec.Closed;manualLoop=spec.Fractionate?115:spec.LoopRecipe;
                     foreach(var p in spec.Recipes)planner.ChooseRecipe(p.Key,p.Value);
                     if(localRevision==supplyRevision)planner.External.UnionWith(spec.Buy);
                     planner.ByProduct=new Dictionary<int,int>(imported.MachinePins);

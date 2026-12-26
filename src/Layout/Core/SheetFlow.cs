@@ -74,7 +74,7 @@ namespace FactoryCompass {
                 var b=next.Key;int item=next.Value;
                 bool belt=Stock.IsBelt(b.itemId),arm=Stock.IsArm(b.itemId);
                 if(belt||arm)Enter(b.outputObj,item);
-                else if(b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler)
+                else if(b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler||b.itemId==GameIds.StorageTank)
                     foreach(var way in leaving[b])if(Lets(b,way,item))Put(way,item);
                 // A machine keeps what it is given.
                 if(arm||b.recipeId>0||Layout.Tower(b.itemId))continue;
@@ -132,7 +132,7 @@ namespace FactoryCompass {
             if(b.itemId==GameIds.SprayCoater)return sprays.Contains(item)?Uses:None;
             if(held[b.index]==null||!held[b.index].Contains(item))return None;
             // Generators burn what a sorter brings.
-            return Stock.IsBelt(b.itemId)||Stock.IsArm(b.itemId)||Layout.Tower(b.itemId)||b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler||
+            return Stock.IsBelt(b.itemId)||Stock.IsArm(b.itemId)||Layout.Tower(b.itemId)||b.itemId==GameIds.Splitter||b.itemId==GameIds.Piler||b.itemId==GameIds.StorageTank||
                 b.itemId==GameIds.Dispenser||leaving.Contains(b)||arms.Contains(b)||!Generator(b.itemId)?Carries:Uses;
         }
         static bool Generator(int id){

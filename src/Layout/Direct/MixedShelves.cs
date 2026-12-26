@@ -392,7 +392,7 @@ namespace FactoryCompass
             internal Route Tap;
             internal int Lo, Hi, First, Last;
             internal PatchBoard.Gap Lead;
-            internal bool Makeup;
+            internal bool Makeup, Tank;
         }
         sealed class NetRun
         {
@@ -576,7 +576,19 @@ namespace FactoryCompass
                 {
                     // Reserve a flat priority splitter at the west rim.
                     // Only the short makeup head is externally supplied.
-                    int mid = boardTop/2;
+                    // While the line fills, its consumers take only outside
+                    // supply, and a by-product that finds the belts full stops
+                    // the machines that have to feed those same consumers. A
+                    // tank ahead of the splitter holds what they make meanwhile.
+                    // Only long lines, those in sections, fill for so long.
+                    bool tank = s.ExitLanes != null && s.Unlocked(Tank);
+                    int mid = MergeRow(board,ref tank);
+                    if (tank)
+                    {
+                        for (int x=0;x<=4;++x) for (int y=mid+3;y<=mid+7;++y)
+                            board.Reserve(board.At(x,y),true);
+                        run.Tracks.Add(new TapRun { Tank=true, Lo=board.At(2,mid+7), Hi=board.At(2,mid+3) });
+                    }
                     for (int x=0;x<=2;++x) for (int y=mid-1;y<=mid+1;++y)
                         board.Reserve(board.At(x,y),true);
                     run.Tracks.Add(new TapRun { Makeup=true, Lo=board.At(1,mid+1), Hi=board.At(2,mid) });
@@ -604,6 +616,24 @@ namespace FactoryCompass
             return run;
         }
 
+        // The row of a priority splitter on the west rim, as near to the middle
+        // as others allow, with five rows above it for the tank.
+        int MergeRow(PatchBoard board,ref bool tank)
+        {
+            for (;;tank=false)
+            {
+                int above = tank ? 7 : 1, wide = tank ? 4 : 2, middle = boardTop/2;
+                foreach (int mid in Enumerable.Range(1,Math.Max(0,boardTop-above-1)).OrderBy(y=>Math.Abs(y-middle)))
+                {
+                    bool free = true;
+                    for (int x=0;x<=wide && free;++x) for (int y=mid-1;y<=mid+above && free;++y)
+                        free = !board.Taken(board.At(x,y),false) && !board.Taken(board.At(x,y),true);
+                    if (free) return mid;
+                }
+                if (!tank) throw new InvalidOperationException("副产回用没有位置");
+            }
+        }
+
         void EmitRun(NetRun run, PatchBoard board)
         {
             BlueprintBuilding head = null, tip = null;
@@ -626,9 +656,16 @@ namespace FactoryCompass
             foreach (var t in run.Tracks)
             {
                 if (t.Lead != null) foreach (int p in t.Lead.Cells) emit(p);
+                if (t.Tank)
+                {
+                    var tank = JunctionAt(Tank,board.X(t.Hi),board.Y(t.Hi)+2);
+                    Port(tank,0,emit(t.First));
+                    tip = Port(tank,2);
+                    continue;
+                }
                 if (t.Makeup)
                 {
-                    int mid = boardTop/2;
+                    int mid = board.Y(t.Hi);
                     var unit = JunctionAt(Splitter,1,mid);
                     one.FeedSplitters++;
                     var makeup = FeedCell(null,0,mid);
@@ -680,7 +717,7 @@ namespace FactoryCompass
             }
             foreach(var net in nets)
             foreach(var t in net.Tracks){
-                if(t.Tap==null || t.Makeup)continue;
+                if(t.Tap==null)continue;
                 var row=t.Tap.Row;
                 bill+=2*row.Units.Count;
                 int y=t.Tap.Y;
@@ -727,7 +764,7 @@ namespace FactoryCompass
         {
             var blocks=PrepareShelves();
             if (boardWidth * boardTop > 30000) throw new InvalidOperationException("混排超出搜索范围");
-            board = new PatchBoard(boardWidth,boardTop,s.WestBank);
+            board = new PatchBoard(boardWidth,boardTop,s.WestBank){Hug=s.ExitLanes!=null};
             foreach (var block in blocks) PlaceMachines(block,board);
             foreach (var c in joinsDirect)
             {

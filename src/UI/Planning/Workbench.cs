@@ -129,7 +129,10 @@ namespace FactoryCompass {
         }
         void ResetControls(){
             workspace.Site=0;
-            if(AtWorkspace){workspace.Feed=SupplyPreset.Auto;workspace.ChangeSettings();}
+            if(AtWorkspace){
+                workspace.Feed=SupplyPreset.Auto;workspace.ChangeSettings();
+                foreach(var row in workspace.Targets)row.ClearPorts();
+            }
             preset.Value=0;editingWeights=false;referenceMetrics=null;autoSpray.Value=true;
             desk.Inside.Clear();desk.Before=null;lineUi.RouteTab=0;lineUi.RouteScale=1;
             lineUi.Folded.Clear();Top("route");Defaults();lineUi.CoatFeed=false;lineUi.StationMode=lineUi.DockSide=lineUi.DockStack=lineUi.LoopRecipe=lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=0;

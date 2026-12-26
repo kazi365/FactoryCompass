@@ -63,6 +63,7 @@ namespace FactoryCompass {
         internal const int SorterIII = 2013;
         internal const int PileSorter = 2014;
         internal const int Splitter = 2020;
+        internal const int StorageTank = 2106;
         internal const int Piler = 2040;
 
         internal const int SmallStorage = 2101;

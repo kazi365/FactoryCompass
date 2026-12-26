@@ -300,7 +300,29 @@ namespace FactoryCompass {
                 }
                 improve(tight.OrderBy(a=>a.Cost).Take(3).ToArray(),moves/24,fill);
             }
-            return options.Where(a=>a.Area/a.Height<=longest).OrderBy(a=>a.Cost).ThenBy(a=>a.Area).ToList();
+            // Of plans on about the same land, the one that shuts in the least.
+            // The cheapest differ by a block or two, so look at every width.
+            var ranked=options.Where(a=>a.Area/a.Height<=longest).OrderBy(a=>a.Cost).ThenBy(a=>a.Area).ToList();
+            var near=ranked.GroupBy(a=>a.Span).SelectMany(g=>g.Take(8)).ToArray();
+            var shut=Workers.Map(near.Length,i=>ShutIn(near[i]));
+            var cost=new Dictionary<Imposition,int>();
+            for(int i=0;i<near.Length;i++)cost[near[i]]=near[i].Cost+shut[i];
+            return near.OrderBy(a=>cost[a]).ThenBy(a=>a.Area).Concat(ranked.Where(a=>!cost.ContainsKey(a))).ToList();
+        }
+        // Wide bare ground between the blocks of a plan, open on no side.
+        static int ShutIn(Imposition plan){
+            int left=plan.Slots.Min(q=>q.X),low=plan.Slots.Min(q=>q.Y);
+            int w=plan.Slots.Max(q=>q.X+q.Face.Width)-left,h=plan.Slots.Max(q=>q.Y+q.Face.Height)-low;
+            var floor=new bool[w*h];
+            foreach(var q in plan.Slots){
+                var f=q.Face;
+                for(int k=0;k<f.Width;k++){
+                    int c=q.Flip?f.Width-1-k:k;
+                    int from=q.Flip?f.Height-f.High[c]:f.Low[c],to=q.Flip?f.Height-f.Low[c]:f.High[c];
+                    for(int y=from;y<to;y++)floor[(q.Y-low+y)*w+q.X-left+k]=true;
+                }
+            }
+            return ShutYards(floor,w,h,WideYard)[1];
         }
         // The rows where a sheet may start, next to the middle of the band.
         // Empty when it does not fit at all.

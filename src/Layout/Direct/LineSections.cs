@@ -17,8 +17,10 @@ namespace FactoryCompass {
         const double SectionCells=4500;
         // Consumers rounded up to whole machines take more than their share
         // while their stores fill. Shared goods are made to match, up to this
-        // factor. Small orders round up by more.
-        static readonly double[] SectionReserve={1.1,1.3};
+        // factor. With a tenth green matrix at 60/min fell to 45 for some
+        // minutes, in the game (0.10.35) as well. The smaller one is for lines
+        // that cannot be drawn with more machines.
+        static readonly double[] SectionReserve={1.3,1.1};
 
         internal static ChainSheets Sectioned(AutoPlan model,Stock source,Func<bool> stop,Action<string> trace=null){
             Func<SupplyChain> chain=()=>LeanChain(model,source);
@@ -40,7 +42,10 @@ namespace FactoryCompass {
                     var q=JoinSections(plans[i],source,counts[i],plans[i].SizeStationModules(null,most),stop,out reasons[i]);
                     if(q!=null){
                         q.Trial=q.ForecastLine(plans[i],source,stop,false,true);
-                        if(!AutoPlan.Verified(q))reasons[i]="makes "+q.Trial.Fulfilment.ToString("0.000");
+                        // A long chain may still be filling when it is measured.
+                        if(!AutoPlan.Verified(q)&&q.Trial.SideBlocked==0)
+                            q.Trial=q.ForecastLine(plans[i],source,stop,false,true,7200);
+                        if(!AutoPlan.Verified(q))reasons[i]="makes "+q.Trial.Fulfilment.ToString("0.000")+" blocked "+q.Trial.SideBlocked+" stop "+q.Trial.HasFatalStop+" s "+q.Trial.Seconds;
                     }
                     return q;
                 });
@@ -69,7 +74,10 @@ namespace FactoryCompass {
                 return new Objective(cells,cells,plan.Power,RawValuation.Total(model.Recipes,feeds));
             }catch(InvalidOperationException){return new Objective();}
         }
-        static double SectionCost(ChainSheets q){return q.Area+.4*q.Parts+55*q.Docks;}
+        // Ground that belts and machines close in counts twice, nobody can use it.
+        static double SectionCost(ChainSheets q){
+            return q.Area+.4*q.Parts+55*q.Docks+Layout.RingedYards(q.Layouts.Pages[0],Layout.WideYard)[1];
+        }
 
         static ChainSheets JoinSections(SupplyChain plan,Stock source,int count,Dictionary<int,double> reserve,Func<bool> stop,out string why){
             why="";
@@ -78,39 +86,40 @@ namespace FactoryCompass {
             // What the sections nearer the product take, one entry for every
             // belt that asks for it.
             var wanted=new Dictionary<int,List<double>>();
-            var sections=new List<ChainSheets>();
+            var sections=new List<List<ChainSheets>>();
             foreach(var group in CutSteps(plan,count)){
                 if(stop())throw new OperationCanceledException();
                 var local=SectionStock(plan,source,group,made,wanted,rows);
                 var outside=new HashSet<int>(group.SelectMany(n=>n.Recipe.In).Where(id=>group.All(n=>n.Id!=id)));
                 var sub=new SupplyChain(plan.Data,local,kind=>group.First(n=>n.Recipe.Type==kind).Kind,
                     local.Rates.Keys.ToDictionary(id=>id,id=>1),local.Rates.Values.First(),outside,new PlantBalance(),false,false,reserve);
-                var pick=BestSection(sub,local,stop,out why);
-                if(pick==null){why="step "+group[0].Id+": "+why;return null;}
-                foreach(var head in Heads(pick.Layouts.Pages[0]).Where(b=>made.Contains(b.parameters[0]))){
+                var shapes=SectionShapes(sub,local,stop,out why);
+                if(shapes.Count==0){why="step "+group[0].Id+": "+why;return null;}
+                foreach(var head in Heads(shapes[0].Layouts.Pages[0]).Where(b=>made.Contains(b.parameters[0]))){
                     List<double> lanes;
                     if(!wanted.TryGetValue(head.parameters[0],out lanes))wanted[head.parameters[0]]=lanes=new List<double>();
                     lanes.Add(Math.Max(1,(int)head.parameters[1]));
                 }
-                sections.Add(pick);
+                sections.Add(shapes);
             }
             why="";
             // Raw goods enter on the left, the product leaves on the right.
             sections.Reverse();
             // By-products are saved in the section that makes and uses them.
             foreach(var n in plan.Active.Where(n=>n.Recipe==null&&n.Reused>0))
-                n.Reused=sections.Sum(x=>PlantBalance.At(x.Reuse,n.Id));
-            foreach(int gap in new[]{8,12,18,26}){
+                n.Reused=sections.Sum(x=>PlantBalance.At(x[0].Reuse,n.Id));
+            var forms=sections.Select(x=>x.Select(q=>Layout.OutlineSection(q,plan,source,made)).ToList()).ToList();
+            foreach(var site in Layout.SectionSites(source,forms,made,rows,stop,out why)){
                 if(stop())throw new OperationCanceledException();
                 try{
                     var set=new ChainSheets(source.Facilities){Joined=true,Variant=source.Variant,InSections=true,
-                        TowerIn=sections.Any(x=>x.TowerIn),TowerOut=sections.Any(x=>x.TowerOut)};
-                    set.Append(new Layout(source.Fresh()).MountSections(plan,set,sections,made,gap,rows),0);
+                        TowerIn=sections.Any(x=>x[0].TowerIn),TowerOut=sections.Any(x=>x[0].TowerOut)};
+                    set.Append(new Layout(source.Fresh()).MountSections(plan,set,site,made,rows),0);
                     set.Complete(plan,source);
                     why="";
                     return set;
-                }catch(InvalidOperationException ex){why="gap "+gap+": "+ex.Message;}
-                 catch(InvalidDataException ex){why="gap "+gap+": "+ex.Message;}
+                }catch(InvalidOperationException ex){why=ex.Message;}
+                 catch(InvalidDataException ex){why=ex.Message;}
             }
             return null;
         }
@@ -120,6 +129,10 @@ namespace FactoryCompass {
         static Stock SectionStock(SupplyChain plan,Stock source,Need[] group,HashSet<int> made,Dictionary<int,List<double>> wanted,int rows){
             var local=source.Fresh();
             local.Outlet=0;local.ShortDock=true;local.Feed=0;
+            // White matrix hands its product out of the side of the lab. Rows can
+            // only be packed when that is allowed, and otherwise every step stands
+            // in a column of its own with bare ground beside the short ones.
+            local.FoldPorts=true;
             local.SiteHeight=rows-2;local.SiteWidth=0;
             local.RecipeIds=group.ToDictionary(n=>n.Id,n=>n.Recipe.Id);
             var rates=group.ToDictionary(n=>n.Id,n=>n.Rate);
@@ -149,16 +162,23 @@ namespace FactoryCompass {
                 b.outputObj!=null&&b.inputObj==null&&!fed.Contains(b));
         }
 
-        static ChainSheets BestSection(SupplyChain sub,Stock local,Func<bool> stop,out string why){
-            ChainSheets best=null,close=null;why="";
+        // The ground a section may waste to fit better beside the others.
+        const double ShapeSlack=1.25;
+        const int MostShapes=5;
+        // The smallest drawing of a section comes first, and then others that
+        // are narrower or lower and trade the same goods on as many belts.
+        static List<ChainSheets> SectionShapes(SupplyChain sub,Stock local,Func<bool> stop,out string why){
+            ChainSheets close=null;why="";
+            var good=new List<ChainSheets>();
             double near=0;
             foreach(bool tight in new[]{false,true})for(int mode=tight?1:0;mode<=8;mode++){
                 if(stop())throw new OperationCanceledException();
                 var s=local.Fresh();s.Shelves=mode;s.TightShelves=tight;
                 try{
-                    var pick=AssembleOne(sub,s,false,true,null,true,maxArea:best==null?int.MaxValue:best.Area-1);
+                    int least=good.Count==0?int.MaxValue:good.Min(x=>x.Area);
+                    var pick=AssembleOne(sub,s,false,true,null,true,maxArea:least==int.MaxValue?least:(int)(least*ShapeSlack));
                     if(pick.TransportBound<.999999||pick.Layouts.Pages[0].dragBoxSize_y>s.SiteHeight)continue;
-                    if(best!=null&&pick.Area>=best.Area)continue;
+                    if(good.Any(x=>Covers(x,pick)))continue;
                     var flow=pick.ForecastLine(sub,s,stop,false,true);
                     if(!AutoPlan.Safe(flow)){
                         // Judge by what it makes once its belts are full.
@@ -171,11 +191,26 @@ namespace FactoryCompass {
                             continue;
                         }
                     }
-                    best=pick;
+                    good.RemoveAll(x=>Covers(pick,x));
+                    good.Add(pick);
                 }catch(InvalidOperationException ex){why=ex.Message;}
                  catch(InvalidDataException ex){why=ex.Message;}
             }
-            return best??close;
+            if(good.Count==0){if(close!=null)good.Add(close);return good;}
+            good=good.OrderBy(x=>x.Area).ToList();
+            var first=good[0];
+            string trade=Trade(first);
+            return good.Where(x=>x==first||x.Area<=first.Area*ShapeSlack&&x.Docks<=first.Docks&&Trade(x)==trade).Take(MostShapes).ToList();
+        }
+        static bool Covers(ChainSheets a,ChainSheets b){
+            var x=a.Layouts.Pages[0];var y=b.Layouts.Pages[0];
+            return x.dragBoxSize_x<=y.dragBoxSize_x&&x.dragBoxSize_y<=y.dragBoxSize_y;
+        }
+        // The belts of a section that wait for goods. The sections that make
+        // these goods were cut to their number and measure.
+        static string Trade(ChainSheets x){
+            return string.Join(" ",Heads(x.Layouts.Pages[0]).Select(b=>b.parameters[0]+":"+b.parameters[1]).OrderBy(k=>k,StringComparer.Ordinal).ToArray())+
+                (x.TowerIn?" in":"")+(x.TowerOut?" out":"");
         }
 
         // Steps that use up a by-product and the ones that make it, with all
@@ -244,117 +279,6 @@ namespace FactoryCompass {
         internal static int StepCells(Need n){
             int across=n.Kind==2?Math.Max(1,n.Machines.Count/8):n.Machines.Count;
             return (Pitches[n.Kind]*across+6)*(2*PadY(n.Kind)+n.Recipe.In.Length+2);
-        }
-
-        sealed class SectionRun {
-            internal BlueprintBuilding From,To;
-            internal PatchBoard.Gap Path;
-        }
-
-        // The sections stand in columns, and only what one hands to another,
-        // or what enters and leaves on a belt, is routed between them.
-        internal Draft MountSections(SupplyChain plan,ChainSheets set,List<ChainSheets> sections,HashSet<int> made,int gap,int rows){
-            const int Rim=4;
-            one=set;SelectLineBelt();
-            var columns=SectionColumns(sections,made,gap,rows-2*Rim);
-            int high=columns.Max(c=>c.Sum(o=>High(o)+gap)-gap),across=Rim;
-            var tails=new List<BlueprintBuilding>();
-            var exits=new Dictionary<BlueprintBuilding,int>();var sides=new Dictionary<BlueprintBuilding,int>();
-            foreach(var column in columns){
-                int y=Rim+(high-column.Sum(o=>High(o)+gap)+gap)/2,wide=0;
-                foreach(var x in column){
-                    var page=Placed(x,across,y);
-                    foreach(var b in page)
-                        if(b.outputObj==null&&Stock.IsBelt(b.itemId)&&b.parameters!=null&&b.parameters.Length>1&&made.Contains(b.parameters[0]))tails.Add(b);
-                    foreach(var p in x.Discharge)if(plan.Nodes[p.Value].IsFinal){exits.Add(page[p.Key],p.Value);tails.Remove(page[p.Key]);}
-                    foreach(var p in x.SideOutlets)sides.Add(page[p.Key],p.Value);
-                    wide=Math.Max(wide,x.Layouts.Pages[0].dragBoxSize_x);y+=High(x)+gap;
-                }
-                across+=wide+gap;
-            }
-            var board=SectionBoard(across-gap+Rim,high+2*Rim);
-            Func<BlueprintBuilding,int> cell=b=>board.At((int)Math.Round(b.localOffset_x),(int)Math.Round(b.localOffset_y));
-            var runs=new List<SectionRun>();
-            foreach(var group in WaitingHeads().ToLookup(b=>b.parameters[0])){
-                if(!made.Contains(group.Key)){
-                    foreach(var head in group)runs.Add(new SectionRun{To=head,Path=board.Join(0,cell(head))});
-                    continue;
-                }
-                // The exits were made to the measure of these belts.
-                var into=group.OrderByDescending(b=>b.parameters[1]).ToArray();
-                var from=tails.Where(b=>b.parameters[0]==group.Key).OrderByDescending(b=>b.parameters[1]).ToArray();
-                if(from.Length!=into.Length)throw new InvalidDataException(s.Name(group.Key)+" 分段接口数量不符");
-                for(int i=0;i<into.Length;i++)runs.Add(new SectionRun{From=from[i],To=into[i],Path=board.Join(cell(from[i]),cell(into[i]))});
-            }
-            foreach(var tail in exits.Keys.Concat(sides.Keys).Where(b=>b.outputObj==null))
-                runs.Add(new SectionRun{From=tail,Path=board.Join(cell(tail),0)});
-            board.Connect();
-            int main=s.BeltTier;
-            foreach(var run in runs){
-                s.BeltTier=Array.IndexOf(Stock.Belts,(int)(run.To??run.From).itemId)+1;
-                BlueprintBuilding tip=run.From,first=null;
-                foreach(int c in run.Path.Cells){
-                    if(run.From!=null&&c==cell(run.From)||run.To!=null&&c==cell(run.To))continue;
-                    tip=FeedCell(tip,board.X(c),board.Y(c),board.Z(c));
-                    if(first==null)first=tip;
-                }
-                if(run.To==null){
-                    // The label and the outlet move to the new end.
-                    if(tip==run.From)continue;
-                    tip.parameters=run.From.parameters;run.From.parameters=NoParameters;
-                    foreach(var map in new[]{exits,sides}){
-                        int id;
-                        if(!map.TryGetValue(run.From,out id))continue;
-                        map.Remove(run.From);map.Add(tip,id);
-                    }
-                    continue;
-                }
-                if(tip==null)continue;
-                Wire(tip,run.To);
-                if(run.From!=null)run.From.parameters=NoParameters;
-                else first.parameters=run.To.parameters;
-                run.To.parameters=NoParameters;
-            }
-            s.BeltTier=main;
-            return FinishSections(plan,sections,made,exits,sides,rows);
-        }
-        static int High(ChainSheets x){return x.Layouts.Pages[0].dragBoxSize_y;}
-
-        // Which sections share a column. Short ones fill the ground beside a
-        // tall one, and those that trade much stay close together.
-        static List<List<ChainSheets>> SectionColumns(List<ChainSheets> sections,HashSet<int> made,int gap,int rows){
-            int n=sections.Count;
-            var wide=sections.Select(x=>x.Layouts.Pages[0].dragBoxSize_x+gap).ToArray();
-            var tall=sections.Select(x=>High(x)+gap).ToArray();
-            var needs=sections.Select(x=>new HashSet<int>(ChainSheets.Heads(x.Layouts.Pages[0]).Select(b=>b.parameters[0]).Where(made.Contains))).ToArray();
-            var links=new int[n,n];
-            for(int i=0;i<n;i++)for(int j=0;j<n;j++)if(i!=j)
-                links[i,j]=needs[i].Count(id=>sections[j].Units.ContainsKey(id));
-            var into=new int[n];
-            int[] chosen=null;double least=double.PositiveInfinity;
-            var width=new int[n];var height=new int[n];
-            Action<int,int> place=null;
-            place=(i,used)=>{
-                if(i==n){
-                    var middle=Enumerable.Range(0,used).Select(c=>Enumerable.Range(0,n).Where(k=>into[k]==c).Average()).ToArray();
-                    var order=Enumerable.Range(0,used).OrderBy(c=>middle[c]).ToArray();
-                    var at=new double[used];double x=0;
-                    foreach(int c in order){at[c]=x+width[c]*.5;x+=width[c];}
-                    double cost=x*height.Take(used).Max();
-                    for(int a=0;a<n;a++)for(int b=0;b<n;b++)cost+=links[a,b]*Math.Abs(at[into[a]]-at[into[b]]);
-                    if(cost<least){least=cost;chosen=into.Select(c=>Array.IndexOf(order,c)).ToArray();}
-                    return;
-                }
-                for(int c=0;c<=used&&c<n;c++){
-                    int w=c<used?width[c]:0,h=c<used?height[c]:0;
-                    if(h>0&&h+tall[i]-gap>rows)continue;
-                    into[i]=c;width[c]=Math.Max(w,wide[i]);height[c]=h+tall[i];
-                    if(width.Take(Math.Max(used,c+1)).Sum()*(double)tall.Max()<least)place(i+1,Math.Max(used,c+1));
-                    width[c]=w;height[c]=h;
-                }
-            };
-            place(0,0);
-            return Enumerable.Range(0,chosen.Max()+1).Select(c=>Enumerable.Range(0,n).Where(i=>chosen[i]==c).Select(i=>sections[i]).ToList()).ToList();
         }
 
         BlueprintBuilding[] Placed(ChainSheets x,int across,int y){

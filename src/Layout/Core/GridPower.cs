@@ -211,7 +211,7 @@ namespace FactoryCompass {
             if(id==GameIds.ParticleCollider)return horizontal?5:2;
             if(id==GameIds.Refinery)return horizontal?3:1;
             if(id==GameIds.ChemicalPlant||id==GameIds.QuantumChemicalPlant)return horizontal?3:2;
-            if(IsLab(b)||id==GameIds.Fractionator)return 2;
+            if(IsLab(b)||id==GameIds.Fractionator||id==Tank)return 2;
             return b.recipeId>0||Junction(id)||id==GameIds.SmallStorage?1:0;
         }
         static double CanopyExtent(int item){

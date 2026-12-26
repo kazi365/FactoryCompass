@@ -49,7 +49,7 @@ namespace FactoryCompass {
         static string InventoryFor(ChainSheets set){
             if(!World.Playing)return "menu";
             var ids=set.Layouts.Bill.Keys.Concat(Stock.Belts).Concat(Stock.Arms).Concat(Stock.Pools.SelectMany(v=>v))
-                .Concat(new[]{GameIds.Dispenser,GameIds.LogisticsBot,GameIds.TeslaTower,GameIds.SmallStorage,GameIds.SatelliteSubstation,GameIds.Splitter,GameIds.Piler}).Distinct().OrderBy(q=>q);
+                .Concat(new[]{GameIds.Dispenser,GameIds.LogisticsBot,GameIds.TeslaTower,GameIds.SmallStorage,GameIds.SatelliteSubstation,GameIds.Splitter,GameIds.Piler,GameIds.StorageTank}).Distinct().OrderBy(q=>q);
             var h=GameMain.history;
             return World.Limit+"/"+h.dispenserUnlocked+"/"+h.logisticCourierSpeedModified+"/"+h.logisticCourierCarries+"/"+
                 string.Join(",",ids.Select(id=>id+"="+World.Have(id)+(World.Item(id)?"Y":"N")).ToArray())+

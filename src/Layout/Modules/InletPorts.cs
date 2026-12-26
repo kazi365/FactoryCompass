@@ -291,7 +291,7 @@ namespace FactoryCompass {
             int r=(int)Math.Ceiling(parts.Max(b=>b.localOffset_x))+3;
             int d0=(int)Math.Floor(parts.Min(b=>b.localOffset_y))-3;
             int top=(int)Math.Ceiling(parts.Max(b=>b.localOffset_y))+3;
-            var board=new PatchBoard(r-l+1,top-d0+1,false);
+            var board=new PatchBoard(r-l+1,top-d0+1,false){Hug=s.ExitLanes!=null};
             Func<BlueprintBuilding,int> at=b=>board.At((int)Math.Round(b.localOffset_x)-l,(int)Math.Round(b.localOffset_y)-d0);
             MarkParts(board,l,d0,r,top);
             foreach(var b in direct)leads.Add(new PortLead{Target=b});

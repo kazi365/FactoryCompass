@@ -43,11 +43,20 @@ namespace FactoryCompass {
             forecasts+=search.Forecasts;
             if(result==this)return loose;
             var sheet=result.JoinSheets(s,model.Product,stop);
+            // Where every stage just meets its rate, none makes up for a
+            // pause: warpers at 180/min stayed at 173. Spare machines are
+            // worth a quarter more, unless the sheet without them saves a
+            // third of the towers, which is what it is tried for.
+            double room=search.Bare && 3*sheet.Docks>=2*loose.Docks?1.25:1;
             return loose.Layouts.Pages.Count<=sheet.Layouts.Pages.Count &&
-                !LosesReadyBuild(sheet.Missing,loose.Missing) && SheetCost(loose)<=SheetCost(sheet)?loose:sheet;
+                !LosesReadyBuild(sheet.Missing,loose.Missing) &&
+                SheetCost(loose)<=room*SheetCost(sheet)?loose:sheet;
         }
-        // The same weight for pieces and towers as in BankCost.
-        static double SheetCost(ChainSheets q){return q.Area+.4*q.Parts+55*q.Docks;}
+        // The same weight for pieces and towers as in BankCost. Long strips and
+        // shut-in ground cost extra, as they do while the blocks are packed.
+        static double SheetCost(ChainSheets q){
+            return q.Layouts.Pages.Sum(p=>Layout.Outline(p.dragBoxSize_x,p.dragBoxSize_y)+Layout.RingedYards(p,Layout.WideYard)[1])+.4*q.Parts+55*q.Docks;
+        }
 
         sealed class PageSearch {
             readonly ChainSheets original;
@@ -452,6 +461,8 @@ namespace FactoryCompass {
                 catch(InvalidDataException e){Skip(e.Message);}
                 return null;
             }
+            // The pages it found are without the spare machines of the plan.
+            internal bool Bare;
             internal ChainSheets Run(){
                 // Spare machines may be what does not fit. A sheet without
                 // them saves more towers than it loses.
@@ -475,6 +486,7 @@ namespace FactoryCompass {
                     return pick;
                 });
                 foreach(var part in searches.Where(x=>x!=null)){Tested+=part.Tested;Forecasts+=part.Forecasts;}
+                Bare=best<found.Length && best%ways!=0;
                 return best<found.Length?found[best]:original;
             }
             ChainSheets Partitioned(){

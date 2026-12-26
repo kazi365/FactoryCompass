@@ -85,7 +85,7 @@ namespace FactoryCompass
             sealed class Solution
             {
                 readonly int width, height;
-                readonly bool west;
+                readonly bool west, hug;
                 readonly bool[] mask;
                 readonly int[] pins;
                 readonly int[][] paths;
@@ -93,7 +93,7 @@ namespace FactoryCompass
 
                 internal Solution(PatchBoard board, string problem)
                 {
-                    width = board.width; height = board.height; west = board.west;
+                    width = board.width; height = board.height; west = board.west; hug = board.Hug;
                     mask = (bool[])board.fixedCell.Clone();
                     error = problem;
                     pins = new int[board.links.Count * 3];
@@ -110,7 +110,7 @@ namespace FactoryCompass
 
                 internal bool Matches(PatchBoard board)
                 {
-                    if (width != board.width || height != board.height || west != board.west ||
+                    if (width != board.width || height != board.height || west != board.west || hug != board.Hug ||
                         pins.Length != 3 * board.links.Count) return false;
                     for (int i = 0; i < board.links.Count; i++)
                     {

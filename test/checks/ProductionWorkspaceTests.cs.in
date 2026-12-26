@@ -10,6 +10,7 @@ namespace FactoryCompass {
     /*Rate*/
     /*Expression*/
     class Stock { /*Pools*/ }
+    internal static class InletPolicy {internal const int MostKinds=5;}
     public sealed partial class Assistant {
         enum Page { Home,Choose,Equipment,Goals,Stages,Calc,Products,Enlarge,Monitor,Locate,Facilities,Ports,SuiteBill,Library,Structure }
         enum PlanTab {Preview,Logistics}
@@ -286,6 +287,8 @@ namespace FactoryCompass {
             rateField.text="33";Schedule();planner.External.Add(part);
             ChooseTarget(shelf);
             Check(shelf.Shelf==150&&buy.SetEquals(new[]{b})&&shopRecipes[part]==8,"line changes do not affect shop");
+            CheckSuppliedList(a,part);
+            line=workspace.Find(a,false);shelf=workspace.Find(a,true);
             SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==2,"FCW version two");
             // Only a chosen latitude needs the newer format.
             workspace.Site=3;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==3,"FCW version three");
@@ -330,6 +333,32 @@ namespace FactoryCompass {
             File.WriteAllBytes(WorkspacePath,bytes.Take(bytes.Length-1).ToArray());ReadWorkspace();
             Check(workspace==valid&&notice.Contains("无法恢复"),"truncated missing row is still rejected atomically");
             planner.Recipes[a]=known;
+        }
+        // What was chosen for a single line has to survive a restart, on the
+        // selected row and on the others.
+        void CheckSuppliedList(int a,int part){
+            var saved=workspace.Find(a,false);
+            Func<int> version=()=>BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4);
+            Check(saved.Ports.Count==1&&saved.Ports[part]==2,"the row knows its inlets");
+            foreach(int kind in new[]{4,5}){
+                ChooseTarget(saved);
+                lineUi.Ports[part]=kind;lineUi.ClosedLine=kind==5;lineUi.DeliveryMetres=45;Schedule();
+                if(kind==4)ChooseTarget(workspace.Find(a,true));
+                workspace.Site=kind==4?0:3;
+                SaveWorkspace();Check(version()==5,"FCW version five");
+                lineRoutes.Clear();ReadWorkspace();
+                Check(workspace.Site==(kind==4?0:3)&&Target.Inventory==(kind==4),"supplied list keeps site and selection");
+                saved=workspace.Find(a,false);ChooseTarget(saved);
+                Check(lineUi.Ports.Count==1&&lineUi.Ports[part]==kind&&lineUi.ClosedLine==(kind==5)&&
+                    lineUi.DeliveryMetres==45,"restore the chosen inlets "+kind);
+                ChooseTarget(workspace.Find(a,true));ChooseTarget(saved);
+                Check(lineUi.Ports[part]==kind,"chosen inlets stay on the row "+kind);
+            }
+            FeedMenu(false).Single(m=>m.Label=="行星物流塔").Select();
+            Check(lineUi.Ports.Count==0&&saved.Ports.Count==0,"a new preset clears single inlets");
+            workspace.Feed=SupplyPreset.Auto;workspace.Site=0;lineUi.ClosedLine=false;SettingsChanged();
+            ChooseTarget(workspace.Find(a,true));
+            SaveWorkspace();Check(version()==2,"plain list stays readable for older versions");
         }
         void CheckViewport(int a,int b,int c){
             var saved=workspace;
