@@ -146,7 +146,8 @@ namespace FactoryCompass {
             hasJob=true;if(show)Go(Page.Stages);return true;
         }
         void UseLive(bool plan){if(!HasLayout)return;sheets=new Drawings();TryBeginJob();}
-        sealed class BuildSet {internal Drawings Pages=new Drawings();}
+        sealed class BuildSet {internal Drawings Pages=new Drawings();internal int Copies=1;}
+        int NextNumber(int index){for(int k=0;k<job.Copies;k++)if(!marked.Contains(3*k+index))return 3*k+index;return index;}
         BuildSet job=new BuildSet();
         HashSet<int> marked=new HashSet<int>();
         string placed="";
@@ -186,6 +187,10 @@ namespace FactoryCompass {
             stagePage=1;BuildOnePage();Check(placed=="second 1","a single page on request");
             marked.UnionWith(new[]{0,2});BuildJob();
             Check(placed=="first,second,third 0,1,2"&&marked.Count==0&&stagePage==0,"a finished set starts over");
+            job.Copies=2;BuildJob();Check(placed=="first,second,third,first,second,third 0,1,2,3,4,5","every copy at once");
+            marked.UnionWith(new[]{0,1,2,4});BuildJob();Check(placed=="first,third 3,5","the copies that are left");
+            stagePage=0;BuildOnePage();Check(placed=="first 3","the next copy of a page");
+            marked.UnionWith(new[]{3,5});BuildJob();Check(placed.EndsWith(" 0,1,2,3,4,5")&&marked.Count==0,"all copies start over");job.Copies=1;
             OpenProductTarget(a);ChangeKind(Target,true);ComputePlan();
             Check(page==Page.Goals,"on the shop page");
             hasJob=false;site=null;ShopNavigation(0,300);buttons["自己选位置"]();

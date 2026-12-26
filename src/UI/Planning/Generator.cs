@@ -270,6 +270,7 @@ namespace FactoryCompass {
             if(reason!="") {Alert(reason);return;}
             pendingShelves=sheets!=null&&sheets.Layouts.Pages.Contains(source)?ShelvesOf(sheets):null;
             pendingNumber=hasJob?job.Pages.Layouts.Pages.IndexOf(source):-1;pendingOwner=pendingNumber<0?null:job;
+            if(pendingNumber>=0)pendingNumber=NextNumber(pendingNumber);
             pendingLayout=CheckCopy(source);pendingFrame=Time.frameCount+2;Hide();
         }
         void BeginLayout(BlueprintData bp) {

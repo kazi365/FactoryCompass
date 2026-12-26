@@ -123,6 +123,22 @@ namespace FactoryCompass {
             sys.assemblerPool[5].cycleCount=2;a.Sample(15420);sys.assemblerPool[5].cycleCount=61;a.Sample(18960);
             Check(Equal(a.Consumed[coil],60)&&Equal(a.Consumed[iron],120),"uneven boundary, shared interpolation");
             Check(a.Observed==1,"partial interval clipped at left boundary");
+            // The same sheet twice is one line of thirty machines.
+            f.entityPool=new EntityData[31];f.entityCursor=31;
+            sys.assemblerPool=new AssemblerComponent[31];
+            for(int i=1;i<=30;i++){
+                int k=(i-1)%15+1;
+                f.entityPool[i].id=i;f.entityPool[i].powerConId=1;f.entityPool[i].protoId=2304;
+                sys.assemblerPool[i]=new AssemblerComponent{id=i,entityId=i,pcId=1,recipeId=k<=4?5:k<=11?97:98,
+                   recipeType=ERecipeType.Assemble,served=new[]{8,8,8},produced=new[]{0},replicating=true};
+            }
+            sys.assemblerCursor=1;
+            var twice=new Acceptance(f,new ChainSheets{Pages=new[]{bp}});twice.Repeat(1,2);
+            sys.assemblerCursor=16;twice.Sample(0);Check(twice.Complete&&twice.Times==1&&twice.Total==15,"one copy stands");
+            sys.assemblerCursor=20;twice.Sample(60);Check(!twice.Complete&&twice.Times==2,"the second copy is under way");
+            sys.assemblerCursor=31;twice.Sample(120);Check(twice.Complete&&twice.Count==30&&twice.Total==30,"both copies stand");
+            for(int i=12;i<=15;i++)sys.assemblerPool[i].cycleCount=sys.assemblerPool[i+15].cycleCount=12;
+            twice.Sample(3720);Check(Equal(twice.Rates[ti],96),"both copies count");
             Console.WriteLine("Line meter OK, "+checks+" offline checks. Synthetic counters only.");
         }
     }

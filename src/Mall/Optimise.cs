@@ -45,6 +45,7 @@ namespace FactoryCompass {
             }
         }
         GoalSearch goalSearch;
+        AutoPlan.Result takenPlan;
         bool ReplanningFactory {get{return goalSearch!=null&&goalSearch.Factory!=null;}}
         string goalFailure="";
 
@@ -85,6 +86,7 @@ namespace FactoryCompass {
                 var plan=work.Replanned;
                 if(plan!=null&&plan.Pick!=null){
                     ApplyPagePreference(work.Factory,plan,work.SavedChoice);
+                    takenPlan=plan;
                     chain=work.Factory.Chain;sheets=plan.Pick;
                     if(plan.Repeat>1){
                         // Building and checking go by one sheet at a time.

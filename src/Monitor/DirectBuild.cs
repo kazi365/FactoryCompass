@@ -26,6 +26,7 @@ namespace FactoryCompass {
             // Degrees from the equator, when the player chose where to build.
             internal double[] Area;
             internal BuiltPlan Result;
+            internal bool Repeats {get{return Owner!=null&&Owner.Copies>1;}}
         }
         sealed class BuiltPlan {
             internal string Name;
@@ -108,12 +109,13 @@ namespace FactoryCompass {
             if(!hasJob)return;
             var pages=job.Pages.Layouts.Pages;
             // A finished set can be built again, on new ground.
-            if(marked.Count>=pages.Count){marked.Clear();SetPage(0);}
-            var left=Enumerable.Range(0,pages.Count).Where(i=>!marked.Contains(i)).ToArray();
-            BuildHere(JobName(),left.Select(i=>pages[i]),ShelvesOf(job.Pages),job,left);
+            int total=pages.Count*job.Copies;
+            if(marked.Count>=total){marked.Clear();SetPage(0);}
+            var left=Enumerable.Range(0,total).Where(i=>!marked.Contains(i)).ToArray();
+            BuildHere(JobName(),left.Select(i=>pages[i%pages.Count]),ShelvesOf(job.Pages),job,left);
         }
         void BuildOnePage(){
-            if(hasJob)BuildHere(JobName(),new[]{job.Pages.Layouts.Pages[stagePage]},ShelvesOf(job.Pages),job,new[]{stagePage});
+            if(hasJob)BuildHere(JobName(),new[]{job.Pages.Layouts.Pages[stagePage]},ShelvesOf(job.Pages),job,new[]{NextNumber(stagePage)});
         }
         // A plan of several latitude bands, or one with its own foundations,
         // was drawn for one place. Leave that place to the player.
@@ -175,6 +177,8 @@ namespace FactoryCompass {
                 run.Option=0;
             }
             if(run.Option>=run.Options.Count){
+                // The next copy of a sheet may stand anywhere it fits.
+                if(run.Repeats&&run.Next>0&&run.Area==null)run.Area=new double[]{0,90};
                 // Nothing close by. Look over the rest of the planet once.
                 if(run.Area!=null&&!run.Far){run.Far=true;run.Map=null;run.Options=null;return;}
                 if(!run.Wet){run.Wet=true;run.Options=null;return;}
@@ -279,7 +283,7 @@ namespace FactoryCompass {
             if(result.Pages++==0)result.Center=site.Center;
             if(run.Owner!=null&&run.Owner==job&&run.Next<run.Numbers.Count){
                 int number=run.Numbers[run.Next];
-                result.Numbers.Add(number);marked.Add(number);SetPage(number);
+                result.Numbers.Add(number);marked.Add(number);SetPage(number%job.Pages.Layouts.Pages.Count);
             }
             build.Close();
             FollowSheet(run.Name,run.Owner!=null?(object)run.Owner:result,run.Owner,f,parts,run.Owner!=null&&run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1,run.Plans[run.Next],result.PowerGap);
@@ -341,6 +345,11 @@ namespace FactoryCompass {
             string size="图纸 "+plan.dragBoxSize_x+" × "+plan.dragBoxSize_y+" 格"+(Vast(plan)?"，要连成一片的空地。可以换颗空星球，或在规划页改成分张":"");
             if(run.Next==0){WarnBar(reason,size,"自己选位置",()=>PasteByHand(plan,shelves,owner,number));return;}
             built=run.Result;MarkPoint(built.Center,built.Name,0,true);
+            if(run.Repeats){
+                // The count is kept for the whole save, see ProgressPath.
+                WarnBar("已开工 "+run.Next+" 张，还差 "+(run.Plans.Count-run.Next)+" 张",reason+"。到别的星球打开同一份规划，再点「建造」会接着建",
+                    "自己选位置",()=>PasteByHand(plan,shelves,owner,number),"撤销",UndoBuild);return;
+            }
             WarnBar(reason,size+"，前面 "+run.Next+" 张已开工","自己选位置",()=>PasteByHand(plan,shelves,owner,number),"撤销前面的",UndoBuild);
         }
         static string NoRoomIn(double[] area){
@@ -405,9 +414,9 @@ namespace FactoryCompass {
             undoing=r;undone=0;pinPlanet=null;CloseMarker();
             // Sheets that were built earlier stay, and so does their list.
             if(follow!=null&&(follow.Key==r||follow.Numbers.IsSubsetOf(r.Numbers)))EndFollow();
-            else if(follow!=null&&follow.Key==r.Owner){follow.Numbers.ExceptWith(r.Numbers);follow.Watch.State.Placed=follow.Numbers.Count;}
+            else if(follow!=null&&follow.Key==r.Owner){follow.Numbers.ExceptWith(r.Numbers);CountSheets(follow);}
             if(r.Owner!=null&&r.Owner==job&&r.Numbers.Count>0){
-                marked.ExceptWith(r.Numbers);SetPage(r.Numbers[0]);
+                marked.ExceptWith(r.Numbers);SetPage(r.Numbers[0]%job.Pages.Layouts.Pages.Count);
             }
             ShowBar("正在撤销  "+r.Name,"");
         }

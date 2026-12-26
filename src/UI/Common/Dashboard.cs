@@ -83,7 +83,7 @@ namespace FactoryCompass {
             QuickRow("矩阵与常用产品",common,382,2);
 
             RenderUpdateBadge();
-            if(hasJob)ButtonAt(body,job.Pages.IntegratedMall?"继续建造超市":"继续建造   "+(job.Page+1)+" / "+job.Pages.Layouts.Pages.Count,690,522,190,42,ResumeJob,2,14);
+            if(hasJob)ButtonAt(body,job.Pages.IntegratedMall?"继续建造超市":"继续建造   "+(job.Copies>1?job.Done.Count+" / "+job.Total:(job.Page+1)+" / "+job.Pages.Layouts.Pages.Count),690,522,190,42,ResumeJob,2,14);
             if(pinPlanet!=null||travelTarget!=null)ButtonAt(body,"清除地图标记",hasJob?562:760,522,120,42,ClearLocation,0,13);
         }
         void TechPage(){

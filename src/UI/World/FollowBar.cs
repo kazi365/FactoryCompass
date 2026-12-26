@@ -71,17 +71,24 @@ namespace FactoryCompass {
                     if(owner!=null)DescribePlan(w);
                 }
                 var strips=owner==null?null:owner.Pages.Layouts.Strips;
-                var strip=strips!=null&&number>=0&&number<strips.Count?strips[number]:null;
+                var strip=strips!=null&&strips.Count>0&&number>=0?strips[number%strips.Count]:null;
                 w.Watch.Add(prebuilds,strip==null?null:strip.InputRates,strip!=null&&strip.Form==8);
                 w.Numbers.Add(number>=0?number:w.Numbers.Count);
-                w.Watch.State.Placed=w.Numbers.Count;
                 if(owner==null)w.Watch.State.Pages=w.Numbers.Count;
                 // One copy of every sheet can be measured, a dragged row of them cannot.
                 if(owner!=null&&plan!=null&&prebuilds.Count==plan.buildings.Length&&!owner.Pages.IntegratedMall&&(owner.Pages.Single||owner.Pages.Modular))
                     w.Watch.Expect(owner.Pages,Targets(owner));
+                CountSheets(w);
                 w.Watch.State.Gap=gap<float.MaxValue?gap:0;
                 w.End=-1;nextFollow=0;ReadFollow(true);
             }catch(Exception ex){Logger.LogWarning("Follow up: "+ex);EndFollow();}
+        }
+        // Every full copy of a plan adds its machines and its output.
+        static void CountSheets(Following w){
+            w.Watch.State.Placed=w.Numbers.Count;
+            // Copies on other planets are not missing here.
+            if(w.Owner!=null&&w.Owner.Copies>1)w.Watch.State.Pages=w.Owner.Total-w.Owner.Done.Except(w.Numbers).Count();
+            if(w.Owner!=null)w.Watch.Repeat(Math.Max(1,w.Numbers.Count/w.Owner.Pages.Layouts.Pages.Count));
         }
         static Dictionary<int,double> Targets(Job owner){
             var spec=PlanSpec.Parse(owner.Spec);var goods=new Dictionary<int,double>();
@@ -95,7 +102,7 @@ namespace FactoryCompass {
         // Goods that the towers of sheets still to come send out.
         static void DescribePlan(Following w){
             var pages=w.Owner.Pages.Layouts.Pages;
-            w.Watch.State.Pages=pages.Count;
+            w.Watch.State.Pages=w.Owner.Total;
             foreach(var tower in pages.SelectMany(p=>p.buildings).Where(b=>Layout.Tower(b.itemId)&&b.parameters!=null&&b.parameters.Length>30))
                 for(int i=0;i<5;i++){
                     int near=tower.parameters[6*i+1],far=tower.itemId==GameIds.ILS?tower.parameters[6*i+2]:0;
@@ -118,6 +125,12 @@ namespace FactoryCompass {
             if(!World.Playing||GameMain.localPlanet==null||GameMain.localPlanet.factory==null)return;
             FollowSheet(handOwner!=null?JobName(handOwner):handPlan.shortDesc??"",handOwner!=null?(object)handOwner:handPlan,handOwner,
                 GameMain.localPlanet.factory,parts,handNumber,handPlan);
+            // Otherwise the next press would build this copy once more.
+            if(handOwner!=null&&handOwner==job&&job.Copies>1&&handNumber>=0){
+                int page=handNumber%job.Pages.Layouts.Pages.Count;
+                for(int n=Math.Max(1,parts.Length/handPlan.buildings.Length);n>0;n--){marked.Add(handNumber);handNumber=NextNumber(page);}
+                SetPage(page);
+            }
         }
         void ReadFollow(bool all){
             var w=follow;

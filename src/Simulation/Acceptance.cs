@@ -23,6 +23,9 @@ namespace FactoryCompass {
         readonly HashSet<int> own;
         readonly HashSet<int> previous=new HashSet<int>();
         readonly Dictionary<int,int> plan;
+        // How often the same plan may stand here, and how often it does.
+        int least=1,most=1;
+        internal int Times {get;private set;}
         readonly Queue<Reading> window=new Queue<Reading>();
         Reading left;
         readonly PlanetFactory world;
@@ -45,12 +48,12 @@ namespace FactoryCompass {
             world=f;this.own=own;
             plan=pages.Layouts.Pages.SelectMany(bp=>bp.buildings).Where(b=>b.recipeId>0||b.itemId==GameIds.Fractionator)
                 .GroupBy(b=>Key(b.itemId,b.itemId==GameIds.Fractionator?115:b.recipeId)).ToDictionary(g=>g.Key,g=>g.Count());
-            Total=plan.Values.Sum();
+            Times=1;Total=plan.Values.Sum();
             if(own==null)foreach(var m in Match())previous.Add(m.Entity);
         }
         bool Other(int entity){return !nearby&&(own!=null?!own.Contains(entity):previous.Contains(entity));}
         public void Nearby(Vector3 pos){
-            center=pos;nearby=true;tick=-1;bound.Clear();Reset();
+            center=pos;nearby=true;tick=-1;bound.Clear();SetTimes(least);Reset();
         }
         void ClearEvidence(){
             Observed=Starved=Blocked=Unpowered=0;
@@ -59,6 +62,13 @@ namespace FactoryCompass {
         public void Reset(){
             Seconds=0;window.Clear();left=null;Rates.Clear();Consumed.Clear();
             Symptoms.Clear();bound.Clear();ClearEvidence();
+        }
+        internal void Repeat(int least,int most){
+            this.least=least;this.most=most;SetTimes(Math.Max(least,Math.Min(most,Times)));
+        }
+        void SetTimes(int times){
+            if(times==Times)return;
+            Times=times;Total=plan.Values.Sum()*times;Reset();
         }
         static int Key(int machine,int recipe){return (machine<<16)|recipe;}
         Meter ReadMachine(int id,int recipe,long cycles,long extra,bool running,int[] served,int blocked){
@@ -146,8 +156,10 @@ namespace FactoryCompass {
             long last=tick;
             tick=now;ambiguous=false;
             var actual=new List<Meter>();
-            foreach(var group in Match().GroupBy(m=>Key(m.Model,m.Recipe))){
-                int limit=plan[group.Key];
+            var groups=Match().GroupBy(m=>Key(m.Model,m.Recipe)).ToList();
+            if(!nearby&&most>least)SetTimes(groups.Select(g=>(g.Count()+plan[g.Key]-1)/plan[g.Key]).Concat(new[]{least}).Max(n=>Math.Min(most,n)));
+            foreach(var group in groups){
+                int limit=plan[group.Key]*Times;
                 if(!nearby&&group.Count()>limit){ambiguous=true;continue;}
                 actual.AddRange(nearby?group.OrderBy(m=>(m.Pos-center).sqrMagnitude).ThenBy(m=>m.Entity).Take(limit):group.AsEnumerable());
             }
@@ -225,7 +237,7 @@ namespace FactoryCompass {
             if(!MonitorReady()){boundJob=null;liveLine=null;return;}
             try{
                 if(boundJob!=job){
-                    boundJob=job;liveLine=new Acceptance(GameMain.localPlanet.factory,job.Pages);
+                    boundJob=job;liveLine=new Acceptance(GameMain.localPlanet.factory,job.Pages);liveLine.Repeat(1,job.Copies);
                 }
                 liveLine.Sample(GameMain.gameTick);
             }catch(Exception ex){Logger.LogWarning("Line sample "+ex.Message);liveLine=null;boundJob=null;nextRead+=15;}
@@ -267,8 +279,10 @@ namespace FactoryCompass {
             if(a==null||diagnosticsUi.WatchList.Count==0){Center(body,"正在读取本地生产设备…",24,250,856,50,18,Teal);return;}
             var r=diagnosticsUi.WatchList[0];int id=r.Item;double target;
             if(!intent.Rates.TryGetValue(id,out target))target=intent.Orders[id];
+            // Several copies of one sheet are judged together.
+            target*=a.Times;
             double actual=0;bool valid=a.Rates.TryGetValue(id,out actual);
-            double model=0;bool simulated=job.Pages.Trial!=null&&job.Pages.Trial.Rate.TryGetValue(id,out model);
+            double model=0;bool simulated=job.Pages.Trial!=null&&job.Pages.Trial.Rate.TryGetValue(id,out model);model*=a.Times;
             Icon(body,id,24,72,32);Title(body,World.Name(id),66,70,250,36,18);
             Right(body,a.Status,330,70,550,36,13,a.Complete?Mute:Gold);
             bool ready=valid&&a.Seconds>=60&&a.Complete;
@@ -309,11 +323,11 @@ namespace FactoryCompass {
                 var info=Measure(GameMain.localPlanet.factory,e.Key);
                 // An ingredient also produced inside the line may be recycled.
                 // Gross machine consumption cannot be compared to net imports.
-                double used=0;
+                double used=0,need=e.Value*a.Times;
                 bool comparable=ready&&!a.Rates.ContainsKey(e.Key)&&a.Consumed.TryGetValue(e.Key,out used);
                 var row=Round(host,0,0,host.sizeDelta.x,31,RowTone(i),6);
                 Icon(row,e.Key,8,4,23);Label(row,World.Name(e.Key),40,0,150,31,13,Ice);
-                Label(row,(!ready?"":comparable?CompactRate(used)+" / ":"—  / ")+CompactRate(e.Value),200,0,210,31,13,comparable&&used<e.Value*FlowResult.Target?Gold:Ice);
+                Label(row,(!ready?"":comparable?CompactRate(used)+" / ":"—  / ")+CompactRate(need),200,0,210,31,13,comparable&&used<need*FlowResult.Target?Gold:Ice);
                 long net=info.Make-info.Use;
                 Label(row,info.Make+info.Use==0?"—":net<0?"缺 "+(-net).ToString("N0"):net>0?"余 "+net.ToString("N0"):"持平",420,0,150,31,13,net<0?Gold:Mute);
                 Right(row,n>0?n+" 座，有 "+num.ToString("N0"):"没有",580,0,row.sizeDelta.x-592,31,13,n>0?Mute:Ghost);

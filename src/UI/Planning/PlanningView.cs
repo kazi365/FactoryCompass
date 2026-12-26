@@ -331,7 +331,8 @@ namespace FactoryCompass {
         void StageView(){
             var d=sheets.Layouts;
             var bp=d.Pages[stagePage];var row=d.Strips[stagePage];
-            bool mall=sheets.IntegratedMall,many=d.Pages.Count>1,done=marked.Contains(stagePage);
+            bool mall=sheets.IntegratedMall,many=d.Pages.Count>1,done=PageDone(stagePage);
+            int total=job.Total,rest=total-marked.Count;
             var names=row.Orders.Select(q=>q.Product).Distinct().ToArray();
             var goods=mall?"建筑超市":sheets.Single||sheets.Grouped?World.Name(bp.icon0):string.Join("、",names.Select(World.Name).ToArray());
             Section("建造");
@@ -340,7 +341,7 @@ namespace FactoryCompass {
                 choices.Add(new MenuEntry(mall?"进料明细":"接线表",delegate{Top("ports");Go(Page.Ports);}));
                 choices.Add(new MenuEntry("材料明细",delegate{Top("bill");Go(Page.SuiteBill);}));
                 choices.Add(new MenuEntry("功耗与配船",delegate{Top("facility");Go(Page.Facilities);}));
-                if(World.Playing&&many)choices.Add(new MenuEntry("只建这一张",BuildOnePage));
+                if(World.Playing&&total>1)choices.Add(new MenuEntry("只建这一张",BuildOnePage));
                 if(World.Playing)choices.Add(new MenuEntry("施工验收",OpenMonitor));
                 if(trail.Count>0&&trail.Peek()!=Page.Goals)
                     choices.Add(new MenuEntry("调整目标",delegate{StartHome();RestoreIntent(PlanSpec.Parse(job.Spec),true);}));
@@ -358,7 +359,7 @@ namespace FactoryCompass {
             Label(body,mall&&ShopMixed?ShopPortSummary()+"，每种怎么接见「进料明细」":
                 sheets.Bots?(row.Feeds.Any(sheets.Dispatch.Contains)?"标着 ×0 的箱子由上游送货，不用放运输机":"供货箱要在同一颗星球、放同一种物品，并在配送范围内"):
                 (whole?"要送进来：":sheets.OnePlacement||sheets.Modular?(sheets.TowerIn?"物流塔要的材料：":"从带头送进来："):"从上到下依次送：")+feeds,28,406,848,28,14,Ice);
-            string status=mall?(sheets.TowerIn?"对面的物流塔设为供应，放好运输机。通电以后，成品到两侧的箱子里取。":
+            string status=job.Copies>1?"同一"+(many?"套":"张")+"图要建 "+job.Copies+" 份才到总产量。接上电网，给塔放好运输机，每份都要单独供料。":mall?(sheets.TowerIn?"对面的物流塔设为供应，放好运输机。通电以后，成品到两侧的箱子里取。":
                 sheets.Bots?"给需求箱放好配送运输机。通电以后，成品到两侧的箱子里取。":
                 (row.Form==5?"左上接铁矿，左下接铜矿。":sheets.StonePorts>1?"旧图的石矿要接 "+sheets.StonePorts+" 处。":"")+"接上电网，成品到箱子里取。"):
                 sheets.Bots?"建议放的运输机："+sheets.Flights[stagePage]:
@@ -376,23 +377,24 @@ namespace FactoryCompass {
             bool step=World.Playing&&!sheets.OnePlacement;
             int left=step?198:28;
             if(step)ButtonAt(body,done?"撤销完成":stagePage+1<d.Pages.Count?"完成，下一张":"标记完成",24,522,160,42,MarkPage,0,14);
-            BuildStatus(sheets,left,518,594-left);
-            int rest=d.Pages.Count-marked.Count;
-            string plan=many&&rest>1?"剩下的 "+rest+" 张依次找空地，可以撤销":"自动在附近找空地，可以撤销";
+            BuildStatus(sheets,left,518,594-left,rest<1?job.Copies:(rest+d.Pages.Count-1)/d.Pages.Count);
+            string plan=job.Copies>1&&rest>0?"剩下的 "+rest+" 张依次找空地，放不下的留到别的星球":total>1&&rest>1?"剩下的 "+rest+" 张依次找空地，可以撤销":"自动在附近找空地，可以撤销";
             Label(body,block!=""?block:World.Playing?plan:"",left,544,(World.Playing?582:686)-left,20,12,block!=""?Gold:Ghost);
             bool ready=World.Playing&&block=="";
             if(World.Playing)HintOn(ButtonAt(body,"自己选位置",586,522,96,42,ready?(Action)delegate{PreviewPage(bp);}:null,ready?0:4,14),HandTip);
-            ButtonAt(body,!many?"建造":rest<1?"再建一套":rest<d.Pages.Count?"建完剩下的":"建造整套",690,522,190,42,ready?(Action)BuildJob:null,ready?2:4,16);
+            ButtonAt(body,total<2?"建造":rest<1?"再建一套":rest<total?"建完剩下的":job.Copies>1?"建造 "+total+" 张":"建造整套",690,522,190,42,ready?(Action)BuildJob:null,ready?2:4,16);
         }
         // The same first line on every page that can build. The shortfall is
         // the last thing in the way, so it opens the list of what is missing.
-        void BuildStatus(ChainSheets q,int x,int y,int width){
-            bool lacking=World.Playing&&q.Missing>0;
-            string text=!World.Playing?"进入存档后可以建造":lacking?"背包还缺 "+q.Missing+" 件":"建造用料已备齐";
+        void BuildStatus(ChainSheets q,int x,int y,int width,int times=1){
+            var bill=times<2?q.Layouts.Bill:q.Layouts.Bill.ToDictionary(p=>p.Key,p=>p.Value*times);
+            int missing=!World.Playing?0:times<2?q.Missing:bill.Sum(p=>Math.Max(0,p.Value-World.Have(p.Key)));
+            bool lacking=World.Playing&&missing>0;
+            string text=!World.Playing?"进入存档后可以建造":lacking?(times<2?"背包还缺 ":times+" 张还缺 ")+missing+" 件":"建造用料已备齐";
             Label(body,text,x,y,Math.Min(width,150),24,14,lacking?Gold:World.Playing?Teal:Ice);
             if(!lacking)return;
             RectTransform link=null;
-            link=ButtonAt(body,"看缺什么",x+14+text.Sum(c=>c>127?14:8),y-1,72,25,()=>ShowMissing(link,q.Layouts.Bill),5,12);
+            link=ButtonAt(body,"看缺什么",x+14+text.Sum(c=>c>127?14:8),y-1,72,25,()=>ShowMissing(link,bill),5,12);
             HintOn(link,"列出还缺的设备，点一下就能查哪里有货");
         }
         void ShowMissing(RectTransform anchor,Dictionary<int,int> bill){

@@ -328,6 +328,7 @@ namespace FactoryCompass {
             string status="",note="";
             bool warn=false;
             var pick=done?lineUi.Displayed.Pick:null;
+            int times=done&&desk.Return==null?lineUi.Displayed.Repeat:1;
             if(done){
                 var pages=pick.Layouts.Pages;
                 string reaches=ReachText(pages);
@@ -340,7 +341,7 @@ namespace FactoryCompass {
             if(lineUi.FocusItem!=0&&lineUi.Tab==PlanTab.Preview)
                 ButtonAt(body,World.Name(lineUi.FocusItem)+"已高亮  ·  点击取消",358,621,300,33,()=>FocusRoute(0),1,13);
             else{
-                if(done&&status=="")BuildStatus(pick,358,614,316);
+                if(done&&status=="")BuildStatus(pick,358,614,316,times);
                 else Label(body,status,358,614,320,24,14,warn?Gold:Ice);
                 var tip=Label(body,note,358,638,320,20,12,Ghost);
                 if(done&&desk.Return==null)HintOn(tip.rectTransform,"按最大的一张 "+pick.LargestPage+" 件计算。批量建造 Lv.1 最多 150 件，Lv.2 300 件，Lv.3 900 件，Lv.4 3600 件，Lv.5 不限。");
@@ -349,8 +350,9 @@ namespace FactoryCompass {
                 if(World.Playing&&desk.Return==null)HintOn(ButtonAt(body,"自己选位置",797,617,96,42,()=>UseLive(false,true,true),0,14),HandTip);
                 ButtonAt(body,desk.Return!=null?"保存补产图":"保存蓝图",685,617,104,42,SaveLive,0,14);
             }
-            string mainText=HasLayout&&!done?"计算中…":World.Playing?"建造":"建造预览";
-            ButtonAt(body,mainText,901,617,190,42,done?(Action)(()=>UseLive(false,true)):null,done?2:4,15);
+            string mainText=HasLayout&&!done?"计算中…":!World.Playing?"建造预览":times>1?"建造 "+times*pick.Layouts.Pages.Count+" 张":"建造";
+            var main=ButtonAt(body,mainText,901,617,190,42,done?(Action)(()=>UseLive(false,true)):null,done?2:4,15);
+            if(times>1&&World.Playing)HintOn(main,"依次找空地全部建好。这颗星球放不下的，到别的星球打开同一份规划再点一次，会接着建");
         }
         // A very large order takes a minute or more. Show that it still runs.
         UnityEngine.UI.Text waitLine;

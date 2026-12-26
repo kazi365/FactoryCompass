@@ -39,6 +39,7 @@ namespace FactoryCompass {
         internal readonly Dictionary<int,double> Rates=new Dictionary<int,double>(),WaitingFor=new Dictionary<int,double>();
         internal Acceptance(PlanetFactory f,ChainSheets pages,HashSet<int> own){Own=own;Total=Machines;}
         internal void Sample(long now){}
+        internal void Repeat(int least,int most){Total=Machines*most;}
     }
     public static class SiteStepsTests {
         static int count;
@@ -426,6 +427,11 @@ namespace FactoryCompass {
             Check(SiteSteps.Finished(SiteSteps.Of(l.Watch.State)),"both products at their rate");
             meter.Rates[1101]=10;l.Watch.Measure(1002+2*SiteWatch.Patience);
             Check(l.Watch.State.Met,"stays done");
+            // A second copy of the sheet doubles what is asked for.
+            l.Watch.Repeat(2);Check(!l.Watch.State.Met&&meter.Total==2*Acceptance.Machines,"two copies are measured together");
+            meter.Rates[1101]=150;meter.Rates[1201]=20;l.Watch.Measure(1003+2*SiteWatch.Patience);
+            Same(l.Steps(),"+施工 | +供电 | ~产量 150 / 200 每分 [1101]","both copies have to deliver");
+            meter.Rates[1101]=196;l.Watch.Measure(1004+2*SiteWatch.Patience);Check(l.Watch.State.Met,"both copies at their rate");
         }
     }
 }

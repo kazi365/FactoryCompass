@@ -11,6 +11,10 @@ namespace FactoryCompass {
             public string Spec,Key,World,Inventory;
             public ChainSheets Pages;
             public int Page;
+            // How often the whole set is built. Sheets count on through the
+            // copies: number n is page n % Pages of copy n / Pages.
+            public int Copies=1;
+            public int Total {get{return Pages.Layouts.Pages.Count*Copies;}}
             public WeakReference Session;
             public readonly HashSet<int> Done=new HashSet<int>();
         }
@@ -82,6 +86,23 @@ namespace FactoryCompass {
             return PlanSpec.Hash(spec+"\n"+string.Join("\n",set.Layouts.Pages.Select(p=>
                 p.ToBase64String().Split('"')[1]+" "+p.desc).ToArray())+"\n"+string.Join("\n",set.Flights.ToArray()));
         }
+        int CopiesOf(ChainSheets set){
+            foreach(var r in new[]{lineUi.Displayed,takenPlan})
+                if(r!=null&&(r.Pick==set||r.AlternativePages==set))return r.Repeat;
+            return 1;
+        }
+        // Built in every copy.
+        bool PageDone(int index){
+            int n=job.Pages.Layouts.Pages.Count;
+            return Enumerable.Range(0,job.Copies).All(k=>marked.Contains(k*n+index));
+        }
+        // The next copy of a page that does not stand yet.
+        int NextNumber(int index){
+            int n=job.Pages.Layouts.Pages.Count;
+            for(int k=0;k<job.Copies;k++)
+                if(!marked.Contains(k*n+index)&&(job.Copies==1||follow==null||follow.Key!=job||!follow.Numbers.Contains(k*n+index)))return k*n+index;
+            return index;
+        }
         void BeginJob(){TryBeginJob();}
         bool TryBeginJob(bool show=true){
             if(sheets==null)return false;
@@ -91,15 +112,16 @@ namespace FactoryCompass {
                 Alert("产量、物流或场地检查没有通过，先不能建造。");return false;
             }
             string spec=CurrentSpec().Encode(),key=Revision(sheets,spec);
-            bool keep=hasJob&&job.Key==key&&job.World==Location()&&Here(job.Session);
+            int copies=CopiesOf(sheets);
+            bool keep=hasJob&&job.Key==key&&job.Copies==copies&&job.World==Location()&&Here(job.Session);
             if(!keep){
-                job=new Job{Spec=spec,Pages=sheets,Key=key,World=Location(),Inventory=InventoryFor(sheets),Session=SessionRef()};
+                job=new Job{Spec=spec,Pages=sheets,Copies=copies,Key=key,World=Location(),Inventory=InventoryFor(sheets),Session=SessionRef()};
                 LoadProgress();
             }
             stagePage=job.Page;
             SetBaseline();if(show)Go(Page.Stages);
             if(savedRevision!=""&&savedRevision!=key)Alert("与保存时的配置或图纸有变化，已单独记录进度。");
-            else if(job.Done.Count>0)Alert("已完成 "+job.Done.Count+" / "+sheets.Layouts.Pages.Count+" 张。");
+            else if(job.Done.Count>0)Alert("已完成 "+job.Done.Count+" / "+job.Total+" 张。");
             else if(sheets.Constraints.Count>0)Alert(sheets.Constraints[0]);
             return true;
         }
@@ -115,16 +137,24 @@ namespace FactoryCompass {
                 Alert("科技或背包有变化，保留原图。可返回规划重新计算。");
         }
         string ProgressPath(){
-            return Path.Combine(Path.Combine(Paths.ConfigPath,"FactoryCompass"),PlanSpec.Hash(job.World+"|"+job.Key)+".progress");
+            string key=job.World+"|"+job.Key;
+            if(job.Copies>1){
+                // One planet may be too small for all copies. The count goes
+                // along to the next one, where the sheet can look different.
+                var spec=PlanSpec.Parse(job.Spec);
+                key=job.World.Substring(0,job.World.LastIndexOf('-'))+"|"+job.Copies+"x"+job.Pages.Layouts.Pages.Count+"|"+
+                    string.Join(",",spec.Rates.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+            }
+            return Path.Combine(Path.Combine(Paths.ConfigPath,"FactoryCompass"),PlanSpec.Hash(key)+".progress");
         }
         void LoadProgress(){
             if(!World.Playing)return;
             try {
-                string path=ProgressPath();if(!File.Exists(path)||new FileInfo(path).Length>6L*(LayoutLimits.Pages+1))return;
+                string path=ProgressPath();if(!File.Exists(path)||new FileInfo(path).Length>12L*(LayoutLimits.Pages+job.Copies+1))return;
                 int max=job.Pages.Layouts.Pages.Count;
                 var values=File.ReadAllText(path).Split(',');
                 for(int i=0;i<values.Length;i++){
-                    int v;if(!int.TryParse(values[i],out v)||v<0||v>=max)continue;
+                    int v;if(!int.TryParse(values[i],out v)||v<0||v>=(i==0?max:job.Total))continue;
                     if(i==0)job.Page=v;else job.Done.Add(v);
                 }
             }catch(Exception ex){Logger.LogWarning("Read progress: "+ex.Message);}
@@ -143,12 +173,13 @@ namespace FactoryCompass {
         }
         void MarkPage(){
             if(!World.Playing||job.World!=Location()||!Here(job.Session)){Alert("星球或存档已变化，请重新核对。");return;}
-            if(marked.Remove(stagePage)){SetPage(stagePage);return;}
-            marked.Add(stagePage);int n=sheets.Layouts.Pages.Count;
+            int n=sheets.Layouts.Pages.Count;
+            if(PageDone(stagePage)){for(int k=0;k<job.Copies;k++)marked.Remove(k*n+stagePage);SetPage(stagePage);return;}
+            marked.Add(NextNumber(stagePage));
             int next=stagePage;
-            for(int step=1;step<n;step++){int k=(stagePage+step)%n;if(!marked.Contains(k)){next=k;break;}}
+            for(int step=1;step<n;step++){int k=(stagePage+step)%n;if(!PageDone(k)){next=k;break;}}
             SetPage(next);
-            Alert(marked.Count==n?"整套都标记完成了，记得检查进料和供电。":"已完成 "+marked.Count+" / "+n+" 张。");
+            Alert(marked.Count==job.Total?"整套都标记完成了，记得检查进料和供电。":"已完成 "+marked.Count+" / "+job.Total+" 张。");
         }
         const string SpecName="工厂配置.fcplan";
         static string ConfigOf(Entry e){return Path.Combine(Path.GetDirectoryName(e.Full),SpecName);}

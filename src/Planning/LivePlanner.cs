@@ -325,7 +325,8 @@ namespace FactoryCompass {
             if(!HasLayout||!lineUi.Displayed.Complete)return;
             var spec=PreviewSpec();var model=lineUi.PreviewModel;
             CancelGoalSearch();
-            var best=lineUi.Displayed.Pick;
+            // The preview is gone once the player has moved on to building.
+            var best=lineUi.Displayed.Pick;takenPlan=lineUi.Displayed;
             planCache.Detach(best);
             StartTemporary();CheckPlace();lineUi.LineSpec=spec;lineUi.FactoryMode=true;mallUi.Refill=false;
             mallUi.Basket[lineUi.Product]=1;mallUi.RateTargets[lineUi.Product]=model.PerMinute;

@@ -386,13 +386,20 @@ namespace FactoryCompass {
         internal const long Patience=36000;
         internal Acceptance Meter;
         Dictionary<int,double> targets;
+        int repeats=1;
         double best;
         long gained=-1;
         internal void Expect(ChainSheets pages,Dictionary<int,double> goods){
             if(Meter!=null||goods.Count==0)return;
-            targets=goods;Meter=new Acceptance(Factory,pages,Parts);
+            targets=goods;Meter=new Acceptance(Factory,pages,Parts);Meter.Repeat(repeats,repeats);
             if(Meter.Total==0)Meter=null;
             State.Measures=Meter!=null;
+        }
+        // The same sheet several times over makes several times as much.
+        internal void Repeat(int copies){
+            if(copies==repeats)return;
+            repeats=copies;State.Met=false;gained=-1;
+            if(Meter!=null)Meter.Repeat(copies,copies);
         }
         internal void Measure(long now){
             if(Meter==null)return;
@@ -403,8 +410,9 @@ namespace FactoryCompass {
             double low=double.MaxValue;
             foreach(var t in targets){
                 double rate;Meter.Rates.TryGetValue(t.Key,out rate);
-                if(rate/t.Value>=low)continue;
-                low=rate/t.Value;State.Product=targets.Count>1?t.Key:0;State.Rate=rate;State.Target=t.Value;
+                double goal=t.Value*repeats;
+                if(rate/goal>=low)continue;
+                low=rate/goal;State.Product=targets.Count>1?t.Key:0;State.Rate=rate;State.Target=goal;
             }
             if(low>=Enough)State.Met=true;
             if(gained<0||now<gained||low>best+.01){best=low;gained=now;}
