@@ -35,7 +35,7 @@ namespace FactoryCompass {
         }
         // Settings that the planner chooses well by itself.
         int ChangedOptions(){
-            return new[]{lineUi.CalcRouting!=0,lineUi.StationMode!=0&&lineUi.DockStack!=0,lineUi.StationMode!=0&&lineUi.ClosedLine,lineUi.FormMode!=0,
+            return new[]{lineUi.CalcRouting!=0,lineUi.StationMode!=0&&lineUi.DockStack!=0,lineUi.FormMode!=0,
                 lineUi.ReverseLine,lineUi.SiteW!=0,lineUi.SiteH!=0,lineUi.LikeHistory}.Count(on=>on);
         }
         void LogisticsPanel(RectTransform host,int h,bool ready){
@@ -67,26 +67,30 @@ namespace FactoryCompass {
                     lineUi.CalcOutlet=k;Schedule();
                 });
             }
-            Tile(host,20,127,697,1,LineC);
+            bool choice=!lineUi.BeltOnly&&(World.Item(GameIds.PLS)||World.Item(GameIds.ILS));
+            FormRow(host,"半成品",122,!choice?(lineUi.BeltOnly?"只用传送带时，半成品本来就不进塔":"物流塔还没有解锁，半成品只走传送带"):
+                lineUi.ClosedLine?"只走图里的传送带，起步快，别的工厂抢不走，占地大一些":"大单分段做，靠物流塔互送，更省地，放不下时可以试试");
+            Options(host,104,122,212,32,new[]{"不进塔","可以进塔"},choice&&!lineUi.ClosedLine?1:0,k=>{
+                if(!choice){if(k==1)Alert(lineUi.BeltOnly?"现在只用传送带进料，先把进料方式换成自动或物流塔":"物流塔还没有解锁");return;}
+                lineUi.ClosedLine=k==0;Schedule();
+            },13);
+            Tile(host,20,164,697,1,LineC);
             // The power bill and the drones matter for every plan, so they are
             // on the page itself.
-            if(ready)FacilityPanel(Box(host,"Facilities",0,130,host.sizeDelta.x,h-130),h-130,lineUi.Displayed.Pick,null);
-            else Center(host,"出图以后，这里显示耗电和每座塔要配的运输机",20,250,697,40,14,Mute);
+            if(ready)FacilityPanel(Box(host,"Facilities",0,166,host.sizeDelta.x,h-166),h-166,lineUi.Displayed.Pick,null);
+            else Center(host,"出图以后，这里显示耗电和每座塔要配的运输机",20,270,697,40,14,Mute);
         }
         void MoreOptions(RectTransform host,bool ready){
             ButtonAt(host,"返回",20,12,64,30,delegate{lineUi.Detail=LogisticsDetail.None;Dirty();},5,13);
             Title(host,"更多选项",98,10,150,34,16);
             if(ChangedOptions()>0)ButtonAt(host,"全部恢复自动",607,12,110,30,delegate{
                 lineUi.CalcRouting=lineUi.DockStack=lineUi.FormMode=lineUi.SiteW=lineUi.SiteH=0;
-                lineUi.ReverseLine=lineUi.LikeHistory=lineUi.ClosedLine=false;Schedule();
+                lineUi.ReverseLine=lineUi.LikeHistory=false;Schedule();
             },0,13);
             else Right(host,"都由插件自动选，一般不用改",317,12,400,30,12,Mute);
             RoutingOptions(host,60);
             int y=98;
             if(lineUi.StationMode!=0){
-                FormRow(host,"半成品",y,lineUi.ClosedLine?"只走图里的传送带，别的工厂抢不走，占地会大一些":"大单分段做，各段靠物流塔互相送料");
-                Options(host,104,y,212,32,new[]{"可以进塔","不进塔"},lineUi.ClosedLine?1:0,k=>{lineUi.ClosedLine=k==1;Schedule();},13);
-                y+=38;
                 int maxStack=MaxStationStack();
                 FormRow(host,"出塔堆叠",y,lineUi.DockStack>0?"需求塔每格出 "+lineUi.DockStack+" 层":
                     World.Playing?"按当前科技出 "+maxStack+" 层":"主菜单按 1 层算");
@@ -135,7 +139,10 @@ namespace FactoryCompass {
             var f=set.Facilities;var p=f.Profile;f.Staffed();
             int width=(int)host.sizeDelta.x;
             if(close!=null)ButtonAt(host,"返回",20,12,64,30,close,5,13);
-            Title(host,"总功率 "+Num(set.TotalMW)+" MW",close!=null?98:20,10,300,34,16);
+            Title(host,"总功率 "+Num(set.TotalMW)+" MW",close!=null?98:20,8,300,30,16);
+            var total=Box(host,"Total",close!=null?98:20,8,300,30);Fill(total,Color.clear,true);
+            HintOn(total,(f.TowerMW>0||f.DispenserMW>0?"按设备满负荷、物流塔和配送器同时充电估算，平时会低一些":"按设备满负荷估算，平时会低一些")+
+                (set.CourierMW>0?"    ·    生产设备里含配送飞行 "+Num(set.CourierMW)+" MW":""));
             // Name only the parts that draw power.
             double x=20;
             var parts=new[]{new{Name="生产设备",MW=set.Power},new{Name="分拣器",MW=f.SorterMW},new{Name="喷涂机",MW=f.CoaterMW},
@@ -145,20 +152,19 @@ namespace FactoryCompass {
                 string text=part.Name+"  "+Num(part.MW);
                 int w=26+text.Sum(c=>c>127?13:8);
                 if(x+w>width-20)break;
-                Center(Round(host,(float)x,52,w,28,C(0x203650,.5f),6),text,6,0,w-12,27,12,Ice);
+                Center(Round(host,(float)x,42,w,28,C(0x203650,.5f),6),text,6,0,w-12,27,12,Ice);
                 x+=w+8;
             }
             bool alone=drawing.Length<2;
-            Label(host,(f.TowerMW>0||f.DispenserMW>0?"按设备满负荷、物流塔和配送器同时充电估算，平时会低一些。":"按设备满负荷估算，平时会低一些。")+
-                (set.CourierMW>0?"生产设备里含配送飞行 "+Num(set.CourierMW)+" MW。":""),20,alone?46:86,width-40,24,12,Mute);
-            Tile(host,20,alone?80:118,width-40,1,LineC);
+            int line=alone?44:80;
+            Tile(host,20,line,width-40,1,LineC);
             if(f.Towers.Count==0){
                 Center(host,"这份方案没有物流塔，不用配运输机和运输船",20,h/2-10,width-40,40,14,Mute);
                 return;
             }
-            Title(host,"每座塔至少放多少",20,126,260,28,14);
-            Right(host,(World.Playing?"按存档科技":"按已解锁曲速")+"，运输机每次 "+p.DroneCarry+" 件，运输船每次 "+p.ShipCarry+" 件",290,126,width-310,28,12,Mute);
-            Rows(host,"facility",20,160,width-40,h-206,f.Towers.Count,58,(row,i)=>{
+            Title(host,"每座塔至少放多少",20,line+6,260,28,14);
+            Right(host,(World.Playing?"按存档科技":"按已解锁曲速")+"，运输机每次 "+p.DroneCarry+" 件，运输船每次 "+p.ShipCarry+" 件",290,line+6,width-310,28,12,Mute);
+            Rows(host,"facility",20,line+38,width-40,h-line-84,f.Towers.Count,58,(row,i)=>{
                 var t=f.Towers[i];
                 float w=row.sizeDelta.x;
                 var card=Round(row,0,0,w,54,C(0x203650,.45f),6);

@@ -93,7 +93,7 @@ ROWS = {1: {'FC_ZONE': '1', 'SIM_ROW': '81', 'SIM_ROWTOP': '130'}, 2: {'FC_ZONE'
 ZONES = {0: '0–29°', 1: '29–47°', 2: '47–65°'}
 
 
-def order(name, item, rate, late, zone=0, drone=None, minutes=60, whole=False, note='', more=None, both=False, copies=1):
+def order(name, item, rate, late, zone=0, drone=None, minutes=60, whole=False, note='', more=None, both=False, copies=1, paste=1):
     env = dict(LATE if late else EARLY)
     env.update(ROWS.get(zone, {}))
     if drone:
@@ -101,7 +101,7 @@ def order(name, item, rate, late, zone=0, drone=None, minutes=60, whole=False, n
     env.update(more or {})
     if copies > 1:
         env['SIM_COPIES'] = str(copies)
-    return {'id': name, 'item': item, 'rate': rate, 'late': late, 'zone': zone, 'minutes': minutes, 'whole': whole, 'note': note, 'env': env, 'both': both, 'copies': copies}
+    return {'id': name, 'item': item, 'rate': rate, 'late': late, 'zone': zone, 'minutes': minutes, 'whole': whole, 'note': note, 'env': env, 'both': both, 'copies': copies, 'paste': paste}
 
 
 # id, item, per minute, late research, latitude zone, goods per drone
@@ -116,6 +116,8 @@ QUICK_ORDERS = [
 GAME = {'FC_BAG': '99999', 'FC_LOCK': '2318+2319+2902'}
 CLOSED = {'FC_DOCK': '1', 'FC_CLOSED': '1', 'SIM_GUEST': '1'}
 RIVAL = {**CLOSED, 'FC_LOCK': '2318+2319+2902'}
+# what a new plan starts with: the supply is up to the planner, and intermediates stay out of the towers
+START = {'FC_DOCK': '0', 'FC_CLOSED': '1'}
 # `both`: also built from the last part to the first. The tower that stands first is served first, so one way may hide what the other shows.
 LONG_ORDERS = [
     order('white-60', 6006, 60, True, minutes=180, whole=True, both=True),  # every step just meets its rate, so a pause shows for hours
@@ -164,12 +166,32 @@ LONG_ORDERS = [
     order('green-60-closed-early', 6005, 60, False, minutes=60, whole=True, note='长线分段，半成品不进塔，紫糖科技', more={**CLOSED, 'FC_TECH': '4'}),
     order('rocket-60-closed', 1503, 60, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=CLOSED),
     order('miner-6-closed', 2316, 6, True, minutes=40, whole=True, note='长线分段，半成品不进塔，旁边有塔抢料', more=CLOSED),
+    # what the panel starts with. A short line stays on belts, a long one brings in its ore by tower
+    order('yellow-120-start', 6003, 120, True, minutes=40, whole=True, note='默认设置', more=START),
+    order('purple-120-start', 6004, 120, True, minutes=40, whole=True, note='默认设置', more=START),
+    order('purple-60-start-mid', 6004, 60, False, note='默认设置，黄糖科技', more={**START, 'FC_TECH': '3'}),
+    order('green-120-start', 6005, 120, True, minutes=60, whole=True, note='默认设置', more={**START, 'SIM_GUEST': '1'}),
+    order('white-120-start', 6006, 120, True, minutes=80, whole=True, note='默认设置', more={**START, 'SIM_GUEST': '1'}),
+    order('green-1000-closed', 6005, 1000, True, minutes=60, whole=True, note='一张放下，半成品不进塔', more=CLOSED),
+    # more than one sheet holds: the same sheet several times over, simulated once
+    order('white-1000-closed', 6006, 1000, True, minutes=80, whole=True, paste=2, note='同一张图贴 2 份，半成品不进塔', more=CLOSED),
+    order('rocket-180-closed', 1503, 180, True, minutes=50, whole=True, paste=2, note='同一张图贴 2 份，半成品不进塔', more=CLOSED),
+    order('purple-1000-closed-z1', 6004, 1000, True, 1, 100, minutes=40, whole=True, paste=2, note='同一张图贴 2 份，半成品不进塔', more=CLOSED),
+    order('purple-500-start-belt', 6004, 500, True, minutes=40, whole=True, note='默认设置，水走传送带', more={**START, 'FC_IN': '1000:1', 'SIM_GUEST': '1'}),
+    # a blueprint limit of 3600 parts asks for smaller sheets
+    order('green-60-closed-limit', 6005, 60, True, minutes=60, whole=True, paste=2, note='蓝图最多 3000 件，同一张图贴 2 份', more={**CLOSED, 'FC_LIMIT': '3000'}),
     # the recommended first goals, with no more technology than their matrix takes
     order('start-blue', 6001, 60, False, note='开局科技', more={'FC_TECH': '0'}),
     order('start-red', 6002, 60, False, note='蓝糖科技', more={'FC_TECH': '1'}),
     order('start-yellow', 6003, 60, False, note='红糖科技', more={'FC_TECH': '2'}),
     order('start-purple', 6004, 60, False, note='黄糖科技', more={'FC_TECH': '3'}),
     order('start-green', 6005, 60, False, note='紫糖科技', more={'FC_TECH': '4'}),
+]
+
+# Orders that have no place. The panel shows the reason and offers a way out, and never draws another kind of plan instead.
+REFUSED = [
+    {'id': 'white-z1', 'title': '白糖 60/分 · 29–47° · 放不下，说明原因', 'item': 6006, 'rate': 60, 'env': {**LATE, **START, 'FC_ZONE': '1'}, 'says': '南北纬 29–47° 放不下'},
+    {'id': 'green-z2', 'title': '绿糖 60/分 · 47–65° · 放不下，说明原因', 'item': 6005, 'rate': 60, 'env': {**LATE, **CLOSED, 'FC_ZONE': '2'}, 'says': '南北纬 47–65° 放不下'},
 ]
 
 # Shops that run in the game until one stack of every building is on its shelf. Not slower than the forecast shown to the player.

@@ -63,7 +63,10 @@ foreach ($tab in '图纸预览','物流与布局','工厂诊断','星球供需',
 foreach ($removed in '补库存','持续生产','批量设置','返回选料','返回物料','工序与检查','比较方案','方案对比','试运行','布局偏好','保产量','省材料','深度优选','CalcPriority','Page.ComparePlans','配方与物料','"翘曲器槽"','常规配方','生产方式','外接推荐','一键外接余量充足的材料','RecipeSelector(','MaterialTab','FeedComparison','PlanTab.Materials','Page.Machines','Page.Basket','SetCount(','点 − / + 调台数') {
     if ($text.Contains($removed)) { $issues.Add("Retired manual planning control found $removed") }
 }
-foreach ($required in 'Go(Page.Power)','Go(Page.Upgrade)','配电方案','规划补电','(ray?"透镜":"燃料")','Go(Page.Facilities)','LogisticsDetail.More','PowerRow(','"自己划"','"全球"','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowCandidate)','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
+if (!$text.Contains('internal bool ClosedLine = true;') -or !$text.Contains('new[]{"不进塔","可以进塔"}') -or $text.Contains('new[]{"可以进塔","不进塔"}')) { $issues.Add('Intermediates must stay out of towers by default') }
+if ($text -match 'int ChangedOptions\(\)\s*\{[^}]*ClosedLine') { $issues.Add('The default line counts as a changed option') }
+if ($text.Contains('黑盒')) { $issues.Add('Say 整条产线 on the panel') }
+foreach ($required in '"允许半成品进塔"','"每张产量 / 分"','"每张用料"','SheetsPerPlanet(','Go(Page.Power)','Go(Page.Upgrade)','配电方案','规划补电','(ray?"透镜":"燃料")','Go(Page.Facilities)','LogisticsDetail.More','PowerRow(','"自己划"','"全球"','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowCandidate)','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
     if (!$text.Contains($required)) { $issues.Add("Missing automatic planning result $required") }
 }
 $shop = [IO.File]::ReadAllText((Join-Path $Source 'UI/Mall/ShopWorkbench.cs'))

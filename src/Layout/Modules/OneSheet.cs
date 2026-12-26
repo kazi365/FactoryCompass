@@ -356,6 +356,10 @@ namespace FactoryCompass {
             int columns=Math.Min(950,zone.Bands.Min(b=>b.Around)-10);
             return stock.SiteWidth>0?Math.Min(columns,stock.SiteWidth):columns;
         }
+        internal static double SheetRoom(Stock stock){
+            var zone=SheetZone(stock);
+            return (double)SheetRows(zone,stock)*SheetColumns(zone,stock);
+        }
         // Set all pages of a split plan side by side. A blueprint limit of the
         // player or a short way round the planet may still ask for several
         // sheets, then as few as possible.

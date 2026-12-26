@@ -223,6 +223,11 @@ namespace FactoryCompass
             // The same process as modules, when a large line fits as well.
             internal Result Split;
             internal string Problem = "";
+            // Paste the sheet this many times to make the whole order. All
+            // figures of the model and the pick are those of one sheet.
+            internal int Repeat=1;
+            // Bring this in from outside when a whole line has no place.
+            internal int Suggest;
         }
 
         // Never trade away a reachable production target for a smaller footprint.

@@ -358,7 +358,19 @@ namespace FactoryCompass {
             Check(lineUi.Ports.Count==0&&saved.Ports.Count==0,"a new preset clears single inlets");
             workspace.Feed=SupplyPreset.Auto;workspace.Site=0;lineUi.ClosedLine=false;SettingsChanged();
             ChooseTarget(workspace.Find(a,true));
+            foreach(var row in workspace.Targets)row.Closed=false;
             SaveWorkspace();Check(version()==2,"plain list stays readable for older versions");
+            lineRoutes.Clear();ReadWorkspace();
+            Check(workspace.Targets.Where(t=>!t.Inventory).All(t=>!t.Closed),"a list from before keeps goods in towers");
+            // Lines added from now on keep their goods out of them.
+            int other=planner.Recipes.Keys.First(id=>workspace.Find(id,false)==null&&planner.Recipes[id].Count>0);
+            OpenProductTarget(other);var fresh=workspace.Find(other,false);
+            Check(fresh.Closed&&lineUi.ClosedLine,"a new line is closed");
+            ChooseTarget(workspace.Find(a,false));Check(!lineUi.ClosedLine,"the old line is not");
+            SaveWorkspace();Check(version()==5,"and the list says so");
+            lineRoutes.Clear();ReadWorkspace();
+            Check(workspace.Find(other,false).Closed&&!workspace.Find(a,false).Closed,"both choices survive");
+            workspace.Remove(workspace.Find(other,false));ChooseTarget(workspace.Find(a,true));
         }
         void CheckViewport(int a,int b,int c){
             var saved=workspace;

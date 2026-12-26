@@ -18,7 +18,10 @@ namespace FactoryCompass {
         // How the line gets its materials, kept with the saved list.
         internal Dictionary<int,int> Ports=new Dictionary<int,int>();
         internal int Metres=NearMetres;
-        internal bool Sender,Closed;
+        internal bool Sender;
+        // New lines keep their intermediates out of the towers. Lists from
+        // before 0.4.7 say nothing about it and mean the opposite.
+        internal bool Closed=true;
         internal const int NearMetres=30;
         internal bool Supplied {get{return !Inventory&&(Ports.Count>0||Metres!=NearMetres||Sender||Closed);}}
         internal void ClearPorts(){Ports=new Dictionary<int,int>();Metres=NearMetres;Sender=false;}
@@ -138,7 +141,7 @@ namespace FactoryCompass {
                 var row=state.Add(id,stack(id),!config.Factory);
                 double rate;int amount;
                 if(!config.Rates.TryGetValue(id,out rate))rate=defaultRate;
-                if(config.Factory)row.Rate=rate.ToString("0.###############",CultureInfo.InvariantCulture);
+                if(config.Factory){row.Rate=rate.ToString("0.###############",CultureInfo.InvariantCulture);row.Closed=config.Closed;}
                 if(config.Limits.TryGetValue(id,out amount))row.SetShelf(amount,stack(id));
             }
             state.Select(state.Targets[0]);return state;
@@ -214,7 +217,7 @@ namespace FactoryCompass {
                     if(step<=0){state.MissingRecipes.Add(id);continue;}
                     var t=state.Add(id,step,inventory);
                     t.SetShelf(amount,step);t.Seconds=seconds;t.Rate=rate;
-                    t.Closed=closed;t.Metres=metres;t.Sender=sender;t.Ports=ports;
+                    t.Closed=closed||inventory&&version<SuppliedFormat;t.Metres=metres;t.Sender=sender;t.Ports=ports;
                     if(i==index)selected=t;
                 }
                 Require(r.BaseStream.Position==r.BaseStream.Length);

@@ -74,6 +74,8 @@ public static partial class ChainTests {
         // belts only, and goods made on the sheet that never enter a tower
         if(Setting("FC_BELT")=="1"){var known=s.Unlocked;s.Unlocked=i=>i!=GameIds.PLS&&i!=GameIds.ILS&&known(i);}
         s.Closed=Setting("FC_CLOSED")=="1";
+        // most parts of one blueprint, as the research allows
+        int most;if(int.TryParse(Setting("FC_LIMIT"),out most))s.Limit=most;
         // goods with an entry picked by hand, as 1000:1+1005:2 with 1 belt, 2 box, 3 tower
         if(Setting("FC_IN")!=""){
             s.Inlets=new InletPolicy(Setting("FC_IN").Split('+').Select(x=>x.Split(':')).ToDictionary(x=>int.Parse(x[0]),x=>int.Parse(x[1])),30);
@@ -91,6 +93,10 @@ public static partial class ChainTests {
         string took=Took(clock);
         if(best==null||best.Pick==null){Console.WriteLine("PLAN none "+took+" s "+(best==null?"":(best.Problem??"").Replace('\n',' ')));return;}
         Directory.CreateDirectory(folder);foreach(var old in Directory.GetFiles(folder,"*.txt"))File.Delete(old);
+        // versions before 0.4.7 never ask for the same sheet twice. The figures and the simulation are those of one sheet
+        var repeat=typeof(AutoPlan.Result).GetField("Repeat",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+        int times=repeat==null?1:(int)repeat.GetValue(best);
+        if(times>1){rate/=times;part[1]=rate.ToString("0.###",CultureInfo.InvariantCulture);Console.WriteLine("PASTE "+times+" times "+part[1]+" per minute each");}
         var pages=best.Pick.Layouts.Pages;int n=0;
         foreach(var b in pages){
             string path=Path.Combine(folder,part[0]+"-"+part[1]+"-"+(++n).ToString("00")+".txt"),text=b.ToBase64String();

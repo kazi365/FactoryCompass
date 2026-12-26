@@ -578,6 +578,10 @@ def build(run, mode):
         if ringed and any(float(x) > most for x, most in zip(ringed.groups(), plan.RINGED)):
             return None, f'传送带围着大片空地：最大一块占 {ringed[1]}%，一共 {ringed[2]}%，上限 {plan.RINGED[0]}% 和 {plan.RINGED[1]}%'
         r = dict(zip(('sheets', 'cells', 'parts', 'mw', 'seconds'), map(float, m.groups())))
+        again = re.search(r'PASTE (\d+) times', text)
+        r['paste'] = int(again[1]) if again else 1
+        if env.get('FC_CLOSED') == '1' and env.get('FC_BELT') != '1' and r['sheets'] > 1:
+            return None, f"整条产线分成了 {r['sheets']:g} 张不同的图"
         key = run.ran(job, key)
         if key:
             Kept.put(key, {'plan': r}, folder)
@@ -589,12 +593,35 @@ def build(run, mode):
             r, why = draw(job, o['item'], o['rate'], o['env'], run.dir / 'sheets' / o['id'])
             if not r:
                 return False, why
+            if r['paste'] != o.get('paste', 1):
+                return False, f"同一张图要贴 {r['paste']} 份，应该是 {o.get('paste', 1)} 份"
             o['plan'] = r
             folder = run.dir / 'sheets' / o['id']
             for n in range(1, o.get('copies', 1)):  # the same sheet pasted again on the same planet
                 for p in [p for p in folder.iterdir() if p.suffix in ('.txt', '.rows') and '-copy' not in p.stem]:
                     shutil.copyfile(p, p.with_name(f'{p.stem}-copy{n}{p.suffix}'))
-            return True, f"{r['sheets']:g} 张图，{r['parts']:g} 件，{r['seconds']:g} 秒排好"
+            return True, f"{r['sheets']:g} 张图，" + (f"贴 {r['paste']} 份，每份 " if r['paste'] > 1 else '') + f"{r['parts']:g} 件，{r['seconds']:g} 秒排好"
+        return work
+
+    def refuse(o):
+        """An order that has no place here. The planner has to say why instead of drawing something else."""
+        def work(job):
+            files = depends(HERE / 'plan/plan.ps1')
+            key = files and Kept.key('refuse', o, files, digest([HERE / 'plan/Sheets.cs']), t.key)
+            old, _ = run.reuse_ran(job, key)
+            if old:
+                return True, old['note']
+            code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
+                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'sheets' / o['id'], env={'FC_HELPERS': '1', **run.recorder(job), **o['env']})
+            m = re.search(r'PLAN none \S+ s (.*)', text)
+            if code or not m:
+                return False, tail(text) if code else '排出了图，应该说明放不下'
+            if o['says'] not in m[1]:
+                return False, '提示不对：' + m[1]
+            key = run.ran(job, key)
+            if key:
+                Kept.put(key, {'note': m[1]})
+            return True, m[1]
         return work
 
     def speed(job):
@@ -736,6 +763,8 @@ def build(run, mode):
         add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
         if o.get('both'):
             add('sim-' + o['id'] + '-up', '模拟', title + '，倒着建', simulate(o, True), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
+    for o in plan.REFUSED if mode == 'full' and not run.ref else []:
+        add('refuse-' + o['id'], '出图', o['title'], refuse(o), ['planner'])
     for o in plan.SHOPS if not run.ref else []:
         o = dict(o)
         add('plan-' + o['id'], '出图', o['title'], sheets(o), ['planner'])

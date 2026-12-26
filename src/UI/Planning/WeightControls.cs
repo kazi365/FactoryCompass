@@ -226,7 +226,8 @@ namespace FactoryCompass {
         static string SplitSummary(AutoPlan.Result r){
             var q=r.Pick;
             if(q.Modular&&r.Equipment.Closed)
-                return "整条产线做 "+q.LogicalPages.Level.Count+" 份，"+(q.Level.Count==1?"":"分 "+q.Level.Count+" 张，")+"各自进料，半成品不进塔";
+                return r.Repeat>1?"每张放 "+q.LogicalPages.Level.Count+" 份整条产线，共要 "+r.Repeat+" 张，半成品不进塔":
+                    "整条产线做 "+q.LogicalPages.Level.Count+" 份，"+(q.Level.Count==1?"":"分 "+q.Level.Count+" 张，")+"各自进料，半成品不进塔";
             if(q.ReducedPages){
                 if(q.Level.Count==1)return "整张图能一次放下，"+(q.BeltCopies?"各路分别进料":q.Grouped?"各段靠物流塔互相送料":"零件走图里的传送带");
                 int cap=q.Grouped?ChainSheets.SheetBudget(r.Equipment):ChainSheets.PasteBudget(r.Equipment);

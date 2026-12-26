@@ -123,6 +123,8 @@ class SpecTests {
                 throw new Exception("FC15 accepted "+invalid.Substring(0,Math.Min(20,invalid.Length)));
             }
         }
+        // New plans start closed, but a spec that does not say so never is.
+        if(new PlanSpec().Closed||new[]{shop,factory,matrix}.Any(some=>PlanSpec.Parse(some.Encode()).Closed))throw new Exception("closed by default");
         // A line whose intermediates stay on its belts, alone or with a latitude.
         foreach(var plain in new[]{factory,matrix})foreach(int zone in new[]{0,2,SiteRange.Code(5,40)}){
             plain.Zone=zone;string body=plain.Encode();plain.Closed=true;

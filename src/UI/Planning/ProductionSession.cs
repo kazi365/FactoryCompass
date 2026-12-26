@@ -79,7 +79,7 @@ namespace FactoryCompass {
                 mallUi.Confirmed.Clear();borrowLocal=false;
                 if(changedSave){
                     lineRoutes.Clear();
-                    foreach(var row in workspace.Targets){row.MachinePins.Clear();row.ClearPorts();row.Closed=false;}
+                    foreach(var row in workspace.Targets){row.MachinePins.Clear();row.ClearPorts();row.Closed=true;}
                     buy.Clear();ResetShopRoute();ResetLineChoices();ResetPlanTabs();
                     lineUi.RouteTab=0;ApplySharedSettings();
                 }
@@ -153,7 +153,7 @@ namespace FactoryCompass {
             desk.Inside.Clear();lineUi.LastSources.Clear();lineUi.Folded.Clear();
             lineUi.CalcGrid=lineUi.CalcRouting=lineUi.CalcOutlet=0;
             lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=lineUi.DockSide=lineUi.DockStack=0;
-            lineUi.LikeHistory=lineUi.ReverseLine=lineUi.WideRoute=lineUi.ClosedLine=false;
+            lineUi.LikeHistory=lineUi.ReverseLine=lineUi.WideRoute=false;lineUi.ClosedLine=true;
             lineUi.Trades.Clear();
         }
         Action SnapshotLayout(){

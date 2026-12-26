@@ -7,7 +7,8 @@ namespace FactoryCompass {
     // offers an intermediate serves every factory asking for it, and one that
     // asks for it takes from every factory. A closed line keeps what it makes
     // on its own belts. When one line cannot carry the order, the whole line
-    // is repeated and every copy brings in its own ore.
+    // is repeated and every copy brings in its own ore. When one sheet cannot
+    // hold all copies, the answer is one sheet to be pasted several times.
     internal sealed partial class RecipeSearch {
         internal const int MostCopies=20;
         static readonly int[] CopySteps={2,3,5,7,10,14,MostCopies};
@@ -23,7 +24,69 @@ namespace FactoryCompass {
         // Cells of machines and their belts. White matrix at 60 per minute
         // needs 10 thousand, purple at 1000 needs 30 thousand.
         const double WideLine=20000;
+        // Belts alone carry a short line. A line of this many cells ends up in
+        // sections or copies, and those bring in their ore by tower.
+        const double TowerLine=9000;
+        const int SheetTries=5;
+        // What one sheet of the last search carried, when it took several.
+        double sheetRate;
+        // One line alone was above the blueprint limit of the player.
+        bool overLimit;
         void RunClosed(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
+            var s=root.Stock;
+            bool towers=s.Unlocked(GameIds.PLS)||s.Unlocked(GameIds.ILS),docks=towers&&s.Dock==0&&FreeInlets();
+            // A single step makes nothing that could end up in a tower.
+            if(towers&&Stages()<2){With(root.PerMinute,local,x=>x.Closed=false).RunLine(stop,publish);return;}
+            double size=ChainSheets.LineSize(root,new Dictionary<int,double>()).Area;
+            if(docks){
+                bool done=false,held=false;
+                if(size<TowerLine)RunLine(()=>stop()||held,(m,r)=>{
+                    if(!r.Complete)return;
+                    if(!done&&(r.Pick==null||!string.IsNullOrEmpty(r.Problem)||AutoPlan.LargeLine(r.Pick))){held=true;return;}
+                    done=true;publish(m,r);
+                });
+                if(done||stop())return;
+                With(root.PerMinute,local,x=>{
+                    x.Dock=x.Unlocked(GameIds.PLS)?1:2;x.DockSide=0;
+                    x.DockWarper=x.Dock==2&&x.Facilities!=null&&x.Facilities.WarpDrive&&x.Unlocked(GameIds.SpaceWarper);
+                }).RunSheets(size,stop,publish);
+                return;
+            }
+            RunSheets(size,stop,publish);
+        }
+        RecipeSearch With(double rate,Dictionary<int,LocalFeed> feeds,Action<Stock> change){
+            var s=root.Stock.Fresh();if(change!=null)change(s);
+            return new RecipeSearch(new AutoPlan{Product=root.Product,PerMinute=rate,Recipes=root.Recipes,Family=root.Family,
+                Stock=s,Outside=new HashSet<int>(root.Outside),Trace=root.Trace},feeds,inside,cache);
+        }
+        // The fewest equal sheets that make the order. Each is planned as an
+        // order of its own, so a saved one opens as the same sheet again.
+        void RunSheets(double size,Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
+            // The machines alone need this much ground, however they stand.
+            int sheets=Math.Max(1,(int)Math.Ceiling(size/ChainSheets.SheetRoom(root.Stock)));
+            for(int tries=1;;tries++){
+                int count=sheets;bool done=false;
+                AutoPlan model=null;AutoPlan.Result failure=null;
+                var run=count==1?this:With(root.PerMinute/count,new Dictionary<int,LocalFeed>(),null);
+                run.sheetRate=0;
+                run.RunCopies(stop,(m,r)=>{
+                    if(r.Complete&&(r.Pick==null||!string.IsNullOrEmpty(r.Problem))){model=m;failure=r;return;}
+                    done=true;r.Repeat=count;publish(m,r);
+                });
+                if(done||stop())return;
+                if(run.sheetRate<=0||tries==SheetTries){
+                    if(failure==null){
+                        int cut=LongestBranch();
+                        failure=new AutoPlan.Result{Complete=true,Problem=Oversized("",cut,run.overLimit),Suggest=cut>0?cut:-1};
+                    }
+                    publish(model??root,failure);
+                    return;
+                }
+                sheets=Math.Max(count+1,(int)Math.Ceiling(root.PerMinute/run.sheetRate-1e-6));
+                if(root.Trace!=null)root.Trace("COPIES sheets "+count+" too few, next "+sheets);
+            }
+        }
+        void RunCopies(Func<bool> stop,Action<AutoPlan,AutoPlan.Result> publish){
             Copy best=null;string problem="";
             bool settled=false,held=false;
             // A short line is the answer. Only then does the search go on to
@@ -49,12 +112,12 @@ namespace FactoryCompass {
                 if(cut<0){publish(root,new AutoPlan.Result{Complete=true,Problem=problem});return;}
                 least=LineOf(MostCopies,stop);
                 if(stop())return;
-                open=Stages(stop);
+                open=OpenStages(stop);
                 if(stop())return;
                 if(least==null&&open!=null){publish(open.Model,open.Result);return;}
                 for(int k=wide?-1:0;least==null&&best==null&&k<3;k++){best=Sections(k<0?1:CopySteps[k],stop);if(stop())return;}
                 least=least??best;
-                if(least==null){publish(root,new AutoPlan.Result{Complete=true,Problem=Oversized(problem,cut)});return;}
+                if(least==null){publish(root,new AutoPlan.Result{Complete=true,Problem=Oversized(problem,cut,false),Suggest=cut>0?cut:-1});return;}
             }
             // Copies of a line in sections gain nothing over fewer and longer
             // ones. Only a line that fits into a single block may.
@@ -78,6 +141,11 @@ namespace FactoryCompass {
                 else if(best.Count>1||n>2)break;
             }
             if(open!=null&&open.Cost<=best.Cost)best=open;
+            int limit=root.Stock.Limit,parts=best.Result.Pick.LargestPage;
+            if(limit>0&&parts>limit){
+                // A line for less is smaller, down to one machine per step.
+                sheetRate=root.PerMinute/best.Count*Math.Min(.9,(double)limit/parts);overLimit=true;return;
+            }
             if(best.Count==1){
                 if(best.Result.Pick.InSections)best.Model.PublishChecked(best.Result,r=>publish(best.Model,r),stop);
                 else publish(best.Model,best.Result);
@@ -87,7 +155,7 @@ namespace FactoryCompass {
         }
         // Without towers no other factory can reach the goods, so repeating
         // single stages is as safe as repeating the line.
-        Copy Stages(Func<bool> stop){
+        Copy OpenStages(Func<bool> stop){
             var s=root.Stock.Fresh();s.Closed=false;
             if(!ChainSheets.MayRepeat(s))return null;
             var model=new AutoPlan{Product=root.Product,PerMinute=root.PerMinute,Recipes=root.Recipes,Family=root.Family,
@@ -154,6 +222,10 @@ namespace FactoryCompass {
             var result=new AutoPlan.Result{Pick=set,Equipment=gear,Complete=true,SplitReason="一条产线放不下",
                 Tested=line.Result.Tested,Forecasts=line.Result.Forecasts};
             var sheet=set.BeltCopies?set.PlaceModules(gear,model.Product,stop):set.JoinSheets(gear,model.Product,stop);
+            // Sheets of different sizes are laborious to paste. The caller
+            // looks for equal ones. Copies on belts alone keep their pages.
+            int pages=sheet.Layouts.Pages.Count;
+            if(pages>1&&!set.BeltCopies){sheetRate=root.PerMinute*((line.Count+pages-1)/pages)/line.Count;return;}
             if(sheet!=set){
                 result.AlternativePages=sheet;result.AlternativeEquipment=gear;
                 result.SwitchPages();
@@ -161,12 +233,30 @@ namespace FactoryCompass {
             if(stop())return;
             model.PublishChecked(result,r=>publish(model,r),stop);
         }
-        string Oversized(string problem,int cut){
+        // A sheet for the smallest line still takes about this many parts per
+        // step. White matrix at 60 per minute needs 7400 for 24 steps.
+        const int PartsPerStep=30;
+        string Oversized(string problem,int cut,bool over){
+            var s=root.Stock;string name=s.Name(root.Product);
+            string advice=(cut>0?"先把「"+s.Name(cut)+"」改成外接":"多外接几样半成品")+
+                (s.Unlocked(GameIds.PLS)||s.Unlocked(GameIds.ILS)?"，或允许半成品进塔。":"，或改用物流塔。");
+            if(over||s.Limit>0&&s.Limit<PartsPerStep*Stages())
+                return "蓝图最多 "+s.Limit+" 件，放不下「"+name+"」的整条产线。可以"+advice;
+            var zone=ChainSheets.SheetZone(s);
+            if(!zone.Middle)return "南北纬 "+zone.Name+" 放不下「"+name+"」的整条产线。可以"+advice;
+            return string.IsNullOrEmpty(problem)||problem.StartsWith("产线过宽")||problem.Contains("过大")||problem.Contains("场地范围")?
+                "「"+name+"」工序太多，整条放不进一张图。可以"+advice:problem.TrimEnd('。')+"。可以"+advice;
+        }
+        // Goods whose way in the player left open may come by tower.
+        bool FreeInlets(){
             var s=root.Stock;
-            string advice=(cut>0?"把「"+s.Name(cut)+"」改成外接":"多外接几样半成品")+
-                (s.Dock==0?"，或改用物流塔。":"，或允许半成品进塔。");
-            return string.IsNullOrEmpty(problem)||problem.StartsWith("产线过宽")?
-                s.Name(root.Product)+" 工序太多，整条放不进一张图。请"+advice:problem.TrimEnd('。')+"。可以"+advice;
+            if(s.Inlets==null)return true;
+            try{return Demand(Fork(s.RecipeIds,root.Outside)).Active.Any(n=>n.Recipe==null&&s.Inlets.Get(n.Id)==InletKind.Auto);}
+            catch(InvalidOperationException){return false;}
+        }
+        int Stages(){
+            try{return Demand(Fork(root.Stock.RecipeIds,root.Outside)).Steps.Count();}
+            catch(InvalidOperationException){return 2;}
         }
         // The intermediate that takes the most stages with it when it comes
         // from outside instead, or -1 when the order cannot be made.

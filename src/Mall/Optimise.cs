@@ -86,6 +86,11 @@ namespace FactoryCompass {
                 if(plan!=null&&plan.Pick!=null){
                     ApplyPagePreference(work.Factory,plan,work.SavedChoice);
                     chain=work.Factory.Chain;sheets=plan.Pick;
+                    if(plan.Repeat>1){
+                        // Building and checking go by one sheet at a time.
+                        mallUi.RateTargets[work.Factory.Product]=work.Factory.PerMinute;lineUi.ExpandedTarget=0;
+                        Alert("一张放不下，改成每张 "+Num(work.Factory.PerMinute)+" / 分，共要 "+plan.Repeat+" 张");
+                    }
                     lineUi.ActiveStock=plan.Equipment;
                     mallUi.Choices.Add(sheets);
                     alternativePageStock=plan.AlternativeEquipment;

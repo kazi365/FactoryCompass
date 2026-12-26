@@ -10,7 +10,8 @@ namespace FactoryCompass {
             s.Narrow=lineUi.FormMode==4;s.SelfSpray=lineUi.CoatFeed&&planner.Spray!=0;
             s.Reverse=lineUi.ReverseLine;s.SiteWidth=lineUi.SiteW;s.SiteHeight=lineUi.SiteH;
             s.Dock=lineUi.StationMode;s.DockSide=lineUi.StationMode==0?0:lineUi.DockSide;s.Trade=new Dictionary<int,int>(lineUi.Trades);
-            s.Closed=lineUi.StationMode!=0&&lineUi.ClosedLine;
+            // Without towers the plan stays on belts anyway.
+            s.Closed=lineUi.ClosedLine&&(s.Unlocked(GameIds.PLS)||s.Unlocked(GameIds.ILS));
             int maxStack=MaxStationStack();
             // An automatic plan may use towers as well. They send out the
             // stacks that the research allows, unless the player asks for less.

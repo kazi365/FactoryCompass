@@ -28,6 +28,11 @@ namespace FactoryCompass {
                 s.KeepLanes=lineUi.LineSpec.KeepLanes;s.MixedBelts=lineUi.LineSpec.MixedBelts;
                 s.Narrow=lineUi.LineSpec.Narrow;s.SelfSpray=lineUi.LineSpec.SelfSpray;s.Closed=lineUi.LineSpec.Closed;
                 s.Dock=lineUi.LineSpec.Dock;s.DockSide=lineUi.LineSpec.DockSide;s.StationStack=Math.Min(MaxStationStack(),Math.Max(1,lineUi.LineSpec.DockStack));s.DockWarper=lineUi.LineSpec.DockWarper;s.Fractionate=lineUi.LineSpec.Fractionate;s.LoopRecipe=lineUi.LineSpec.LoopRecipe;s.Trade=lineUi.LineSpec.Trade;s.Cluster=lineUi.LineSpec.Cluster;s.Reverse=lineUi.LineSpec.Reverse;
+                // A closed plan saved without a tower type is one on belts alone.
+                if(s.Closed&&s.Dock==0&&s.Inlets==null&&!planner.UsesStationItems(mallUi.Basket.Keys.First())){
+                    var known=s.Unlocked;
+                    s.Unlocked=item=>item!=GameIds.PLS&&item!=GameIds.ILS&&known(item);
+                }
                 s.RowSpan=lineUi.LineSpec.RowSpan;s.SiteWidth=lineUi.LineSpec.SiteWidth;s.SiteHeight=lineUi.LineSpec.SiteHeight;
             }
             s.LabDepth=lineUi.LabCap>0?Math.Min(lineUi.LabCap,LabDepth()):LabDepth();s.BoxDepth=StorageDepth();

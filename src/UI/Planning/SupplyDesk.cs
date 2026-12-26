@@ -94,7 +94,7 @@ namespace FactoryCompass {
         bool FeederReady(){
             if(!HasLayout||!lineUi.Displayed.Complete||lineUi.Product!=desk.Feeder)return false;
             double predicted;
-            return lineUi.Displayed.Pick.Trial.Rate.TryGetValue(desk.Feeder,out predicted)&&predicted+.01>=desk.Minimum&&
+            return lineUi.Displayed.Pick.Trial.Rate.TryGetValue(desk.Feeder,out predicted)&&predicted*lineUi.Displayed.Repeat+.01>=desk.Minimum&&
                 (!World.Playing||World.Fits(lineUi.Displayed.Pick.LargestPage));
         }
         void FocusRoute(int id){

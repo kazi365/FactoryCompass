@@ -139,7 +139,7 @@ namespace FactoryCompass {
             lineUi.Fractionate=false;
             lineUi.RecipeTreeMode=lineUi.HighFirst=lineUi.WideRoute=false;
             Top("entries");ResetPlanTabs();
-            lineUi.Trades.Clear();lineUi.ReverseLine=lineUi.LikeHistory=lineUi.ClosedLine=false;
+            lineUi.Trades.Clear();lineUi.ReverseLine=lineUi.LikeHistory=false;lineUi.ClosedLine=true;
             lineUi.CalcBelt=lineUi.CalcArm=lineUi.CalcOutlet=lineUi.CalcGrid=lineUi.CalcRouting=0;
             Schedule();
         }
@@ -224,11 +224,12 @@ namespace FactoryCompass {
         void RecipeNote(Plan plan){
             Line stage;
             if(!HasLayout||!plan.Steps.TryGetValue(lineUi.Product,out stage))return;
-            int local=plan.Supply.Count(p=>Local(p.Key).Covers(p.Value));
+            int times=lineUi.Displayed.Repeat;
+            int local=plan.Supply.Count(p=>Local(p.Key).Covers(p.Value*times));
             string name=lineUi.Fractionate?"分馏":World.RecipeName(stage.Formula.Id);
             if(AtWorkspace&&workspace.HasPair&&lineUi.WideRoute&&lineUi.RouteTab==0)name="产线 · "+name;
             // The list of inlets is on the page. Only say what it does not.
-            string note=plan.Seed.Count>0?"首次要放入"+string.Join("、",plan.Seed.Keys.Select(World.Name).ToArray())+"，启动回流":
+            string note=times>1?"数量按一张图算，共要 "+times+" 张":plan.Seed.Count>0?"首次要放入"+string.Join("、",plan.Seed.Keys.Select(World.Name).ToArray())+"，启动回流":
                 local>0?"本星供料 "+local+" 种，需接入物流":"";
             if(note!="")Label(body,name+"  ·  "+note,906,10,WorkWidth-1154,39,13,Blue);
         }
@@ -330,7 +331,7 @@ namespace FactoryCompass {
             if(done){
                 var pages=pick.Layouts.Pages;
                 string reaches=ReachText(pages);
-                note=(reaches==""?"":reaches+"  ·  ")+(pages.Count>1?"最大一张要":"要")+BlueprintTech.Label(pick.LargestPage);
+                note=(reaches==""?"":reaches+"  ·  ")+(pages.Count>1?"最多要":"要")+BlueprintTech.Label(pick.LargestPage);
             }else if(!HasLayout&&lineUi.Invalid!=""&&lineUi.Tab!=PlanTab.Preview){status="没有排出图纸，原因见「图纸预览」";warn=true;}
             if(desk.Return!=null){
                 note=desk.Split;
@@ -374,24 +375,39 @@ namespace FactoryCompass {
                     // Without belts or sorters no other target or supply helps.
                     string first=ResearchFirst(lineUi.Product);
                     var lower=first!=""?null:NextZone(lineUi.Invalid);
-                    Center(map,first!=""?first:lower!=null?"换个纬度，或者在右边把一部分材料改成外供":"在右边把一部分材料改成外供，或者把目标调低再试",36,155,664,32,13,Mute);
+                    int suggest=first!=""||lineUi.Displayed==null?0:lineUi.Displayed.Suggest;
                     var goods=new CraftPlan(planner,theoretical,lineUi.Product).Materials.Where(e=>e.Editable&&e.Made).Select(e=>e.Item).ToList();
                     var f=planner.Get(lineUi.Product);
-                    bool ready=first==""&&f!=null&&f.In.Any(goods.Contains);
-                    if(lower!=null)ButtonAt(map,"改按 "+lower.Name+" 出图",ready?160:268,199,200,38,()=>ChooseSite(lower.Index+1),2,14);
-                    if(ready)
-                        HintOn(ButtonAt(map,"直接用现成的零件",lower!=null?376:268,199,200,38,delegate{
-                            RememberFeeds();
-                            foreach(int k in f.In)if(goods.Contains(k)){
-                                planner.SetImport(k,true,desk.Inside);
-                            }
-                            Schedule();
-                        },lower!=null?0:2,14),"把这个配方要的零件全部改成外供，只做最后一道工序");
+                    var ways=new List<KeyValuePair<string,Action>>();var hints=new List<string>();
+                    Action<string,string,Action> way=(name,hint,act)=>{ways.Add(new KeyValuePair<string,Action>(name,act));hints.Add(hint);};
+                    // Around the equator is the most room, so do not try zone by zone.
+                    if(lower!=null&&suggest!=0)lower=Latitude.Zones(GridSegments())[0];
+                    // A whole line has no place. Never let goods into towers
+                    // behind the player's back.
+                    if(suggest!=0&&CanOpenLine())way("允许半成品进塔","大单分段做，各段靠物流塔互相送料，别的工厂也能取走",OpenLine);
+                    if(lower!=null)way("改按 "+lower.Name+" 出图","",()=>ChooseSite(lower.Index+1));
+                    if(suggest>0&&goods.Contains(suggest))way("外接「"+World.Name(suggest)+"」","这一样从外面送进来，图里不再做",delegate{
+                        RememberFeeds();planner.SetImport(suggest,true,desk.Inside);Schedule();
+                    });
+                    else if(first==""&&f!=null&&f.In.Any(goods.Contains))way("直接用现成的零件","把这个配方要的零件全部改成外供，只做最后一道工序",delegate{
+                        RememberFeeds();
+                        foreach(int k in f.In)if(goods.Contains(k)){
+                            planner.SetImport(k,true,desk.Inside);
+                        }
+                        Schedule();
+                    });
+                    Center(map,first!=""?first:suggest!=0?"选一种办法，或者在右边把一部分材料改成外供":lower!=null?"换个纬度，或者在右边把一部分材料改成外供":"在右边把一部分材料改成外供，或者把目标调低再试",36,155,664,32,13,Mute);
+                    for(int k=0;k<ways.Count;k++)
+                        HintOn(ButtonAt(map,ways[k].Key,(737-216*ways.Count+16)/2+216*k,199,200,38,ways[k].Value,k==0?2:0,14),hints[k]);
                     if(theoretical.Steps.ContainsKey(lineUi.Product))
                         Label(body,"按目标产量，"+World.Name(lineUi.Product)+"要用 "+Num(theoretical.Steps[lineUi.Product].Count)+" 台"+World.Name(theoretical.Steps[lineUi.Product].Machine.Id)+"，整条线一共 "+Num(theoretical.Machines)+" 台",362,518,695,40,13,Mute);
                 }
             }
         }
+        bool CanOpenLine(){
+            return lineUi.ClosedLine&&!lineUi.BeltOnly&&(World.Item(GameIds.PLS)||World.Item(GameIds.ILS));
+        }
+        void OpenLine(){lineUi.ClosedLine=false;Schedule();}
         int modulePage;
         static string OutletNote(ChainSheets set){
             int lanes=set.Discharge.Count;
@@ -520,13 +536,18 @@ namespace FactoryCompass {
             bool slow=delivery==null?rate+.01<lineUi.PreviewModel.PerMinute:!delivery.Met;
             bool queued=deliveryPreview!=null&&deliveryPreview.Pick==r;
             string quantity=queued&&delivery==null?(deliveryPreview.Ready?"未核实":"计算中…"):Num(Math.Round(rate,2));
-            HintOn(Metric(0,"预计产量 / 分",quantity,queued&&delivery==null?Mute:slow?Gold:Teal),queued?"按各入口的需求量供料，模拟 6 小时后的稳定产量":"按原料供足、设备满负荷估算");
-            Metric(1,"占地",Num(r.Area)+" 格",Ice);
-            Metric(2,"建造用料",Num(r.Parts)+" 件",Ice);
-            var power=Metric(3,"总功率",Num(r.TotalMW)+" MW",Ice);
-            HintOn(power,FacilityPower(r,false));
-            ButtonAt(power,"配电方案",68,4,66,21,()=>OpenPower(r.TotalMW),0,12);
-            HintOn(Metric(4,"消耗原矿 / 分",Num(r.Raw),Ice),"全部从原矿做起时，每分钟消耗的矿石总量");
+            int times=lineUi.Displayed.Repeat;
+            // The same sheet several times over: all figures are for one.
+            Func<string,double,string,string> all=(hint,one,unit)=>times<2?hint:(hint==""?"":hint+"    ·    ")+times+" 张合计 "+Num(Math.Round(one*times,2))+unit;
+            Func<string,string,string> each=(whole,sheet)=>times<2?whole:sheet;
+            HintOn(Metric(0,each("预计产量 / 分","每张产量 / 分"),quantity,queued&&delivery==null?Mute:slow?Gold:Teal),
+                all(queued?"按各入口的需求量供料，模拟 6 小时后的稳定产量":"按原料供足、设备满负荷估算",rate," / 分"));
+            HintOn(Metric(1,each("占地","每张占地"),Num(r.Area)+" 格",Ice),all("",r.Area," 格"));
+            HintOn(Metric(2,each("建造用料","每张用料"),Num(r.Parts)+" 件",Ice),all("",r.Parts," 件"));
+            var power=Metric(3,each("总功率","每张功率"),Num(r.TotalMW)+" MW",Ice);
+            HintOn(power,all(FacilityPower(r,false),r.TotalMW," MW"));
+            ButtonAt(power,"配电方案",68,4,66,21,()=>OpenPower(r.TotalMW*times),0,12);
+            HintOn(Metric(4,each("消耗原矿 / 分","每张原矿 / 分"),Num(r.Raw),Ice),all("全部从原矿做起时，每分钟消耗的矿石总量",r.Raw," / 分"));
             string note=Comparison(r,goal);
             bool limited=World.Playing&&!World.Fits(r.LargestPage);
             string reason=SelectionReason(r,goal);
@@ -541,8 +562,19 @@ namespace FactoryCompass {
                 if(slow)tip=delivery.SideBlocked?"副产物会堆满，记得一直取走":
                     delivery.Missing>0?"做"+World.Name(delivery.Stage)+"时缺"+World.Name(delivery.Missing)+"，请多送一些":"按需要的量送料也达不到目标，可以升级传送带或分拣器";
             }
-            Label(body,tip,358,566,729,22,12,limited||slow||r.Constraints.Count>0?Gold:Mute);
-            Label(body,note,358,587,729,20,12,Ghost);
+            // Say whether research or the ground asks for several sheets.
+            string cap=World.Playing&&World.Limit>0&&r.Parts*times>World.Limit?BlueprintTech.Label(World.Limit)+" 每张最多 "+World.Limit+" 件":"";
+            if(note==""&&cap!=""&&r.Layouts.Pages.Count>1)note=cap+"，所以分成 "+r.Layouts.Pages.Count+" 张，升级后可以少分";
+            bool open=times>1&&CanOpenLine();
+            if(times>1&&!limited&&!slow){
+                int room=SheetsPerPlanet(r.Layouts.Pages[0],SiteZone());
+                note=tip;
+                tip=(cap!=""?cap:"一张放不下")+"。每张 "+Num(Math.Round(lineUi.PreviewModel.PerMinute,2))+" / 分，共要 "+times+" 张"+
+                    (room<times?"。这个纬度一颗星球只放得下 "+Math.Max(1,room)+" 张":"，这颗星球放得下");
+            }
+            Label(body,tip,358,566,open?590:729,22,12,limited||slow||r.Constraints.Count>0||times>1?Gold:Mute);
+            Label(body,note,358,587,open?590:729,20,12,Ghost);
+            if(open)HintOn(ButtonAt(body,"允许半成品进塔",961,570,130,32,OpenLine,0,13),"改成分段做，靠物流塔互相送料，看能不能放进一张图");
         }
     }
 }

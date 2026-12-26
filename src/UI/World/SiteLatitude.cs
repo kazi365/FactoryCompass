@@ -74,10 +74,17 @@ namespace FactoryCompass {
             else if(AtWorkspace)SettingsChanged();
             else Schedule();
         }
+        // How many copies of a sheet one planet holds, on every ring of its
+        // latitude and on both sides of the equator.
+        static int SheetsPerPlanet(BlueprintData page,LatitudeZone zone){
+            int width=Math.Max(1,page.dragBoxSize_x),height=Math.Max(1,page.dragBoxSize_y);
+            return zone.Rings().Sum(b=>b.Around/width*(b.Rows/height));
+        }
         // What does not fit here mostly fits one zone closer to the equator.
         LatitudeZone NextZone(string issue){
             var zone=SiteZone();
-            return zone.Middle||!issue.Contains(zone.Name)?null:ZoneOf(Math.Max(0,zone.Index-1));
+            bool named=issue.Contains(zone.Name)||issue.Contains("场地范围")&&lineUi.SiteW==0&&lineUi.SiteH==0;
+            return zone.Middle||!named?null:ZoneOf(Math.Max(0,zone.Index-1));
         }
         RectTransform LatitudeSelector(Transform host,float x,float y,float w,float h){
             double sun;
