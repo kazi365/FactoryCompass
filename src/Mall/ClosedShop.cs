@@ -20,6 +20,17 @@ namespace FactoryCompass {
         internal static ChainSheets ClosedShop(Planner data,Stock source,Func<int,int> family,Dictionary<int,int> orders,
                 ISet<int> outside,double minutes,Func<bool> stop,Action<string> trace,out SupplyChain chain,out string why){
             var set=ClosedShop(data,source,family,orders,outside,minutes,false,stop,trace,out chain,out why);
+            if(set!=null&&orders.Count>=ShopPlanner.ManyGoods&&minutes==0&&set.Trial.Seconds>=SlowShop){
+                // A belt of low-tier buildings can hold several times the order.
+                // Keep the original if the extra shelf inputs cannot be routed.
+                var nearby=source.Fresh();nearby.ShopUpgrades=true;
+                try{
+                    SupplyChain other;string issue;
+                    var next=ChooseSections(data,nearby,family,orders,outside,minutes,false,stop,trace,out other,out issue,true);
+                    if(BetterShop(set,next,source.Limit)){chain=other;why="";return next;}
+                }catch(InvalidOperationException e){if(trace!=null)trace(e.Message);}
+                 catch(InvalidDataException e){if(trace!=null)trace(e.Message);}
+            }
             if(set!=null||!why.StartsWith(Unfilled))return set;
             // Machines that hand on to each other stand in another order, and
             // with the first belts and 45 goods one of them never got its part.
@@ -27,6 +38,15 @@ namespace FactoryCompass {
             set=ClosedShop(data,source,family,orders,outside,minutes,true,stop,trace,out chain,out why);
             if(set==null)why=first;
             return set;
+        }
+        const int SlowShop=45*60;
+        static bool BetterShop(ChainSheets current,ChainSheets other,int limit){
+            if(other==null||other.OpenSpill>current.OpenSpill||other.Trial.HasFatalStop||
+                other.Trial.Fulfilment<.999999||other.Trial.First.Count!=current.Shelf.Count||
+                !Layout.WithinPageBudget(current.Area,other.Area)||limit>0&&other.Parts>limit)return false;
+            if(current.Trial.Fulfilment<.999999||current.Trial.HasFatalStop||limit>0&&current.Parts>limit)return true;
+            return other.Trial.First.Values.Max()<=current.Trial.First.Values.Max()&&
+                other.Trial.Seconds<=current.Trial.Seconds&&ShopCost(other)<ShopCost(current);
         }
         const string Unfilled="补不满 ";
         static ChainSheets ClosedShop(Planner data,Stock source,Func<int,int> family,Dictionary<int,int> orders,
@@ -56,6 +76,12 @@ namespace FactoryCompass {
             // planetary one. When only the first and the last have a shelf, the
             // middle one is made beside them: no belt leads back from a shelf.
             var kept=new HashSet<int>();
+            // Steps run from the shelves back to the mines. Move an upgrade
+            // only if all its consumers already stand by the shelves.
+            if(source.ShopUpgrades)foreach(var step in all.Steps){
+                if(step.IsFinal||step.Id<GameIds.FirstBuilding||step.Id>=GameIds.EndFactoryBuildings||!ShopPlanner.OnBus(step))continue;
+                if(all.Steps.Where(n=>n.Recipe.In.Contains(step.Id)).All(n=>n.IsFinal||kept.Contains(n.Id)))kept.Add(step.Id);
+            }
             while(true){
                 var more=all.Steps.FirstOrDefault(n=>!n.IsFinal&&!kept.Contains(n.Id)&&n.Recipe.In.Any(i=>orders.ContainsKey(i)||kept.Contains(i)));
                 if(more==null)break;
@@ -71,7 +97,7 @@ namespace FactoryCompass {
             // them: of 127 stations made 100 were still under way, and of 45
             // goods some were missing after 260 minutes in the game's own code.
             // With the next grade all were there after 60. Picked by hand they
-            // do all the work but that of loading belts, see Upgrade.
+            // load belts too only if the player asks for pile sorters alone.
             int plain=Enumerable.Range(1,Stock.Arms.Length-1).LastOrDefault(t=>source.Unlocked(Stock.Arms[t-1]));
             bool pile=source.ArmTier==Stock.Arms.Length&&plain>0;
             if(pile||source.ArmTier==0&&plain>0&&source.Unlocked(GameIds.PileSorter)&&
@@ -107,7 +133,7 @@ namespace FactoryCompass {
                 foreach(int id in kept)made.Nodes[id].Kept=true;
                 return made;
             };
-            var sizes=minutes>0?new[]{minutes}:RefillMinutes;
+            var sizes=minutes>0?new[]{minutes}:source.ShopUpgrades?UpgradeMinutes:RefillMinutes;
             ChainSheets large=null;SupplyChain largeChain=null;double largeCells=0;
             // The forecast runs short long before the game does. A sheet on which
             // every shelf gets something still makes all parts itself, and is
@@ -174,11 +200,15 @@ namespace FactoryCompass {
                         best=set;chain=chains[i];least=cost;
                     }
                 }
+                // The second drawing is optional. Trying progressively slower
+                // rates after a failed comparison can take longer than the shop.
+                if(source.ShopUpgrades&&best==null)break;
                 if(best==null){
                     if(late!=null||scarce!=null&&shortfall&&++tried==2)break;
                     continue;
                 }
                 if(source.Limit<=0||best.Parts<=source.Limit){why="";return best;}
+                if(source.ShopUpgrades)return null;
                 if(large==null||best.Parts<large.Parts){large=best;largeChain=chain;largeCells=cells;}
             }
             if(late!=null){why="";chain=lateChain;return late;}
@@ -203,11 +233,16 @@ namespace FactoryCompass {
             int count=0;string rest="";
             foreach(var page in set.Layouts.Pages)foreach(var b in page.buildings){
                 if(!Stock.IsArm(b.itemId)||b.itemId==GameIds.PileSorter)continue;
-                if(b.outputObj!=null&&Stock.Belts.Contains(b.outputObj.itemId)){rest=source.Name(b.itemId);continue;}
+                if(!source.OnlyPile&&b.outputObj!=null&&Stock.Belts.Contains(b.outputObj.itemId)){rest=source.Name(b.itemId);continue;}
                 AddBill(set.Layouts.Bill,b.itemId,-1);AddBill(set.Layouts.Bill,GameIds.PileSorter,1);
                 b.itemId=(short)GameIds.PileSorter;b.modelIndex=(short)source.Model(GameIds.PileSorter);count++;
             }
-            if(count>0&&rest!="")set.Constraints.Add("往带上放料用"+rest+"，其余用集装分拣器。集装攒够一把才放，后面的货架要等很久");
+            if(source.OnlyPile){
+                foreach(int id in Stock.Arms.Where(id=>set.Layouts.Bill.ContainsKey(id)&&set.Layouts.Bill[id]==0))
+                    set.Layouts.Bill.Remove(id);
+                set.Constraints.Add("仅用集装分拣器，攒料会拖慢首次入箱");
+            }
+            else if(count>0&&rest!="")set.Constraints.Add("往传送带放料用"+rest+"，其余用集装");
         }
         static void FinishShop(ChainSheets set,SupplyChain plan,Stock source,ISet<int> chosen,List<ChainSheets> pages,Func<bool> stop){
             set.IntegratedMall=true;set.HasMixedPorts=false;
@@ -262,6 +297,8 @@ namespace FactoryCompass {
         // the dearest ones among them in thirty. The last steps are for the first
         // belts, which cannot carry more.
         static readonly double[] RefillMinutes={10,12,15,20,25,30,40,60,80,120,160};
+        // Avoid jumping from forty minutes to an hour for a few extra furnaces.
+        static readonly double[] UpgradeMinutes=RefillMinutes.Concat(new[]{45.0}).OrderBy(v=>v).ToArray();
         // A few dear goods get more: five kinds of stations, belts and sorters
         // take as much iron as twenty others, and waited 100 minutes.
         const double PartsGround=540,LeastGround=16000;

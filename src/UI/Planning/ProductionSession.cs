@@ -37,6 +37,8 @@ namespace FactoryCompass {
                 if(issue!="")return World.Name(row.Item)+" · "+issue;
                 if(row.Shelf>StackFor(row.Item)*30*StorageDepth())return World.Name(row.Item)+" 超过本档箱容量，请调整上限";
             }
+            if(Target.Inventory&&workspace.ShopGrid!=0&&!World.Item(workspace.ShopGrid==1?GameIds.TeslaTower:GameIds.SatelliteSubstation))
+                return "当前存档尚未解锁所选供电设备，请更换供电方式";
             int locked=workspace.Machines.Values.FirstOrDefault(id=>!World.Item(id));
             if(workspace.Arm>0&&!World.Item(Stock.Arms[workspace.Arm-1]))locked=Stock.Arms[workspace.Arm-1];
             if(workspace.Belt>0&&!World.Item(Stock.Belts[workspace.Belt-1]))locked=Stock.Belts[workspace.Belt-1];
@@ -118,6 +120,7 @@ namespace FactoryCompass {
             Target.Metres=lineUi.DeliveryMetres;Target.Sender=lineUi.SenderDispatch;
             bool changed=workspace.Arm!=lineUi.CalcArm||workspace.Belt!=lineUi.CalcBelt||
                 workspace.Spray!=planner.Spray||workspace.Grade!=lineUi.CalcGrade||workspace.Coat!=lineUi.CoatFeed;
+            if(workspace.Arm!=lineUi.CalcArm)workspace.OnlyPile=false;
             workspace.Arm=lineUi.CalcArm;workspace.Belt=lineUi.CalcBelt;
             workspace.Spray=planner.Spray;workspace.Grade=lineUi.CalcGrade;workspace.Coat=lineUi.CoatFeed;
             for(int k=0;k<WorkTypes.Length;k++){
@@ -133,7 +136,7 @@ namespace FactoryCompass {
         void ApplySharedSettings(){
             lineUi.CalcBelt=workspace.Belt;lineUi.CalcArm=workspace.Arm;
             planner.ByType.Clear();planner.Tier=4;
-            shopGear=new ShopGear{Belt=workspace.Belt,Arm=workspace.Arm};
+            shopGear=new ShopGear{Belt=workspace.Belt,Arm=workspace.Arm,Grid=workspace.ShopGrid,OnlyPile=workspace.OnlyPile};
             foreach(var pair in workspace.Machines){
                 planner.ByType[WorkTypes[pair.Key]]=pair.Value;shopGear.Machines[pair.Key]=pair.Value;
             }

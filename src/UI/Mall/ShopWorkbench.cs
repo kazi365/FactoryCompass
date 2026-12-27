@@ -8,16 +8,17 @@ namespace FactoryCompass {
         // A shop owns its pins across picker visits. A temporary order from
         // the library or the calculator parks the entire selection separately.
         sealed class ShopGear {
-            internal int Arm,Belt;
+            internal int Arm,Belt,Grid;
+            internal bool OnlyPile;
             internal readonly Dictionary<int,int> Machines=new Dictionary<int,int>();
-            internal bool Manual {get{return Arm!=0||Belt!=0||Machines.Count>0;}}
+            internal bool Manual {get{return Arm!=0||Belt!=0||Grid!=0||Machines.Count>0;}}
             // PlanSpec requires positive keys. A shop selects whole families;
             // the first machine in each family is its stable item key.
             internal Dictionary<int,int> Saved(){
                 return Machines.ToDictionary(x=>Stock.Pools[x.Key][0],x=>x.Value);
             }
             internal static ShopGear Restore(PlanSpec p){
-                var gear=new ShopGear{Belt=p.BeltTier,Arm=p.ArmTier};
+                var gear=new ShopGear{Belt=p.BeltTier,Arm=p.ArmTier,Grid=p.Grid,OnlyPile=p.OnlyPile};
                 for(int kind=0;kind<WorkTypes.Length;kind++){
                     int[] pool=Stock.Pools[kind];int machine;
                     if(p.Machines.TryGetValue(pool[0],out machine)&&pool.Contains(machine))gear.Machines[kind]=machine;

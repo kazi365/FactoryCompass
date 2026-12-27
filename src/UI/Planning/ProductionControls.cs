@@ -101,10 +101,11 @@ namespace FactoryCompass {
             if(!Target.Inventory)
                 HintOn(ButtonAt(body,"偏好 · "+WeightTitle,119,333,112,26,OpenWeights,5,12),"优先省地、省电、省原矿，还是好施工");
             ButtonAt(body,"全部自动",237,333,83,26,delegate{
-                workspace.Machines.Clear();workspace.Arm=workspace.Belt=0;
+                workspace.Machines.Clear();workspace.Arm=workspace.Belt=0;workspace.OnlyPile=false;
+                if(Target.Inventory)workspace.ShopGrid=0;else lineUi.CalcGrid=0;
                 ClearFamilyPins(-1);SettingsChanged();
             },5,12);
-            float gap=Math.Min(39,165f/(kinds.Length+(Target.Inventory?2:3))),y=362;
+            float gap=Math.Min(39,165f/(kinds.Length+3)),y=362;
             float h=Math.Min(31,gap-3);
             foreach(int k in kinds){
                 int kind=k,machine;
@@ -118,8 +119,12 @@ namespace FactoryCompass {
                 y+=gap;
             }
             ChoiceRow("传送带",Stock.Belts,y,workspace.Belt,level=>{workspace.Belt=level;SettingsChanged();},false,h,actualUse(Stock.Belts));
-            ChoiceRow("分拣器",Stock.Arms,y+gap,workspace.Arm,level=>{workspace.Arm=level;SettingsChanged();},false,h,actualUse(Stock.Arms));
-            if(!Target.Inventory)PowerRow(y+2*gap,h);
+            ChoiceRow("分拣器",Stock.Arms,y+gap,workspace.Arm,level=>{
+                workspace.Arm=level;
+                if(!Target.Inventory||level!=Stock.Arms.Length)workspace.OnlyPile=false;
+                SettingsChanged();
+            },false,h,actualUse(Stock.Arms));
+            PowerRow(y+2*gap,h,Target.Inventory);
         }
         void ClearFamilyPins(int kind){
             // A shared choice also supersedes old per-product settings on hidden rows.

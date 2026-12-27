@@ -115,7 +115,13 @@ namespace FactoryCompass {
         // On a short bus nobody waits long, but with seventy inlets the belts
         // of 45 goods no longer found their way.
         const int LargeShop=36;
-        int FoldInlet {get{return s.ShopClosed?(s.Limits.Count>LargeShop?150:60):s.Dock>0?4:s.Mode==2?12:40;}}
+        int FoldInlet {get{
+            // Upgrades bring extra ingredients to the shelves. Charge for a
+            // shared crossing so that nearby consumers can share their inlet.
+            if(s.ShopUpgrades)return 160;
+            if(s.ShopClosed)return s.Limits.Count>LargeShop?150:60;
+            return s.Dock>0?4:s.Mode==2?12:40;
+        }}
         // The same from the materials alone, to pick what is worth drawing.
         int BlockGuess(ShopBlock b){
             int stations=b.Incoming.Keys.Count(id=>InletPolicy.TowerFeed(s,id)),slots=s.Dock==2&&!s.DockWarper?5:4;

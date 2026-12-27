@@ -25,7 +25,7 @@ namespace FactoryCompass {
     // Immutable text snapshots carry intent independently of the generated buildings.
     // Only numbers and a layout key, never file paths, are accepted on import.
     internal sealed class PlanSpec {
-        public bool Factory,Matrix;
+        public bool Factory,Matrix,OnlyPile;
         public int BeltTier,ArmTier,Outlet,Routing,Grid;
         public int Spray,Grade=3,Variant,Height;
         public int Dock,DockSide,DockStack,LoopRecipe,RowSpan,SiteWidth,SiteHeight;
@@ -77,7 +77,18 @@ namespace FactoryCompass {
         const string Sealed="FC16|";
         // Older versions know one kind of tower for single goods only.
         const string Towers="FC17|";
-        public string Encode(){return Factory&&Ports.Values.Any(v=>v>3)?Towers+Enclosed():Enclosed();}
+        // Older shops allow a lower grade on belt outputs when pile sorters are chosen.
+        const string Piles="FC18|";
+        public string Encode(){
+            if(OnlyPile){
+                CheckPiles();
+                return Piles+Enclosed();
+            }
+            return Factory&&Ports.Values.Any(v=>v>3)?Towers+Enclosed():Enclosed();
+        }
+        void CheckPiles(){
+            if(Factory||ArmTier!=4)throw new InvalidDataException("仅集装分拣器需要按库存规划并选集装等级");
+        }
         string Enclosed(){return Closed&&Factory?Sealed+Sited():Sited();}
         string Sited(){
             if(SiteRange.Is(Zone))return Ranged+SiteRange.Low(Zone)+"-"+SiteRange.High(Zone)+"|"+Body();
@@ -129,6 +140,10 @@ namespace FactoryCompass {
             return new HashSet<int>(raw.Split(new[]{','},StringSplitOptions.RemoveEmptyEntries).Select(t=>Number(t,1,65535)));
         }
         public static PlanSpec Parse(string raw){
+            if(raw!=null&&raw.StartsWith(Piles,StringComparison.Ordinal)){
+                var shop=Parse(raw.Substring(Piles.Length),3);
+                shop.CheckPiles();shop.OnlyPile=true;return shop;
+            }
             if(raw==null||!raw.StartsWith(Towers,StringComparison.Ordinal))return Parse(raw,3);
             var plan=Parse(raw.Substring(Towers.Length),5);
             if(!plan.Factory||!plan.Ports.Values.Any(v=>v>3))throw new InvalidDataException("无法识别这版规划配置");

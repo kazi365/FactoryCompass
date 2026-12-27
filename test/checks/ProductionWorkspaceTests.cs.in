@@ -295,7 +295,9 @@ namespace FactoryCompass {
             CheckSuppliedList(a,part);
             line=workspace.Find(a,false);shelf=workspace.Find(a,true);
             SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==2,"FCW version two");
-            // Only a chosen latitude needs the newer format.
+            int arm=workspace.Arm;workspace.ShopGrid=3;workspace.Arm=4;workspace.OnlyPile=true;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==6,"FCW version six");
+            workspace.ShopGrid=0;ReadWorkspace();Check(workspace.ShopGrid==3&&shopGear.Grid==3&&shopGear.OnlyPile,"restore shop power and sorter policy");
+            workspace.ShopGrid=0;workspace.Arm=arm;workspace.OnlyPile=false;
             workspace.Site=3;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==3,"FCW version three");
             workspace.Site=0;ReadWorkspace();Check(workspace.Site==3&&workspace.Targets.Count==2,"restore the latitude");
             foreach(int place in new[]{ProductionWorkspace.Anywhere,SiteRange.Code(0,20),SiteRange.Code(25,40),SiteRange.Code(0,90)}){
@@ -531,16 +533,24 @@ namespace FactoryCompass {
             ChangeKind(Target,false);Check(planner.ByProduct.Count==0&&lineUi.Ports[b]==2,"all automatic clears hidden pins only");
             spec.Matrix=false;spec.Orders[b]=1;
             Check(!ImportWorkspace(spec),"legacy multi-factory retained");
-            spec=new PlanSpec{Refill=true,Choice="JB8",Tier=2,Dock=1};
+            spec=new PlanSpec{Refill=true,Choice="JB8",Tier=2,Dock=1,Grid=2};
             spec.Orders[a]=spec.Orders[b]=1;spec.Limits[a]=101;
             Check(ImportWorkspace(PlanSpec.Parse(spec.Encode()))&&workspace.Shelves.Count()==2,"legacy shelf count");
+            Check(workspace.ShopGrid==2&&shopGear.Grid==2,"import shop power");
             Check(workspace.Shelves.Single(t=>t.Item==a).Shelf==150&&mallUi.ShelfTargets[a]==150&&
                 workspace.Shelves.Single(t=>t.Item==b).Shelf==100&&mallUi.ShelfTargets[b]==100,"legacy shelf limits by product");
             Check(Target.Item==Math.Min(a,b),"legacy import selects first serialized item");
             Check(shopGear.Arm==2&&shopMode==4&&workspace.Feed==SupplyPreset.Planet,"legacy shop settings");
+            spec.OnlyPile=true;spec.ArmTier=4;
+            Check(spec.Encode().StartsWith("FC18|")&&ImportWorkspace(PlanSpec.Parse(spec.Encode()))&&shopGear.OnlyPile,"all pile FC18");
+            spec.OnlyPile=false;spec.ArmTier=0;spec.Grid=0;
+            bool rejected=false;
+            try{PlanSpec.Parse("FC18|"+spec.Encode());}catch(InvalidDataException){rejected=true;}
+            Check(rejected,"no all pile flag without a pile sorter");
             spec.Ports[part]=3;spec.Ports[c]=1;
             Check(ImportWorkspace(PlanSpec.Parse(spec.Encode()))&&shopPorts[part]==3&&shopPorts[c]==1&&lineUi.Ports.Count==0,
                 "shop port import independent of line overrides");
+            Check(workspace.ShopGrid==0&&shopGear.Grid==0,"no power override in old plan");
             RemoveTarget(Target);RemoveTarget(Target);
             Check(Target==null&&page==Page.Calc&&mallUi.Basket.Count==0,"empty workspace");
             Back();OpenProduction();Check(Target==null,"empty workspace stays empty");Back();

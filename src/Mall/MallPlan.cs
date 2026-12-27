@@ -89,6 +89,8 @@ namespace FactoryCompass {
         internal int ShopPairedStage,ShopPairedCount;
         internal int ShopPattern; // 0 clustered, 1..4 facing pairs
         internal bool ShopClosed; // makes every part it can, buys none to save time
+        public bool OnlyPile;
+        internal bool ShopUpgrades; // make intermediate buildings beside the shelves
         internal bool ShopFold; // several short buses instead of one
         internal bool ShopGaps; // rather a bare place than neighbours apart
         internal bool ShopBelts; // no sorters from one shelf machine to the next

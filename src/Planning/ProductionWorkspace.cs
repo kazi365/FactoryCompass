@@ -47,7 +47,7 @@ namespace FactoryCompass {
         // A chosen latitude needs one more number, and supply chosen for a
         // single line a few more. Without them the file stays readable for
         // older versions.
-        const int Format=2,PlacedFormat=3,RangedFormat=4,SuppliedFormat=5,MaxRows=4096,MaxPorts=256;
+        const int Format=2,PlacedFormat=3,RangedFormat=4,SuppliedFormat=5,GridFormat=6,MaxRows=4096,MaxPorts=256;
         internal readonly HashSet<int> MissingRecipes=new HashSet<int>();
         internal readonly List<ProductionTarget> Targets=new List<ProductionTarget>();
         internal readonly Dictionary<int,int> Machines=new Dictionary<int,int>();
@@ -55,8 +55,8 @@ namespace FactoryCompass {
         internal bool HasPair {get{return Selected!=null&&Find(Selected.Item,!Selected.Inventory)!=null;}}
         internal IEnumerable<ProductionTarget> Shelves {get{return Targets.Where(t=>t.Inventory);}}
         internal SupplyPreset Feed;
-        internal int Arm,Belt,Spray,Grade=3;
-        internal bool Wide,Coat;
+        internal int Arm,Belt,ShopGrid,Spray,Grade=3;
+        internal bool Wide,Coat,OnlyPile;
         // Where the plans are to stand: 0 follows the player, 1 and up picks a
         // latitude zone, counted from the equator. Anywhere leaves the place to
         // the search for free ground, a SiteRange code keeps it between two
@@ -132,7 +132,7 @@ namespace FactoryCompass {
 
         internal static ProductionWorkspace Import(PlanSpec config,Func<int,int> stack,double defaultRate){
             if(config.Orders.Count==0||config.Factory&&(config.Refill||config.Orders.Count!=1))return null;
-            var state=new ProductionWorkspace{Belt=config.BeltTier,Arm=config.ArmTier,
+            var state=new ProductionWorkspace{Belt=config.BeltTier,Arm=config.ArmTier,ShopGrid=config.Factory?0:config.Grid,OnlyPile=config.OnlyPile,
                 Spray=config.Spray,Grade=Math.Max(1,config.Grade),Coat=config.SelfSpray,
                 Wide=!config.Factory&&config.Narrow,Site=SiteRange.Is(config.Zone)?config.Zone:config.Zone>0?config.Zone+1:0};
             if(config.Dock>0)state.Feed=(SupplyPreset)(config.Dock+3);
@@ -152,14 +152,16 @@ namespace FactoryCompass {
         }
         internal void Save(string path){
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            bool supplied=Targets.Any(t=>t.Supplied);
+            bool equipment=ShopGrid!=0||OnlyPile;
+            bool supplied=equipment||Targets.Any(t=>t.Supplied);
             string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
                 using(var w=new BinaryWriter(File.Create(temp))){
-                    w.Write(0x574346);w.Write(supplied?SuppliedFormat:Site>9?RangedFormat:Site>0?PlacedFormat:Format);
+                    w.Write(0x574346);w.Write(equipment?GridFormat:supplied?SuppliedFormat:Site>9?RangedFormat:Site>0?PlacedFormat:Format);
                     w.Write((int)Feed);w.Write(Wide);w.Write(Belt);w.Write(Arm);
                     w.Write(Spray);w.Write(Grade);w.Write(Coat);
                     if(Site>0||supplied)w.Write(Site);
+                    if(equipment){w.Write(ShopGrid);w.Write(OnlyPile);}
                     w.Write(Machines.Count);
                     foreach(var p in Machines.OrderBy(x=>x.Key)){w.Write(p.Key);w.Write(p.Value);}
                     w.Write(Targets.Count);w.Write(Targets.IndexOf(Selected));
@@ -179,14 +181,18 @@ namespace FactoryCompass {
             using(var r=new BinaryReader(File.OpenRead(path))){
                 Require(r.BaseStream.Length<=1048576&&r.ReadInt32()==0x574346);
                 int version=r.ReadInt32();
-                Require(version==1||version==Format||version==PlacedFormat||version==RangedFormat||version==SuppliedFormat);
+                Require(version==1||version==Format||version==PlacedFormat||version==RangedFormat||version==SuppliedFormat||version==GridFormat);
                 var state=new ProductionWorkspace{Feed=(SupplyPreset)r.ReadInt32(),Wide=r.ReadBoolean(),
                     Belt=r.ReadInt32(),Arm=r.ReadInt32(),Spray=r.ReadInt32(),Grade=r.ReadInt32(),Coat=r.ReadBoolean()};
                 Require(Enum.IsDefined(typeof(SupplyPreset),state.Feed)&&state.Belt>=0&&state.Belt<=3&&
                     state.Arm>=0&&state.Arm<=4&&state.Spray>=0&&state.Spray<=2&&state.Grade>=1&&state.Grade<=3);
                 if(version==PlacedFormat)Require((state.Site=r.ReadInt32())>0&&state.Site<=9);
                 if(version==RangedFormat)Require((state.Site=r.ReadInt32())==Anywhere||SiteRange.Is(state.Site));
-                if(version==SuppliedFormat)Require((state.Site=r.ReadInt32())>=0&&state.Site<=9||state.Site==Anywhere||SiteRange.Is(state.Site));
+                if(version>=SuppliedFormat)Require((state.Site=r.ReadInt32())>=0&&state.Site<=9||state.Site==Anywhere||SiteRange.Is(state.Site));
+                if(version==GridFormat){
+                    Require((state.ShopGrid=r.ReadInt32())>=0&&state.ShopGrid<=3);
+                    state.OnlyPile=r.ReadBoolean();Require(!state.OnlyPile||state.Arm==4);
+                }
                 int count=r.ReadInt32();Require(count>=0&&count<=4);
                 for(int i=0;i<count;i++){
                     int kind=r.ReadInt32(),machine=r.ReadInt32();
@@ -203,7 +209,7 @@ namespace FactoryCompass {
                     Require(id>0&&items.Add(2L*id+(version!=1&&inventory?1L:0L))&&amount>0&&rate.Length<=60);
                     bool closed=false,sender=false;int metres=ProductionTarget.NearMetres;
                     var ports=new Dictionary<int,int>();
-                    if(version==SuppliedFormat){
+                    if(version>=SuppliedFormat){
                         closed=r.ReadBoolean();metres=r.ReadInt32();sender=r.ReadBoolean();
                         int several=r.ReadInt32();
                         Require(metres>0&&metres<=650&&several>=0&&several<=MaxPorts);

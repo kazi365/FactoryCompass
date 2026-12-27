@@ -56,6 +56,7 @@ namespace FactoryCompass {
     Page page=Page.Goals;
     bool MallGoals=true,Broad=true,Roomy=true;
     class LineUi{
+      public int CalcGrid=0;public Preview Displayed=new Preview();
       public bool Seconds=false,HideRoute=false,WideRoute=false,BeltOnly=false,SenderDispatch=false;
       public int RouteTab=0,StationMode=0,DockSide=0,DeliveryMetres=30;
       public Dictionary<int,int> Ports=new Dictionary<int,int>();
@@ -87,7 +88,8 @@ namespace FactoryCompass {
     string ResearchFirst(int product){return "";}
     void ChooseSite(int site){}
     void ActionOn(Transform target,Action callback){target.click=callback;}
-    void HintOn(Transform target,string s){}
+    string armHint,armLabel;
+    void HintOn(Transform target,string s){if(s.Contains("分拣器")||s.Contains("2014"))armHint=s;}
     void TabStrip(Transform p,float x,float y,float w,float h,string[] tabs,int current,Action<int> change){Box(p,"tabs",x,y,w,h);}
     void Options(Transform p,float x,float y,float w,float h,string[] tabs,int current,Action<int> change,int size){Box(p,"options",x,y,w,h);}
     RectTransform ButtonAt(Transform p,string caption,float x,float y,float w,float h,Action fn,int kind=0,int size=15){
@@ -103,10 +105,11 @@ namespace FactoryCompass {
     RectTransform access;
     List<MenuEntry> accessItems;
     string accessLabel;
-    // Only its place counts here, the choices need a drawn plan.
-    void PowerRow(float y,float h){Selector(body,110,y,210,h,"供电",()=>new List<MenuEntry>(),0,234);}
+    class Preview { public bool Complete=false;public Sheets Pick=new Sheets(); }
+    bool HasLayout {get{return false;}}
     RectTransform Selector(Transform host,float x,float y,float w,float h,string caption,Func<List<MenuEntry>> items,int icon=0,float menuWidth=208){
       var r=Box(host,"Selector",x,y,w,h);
+      if(icon==GameIds.PileSorter)armLabel=caption;
       if(caption=="按库存"||caption=="按产量"){
         Test(w-10-26>=caption.Length*14,"Target type would wrap");
         Test(h-2>=17,"Target type has too little height inside selector");
@@ -233,7 +236,7 @@ namespace FactoryCompass {
     void EditPorts(Action edit){edit();}void ApplySharedSettings(){}
     bool boxesAllowed=true;bool CanUseBoxes(){return boxesAllowed;}void AssignInlets(bool suggest){}
     void SettingsChanged(){
-      shopGear=new ShopGear{Belt=workspace.Belt,Arm=workspace.Arm};
+      shopGear=new ShopGear{Belt=workspace.Belt,Arm=workspace.Arm,Grid=workspace.ShopGrid,OnlyPile=workspace.OnlyPile};
       foreach(var pair in workspace.Machines)shopGear.Machines[pair.Key]=pair.Value;
       ComputePlan();
     }
@@ -370,6 +373,8 @@ namespace FactoryCompass {
         shopKinds=new HashSet<int>(Enumerable.Range(0,WorkTypes.Length).Where(i=>(mask&(1<<i))!=0));
         workspace=new ProductionWorkspace();foreach(int id in ids)workspace.Add(id,100,true);workspace.Select(workspace.Targets[0]);
         menus.Clear();shopGear=new ShopGear();plus=reset=null;
+        workspace.Arm=4;sheets.Layouts.Bill[GameIds.SorterIII]=17;sheets.Layouts.Bill[GameIds.PileSorter]=31;
+        armLabel=armHint="";
         window=body=new RectTransform{label="workbench",w=WorkWidth,h=CalcH};
         Resize();
         float factor=canvas.scaleFactor;
@@ -383,7 +388,8 @@ namespace FactoryCompass {
         var inset=a.Find("inside");
         var rows=inset.Find("production-targets");
         int[] kinds=shopKinds.Count==0?new[]{0}:shopKinds.OrderBy(x=>x).ToArray();
-        Test(selectors.Length==kinds.Length+2,"dynamic family count");
+        Test(selectors.Length==kinds.Length+3,"dynamic family count");
+        Test(armLabel=="2014 + 2013"&&armHint.Contains("2014 31")&&armHint.Contains("2013 17"),"mixed sorter bill and tooltip");
         Test(rows.y2+a.y+inset.y+4<=body.Find("箱上限").y,"shelf details vs choices");
         int prev=body.Find("全部自动").y2;
         for(int j=0;j<selectors.Length;j++){
@@ -391,10 +397,22 @@ namespace FactoryCompass {
           Test(sel.x>=a.x&&sel.x2<=a.x2&&sel.y>=prev+3&&sel.y2<=a.y2-31,"choice row bounds or gap");
           prev=sel.y2;
           var options=menus[sel.y];
+          if(j==kinds.Length+2){
+            Test(options.Count==4&&options.All(m=>m.apply!=null),"shop grid modes");
+            for(int k=0;k<4;k++){
+              int prior=updates;options[k].apply();
+              Test(shopGear.Grid==k&&updates==prior+1&&lineUi.CalcGrid==0,"independent shop power");
+            }
+            continue;
+          }
           int[] pool=j<kinds.Length?Stock.Pools[kinds[j]]:j==kinds.Length?Stock.Belts:Stock.Arms;
-          Test(options.Count==pool.Length+1&&options.All(m=>m.apply!=null),"all grades selectable with full unlock and empty inventory");
+          Test(options.Count==pool.Length+(pool==Stock.Arms?2:1)&&options.All(m=>m.apply!=null),"all grades selectable with full unlock and empty inventory");
           int start=updates;options.Last().apply();
           Test(updates==start+1,"selection did not refresh preview");
+          if(pool==Stock.Arms){
+            Test(shopGear.OnlyPile,"all pile option");
+            options[pool.Length].apply();Test(!shopGear.OnlyPile&&shopGear.Arm==4,"pile with plain output");
+          }
           if(j<kinds.Length)Test(shopGear.Machines[kinds[j]]==pool.Last(),"machine callback");
           else Test((j==kinds.Length?shopGear.Belt:shopGear.Arm)==pool.Length,"tier callback");
         }

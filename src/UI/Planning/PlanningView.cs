@@ -101,7 +101,7 @@ namespace FactoryCompass {
                 s.Shape=mallUi.MallShape;s.Feed=mallUi.MallFeed;
                 if(!lineUi.FactoryMode){
                     s.IntegratedMall=s.Factory=s.Single=true;
-                    s.Tier=0;s.BeltTier=shopGear.Belt;s.ArmTier=shopGear.Arm;
+                    s.Tier=0;s.BeltTier=shopGear.Belt;s.ArmTier=shopGear.Arm;s.Grid=shopGear.Grid;s.OnlyPile=shopGear.OnlyPile;
                     s.ShopMachines=new Dictionary<int,int>(shopGear.Machines);
                     s.Narrow=wideShopTowers;
                     s.Mode=1;s.Shape=s.Feed=0;

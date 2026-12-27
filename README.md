@@ -5,17 +5,25 @@
 
 ## 下载和安装
 
-[国内下载页](https://42.193.243.223/factorycompass/) · [GitHub Release 及校验值](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.8) · [实机记录](docs/UiRefresh.md#048-发布前实测) · [提交问题](https://github.com/kazi365/FactoryCompass/issues)
+[国内下载页](https://42.193.243.223/factorycompass/) · [GitHub Release 及校验值](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.9) · [实机记录](docs/UiRefresh.md#049-发布前实测) · [提交问题](https://github.com/kazi365/FactoryCompass/issues)
 
 适用 Windows x64、BepInEx 5、原版配方。游戏实测版本为 0.10.35.29659。**只选一个包，先退出游戏再安装。**
 
 | 你的情况 | 选择 | 安装方法 |
 | --- | --- | --- |
-| 第一次装模组 | [一体包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.8_AllInOne_BepInEx.zip) | 含 BepInEx 5.4.23.5。把压缩包内容放到 `DSPGAME.exe` 所在目录。已有加载器请用单插件包。 |
-| 手动装过 BepInEx 5 | [单插件包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.8_PluginOnly.zip) | 将包内 `BepInEx` 文件夹合并到游戏根目录。不要多套一层同名目录。 |
-| 使用 r2modman | [管理器包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.8_Thunderstore.zip) | 在游戏配置中本地导入 ZIP，安装依赖，用 Mod 模式启动。不要同时启用手动版。 |
+| 第一次装模组 | [一体包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.9_AllInOne_BepInEx.zip) | 含 BepInEx 5.4.23.5。把压缩包内容放到 `DSPGAME.exe` 所在目录。已有加载器请用单插件包。 |
+| 手动装过 BepInEx 5 | [单插件包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.9_PluginOnly.zip) | 将包内 `BepInEx` 文件夹合并到游戏根目录。不要多套一层同名目录。 |
+| 使用 r2modman | [管理器包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.9_Thunderstore.zip) | 在游戏配置中本地导入 ZIP，安装依赖，用 Mod 模式启动。不要同时启用手动版。 |
 
 **第一次使用**　按 `F8` → 生产规划 → 添加物品 → 设每分钟产量。查看「物流与布局」，确认原料来源和副产物出口，再点「建造」。左侧小窗可查看施工进度、缺件、供电和产量。
+
+## 0.4.9 · 超市供电、分拣器和备货
+
+- **供电可以单独选。** 按库存规划时，在「设备等级」下选择自动、仅电塔、卫星优先或仅卫星。图纸画好后可以查看实际座数。
+- **分拣器用料看得清。** 「集装（出料可混用）」会在需要时用低一级的分拣器往传送带放料，减少攒料等待。把鼠标停在混用的选项上可看两种用量。选「仅集装分拣器」可让出料也用集装，首件可能更晚到。
+- **大超市减少绕路。** 备货慢时，助手会尝试把升级要用的低级建筑放在货架旁生产，按进出料口的位置排布，再比较空地和备货时间。第一张图可能要多算几秒。已有建筑保持原样，想试新布局请点「刷新」。
+
+**兼容性**　旧方案和旧清单可以继续打开。选择「仅集装分拣器」后保存的方案（FC18），以及指定超市供电或仅集装后保存的清单（FCW 6），需要 0.4.9 或更新版本。回退前请先另存原生蓝图。
 
 ## 0.4.8 · 建筑超市与图纸复用
 

@@ -12,15 +12,36 @@ namespace FactoryCompass {
             string automatic=spray?"关":"自动";
             string caption=pick>0?World.Name(items[pick-1]):pick<0?"混合选型":
                 actual>0?automatic+" · "+World.Name(actual):actual<0?automatic+" · 混合选型":automatic;
-            Selector(body,110,y,210,height,caption,delegate{
+            bool shopArms=MallGoals&&items==Stock.Arms&&Target!=null&&Target.Inventory;
+            bool onlyPile=shopArms&&workspace.OnlyPile;
+            if(onlyPile)caption="仅集装分拣器";
+            else if(shopArms&&pick==items.Length&&actual==0)caption="集装（可混用）";
+            string detail="";
+            if(shopArms&&actual<0&&shopResult!=null&&shopResult.Layout==sheets&&sheets!=null){
+                var bill=sheets.Layouts.Bill;
+                var used=items.Where(id=>bill.ContainsKey(id)&&bill[id]>0).ToArray();
+                caption=string.Join(" + ",used.Reverse().Select(id=>World.Name(id).Replace("分拣器","")).ToArray());
+                if(pick==0)caption=automatic+" · "+caption;
+                detail=string.Join("，",used.Select(id=>World.Name(id)+" "+bill[id]+" 个").ToArray());
+                if(pick>0&&used.Contains(GameIds.PileSorter))detail+="。往传送带放料用"+World.Name(used.First(id=>id!=GameIds.PileSorter))+"，减少等料";
+            }
+            var selector=Selector(body,110,y,210,height,caption,delegate{
                 var choices=new List<MenuEntry>{new MenuEntry(automatic,()=>apply(0),pick==0)};
                 for(int i=0;i<items.Length;i++){
                     int id=items[i],level=i+1;bool ok=World.Item(id);
                     string stock=MallGoals&&World.Playing?"有 "+CompactRate(World.Have(id)):"";
+                    if(shopArms&&id==GameIds.PileSorter){
+                        choices.Add(new MenuEntry("集装（出料可混用）",ok?(Action)delegate{workspace.OnlyPile=false;apply(level);}:null,
+                            pick==level&&!onlyPile,id,ok?stock:"未解锁"));
+                        choices.Add(new MenuEntry("仅集装分拣器",ok?(Action)delegate{workspace.OnlyPile=true;apply(level);}:null,
+                            onlyPile,id,ok?"等料较久":"未解锁"));
+                        continue;
+                    }
                     choices.Add(new MenuEntry(World.Name(id),ok?(Action)(()=>apply(level)):null,pick==level,id,ok?stock:"未解锁"));
                 }
                 return choices;
             },pick>0?items[pick-1]:Math.Max(0,actual),MallGoals?266:208);
+            if(detail!="")HintOn(selector,detail);
         }
         static readonly string[] PowerModes={"自动","仅电塔","卫星优先","仅卫星"};
         static readonly string[] PowerDetails={
@@ -30,26 +51,32 @@ namespace FactoryCompass {
             "只用卫星配电站，空间不足时提示换方案"
         };
         // Which poles the plan uses and how many, next to the other equipment.
-        void PowerRow(float y,float h){
+        void PowerRow(float y,float h,bool shop=false){
             Label(body,"供电",36,y,72,h,13,Ice);
-            string caption=PowerModes[lineUi.CalcGrid],detail=PowerDetails[lineUi.CalcGrid];
-            if(HasLayout&&lineUi.Displayed.Complete){
-                var bill=lineUi.Displayed.Pick.Layouts.Bill;
+            int selected=shop?workspace.ShopGrid:lineUi.CalcGrid;
+            string caption=PowerModes[selected],detail=PowerDetails[selected];
+            var plan=shop?(shopResult==null?null:sheets):HasLayout&&lineUi.Displayed.Complete?lineUi.Displayed.Pick:null;
+            if(plan!=null){
+                var bill=plan.Layouts.Bill;
                 int poles,stations;
                 bill.TryGetValue(GameIds.TeslaTower,out poles);bill.TryGetValue(GameIds.SatelliteSubstation,out stations);
-                caption+=poles>0&&stations>0?" · 电塔 "+poles+"，配电站 "+stations:
-                    poles>0?" · 电塔 "+poles+" 座":stations>0?" · 配电站 "+stations+" 座":"";
+                if(poles>0&&stations>0){
+                    caption+=" · 塔 "+poles+" 星 "+stations;
+                    detail+="。电力感应塔 "+poles+" 座，卫星配电站 "+stations+" 座";
+                }else caption+=poles>0?" · 电塔 "+poles+" 座":stations>0?" · 配电站 "+stations+" 座":"";
                 foreach(var use in new[]{new{Id=GameIds.TeslaTower,Count=poles},new{Id=GameIds.SatelliteSubstation,Count=stations}})
                     if(World.Playing&&use.Count>World.Have(use.Id))detail+="。背包里的"+World.Name(use.Id)+"还差 "+(use.Count-World.Have(use.Id))+" 座";
-                detail+="。整张图最多耗电 "+Num(lineUi.Displayed.Pick.TotalMW)+" MW";
+                detail+="。整张图最多耗电 "+Num(plan.TotalMW)+" MW";
             }
             HintOn(Selector(body,110,y,210,h,caption,delegate{
                 var entries=new List<MenuEntry>();
                 for(int i=0;i<PowerModes.Length;i++){
                     int k=i,id=k==0?0:k==1?GameIds.TeslaTower:GameIds.SatelliteSubstation;
                     bool open=id==0||World.Item(id);
-                    entries.Add(new MenuEntry(PowerModes[k],open?(Action)delegate{lineUi.CalcGrid=k;Schedule();}:null,
-                        k==lineUi.CalcGrid,id,!open?"未解锁":id>0&&World.Playing?"有 "+World.Have(id):""));
+                    entries.Add(new MenuEntry(PowerModes[k],open?(Action)delegate{
+                        if(shop){workspace.ShopGrid=k;SettingsChanged();}
+                        else{lineUi.CalcGrid=k;Schedule();}
+                    }:null,k==selected,id,!open?"未解锁":id>0&&World.Playing?"有 "+World.Have(id):""));
                 }
                 return entries;
             },0,234),detail);

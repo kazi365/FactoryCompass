@@ -36,7 +36,7 @@ $tests=@(
     @('UI\Mall\ShopWorkbench.cs','void UpdateShelf(','void EditShelf('),
     @('UI\Planning\ProductionControls.cs','void ProductionControls(',"}#END"),
     @('UI\Mall\ShopWorkbench.cs','void ShopPreview()',"}#END"),
-    @('UI\Planning\Workbench.cs','static readonly string[] WorkFamilies','static readonly string[] PowerModes'),
+    @('UI\Planning\Workbench.cs','static readonly string[] WorkFamilies','void BenchControls('),
     @('Planning\LivePlanner.cs','const int BenchW=','// Keep only'),
     @('UI\Common\View.cs','void Resize()','void Footer()'),
     @('UI\Common\Dense.cs','void Grid(Transform parent',"}#END"),

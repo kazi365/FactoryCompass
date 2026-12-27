@@ -23,16 +23,18 @@ namespace FactoryCompass {
         readonly int[][] wide,high;
         readonly int[,] links;
         readonly int gap,rows;
+        Func<Spot[],double> travel;
 
         SectionPacking(int[][] w,int[][] h,int[,] ties,int space,int limit){wide=w;high=h;links=ties;gap=space;rows=limit;}
 
         // The best ways to put them within this many rows, none when there is
         // no way.
-        internal static List<Plan> Place(int[][] wide,int[][] high,int[,] links,int gap,int rows){
-            var p=new SectionPacking(wide,high,links,gap,rows);
+        internal static List<Plan> Place(int[][] wide,int[][] high,int[,] links,int gap,int rows,Func<Spot[],double> travel=null){
+            var p=new SectionPacking(wide,high,links,gap,rows){travel=travel};
             return p.Fronts().Select(whole=>{
                 var spots=new Spot[wide.Length];
                 p.Turn(whole,whole,spots);
+                if(travel!=null)p.Turn(whole,whole,spots);
                 p.Put(whole,0,0,spots);
                 return new Plan{Spots=spots,Across=whole.Wide-gap,Tall=whole.High-gap};
             }).ToList();
@@ -124,6 +126,7 @@ namespace FactoryCompass {
 
         double Ways(Cut whole,Spot[] spots){
             Put(whole,0,0,spots);
+            if(travel!=null)return travel(spots);
             double sum=0;
             for(int a=0;a<spots.Length;a++)for(int b=0;b<spots.Length;b++)
                 if(links[a,b]!=0)sum+=links[a,b]*(
@@ -216,15 +219,35 @@ namespace FactoryCompass {
                 links[i,j]=shapes[i][0].Heads.Select(h=>h.Id).Distinct().Count(id=>shapes[j][0].Tails.Any(p=>p.Id==id));
             var wide=shapes.Select(x=>x.Select(q=>q.Wide).ToArray()).ToArray();
             var high=shapes.Select(x=>x.Select(q=>q.High).ToArray()).ToArray();
+            // The bus ports can lie at the far end of a long row of shelves.
+            // Count the ways between the ports paired by RouteSections.
+            Func<SectionPacking.Spot[],double> travel=null;
+            if(stock.ShopUpgrades)travel=spots=>{
+                var forms=shapes.Select((group,i)=>group[spots[i].Shape]).ToArray();
+                Func<int,SectionPort,SectionPort> move=(i,p)=>new SectionPort{
+                    Id=p.Id,Rate=p.Rate,X=p.X+spots[i].X,Y=p.Y+spots[i].Y};
+                var tails=forms.SelectMany((f,i)=>f.Tails.Select(t=>move(i,t))).ToLookup(t=>t.Id);
+                var heads=forms.SelectMany((f,i)=>f.Heads.Select(t=>move(i,t))).ToLookup(t=>t.Id);
+                double sum=0;
+                foreach(var group in tails){
+                    var from=group.OrderByDescending(p=>p.Rate).ToArray();
+                    var into=heads[group.Key].OrderByDescending(p=>p.Rate).ToArray();
+                    if(from.Length!=into.Length)return double.PositiveInfinity;
+                    for(int i=0;i<from.Length;i++)sum+=Math.Abs(from[i].X-into[i].X)+Math.Abs(from[i].Y-into[i].Y);
+                }
+                return sum;
+            };
             var found=new List<SectionSite>();
             Func<SectionPacking.Plan,bool> hopeless=plan=>found.Count>=MostSites&&(double)plan.Across*plan.Tall>=found[MostSites-1].Cost;
             // The more belts there are, the wider the aisles they need. What is
             // left over closes up afterwards, when the sections are pushed together.
             int belts=shapes.Sum(x=>x[0].Heads.Count+x[0].Ends.Count);
-            foreach(int gap in stock.ShopClosed&&n>=ManySections?new[]{4,8,12,18,26}.Where(g=>g*BeltsPerAisle>=belts||g==26).ToArray():new[]{2,3,4,6,8,12,18,26}){
+            var gaps=stock.ShopUpgrades?new[]{8,12,18,26}:stock.ShopClosed&&n>=ManySections?
+                new[]{4,8,12,18,26}.Where(g=>g*BeltsPerAisle>=belts||g==26).ToArray():new[]{2,3,4,6,8,12,18,26};
+            foreach(int gap in gaps){
                 // Wider aisles only make a shop larger.
                 if(stock.ShopClosed&&found.Count>=EnoughSites)break;
-                var plans=SectionPacking.Place(wide,high,links,gap,rows+4).Where(plan=>TowersApart(shapes,plan)).ToArray();
+                var plans=SectionPacking.Place(wide,high,links,gap,rows+4,travel).Where(plan=>TowersApart(shapes,plan)).ToArray();
                 // A few at a time, side by side. They are judged in their own
                 // order, so the choice is the same as one after the other.
                 for(int from=0;from<plans.Length;from+=SiteBatch){
