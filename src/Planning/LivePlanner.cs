@@ -222,10 +222,13 @@ namespace FactoryCompass {
                     int id=lineUi.CurrentDesign;
                     AcceptLineSupply();
                     var model=Capture(requested);
-                    var search=new RecipeSearch(model,desk.Local,LineInputs(requested),planCache);
-                    search.Prepared=()=>lineUi.AlternativesReady=true;
+                    var inputs=LineInputs(requested);
                     lineUi.PreviewModel=model;
-                    if(search.TryCached(ShowCandidate))return;
+                    shelfKey=PlanKey.Request(model,inputs);
+                    if(planShelf.Find(shelfKey,model.Stock,desk.Local,ShowCandidate,planCache.Detach))return;
+                    var search=new RecipeSearch(model,desk.Local,inputs,planCache);
+                    search.Prepared=()=>lineUi.AlternativesReady=true;
+                    if(search.TryCached(ShowFinished))return;
                     ThreadPool.QueueUserWorkItem(delegate(object state){
                         search.Run(()=>{
                             while(placing)Thread.Sleep(5);
@@ -243,7 +246,7 @@ namespace FactoryCompass {
             }
             lock(lineUi.PendingLock){
                 if(lineUi.PendingResult!=null&&lineUi.PendingDesign==lineUi.CurrentDesign){
-                    if(pendingTicket==null||workspace.Accepts(pendingTicket))ShowCandidate(lineUi.PendingModel,lineUi.PendingResult);
+                    if(pendingTicket==null||workspace.Accepts(pendingTicket))ShowFinished(lineUi.PendingModel,lineUi.PendingResult);
                     lineUi.PendingModel=null;lineUi.PendingResult=null;
                 }
             }
@@ -251,6 +254,16 @@ namespace FactoryCompass {
                 lineUi.AlternativesReady=false;
                 if(showWeights&&!editingWeights)Dirty();
             }
+        }
+        void ShowFinished(AutoPlan model,AutoPlan.Result result){
+            var shot=result.Copy();
+            ShowCandidate(model,result);
+            if(HasLayout&&lineUi.Displayed==result&&result.Complete)planShelf.Keep(shelfKey,model,shot,result);
+        }
+        // The same order again, chosen by what the bag and the planet hold now.
+        void PlanAfresh(){
+            if(shelfKey!=null)planShelf.Drop(shelfKey);
+            Schedule();
         }
         void ShowCandidate(AutoPlan model,AutoPlan.Result result){
             ClearPlannedDelivery();

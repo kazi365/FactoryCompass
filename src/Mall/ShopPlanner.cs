@@ -12,6 +12,8 @@ namespace FactoryCompass {
         internal HashSet<int> External;
         internal int Required,OrePreviewParts;
         internal FlowResult Service;
+        // Materials the player arranged. Null when no part was left to the planet.
+        internal HashSet<int> Arranged;
     }
 
     // Roll up shared requirements before rounding to a whole recipe cycle.
@@ -592,7 +594,7 @@ namespace FactoryCompass {
                 var option=new ShopPlan{
                     Stock=s,Chain=plan,Layout=sheet,
                     External=new HashSet<int>(inputs.Select(n=>n.Id)),
-                    Required=inputs.Count(n=>!external.Contains(n.Id)&&!Covered(n))
+                    Required=inputs.Count(n=>!external.Contains(n.Id)&&!Covered(n)),Arranged=external
                 };
                 // Check finite shelves and sustained orders separately. A
                 // cheap shared upstream stage can starve its last customer.

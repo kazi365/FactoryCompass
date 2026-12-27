@@ -285,7 +285,7 @@ namespace FactoryCompass {
                 reference=prior.Where(x=>!prior.Any(y=>Dominates(y.Result.Pick.Metrics,x.Result.Pick.Metrics))).ToArray();
             }
             internal void IncludeIn(List<Option> candidates){candidates.AddRange(rows);}
-            static Stock Preview(Stock original,OptimizeWeights weights){
+            internal static Stock Preview(Stock original,OptimizeWeights weights){
                 var s=original.Fresh();
                 s.Weights=weights;
                 s.MachineIds=new Dictionary<int,int>(s.MachineIds);

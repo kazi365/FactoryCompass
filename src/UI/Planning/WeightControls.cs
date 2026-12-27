@@ -118,7 +118,9 @@ namespace FactoryCompass {
             }
             bool ready=HasAlternatives;
             bool soon=!ready&&HasLayout&&lineUi.Displayed.Preparing;
-            ButtonAt(body,soon?"正在准备备选方案…":"比较备选方案",30,618,296,33,ready?(Action)(()=>ShowAlternatives(0)):null,ready?0:4,13);
+            bool again=!ready&&!soon&&HasLayout&&lineUi.Displayed.Unfinished;
+            ButtonAt(body,soon?"正在准备备选方案…":again?"重新计算备选方案":"比较备选方案",30,618,296,33,
+                ready?(Action)(()=>ShowAlternatives(0)):again?(Action)PlanAfresh:null,ready||again?0:4,13);
             weightDrawing=null;
             if(!editingWeights)return;
             var live=Label(body,"松开滑块就生效",36,562,284,24,12,Mute);

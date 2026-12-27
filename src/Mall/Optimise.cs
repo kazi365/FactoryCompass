@@ -9,6 +9,8 @@ namespace FactoryCompass {
         // replace the displayed result, and only for the same order.
         sealed class ShopSearch {
             internal WorkspaceTicket Ticket;
+            internal PlanKey Key;
+            internal Dictionary<int,LocalFeed> Local;
             internal Func<Func<bool>,ShopPlan> Build;
             internal Action<string> Rejected;
             internal ShopPlan Result;
@@ -66,7 +68,7 @@ namespace FactoryCompass {
                 if(!shopSearch.Done)return;
                 var ready=shopSearch;shopSearch=null;
                 if(ready.Ticket!=null&&(!AtWorkspace||!workspace.Accepts(ready.Ticket)))return;
-                if(ready.Result!=null)ShowShop(ready.Result);
+                if(ready.Result!=null){shopShelf.Keep(ready.Key,ready.Result,ready.Local);ShowShop(ready.Result);}
                 else{
                     planIssue=ready.Error==null?"规划已取消":ready.Error.Message;
                     if(ready.Rejected!=null)ready.Rejected(planIssue);

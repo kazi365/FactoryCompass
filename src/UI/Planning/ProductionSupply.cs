@@ -18,7 +18,11 @@ namespace FactoryCompass {
         }
         void RefreshProduction(){
             InvalidateWorkspaceSupply();
-            if(page==Page.Calc)Schedule();else ComputePlan(true);
+            if(page==Page.Calc)PlanAfresh();
+            else{
+                if(shopKey!=null)shopShelf.Drop(shopKey);
+                ComputePlan(true);
+            }
         }
         static PlanetFactory SupplyFactory(){
             return World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;

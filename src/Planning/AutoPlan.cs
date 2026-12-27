@@ -214,6 +214,9 @@ namespace FactoryCompass
             internal bool Hopeless;
             // The plan is final, but its comparison is still being drawn up.
             internal bool Preparing;
+            // The comparison was broken off and takes another search.
+            internal bool Unfinished;
+            internal Result Copy(){return (Result)MemberwiseClone();}
             // Off and sprayed fractionation use different probabilities. Both
             // spray buttons are equivalent for this process.
             internal int[] FractionatorCounts;

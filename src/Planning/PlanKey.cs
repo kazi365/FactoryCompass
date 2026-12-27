@@ -38,6 +38,24 @@ namespace FactoryCompass {
             Series(w,f.In);Series(w,f.Qty);Series(w,f.Out);Series(w,f.Yield);
         }
         internal static PlanKey Capture(AutoPlan model,Dictionary<int,LocalFeed> local,HashSet<int> inside){
+            return Capture(model,local,inside,true);
+        }
+        // What the player asked for, without the numbers that move while the
+        // factory runs: the bag, the stocks and rates of the planet, and
+        // research that changes nothing the planner reads. The weights belong
+        // to the question here. The other key keeps one view for each of them.
+        internal static PlanKey Request(AutoPlan model,HashSet<int> inside){
+            return Capture(model,new Dictionary<int,LocalFeed>(),inside,false);
+        }
+        internal static PlanKey Shop(AutoPlan model,HashSet<int> inside,Dictionary<int,int> orders,int route){
+            using(var stream=new MemoryStream(32768))
+            using(var w=new BinaryWriter(stream)){
+                w.Write(Request(model,inside).bytes);
+                Map(w,orders);w.Write(route);
+                return new PlanKey(stream.ToArray());
+            }
+        }
+        static PlanKey Capture(AutoPlan model,Dictionary<int,LocalFeed> local,HashSet<int> inside,bool live){
             var p=model.Recipes;var s=model.Stock;
             using(var stream=new MemoryStream(32768))
             using(var w=new BinaryWriter(stream)){
@@ -96,7 +114,11 @@ namespace FactoryCompass {
                     var v=r.Value;w.Write(r.Key);w.Write(v.Inventory);w.Write(v.Stock);w.Write(v.Measured);
                     w.Write(v.Nominal);w.Write(v.NominalUse);w.Write(v.Made);w.Write(v.Used);
                 }
-                w.Write(model.Technology??"");
+                w.Write(live?model.Technology??"":"");
+                if(!live){
+                    var g=s.Weights;
+                    w.Write(g.Area);w.Write(g.Parts);w.Write(g.Power);w.Write(g.Raw);w.Write(g.Construction);
+                }
                 // The game supplies the entire item table, including hand inventory.
                 // Standalone callers can instead derive the closed set of referenced IDs.
                 var ids=model.ItemIds??p.Recipes.Values.SelectMany(x=>x).Concat(p.Loops.Values).SelectMany(f=>f.In.Concat(f.Out))
@@ -109,7 +131,7 @@ namespace FactoryCompass {
                 w.Write(ids.Length);
                 foreach(int id in ids){
                     bool open=s.Unlocked(id);
-                    w.Write(id);w.Write(open);w.Write(s.Bag(id));w.Write(s.Pattern(id));
+                    w.Write(id);w.Write(open);w.Write(live?s.Bag(id):0);w.Write(s.Pattern(id));
                     w.Write(p.CanBuild==null||p.CanBuild(id));
                     bool metadata=model.ItemIds!=null||open;
                     w.Write(metadata);

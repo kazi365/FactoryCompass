@@ -61,7 +61,13 @@ namespace FactoryCompass {
                 if(!Here(lineUi.CalcSession)||lineUi.CalcLocation!=Location()){Back();Schedule();return;}
                 var previous=next.Keys.ToDictionary(i=>i,i=>(int)lineUi.Enlarged.buildings[i].itemId);
                 if(next.Any(k=>!World.Item(k.Value)))throw new InvalidOperationException("设备尚未解锁");
-                lineUi.Displayed.Pick.Replace(next,lineUi.PreviewModel.Chain,lineUi.Displayed.Equipment);
+                var pick=lineUi.Displayed.Pick;
+                // The sheet being built is this very one. Draw another to edit.
+                if(hasJob&&job.Pages.Layouts==pick.Layouts||sheets!=null&&sheets.Layouts==pick.Layouts){
+                    Back();PlanAfresh();Alert("这张图已经拿去建造。正在另画一张，画好后再改。");return;
+                }
+                planShelf.Forget(pick);
+                pick.Replace(next,lineUi.PreviewModel.Chain,lineUi.Displayed.Equipment);
                 if(from!=null)from.Pop();else lineUi.RedoLine.Clear();
                 back.Push(previous);RefreshEditor();
             }catch(Exception e){Alert(e.Message);}

@@ -31,11 +31,16 @@ namespace FactoryCompass {
             return d.creationTime.Ticks+"-"+d.galaxySeed+"-"+(GameMain.localPlanet==null?0:GameMain.localPlanet.id);
         }
         readonly RecipeSearch.Cache planCache=new RecipeSearch.Cache();
+        // Finished plans outlast a flight to another planet and a full bag.
+        readonly PlanShelf planShelf=new PlanShelf();
+        readonly ShopShelf shopShelf=new ShopShelf();
+        PlanKey shelfKey,shopKey;
         WeakReference cacheSession;
         int cachePlanet;
         void CheckPlanSession(){
             int planet=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.id:0;
             if(Here(cacheSession)&&cachePlanet==planet)return;
+            if(!Here(cacheSession)){planShelf.Clear();shopShelf.Clear();}
             cacheSession=SessionRef();cachePlanet=planet;
             compactPageProduct=0;
             planCache.Clear();

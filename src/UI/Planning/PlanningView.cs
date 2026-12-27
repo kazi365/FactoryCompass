@@ -97,7 +97,7 @@ namespace FactoryCompass {
                 if(!AtWorkspace&&(refresh||local==null||!lineUi.FactoryMode))local=ReadPlanet();
                 var s=Snapshot(mallUi.MallMode,mallUi.MallTier);
                 ConfigureFactory(s);PlaceStock(s);
-                FreezeStock(s);
+                int[] items=FreezeStock(s);
                 s.Shape=mallUi.MallShape;s.Feed=mallUi.MallFeed;
                 if(!lineUi.FactoryMode){
                     s.IntegratedMall=s.Factory=s.Single=true;
@@ -129,7 +129,7 @@ namespace FactoryCompass {
                 if(s.IntegratedMall){
                     var factory=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
                     shopFeeds=AtWorkspace?sampledFeeds:factory==null?new Dictionary<int,LocalFeed>():CollectFeeds(factory,local,Stats(factory));
-                    PlanShop(s,trio);
+                    PlanShop(s,trio,items);
                     Dirty();return;
                 }
                 // An edited single-page goal may need multiple pages, and
@@ -166,7 +166,7 @@ namespace FactoryCompass {
             }
             Dirty();
         }
-        void PlanShop(Stock s,bool trio){
+        void PlanShop(Stock s,bool trio,int[] items){
             // Size upstream equipment, never throttle the actual machines.
             // Only consider smaller allocations when the blueprint won't fit.
             double[] speeds=trio?new[]{6.0}:new[]{1.0,.5,.25};
@@ -186,7 +186,10 @@ namespace FactoryCompass {
             var localFeeds=shopFeeds;
             bool automatic=shopMode==0;
             int[] modes=ShopModes(s).ToArray();
-            var work=new ShopSearch{Ticket=AtWorkspace?shopTicket:null};
+            shopKey=PlanKey.Shop(new AutoPlan{Recipes=recipes,Family=ProductionKind,Stock=s,Outside=outside,ItemIds=items},inside,orders,shopMode);
+            var kept=shopShelf.Find(shopKey,s,localFeeds);
+            if(kept!=null){ShowShop(kept);return;}
+            var work=new ShopSearch{Ticket=AtWorkspace?shopTicket:null,Key=shopKey,Local=localFeeds};
             work.Build=stop=>BuildShop(recipes,s,orders,speeds,modes,automatic,outside,inside,localFeeds,stop);
             shopSearch=work;
             lineUi.ActiveStock=s;

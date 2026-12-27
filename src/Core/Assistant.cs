@@ -28,7 +28,7 @@ namespace FactoryCompass {
         string notice="";
         float noticeEnd;
         void Awake() {
-            InstallSiteHooks();
+            InstallSiteHooks();InstallInputHooks();
             toggle=Config.Bind("General","Toggle",KeyCode.F8,"打开或收起工业助手");
             recentItems=Config.Bind("Personal","RecentProducts","","最近选过的产品");
             saved=Config.Bind("Personal","Favorites","","收藏的本地蓝图编号");
@@ -65,7 +65,7 @@ namespace FactoryCompass {
                 if(historyPending&&lineUi.LikeHistory&&visible&&page==Page.Calc&&Time.frameCount%2==0)ReadHistory();
                 if(!visible) { if(!resumeScan&&diagnosticsUi.Scan!=null)diagnosticsUi.Scan=null;return; }
                 if(page!=Page.Monitor&&diagnosticsUi.Scan!=null&& !trail.Contains(Page.Monitor))diagnosticsUi.Scan=null;
-                if(playingAtOpen!=World.Playing || UIRoot.instance==null) { Hide(); return; }
+                if(playingAtOpen!=World.Playing || UIRoot.instance==null || LeftForGame()) { Hide(); return; }
                 if(page==Page.Stages&&hasJob&&(!Here(job.Session)||Location()!=job.World)){StartHome();Dirty();Alert("星球已变化，请点继续建造重新核对。");return;}
                 if(Input.GetKeyDown(KeyCode.Escape)) { VFInput.UseEscape(); Back(); return; }
                 if(resX!=Screen.width || resY!=Screen.height) Resize();
@@ -120,7 +120,7 @@ namespace FactoryCompass {
             }
             playingAtOpen=World.Playing;mallUi.MallDirty=true;resumeScan=false;
             notice=""; Resize(); Redraw();
-            visible=true; root.gameObject.SetActive(true); openAt=Time.unscaledTime;
+            visible=true; root.gameObject.SetActive(true); openAt=Time.unscaledTime;gameWindows=GameWindows();
             Logger.LogInfo("Open "+(playingAtOpen?"factory":"menu")+" / "+Screen.width+"x"+Screen.height+" / UI scale "+canvas.scaleFactor);
         }
         void Hide() {
@@ -134,7 +134,7 @@ namespace FactoryCompass {
             root.gameObject.SetActive(false);
         }
         void OnDestroy() {
-            RemoveSiteHooks();
+            RemoveSiteHooks();RemoveInputHooks();
             CloseMarker();CloseBar();CloseTags();
             StopWatchingBuild();
             FlushPendingUpdate();

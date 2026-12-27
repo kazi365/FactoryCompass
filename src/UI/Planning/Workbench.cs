@@ -286,6 +286,7 @@ namespace FactoryCompass {
                 var entries=new List<MenuEntry>();
                 if(HasLayout&&lineUi.Displayed.Complete){
                     if(World.Playing)entries.Add(new MenuEntry("查看布局",()=>UseLive(false)));
+                    if(World.Playing)entries.Add(new MenuEntry("按现在的背包重算",PlanAfresh));
                 }
                 if(lineUi.Product>0&&planner.Recipes.ContainsKey(lineUi.Product))entries.Add(new MenuEntry("配方结构图",()=>OpenStructure(lineUi.Product)));
                 entries.Add(new MenuEntry("发电阵列",()=>OpenPower(200)));
