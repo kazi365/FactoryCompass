@@ -274,8 +274,11 @@ namespace FactoryCompass {
                 if(id==GameIds.Refinery){
                     // Its body ends 3.3 m in front of the middle and 3.9 m
                     // behind it. The third cell in front takes a power tower.
+                    // Away from the equator it is too narrow for that, and the
+                    // parts of a shop end up in any row of the sheet.
                     int face=((int)Math.Round(b.yaw/90)+4)%4;
-                    if(face==0)north--;else if(face==1)east--;else if(face==2)south++;else west++;
+                    if(s.ShopClosed&&!s.IntegratedMall){}
+                    else if(face==0)north--;else if(face==1)east--;else if(face==2)south++;else west++;
                 }
                 for(int i=west;i<=east;i++)for(int j=south;j<=north;j++)floor.Add(GridKey(i,j));
                 if(scale.Zone){
@@ -324,13 +327,21 @@ namespace FactoryCompass {
                 }
             }
             if(s.IntegratedMall)foreach(var tail in parts.Where(v=>Stock.IsBelt(v.itemId)&&
-                v.outputObj==null&&v.yaw==90&&v.localOffset_z<.1f))
-                floor.Add(GridKey((int)Math.Ceiling(tail.localOffset_x)+1,(int)tail.localOffset_y));
+                v.outputObj==null&&(v.yaw==90||s.ShopFold&&v.yaw==270)&&v.localOffset_z<.1f))
+                floor.Add(GridKey(tail.yaw==90?(int)Math.Ceiling(tail.localOffset_x)+1:(int)Math.Floor(tail.localOffset_x)-1,(int)tail.localOffset_y));
             foreach(int cell in approach)floor.Add(cell);
+            // Between two belts, the way to the next section leads up or down.
+            if(s.ShopClosed&&!s.IntegratedMall)foreach(var end in parts.Where(v=>Stock.IsBelt(v.itemId)&&v.parameters!=null&&v.parameters.Length>1&&v.parameters[0]>0&&v.localOffset_z<.1f)){
+                floor.Add(GridKey((int)end.localOffset_x,(int)end.localOffset_y-1));
+                floor.Add(GridKey((int)end.localOffset_x,(int)end.localOffset_y+1));
+            }
             if(shortShop&&!compactEnds)foreach(var head in parts.Where(v=>Stock.IsBelt(v.itemId)&&v.parameters.Length>1)){
                 int y=(int)head.localOffset_y;
+                // Another section joins here. Its belt may not touch a pole.
+                if(s.ShopClosed)for(int x=(int)head.localOffset_x-2;x<=(int)head.localOffset_x+1;x++){floor.Add(GridKey(x,y-1));floor.Add(GridKey(x,y+1));}
                 if(approach.Contains(GridKey((int)head.localOffset_x-1,y)))continue;
-                for(int x=l-2;x<(int)head.localOffset_x;x++)floor.Add(GridKey(x,y));
+                if(s.ShopFold&&head.yaw==270)for(int x=(int)head.localOffset_x+1;x<=r+2;x++)floor.Add(GridKey(x,y));
+                else for(int x=l-2;x<(int)head.localOffset_x;x++)floor.Add(GridKey(x,y));
             }
             int height=upper-low+1,area=(right-left+1)*height;
             var poles=tower?new PowerCoverage(left,right,low,upper,scale.Zone?PoleReach:s.IntegratedMall?6.25f:7.35f,scale):null;

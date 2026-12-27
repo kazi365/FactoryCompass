@@ -86,7 +86,8 @@ namespace FactoryCompass {
             return q.Area*Layout.StripFactor(page.dragBoxSize_x,page.dragBoxSize_y)+.4*q.Parts+55*q.Docks+Layout.RingedYards(page,Layout.WideYard)[1];
         }
 
-        static ChainSheets JoinSections(SupplyChain plan,Stock source,int count,Dictionary<int,double> reserve,double[] spans,Dictionary<string,Rows> drawn,Func<bool> stop,out string why){
+        static ChainSheets JoinSections(SupplyChain plan,Stock source,int count,Dictionary<int,double> reserve,double[] spans,Dictionary<string,Rows> drawn,Func<bool> stop,out string why,
+                List<ChainSheets> shelves=null,List<ChainSheets> all=null){
             why="";
             int rows=SheetRows(SheetZone(source),source);
             var made=new HashSet<int>(plan.Steps.Select(n=>n.Id));
@@ -94,7 +95,13 @@ namespace FactoryCompass {
             // belt that asks for it.
             var wanted=new Dictionary<int,List<double>>();
             var sections=new List<List<ChainSheets>>();
-            foreach(var group in CutSteps(plan,count)){
+            // The shelves of a shop are drawn already. What they take is made
+            // by the sections after them.
+            if(shelves!=null)foreach(var x in shelves){
+                NoteHeads(x,made,wanted);
+                sections.Add(new List<ChainSheets>{x});
+            }
+            foreach(var group in CutSteps(plan,count,shelves!=null)){
                 if(stop())throw new OperationCanceledException();
                 var local=SectionStock(plan,source,group,made,wanted,rows);
                 var outside=new HashSet<int>(group.SelectMany(n=>n.Recipe.In).Where(id=>group.All(n=>n.Id!=id)));
@@ -105,11 +112,7 @@ namespace FactoryCompass {
                 if(!drawn.TryGetValue(key,out rough))drawn[key]=rough=new Rows();
                 var shapes=SectionShapes(sub,local,spans,rough,stop,out why);
                 if(shapes.Count==0){why="step "+group[0].Id+": "+why;return null;}
-                foreach(var head in Heads(shapes[0].Layouts.Pages[0]).Where(b=>made.Contains(b.parameters[0]))){
-                    List<double> lanes;
-                    if(!wanted.TryGetValue(head.parameters[0],out lanes))wanted[head.parameters[0]]=lanes=new List<double>();
-                    lanes.Add(Math.Max(1,(int)head.parameters[1]));
-                }
+                NoteHeads(shapes[0],made,wanted);
                 sections.Add(shapes);
             }
             why="";
@@ -119,6 +122,11 @@ namespace FactoryCompass {
             foreach(var n in plan.Active.Where(n=>n.Recipe==null&&n.Reused>0))
                 n.Reused=sections.Sum(x=>PlantBalance.At(x[0].Reuse,n.Id));
             var forms=sections.Select(x=>x.Select(q=>Layout.OutlineSection(q,plan,source,made)).ToList()).ToList();
+            // A pole or a neighbour may stand before a belt end of a shape.
+            if(shelves!=null)for(int i=0;i<forms.Count;i++){
+                var open=forms[i].Where(Layout.Reachable).ToList();
+                if(open.Count>0)forms[i]=open;
+            }
             // The estimate does not know how far the sections can be pushed
             // together afterwards. Draw the best few and measure them.
             string problem="";
@@ -130,6 +138,7 @@ namespace FactoryCompass {
                 try{
                     var set=new ChainSheets(source.Facilities){Joined=true,Variant=source.Variant,InSections=true,
                         TowerIn=sections.Any(x=>x[0].TowerIn),TowerOut=sections.Any(x=>x[0].TowerOut)};
+                    if(shelves!=null)set.Spill=Layout.SpillRoom(new ShopDemand(plan,shelves.SelectMany(x=>x.Shelf).ToDictionary(p=>p.Key,p=>p.Value)));
                     set.Append(new Layout(source.Fresh()).MountSections(plan,set,site,made,rows),0);
                     set.Complete(plan,source);
                     return set;
@@ -138,10 +147,20 @@ namespace FactoryCompass {
                 return null;
             });
             problem=faults.LastOrDefault(x=>x!=null)??"";
-            var best=sets.Where(x=>x!=null).OrderBy(SectionCost).FirstOrDefault();
+            var laid=sets.Where(x=>x!=null).OrderBy(SectionCost).ToList();
+            if(all!=null)all.AddRange(laid);
+            var best=laid.FirstOrDefault();
             if(best!=null)why="";
             else if(problem!="")why=problem;
             return best;
+        }
+
+        static void NoteHeads(ChainSheets x,HashSet<int> made,Dictionary<int,List<double>> wanted){
+            foreach(var head in Heads(x.Layouts.Pages[0]).Where(b=>made.Contains(b.parameters[0]))){
+                List<double> lanes;
+                if(!wanted.TryGetValue(head.parameters[0],out lanes))wanted[head.parameters[0]]=lanes=new List<double>();
+                lanes.Add(Math.Max(1,(int)head.parameters[1]));
+            }
         }
 
         // One section as an order of its own: it makes what the rest of the
@@ -162,7 +181,7 @@ namespace FactoryCompass {
                     if(rates.ContainsKey(n.Recipe.In[j]))rates[n.Recipe.In[j]]-=cycles*n.Recipe.Qty[j];
             }
             local.Rates=rates.Where(p=>p.Value>1e-7).ToDictionary(p=>p.Key,p=>p.Value);
-            local.BeltGoods=new HashSet<int>(local.Rates.Keys.Where(id=>!plan.Nodes[id].IsFinal));
+            local.BeltGoods=new HashSet<int>(local.Rates.Keys.Where(id=>!plan.Nodes[id].OnShelf));
             // An exit for every belt that waits for the goods, so that no
             // splitter has to share them out.
             local.ExitLanes=local.BeltGoods.ToDictionary(id=>id,id=>{
@@ -303,8 +322,8 @@ namespace FactoryCompass {
 
         // The steps run from the product to the ores. Cut them where few goods
         // cross, into parts of similar size.
-        static List<Need[]> CutSteps(SupplyChain plan,int count){
-            var steps=plan.Steps.ToArray();
+        static List<Need[]> CutSteps(SupplyChain plan,int count,bool parts=false){
+            var steps=plan.Steps.Where(x=>!parts||!x.OnShelf).ToArray();
             int n=steps.Length;
             var loop=Loop(plan,steps);
             int first=-1,last=-1;

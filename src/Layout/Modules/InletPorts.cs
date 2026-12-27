@@ -153,7 +153,9 @@ namespace FactoryCompass {
             foreach(var b in parts){
                 if(Stock.IsArm(b.itemId))continue;
                 bool belt=Stock.IsBelt(b.itemId);
-                int padx=belt?0:Math.Max(1,BodyPadding(b,true)),pady=belt?0:Math.Max(1,BodyPadding(b,false));
+                // Finished sections hold machines that were turned already.
+                bool turn=!belt&&TurnedBody(b);
+                int padx=belt?0:Math.Max(1,BodyPadding(b,!turn)),pady=belt?0:Math.Max(1,BodyPadding(b,turn));
                 // The native collider extends through the third cell on
                 // every face. Only the tower's own leads may enter this zone.
                 if(Tower(b.itemId))padx=pady=3;
@@ -180,7 +182,8 @@ namespace FactoryCompass {
             var towers=heads.Where(b=>InletPolicy.Kind(s,b.parameters[0])==InletKind.Station).ToList();
             var direct=heads.Except(towers).Except(boxes).ToList();
             // Goods for the next section of a closed line leave on their belts.
-            Func<int,bool> open=id=>s.BeltGoods!=null&&s.BeltGoods.Contains(id);
+            // A shop keeps its by-products in tanks, not in a tower that fills up.
+            Func<int,bool> open=id=>s.BeltGoods!=null&&(s.BeltGoods.Contains(id)||s.ShopClosed&&Layout.Stored(id));
             one.TowerOut=s.Dock!=0&&s.DockSide!=1&&exits.Values.Any(id=>!open(id));
             bool cut=exits.Values.Any(open);
             one.TowerIn=towers.Count!=0;

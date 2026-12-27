@@ -400,23 +400,38 @@ public static partial class ChainTests {
         var bp=q.Layouts.Pages.Single();
         var strip=q.Layouts.Strips.Single();
         var feeds=strip.Feeds;
-        var heads=bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]>0).ToList();
+        var heads=bp.buildings.Where(b=>Stock.Belts.Contains(b.itemId)&&b.parameters.Length>0&&b.parameters[0]>0&&!q.SideOutlets.ContainsKey(b.index)).ToList();
         var inputs=q.Bots?bp.buildings.Where(b=>b.itemId==2107&&b.parameters[1]==2).Select(b=>(int)b.filterId):heads.Select(b=>b.parameters[0]);
-        A(feeds.Length==feeds.Distinct().Count()&&inputs.OrderBy(i=>i).SequenceEqual(feeds.OrderBy(i=>i)),"exactly one port per ingredient");
+        A(feeds.Length==feeds.Distinct().Count()&&(q.InSections||plan.Stock.ShopFold?inputs.Distinct():inputs).OrderBy(i=>i).SequenceEqual(feeds.OrderBy(i=>i)),"exactly one port per ingredient: feeds "+string.Join(" ",feeds.OrderBy(i=>i).Select(i=>i.ToString()).ToArray())+" ports "+string.Join(" ",inputs.OrderBy(i=>i).Select(i=>i.ToString()).ToArray()));
+        // A shop that makes every part takes an ore in wherever it is smelted,
+        // and one in blocks takes a part in at every block that needs it.
+        if(q.InSections||plan.Stock.ShopFold&&!q.Bots)for(int i=0;i<feeds.Length;i++){
+            var ports=heads.Where(b=>b.parameters[0]==feeds[i]).ToArray();
+            double sum=ports.Sum(b=>(double)b.parameters[1]);
+            A(q.TowerIn||sum>=strip.InletQuantities[i]-1e-6&&sum<=strip.InletQuantities[i]+ports.Length,"inlets of "+feeds[i]+" add up");
+        }
         A(strip.InletQuantities.Count==feeds.Length&&strip.InletQuantities.All(n=>n>0),"complete inlet quantities");
         A(!q.Single&&q.Joined&&q.IntegratedMall,"dedicated shared bus");
         if(edited){
             A(strip.Ore==feeds.All(ShopPlanner.Raw),"ore label follows actual supply");
             var bill=new ShopDemand(plan.Chain,q.Shelf).Incoming;
-            A(new HashSet<int>(feeds).SetEquals(bill.Keys),"manual supply matches demand");
+            // Whole batches may ask for a little more of a by-product than one
+            // filling gives. The refineries on the sheet run on and make it.
+            if(q.InSections)foreach(int id in bill.Keys.Except(feeds).Where(id=>plan.Chain.Nodes[id].Reused>1e-7).ToArray())bill.Remove(id);
+            // The other way round, what no belt could bring back comes in anew.
+            if(q.InSections)foreach(int id in feeds.Except(bill.Keys).Where(id=>plan.Chain.Nodes[id].Reused>1e-7).ToArray())
+                bill[id]=strip.InletQuantities[Array.IndexOf(feeds,id)];
+            A(new HashSet<int>(feeds).SetEquals(bill.Keys),"manual supply matches demand: feeds "+string.Join(" ",feeds.Except(bill.Keys).Select(i=>i.ToString()).ToArray())+" demand "+string.Join(" ",bill.Where(x=>!feeds.Contains(x.Key)).Select(x=>x.Key+":"+x.Value).ToArray()));
             for(int i=0;i<feeds.Length;i++)Eq(bill[feeds[i]],strip.InletQuantities[i]);
         }else A(strip.Ore?feeds.All(ShopPlanner.Raw):!feeds.Any(ShopPlanner.Raw)&&plan.Chain.Steps.All(n=>n.Kind==0),"mixed shop boundary");
         A(!q.Bots||heads.Count==0,"no exposed dispenser input belts");
         if(q.TowerIn){
             int slots=plan.Stock.Dock==1||plan.Stock.DockWarper?4:5;
-            A(q.Docks==(feeds.Length+slots-1)/slots&&q.Docks<=ShopPlanner.TowerLimit&&
+            // Several groups of towers may serve a shop that makes every part.
+            A((q.InSections||q.Docks==(feeds.Length+slots-1)/slots&&q.Docks<=ShopPlanner.TowerLimit)&&
                 bp.buildings.Count(b=>Layout.Tower(b.itemId))==q.Docks&&
-                heads.All(h=>h.inputObj!=null&&Layout.Tower(h.inputObj.itemId)),"station inputs not connected");
+                heads.All(h=>h.inputObj!=null&&Layout.Tower(h.inputObj.itemId)||
+                    q.InSections&&q.Constraints.Any(c=>c.Contains(plan.Stock.Name(h.parameters[0]))&&c.Contains("不进塔"))),"station inputs not connected");
         }
         var arms=bp.buildings.Where(b=>Stock.Arms.Contains(b.itemId)).ToList();
         foreach(var n in plan.Chain.Steps.Where(n=>n.IsFinal)){

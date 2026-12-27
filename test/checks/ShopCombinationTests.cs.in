@@ -6,11 +6,6 @@ using System.Linq;
 using FactoryCompass;
 
 public static partial class ChainTests {
-    // The TSV already uses production kinds. In game the UI translates the raw enum.
-    static int ProductionKind(int kind){return kind;}
-    static int ShopDevice(int mode){return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;}
-    /*BuildShop*/
-
 #if SHOP_MIXED
     static void MixedShopBus(ShopPlan plan, BlueprintData bp){
         var q=plan.Layout;
@@ -32,8 +27,11 @@ public static partial class ChainTests {
         TransportGraph(bp,q);
     }
 #endif
+    // Every process takes each n-th sample.
+    static int sampleAt,samplePart,sampleParts=1;
     static void ShopSample(StreamWriter report, Planner p, Stock basic, string name, int[] ids, int mode, bool limited, bool sixHours,
         Dictionary<int,int> overrides=null){
+        if(sampleAt++%sampleParts!=samplePart)return;
         var s=basic.Fresh();
         s.InGame=s.IntegratedMall=true;
         s.Limit=45000;
@@ -59,7 +57,7 @@ public static partial class ChainTests {
         int machines=0,parts=0,inlets=0,towers=0,seconds=0,first=0,stops=0;
         double fill=0;
         try {
-            var plan=BuildShop(p,s,Basket(ids),new[]{1.0,.5,.25},new[]{mode},mode==0,
+            var plan=ShopPlanner.Build(p,s,Basket(ids),new[]{1.0,.5,.25},new[]{mode},mode==0,i=>i,
                 new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>(),()=>false);
             var q=plan.Layout;
             stage="ports";
@@ -113,7 +111,8 @@ public static partial class ChainTests {
             stops,shortages,timer.ElapsedMilliseconds,String.Join(" ",ids),note,noFirst,plannerFirst,plannerSeconds,plannerStops,
             overrides==null?"":String.Join(" ",overrides.Select(x=>x.Key+"="+x.Value)),replaySeconds));
     }
-    public static void ShopCombinations(string file,string path,int samples,bool sixHours){
+    public static void ShopCombinations(string file,string path,int samples,bool sixHours,int part,int parts){
+        sampleAt=0;samplePart=part;sampleParts=parts;
         Stock basic;
         var p=Vanilla(file,out basic);
         var random=new Random(41013);
@@ -127,12 +126,16 @@ public static partial class ChainTests {
             report.WriteLine("name\tmode\ttech\tcount\tstatus\tmachines\tparts\tinlets\ttowers\tfirst\tseconds\tfill\tstops\tshortages\tms\tids\tnote\tnoFirst\tplannerFirst\tplannerSeconds\tplannerStops\toverrides\treplaySeconds");
             ShopSample(report,p,basic,"probe-13",high,5,false,sixHours);
             ShopSample(report,p,basic,"probe-10",high.Take(10).ToArray(),5,false,sixHours);
-            foreach(int removed in high)
+            // One sample is the short round of the test flow. A whole sheet of
+            // dear goods takes minutes, so that each size gets some of the
+            // supplies, and belts are drawn once: modes 0 and 1 are the same.
+            bool brief=samples==1;
+            foreach(int removed in high.Where((x,i)=>!brief||i%4==0))
                 ShopSample(report,p,basic,"minus-"+removed,high.Where(x=>x!=removed).ToArray(),5,false,sixHours);
             for(int size=8;size<=16;size++){
                 for(int n=0;n<samples;n++){
                     var ids=buildings.OrderBy(i=>random.Next()).Take(size).ToArray();
-                    for(int mode=0;mode<=5;mode++)ShopSample(report,p,basic,"random-"+size+"-"+n,ids,mode,false,sixHours);
+                    foreach(int mode in !brief?new[]{0,1,2,3,4,5}:size%2==0?new[]{0,3,5}:new[]{2,4})ShopSample(report,p,basic,"random-"+size+"-"+n,ids,mode,false,sixHours);
                 }
                 var tier1=early.OrderBy(i=>random.Next()).Take(size).ToArray();
                 for(int mode=0;mode<=2;mode++)ShopSample(report,p,basic,"tier1-"+size,tier1,mode,true,sixHours);

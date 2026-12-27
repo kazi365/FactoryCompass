@@ -33,7 +33,7 @@ namespace FactoryCompass {
         }
         List<MenuEntry> ShopPortMenu(int id,InletKind kind,bool editable){
             bool box=CanUseBoxes();
-            int tower=shopMode>=4?ShopDevice(shopMode):World.Item(GameIds.PLS)?GameIds.PLS:GameIds.ILS;
+            int tower=shopMode>=4?ShopPlanner.Device(shopMode):World.Item(GameIds.PLS)?GameIds.PLS:GameIds.ILS;
             bool available=World.Item(tower);
             return new List<MenuEntry>{
                 new MenuEntry(World.Name(id)+" · 当前"+ShopChannel(id),null,false,id),

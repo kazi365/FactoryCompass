@@ -490,7 +490,7 @@ namespace FactoryCompass
                     double secondsToTap=0;
                     for (var piece = cell; piece != null && Stock.IsBelt(piece.itemId) && !lines.ContainsKey(piece.index); piece = piece.outputObj)
                     {
-                        if (Single && (piece.outputObj == null || Layout.Tower(piece.outputObj.itemId)))
+                        if ((Single || refill) && (piece.outputObj == null || Layout.Tower(piece.outputObj.itemId)))
                         {
                             Discharge.TryGetValue(piece.index, out discharge);
                             SideOutlets.TryGetValue(piece.index, out spill);

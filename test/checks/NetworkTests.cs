@@ -28,7 +28,7 @@ public static partial class ChainTests {
     // check every edge, including splitter port stubs and piler connections.
     static HashSet<int> TransportGraph(BlueprintData bp,ChainSheets q){
         var a=bp.buildings;
-        var nodes=a.Where(b=>Stock.Belts.Contains(b.itemId)||b.itemId==2020||b.itemId==2040).ToArray();
+        var nodes=a.Where(b=>Stock.Belts.Contains(b.itemId)||b.itemId==2020||b.itemId==2040||b.itemId==GameIds.StorageTank).ToArray();
         var next=nodes.ToDictionary(b=>b.index,b=>new List<int>());
         var incoming=nodes.ToDictionary(b=>b.index,b=>0);
         var cargo=nodes.ToDictionary(b=>b.index,b=>new HashSet<int>());

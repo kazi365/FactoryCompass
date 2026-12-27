@@ -97,8 +97,8 @@ namespace FactoryCompass {
                 w.Write(s.Acc);w.Write(s.Power);w.Write(s.Bonus);w.Write(s.Grade);w.Write(s.Doses);
                 w.Write(s.CourierSpeed);w.Write(s.CourierMaxAngle);w.Write(s.Carry);
                 w.Write(s.Shape);w.Write(s.Feed);w.Write(s.BeltTier);w.Write(s.ArmTier);
-                w.Write(s.IntegratedMall);w.Write(s.ShopPattern);w.Write(s.ShopParallel);w.Write(s.ShopBoundary);
-                if(s.IntegratedMall){Map(w,s.ShopMachines);w.Write(s.PreferShopTech);w.Write(s.ShopPairedStage);w.Write(s.ShopPairedCount);}
+                w.Write(s.IntegratedMall);w.Write(s.ShopPattern);w.Write(s.ShopParallel);w.Write(s.ShopBoundary);w.Write(s.ShopFold);w.Write(s.ShopBelts);w.Write(s.ShopGaps);w.Write(s.ShopClosed);
+                if(s.IntegratedMall||s.ShopClosed){Map(w,s.ShopMachines);w.Write(s.PreferShopTech);w.Write(s.ShopPairedStage);w.Write(s.ShopPairedCount);}
                 w.Write(s.Grid);w.Write(s.Routing);w.Write(s.Outlet);w.Write(s.Limit);w.Write(s.Mode);w.Write(s.Tier);
                 Ids(w,s.Intermediate);Ids(w,s.SprayRecipes);Map(w,s.MachineIds);Map(w,s.RecipeIds);
                 Map(w,s.Trade);Map(w,s.Limits);Map(w,s.Used);

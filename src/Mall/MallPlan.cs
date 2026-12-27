@@ -88,6 +88,10 @@ namespace FactoryCompass {
         internal const int SplitSilicon=SplitBranches; // previous diagnostic name
         internal int ShopPairedStage,ShopPairedCount;
         internal int ShopPattern; // 0 clustered, 1..4 facing pairs
+        internal bool ShopClosed; // makes every part it can, buys none to save time
+        internal bool ShopFold; // several short buses instead of one
+        internal bool ShopGaps; // rather a bare place than neighbours apart
+        internal bool ShopBelts; // no sorters from one shelf machine to the next
         internal bool FitShop; // one disposable replay of the selected bus
         internal int ShopParallel; // spare parallel workshops for shared intermediates
         internal int ShopBoundary=0; // 0 automatic, 1 ores, 2 components
@@ -125,7 +129,8 @@ namespace FactoryCompass {
         public int Left(int id) { int n; Used.TryGetValue(id,out n); return Bag(id)-n; }
         public int Take(int[] ids,int n=1,bool strict=false) {
             int forced=ids==Belts?BeltTier:ids==Arms?ArmTier:0;
-            if(IntegratedMall && Tier==0 && ids.Length>1 && forced==0){
+            // The parts of a shop are made with the machines chosen for it.
+            if((IntegratedMall || ShopClosed && Array.IndexOf(Pools,ids)>=0) && Tier==0 && ids.Length>1 && forced==0){
                 int family=Array.IndexOf(Pools,ids),manual;
                 if(family>=0 && shopMachines!=null && shopMachines.TryGetValue(family,out manual)){
                     forced=Array.IndexOf(ids,manual)+1;

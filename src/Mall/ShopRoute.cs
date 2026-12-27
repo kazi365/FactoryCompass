@@ -21,14 +21,11 @@ namespace FactoryCompass {
         int shopMode;
         bool wideShopTowers;
         static readonly string[] ShopLabels={"自动","原矿优先","零件总线","配送箱","行星物流塔","星际物流塔"};
-        static int ShopDevice(int mode){
-            return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;
-        }
         IEnumerable<int> ShopModes(Stock s){
             if(shopMode!=0){yield return shopMode;yield break;}
             if(s.InGame){
                 foreach(int mode in new[]{4,5,3}){
-                    int id=ShopDevice(mode);
+                    int id=ShopPlanner.Device(mode);
                     if(s.Unlocked(id)&&s.Bag(id)>0&&(mode!=3||s.CanDeliver))yield return mode;
                 }
             }

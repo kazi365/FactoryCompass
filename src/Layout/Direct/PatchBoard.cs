@@ -284,6 +284,16 @@ namespace FactoryCompass
             // The joined search periodically reopens a cut occupied by an
             // uncontested link. Otherwise that link can permanently lock a
             // required approach to the only available coater or inlet.
+            // A shop with a hundred belts needs more rounds to sort them out,
+            // and gets the same from the thirteenth round on.
+            // Where many still cross after the usual number, more do not help.
+            internal bool Patient;
+            const int Rounds=18,PatientRounds=60;
+            // Most cells still contested after a round, for every hundred belts.
+            // Boards of 53 to 133 belts that came out had fewer by a third at
+            // each of these rounds. Nine in ten of the others are given up
+            // early, and those took four fifths of the time of a large shop.
+            static readonly int[][] Hopeless={new[]{1,170},new[]{2,100},new[]{3,65},new[]{5,38},new[]{8,25},new[]{11,19},new[]{17,10},new[]{29,3}};
             string RouteAll()
             {
                 int n = fixedCell.Length;
@@ -293,14 +303,14 @@ namespace FactoryCompass
                 if (Hug) PriceOpenGround();
                 var order = links.OrderBy(g => g.Target == 0 ? Edge(g.Source) : Estimate(g.Source,g.Target)).ToArray();
                 int rise=joined?6:12;
-                for (int pass = 0; pass < (joined?58:18); ++pass)
+                for (int pass = 0; pass < (joined?58:Patient?PatientRounds:Rounds); ++pass)
                 {
                     if(joined && session.Stop())throw new OperationCanceledException();
                     penalty = (joined?40:28) + pass * rise;
                     if(joined && pass%5==4)Array.Reverse(order);
                     foreach (var gap in order)
                     {
-                        if (pass > 0 && (!joined || pass%7!=0) && !Contested(gap)) continue;
+                        if (pass > 0 && (joined ? pass%7!=0 : !Patient || pass<13 || pass%7!=6) && !Contested(gap)) continue;
                         Mark(gap,-1); gap.Cells.Clear();
                         if (!Find(gap)) return "工序带口不通";
                         Mark(gap,1);
@@ -314,6 +324,9 @@ namespace FactoryCompass
                             if(used[p]>1) {clear=false;fee[p]+=36;}
                         }
                     if (clear) return null;
+                    if(!Patient)continue;
+                    var most=Array.Find(Hopeless,h=>h[0]==pass);
+                    if(most!=null&&used.Count(u=>u>1)>Math.Max(2,most[1]*links.Count/100))break;
                 }
                 return "局部通道冲突";
             }

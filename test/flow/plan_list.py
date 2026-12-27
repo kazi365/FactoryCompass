@@ -52,6 +52,7 @@ LONG = [
     ('Optimization-cold', 'OptimizationChecks', F + ['-Only', 'ChainTests.CacheColdChecks']),
     ('Optimization-scale', 'OptimizationChecks', F + ['-Only', 'ChainTests.ScaleChecks']),
     ('Parallel', 'ParallelChecks', F),
+    ('PlanShelf', 'PlanShelfChecks', F),
     ('Inlet', 'InletChecks', F),
     ('Inlet-tower', 'InletChecks', F + ['-Sheets', '0']),
     ('Inlet-mixed', 'InletChecks', F + ['-Sheets', '1']),
@@ -65,7 +66,8 @@ LONG = [
     ('ProcessMerge-Fog', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-f', '-Technology', 'Fog']),
     ('ProcessMerge-pinned', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-p', '-Technology', 'Pinned']),
     ('ProcessMerge-low', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-l', '-Technology', 'Fog', '-Inventory', 'Offline', '-Depths', '3', '-Limits', '-1']),
-    ('ShopCombination', 'ShopCombinationChecks', F + ['-Mixed', '-SixHourProbe', '-Report', '{out}/shops.tsv']),
+    # 92 shops, a seventh of them in each process; -Samples 4 draws 294 and takes hours
+    *[(f'ShopCombination-{i}', 'ShopCombinationChecks', F + ['-Mixed', '-SixHourProbe', '-Samples', '1', '-Part', str(i), '-Parts', '7', '-Report', f'{{out}}/shops-{i}.tsv']) for i in range(7)],
     ('Latitude-0', 'LatitudeChecks', F + ['-Zone', '0']),
     ('Latitude-1', 'LatitudeChecks', F + ['-Zone', '1']),
     ('Latitude-2', 'LatitudeChecks', F + ['-Zone', '2']),
@@ -201,6 +203,23 @@ SHOPS = [
     {'id': 'shop-ore', 'title': '超市 16 种建筑 · 只送矿石，两种走配送箱', 'item': 2001, 'rate': 1, 'minutes': 150, 'env': {
         **LATE, 'FC_DOCK': '0', 'FC_SHOP': '2001+2011+2012+2101+2201+2202+2203+2204+2205+2301+2302+2303+2308+2309+2313+2901',
         'FC_SHOP_FROM': '1', 'FC_IN': '1002:2+1003:2'}},
+    # what a player picked on 2026-12-26: nearly everything of the late game, brought in by interstellar towers
+    {'id': 'shop-tower', 'title': '超市 23 种建筑 · 星际塔供料', 'item': 2003, 'rate': 1, 'minutes': 90, 'env': {
+        **LATE, 'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902', 'FC_DOCK': '2', 'FC_SHOP_FROM': '2',
+        'FC_SHOP': '2003+2014+2102+2103+2104+2105+2106+2201+2202+2205+2211+2212+2301+2302+2305+2306+2307+2308+2309+2310+2311+2312+2313'}},
+    # The stages of a game, from the first hour to every building, each with the sorters a player may insist on.
+    {'id': 'shop-9', 'title': '超市 9 种建筑 · 开局', 'item': 2001, 'rate': 1, 'minutes': 40, 'env': {
+        'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902+2012+2020+2030+2106+2202+2204+2205+2306+2307+2308+2309+2313+2002+2003+2013+2102+2103+2107+2206+2208+2213+2304+2311+2314+2014+2040+2104+2105+2209+2210+2212+2310+2305+2312+2315+2211',
+        'FC_DOCK': '0', 'FC_SHOP_FROM': '0', 'FC_SHOP': '2001+2011+2101+2201+2203+2301+2302+2303+2901'}},
+    # Dear goods with seven rows of refineries. In one drawing the hydrogen of five rows had nowhere to go: 76 minutes instead of 13.
+    {'id': 'shop-5', 'title': '超市 5 种建筑 · 物流站、采集器和高级带爪', 'item': 2003, 'rate': 1, 'minutes': 30, 'env': {
+        **LATE, 'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902', 'FC_DOCK': '0', 'FC_SHOP_FROM': '0', 'FC_SHOP': '2003+2014+2103+2104+2105'}},
+    {'id': 'shop-33', 'title': '超市 33 种建筑 · 全用 I 级设备', 'item': 2001, 'rate': 1, 'minutes': 60, 'env': {
+        'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902+2014+2040+2104+2105+2209+2210+2212+2310+2305+2312+2315+2211',
+        'FC_DOCK': '0', 'FC_SHOP_FROM': '1', 'FC_GEAR': '1,1,1,1,1', 'FC_SHOP': '2001+2002+2003+2011+2012+2013+2020+2030+2101+2102+2103+2106+2107+2201+2202+2203+2204+2205+2206+2208+2213+2301+2302+2303+2304+2306+2307+2308+2309+2311+2313+2314+2901'}},
+    {'id': 'shop-45', 'title': '超市 45 种建筑 · 星际塔供料，指定集装分拣器', 'item': 2001, 'rate': 1, 'minutes': 100, 'env': {
+        **LATE, 'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902', 'FC_DOCK': '2', 'FC_SHOP_FROM': '5', 'FC_GEAR': '0,4,0,0,0',
+        'FC_SHOP': '2001+2002+2003+2011+2012+2013+2014+2020+2030+2040+2101+2102+2103+2104+2105+2106+2107+2201+2202+2203+2204+2205+2206+2208+2209+2210+2211+2212+2213+2301+2302+2303+2304+2305+2306+2307+2308+2309+2310+2311+2312+2313+2314+2315+2901'}},
 ]
 
 # The same product at several rates, planned only. A smaller order must not need clearly more than a larger one.
@@ -223,7 +242,7 @@ TITLES = {
     'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget': '双产物',
     'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
     'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'Optimization-pool': '缓存规则', 'Optimization-cold': '缓存与重新搜索一致', 'EarlySupply': '前期供料', 'EarlySupply-sheets': '前期大图', 'EarlySupply-levels': '手选等级', 'ModuleSupply': '物流塔供料',
-    'StarterShop': '前期超市', 'Parallel': '并行出图', 'Inlet': '指定入口', 'Inlet-tower': '指定物流塔的大图', 'Inlet-mixed': '混接的大图', 'Inlet-tower-z1': '指定物流塔的高纬大图', 'Inlet-mixed-z1': '混接的高纬大图', 'ShopCombination': '超市组合', 'SharedFeed': '共用进料', 'Topology': '连线',
+    'StarterShop': '前期超市', 'Parallel': '并行出图', 'PlanShelf': '已出的图', 'Inlet': '指定入口', 'Inlet-tower': '指定物流塔的大图', 'Inlet-mixed': '混接的大图', 'Inlet-tower-z1': '指定物流塔的高纬大图', 'Inlet-mixed-z1': '混接的高纬大图', **{f'ShopCombination-{i}': f'超市组合 {i + 1}/7' for i in range(7)}, 'SharedFeed': '共用进料', 'Topology': '连线',
     'Steel': '钢材', 'ShopPort': '超市入口', 'Matrix': '矩阵', 'ShopEquipment': '超市设备', 'StarterMatrix': '前期矩阵',
     'SorterCapacity-Offline': '分拣器运力 1', 'SorterCapacity-InGame': '分拣器运力 2', 'SorterCapacity-regular-Offline': '分拣器运力 3', 'SorterCapacity-regular-InGame': '分拣器运力 4',
     'ProcessMerge-partial': '工序合并 1', 'ProcessMerge-depth-4': '工序合并 2', 'ProcessMerge-depth-5': '工序合并 3', 'ProcessMerge-depth-6': '工序合并 4',

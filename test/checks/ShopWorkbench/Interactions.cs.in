@@ -43,7 +43,7 @@ namespace FactoryCompass {
       public Dictionary<int,Design[]> Recipes=new Dictionary<int,Design[]>{{GameIds.SiliconOre,new[]{new Design{Id=RecipeIds.SiliconFromStone}}}};
       public bool HasIngredientChoices(int id){return Recipes.ContainsKey(id);}
     }
-    static class ShopPlanner{public static bool CanSelectRecipe(int id){return true;}public static string FeedName(int[] x){return "原矿";}}
+    static class ShopPlanner{internal static int Device(int mode){return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;}public static bool CanSelectRecipe(int id){return true;}public static string FeedName(int[] x){return "原矿";}}
     static class World{public static string Name(int id){return id.ToString();}public static bool Item(int id){return true;}public static bool Playing=true;}
     class History{public bool dispenserUnlocked=true;}
     static class GameMain{public static History history=new History();}

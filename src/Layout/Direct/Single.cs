@@ -606,10 +606,16 @@ namespace FactoryCompass
             foreach (var source in sources.OrderByDescending(p => p.Rate))
             {
                 var sink = inputs.OrderByDescending(p => room[p]).First();
-                if (room[sink] <= source.Rate + 1e-7) return false;
+                if (room[sink] <= source.Rate + 1e-7)
+                {
+                    // A shop has tanks. What no belt can use goes there.
+                    if (s.ShopClosed) continue;
+                    return false;
+                }
                 room[sink] -= source.Rate;
                 groups[sink].Add(source);
             }
+            if (groups.All(g => g.Value.Count == 0)) return false;
             foreach (var group in groups.Where(g => g.Value.Count > 0)) JoinReuse(group.Key,group.Value,inputs);
             one.Reuse[n.Id] = n.Reused;
             return true;

@@ -68,7 +68,13 @@ namespace FactoryCompass {
             var finals=plan.Steps.Where(n=>n.IsFinal).OrderBy(n=>n.Id).ToList();
             var shop=new ChainSheets(s.Facilities){Joined=true,IntegratedMall=true,Bots=s.Mode==2};
             shop.Balanced=shelves!=null;
-            var bus=shelves??new Layout(s).ShopBus(plan,shop,source.Limit,stop);
+            Draft bus;
+            try{bus=shelves??new Layout(s).ShopBus(plan,shop,source.Limit,stop);}
+            catch(Layout.OneBusTooLong){
+                if(source.ShopFold||source.Inlets!=null)throw;
+                source.ShopFold=true;
+                return Mall(plan,source,stop);
+            }
             shop.Append(bus,0);
             shop.ReadUnits(plan);
             shop.EquipShop(plan,s);
@@ -107,7 +113,7 @@ namespace FactoryCompass {
             bp.desc=description.Length>186?description.Substring(0,185)+"…":description;
             if(source.Limit>0&&shop.Parts>source.Limit){
                 string message="整图 "+shop.Parts+" 件，当前蓝图上限 "+source.Limit+" 件。"+ShopPlanner.GroupAdvice;
-                if(shop.Docks>ShopPlanner.PreviewTowers)throw new ShopPlanner.PageLimit(message);
+                if(shop.Docks>ShopPlanner.PreviewTowers&&!s.ShopFold)throw new ShopPlanner.PageLimit(message);
                 shop.Constraints.Insert(0,message);
             }
             return shop;

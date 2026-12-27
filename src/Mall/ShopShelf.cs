@@ -41,7 +41,7 @@ namespace FactoryCompass {
             rows.Insert(0,e);
             var p=e.Plan;
             var shown=new ShopPlan{Chain=p.Chain,Layout=p.Layout,Stock=PlanShelf.Carrying(p.Stock,now),External=p.External,
-                OrePreviewParts=p.OrePreviewParts,Service=p.Service,Arranged=p.Arranged};
+                OrePreviewParts=p.OrePreviewParts,Hastened=p.Hastened,Service=p.Service,Arranged=p.Arranged};
             if(p.Arranged!=null)shown.Required=Bought(p).Count(n=>!Covers(local,n.Id,n.Import));
             shown.Layout.CountMissing(now);
             return shown;

@@ -451,8 +451,12 @@ public static partial class ChainTests{
   var seven=new[]{2001,2011,2101,2201,2203,2303,2302};
   var budget=EarlyShop(p,basic,seven,150);budget.ShopBoundary=1;
   var preview=BuildEarly(p,budget,seven);
-  A(preview.External.Count==0&&preview.Layout.Layouts.Pages.Count==1&&
-    preview.Layout.Constraints.Any(x=>x.Contains("当前蓝图上限")),"retain explicit ore preview");
+  // Seven shelves on ores alone are too big for this limit and slow to start.
+  // With a few parts bought they fit, and an ore still comes in.
+  Console.WriteLine("Ore first, limit 150: "+preview.Layout.Parts+" parts, buys "+preview.External.Count+", first pieces after "+preview.Service.First.Values.Max()+" s");
+  A(preview.Layout.Parts<=150&&preview.Layout.Layouts.Pages.Count==1&&preview.Service.First.Count==seven.Length&&
+    preview.Service.First.Values.Max()<=300&&preview.Hastened.Length>0&&
+    preview.Chain.Active.Any(n=>n.Import>1e-7&&ShopPlanner.Raw(n.Id)),"ore first within the limit");
 #if STARTER_COLD
   CheckLastStagePages(p,basic);
   CheckShopOverrides(p,basic);

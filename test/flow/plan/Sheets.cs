@@ -41,14 +41,19 @@ public static partial class ChainTests {
     static void Shop(Planner recipes,Stock s,int[] ids,string name,string folder){
         s.IntegratedMall=true;s.ShopBoundary=(int)Setting("FC_SHOP_FROM",0);s.Limits=ids.ToDictionary(i=>i,s.Stack);
         var clock=System.Diagnostics.Stopwatch.StartNew();
-        var plan=new ShopPlanner(recipes,s,k=>k,Basket(ids),1,new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>()).Choose();
+        // The same call as the panel: a supply picked by hand, or every one that is unlocked.
+        int mode=s.Dock>0?s.Dock+3:s.Mode==2?3:s.ShopBoundary;
+        var modes=mode>0?new[]{mode}:new[]{4,5,3,0}.Where(m=>m==0||s.Unlocked(ShopPlanner.Device(m))&&(m!=3||s.CanDeliver)).ToArray();
+        var plan=ShopPlanner.Build(recipes,s,Basket(ids),new[]{1.0,.5,.25},modes,mode==0,k=>k,
+            new HashSet<int>(Setting("FC_OUT").Split(new[]{'+'},StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)),new HashSet<int>(),new Dictionary<int,LocalFeed>(),()=>false);
         string took=Took(clock);
-        var q=plan.Layout;var page=q.Layouts.Pages.Single();var flow=q.Forecast(plan.Chain,plan.Stock);
+        var q=plan.Layout;var page=q.Layouts.Pages.Single();var flow=q.Trial??q.Forecast(plan.Chain,plan.Stock);
         Directory.CreateDirectory(folder);
         string path=Path.Combine(folder,name+"-01.txt"),text=page.ToBase64String();
         File.WriteAllText(path,text);SaveRows(path,text,s.Zone??Latitude.Zones(Latitude.Stock)[0]);
         File.WriteAllLines(Path.ChangeExtension(path,".shelf"),new[]{"seconds:"+flow.Seconds.ToString("0",CultureInfo.InvariantCulture)}
             .Concat(q.Shelf.OrderBy(x=>x.Key).Select(x=>"shelf:"+x.Key+":"+x.Value)).Concat(q.BoxSupplies.OrderBy(x=>x.Key).Select(x=>"box:"+x.Key+":"+x.Value.Count)));
+        foreach(string note in q.Constraints)Console.WriteLine("NOTE "+note);
         Console.WriteLine("SHOP "+q.Shelf.Count+" shelves "+q.BoxSupplies.Count+" boxes "+q.Docks+" towers full after "+(flow.Seconds/60.0).ToString("0.0",CultureInfo.InvariantCulture)+" min by the forecast");
         Console.WriteLine("PLAN 1 sheets "+q.Area+" cells "+q.Parts+" parts "+q.Power.ToString("0.0",CultureInfo.InvariantCulture)+" MW "+took+" s first_s "+took+" total_s "+took);
     }
@@ -70,6 +75,13 @@ public static partial class ChainTests {
         // what a player has: goods not researched yet as 2318+2319, a bag with so many of everything, recipes as 1210:79
         if(Setting("FC_LOCK")!=""){var no=new HashSet<int>(Setting("FC_LOCK").Split('+').Select(int.Parse));var had=s.Unlocked;s.Unlocked=i=>!no.Contains(i)&&had(i);recipes.CanBuild=s.Unlocked;}
         int bag;if(int.TryParse(Setting("FC_BAG"),out bag)){s.InGame=true;s.Bag=i=>bag;s.PreferShopTech=true;s.Bidirectional=true;}
+        // grades picked by hand: belt, sorter, assembler, smelter, chemical plant; 0 is automatic
+        if(Setting("FC_GEAR")!=""){
+            var gear=Setting("FC_GEAR").Split(',').Select(int.Parse).ToArray();
+            s.BeltTier=gear[0];s.ArmTier=gear[1];s.ShopMachines=new Dictionary<int,int>();
+            int[] kinds={0,1,3};
+            for(int i=0;i<3;i++)if(gear[i+2]>0)s.ShopMachines[kinds[i]]=Stock.Pools[kinds[i]][gear[i+2]-1];
+        }
         if(Setting("FC_RECIPE")!="")foreach(var x in Setting("FC_RECIPE").Split('+').Select(x=>x.Split(':')))recipes.Choices[int.Parse(x[0])]=int.Parse(x[1]);
         // belts only, and goods made on the sheet that never enter a tower
         if(Setting("FC_BELT")=="1"){var known=s.Unlocked;s.Unlocked=i=>i!=GameIds.PLS&&i!=GameIds.ILS&&known(i);}

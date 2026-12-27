@@ -38,22 +38,48 @@ namespace FactoryCompass {
             }).ToList();
         }
 
+        // Every way to cut a set in two is tried, three times as many for each
+        // section more. Shelves take from others but feed none. When there are
+        // too many sections, shelves of similar height are packed first.
+        const int MostUnits=11;
         IEnumerable<Cut> Fronts(){
             int n=wide.Length;
+            var units=Enumerable.Range(0,n).Select(i=>new[]{i}).ToList();
+            var seeds=units.Select(u=>{
+                var one=new List<Cut>();
+                for(int k=0;k<wide[u[0]].Length;k++)
+                    if(high[u[0]][k]<=rows)Offer(one,new Cut{Wide=wide[u[0]][k]+gap,High=high[u[0]][k]+gap,Section=u[0],Shape=k});
+                return one;
+            }).ToList();
+            if(n>MostUnits){
+                var shelves=Enumerable.Range(0,n).Where(i=>Enumerable.Range(0,n).All(j=>links[j,i]==0)).OrderBy(i=>high[i][0]).ThenBy(i=>i).ToArray();
+                int bins=Math.Max(1,MostUnits-(n-shelves.Length));
+                if(shelves.Length>bins){
+                    var packs=Enumerable.Range(0,bins).Select(k=>shelves.Skip(k*shelves.Length/bins).Take((k+1)*shelves.Length/bins-k*shelves.Length/bins).ToArray()).ToArray();
+                    var fronts=packs.Select(x=>Combine(x.Select(i=>new[]{i}).ToList(),x.Select(i=>seeds[i]).ToList())).ToArray();
+                    var others=Enumerable.Range(0,n).Except(shelves).ToArray();
+                    units=others.Select(i=>new[]{i}).Concat(packs).ToList();
+                    seeds=others.Select(i=>seeds[i]).Concat(fronts).ToList();
+                }
+            }
+            return Combine(units,seeds).OrderBy(c=>c.Cost);
+        }
+        List<Cut> Combine(List<int[]> units,List<List<Cut>> seeds){
+            int n=units.Count;
             var fronts=new List<Cut>[1<<n];
             for(int set=1;set<fronts.Length;set++){
                 var found=new List<Cut>();
                 if((set&(set-1))==0){
                     int i=0;while(set>>i!=1)i++;
-                    for(int k=0;k<wide[i].Length;k++)
-                        if(high[i][k]<=rows)Offer(found,new Cut{Wide=wide[i][k]+gap,High=high[i][k]+gap,Section=i,Shape=k});
+                    found=seeds[i];
                 }else{
                     int lowest=set&-set;
                     for(int half=(set-1)&set;half>0;half=(half-1)&set){
                         if((half&lowest)==0)continue;
                         int rest=set^half,ties=0;
                         for(int a=0;a<n;a++)if((half>>a&1)!=0)
-                            for(int b=0;b<n;b++)if((rest>>b&1)!=0)ties+=links[a,b]+links[b,a];
+                            for(int b=0;b<n;b++)if((rest>>b&1)!=0)
+                                foreach(int i in units[a])foreach(int j in units[b])ties+=links[i,j]+links[j,i];
                         foreach(var x in fronts[half])foreach(var y in fronts[rest]){
                             double wire=x.Wire+y.Wire;
                             Offer(found,new Cut{Wide=x.Wide+y.Wide,High=Math.Max(x.High,y.High),First=x,Second=y,
@@ -66,7 +92,7 @@ namespace FactoryCompass {
                 }
                 fronts[set]=found;
             }
-            return fronts[fronts.Length-1].OrderBy(c=>c.Cost);
+            return fronts[fronts.Length-1];
         }
 
         void Offer(List<Cut> front,Cut next){
@@ -162,6 +188,24 @@ namespace FactoryCompass {
             return form;
         }
 
+        // A belt end that its own section walls in cannot be joined to another
+        // section, wherever that stands.
+        internal static bool Reachable(SectionForm form){
+            foreach(var p in form.Heads.Concat(form.Tails).Concat(form.Ends)){
+                var board=new PatchBoard(form.Wide+4,form.High+4,false);
+                foreach(var c in form.Cells){
+                    int cell=board.At(2+c[0],2+c[1]);
+                    if(c[2]!=0)board.Reserve(cell);
+                    if(c[3]!=0)board.Roof(cell);
+                }
+                int at=board.At(2+p.X,2+p.Y);
+                bool head=form.Heads.Contains(p);
+                board.Join(head?0:at,head?at:0);
+                try{board.Connect();}
+                catch(InvalidOperationException){return false;}
+            }
+            return true;
+        }
         // Routing outlines takes milliseconds. Try many ways to put the sections
         // with aisles of any width, and rank them by the ground they need.
         internal static List<SectionSite> SectionSites(Stock stock,List<List<SectionForm>> shapes,HashSet<int> made,int rows,Func<bool> stop,out string why){
@@ -174,7 +218,12 @@ namespace FactoryCompass {
             var high=shapes.Select(x=>x.Select(q=>q.High).ToArray()).ToArray();
             var found=new List<SectionSite>();
             Func<SectionPacking.Plan,bool> hopeless=plan=>found.Count>=MostSites&&(double)plan.Across*plan.Tall>=found[MostSites-1].Cost;
-            foreach(int gap in new[]{2,3,4,6,8,12,18,26}){
+            // The more belts there are, the wider the aisles they need. What is
+            // left over closes up afterwards, when the sections are pushed together.
+            int belts=shapes.Sum(x=>x[0].Heads.Count+x[0].Ends.Count);
+            foreach(int gap in stock.ShopClosed&&n>=ManySections?new[]{4,8,12,18,26}.Where(g=>g*BeltsPerAisle>=belts||g==26).ToArray():new[]{2,3,4,6,8,12,18,26}){
+                // Wider aisles only make a shop larger.
+                if(stock.ShopClosed&&found.Count>=EnoughSites)break;
                 var plans=SectionPacking.Place(wide,high,links,gap,rows+4).Where(plan=>TowersApart(shapes,plan)).ToArray();
                 // A few at a time, side by side. They are judged in their own
                 // order, so the choice is the same as one after the other.
@@ -183,7 +232,7 @@ namespace FactoryCompass {
                     var faults=new string[batch.Length];
                     var routed=Workers.Map(batch.Length,i=>{
                         if(stop())throw new OperationCanceledException();
-                        try{return RouteSections(shapes,batch[i],made,rows);}
+                        try{return RouteSections(shapes,batch[i],made,rows,stock.ShopClosed);}
                         catch(InvalidOperationException ex){faults[i]=ex.Message;}
                         catch(InvalidDataException ex){faults[i]=ex.Message;}
                         return null;
@@ -209,12 +258,13 @@ namespace FactoryCompass {
             return true;
         }
         // Power or the site can still rule out a way when it is drawn in full.
-        const int MostSites=4,SiteBatch=6;
+        const int BeltsPerAisle=11;
+        const int MostSites=4,SiteBatch=6,EnoughSites=2,ManySections=8;
 
-        static SectionSite RouteSections(List<List<SectionForm>> shapes,SectionPacking.Plan plan,HashSet<int> made,int rows){
+        static SectionSite RouteSections(List<List<SectionForm>> shapes,SectionPacking.Plan plan,HashSet<int> made,int rows,bool patient){
             var site=new SectionSite{Plan=plan,Links=new List<SectionLink>(),RimX=SectionRim,RimY=Math.Max(0,Math.Min(SectionRim,(rows-plan.Tall)/2)),
                 Forms=shapes.Select((x,i)=>x[plan.Spots[i].Shape]).ToArray()};
-            var board=new PatchBoard(plan.Across+2*site.RimX,plan.Tall+2*site.RimY,false){Hug=true};
+            var board=new PatchBoard(plan.Across+2*site.RimX,plan.Tall+2*site.RimY,false){Hug=true,Patient=patient};
             var heads=new List<SectionPort>();var tails=new List<SectionPort>();var ends=new List<SectionPort>();
             for(int i=0;i<site.Forms.Length;i++){
                 var form=site.Forms[i];
@@ -308,6 +358,7 @@ namespace FactoryCompass {
             while(owner.Count<parts.Count)owner.Add(-1);
             // Outlets are kept by building here, their numbers change.
             SqueezeSections(owner.ToArray(),sections.Count);
+            if(set.Spill!=null)StoreSpill(set.Spill,sides);
             return FinishSections(plan,sections,made,exits,sides,rows);
         }
 

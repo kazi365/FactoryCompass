@@ -182,57 +182,21 @@ namespace FactoryCompass {
                 s.Inlets=new InletPolicy(shopPorts,30);
                 s.CourierMaxAngle=World.Playing?GameMain.history.dispenserDeliveryMaxAngle:180;
             }
-            var inside=AtWorkspace?workspace.IndependentInputs(true,shopSelf,new HashSet<int>(outside.Concat(shopPorts.Keys))):new HashSet<int>(shopSelf);
-            var localFeeds=shopFeeds;
+            var inside=new HashSet<int>(shopSelf);
+            // The output of another target on the list is spoken for. Plan as if
+            // the planet had none of it, but never make the shop produce it.
+            var localFeeds=AtWorkspace?ShopPlanner.Unclaimed(shopFeeds,workspace.IndependentInputs(true,inside,
+                new HashSet<int>(outside.Concat(shopPorts.Keys)))):shopFeeds;
             bool automatic=shopMode==0;
             int[] modes=ShopModes(s).ToArray();
             shopKey=PlanKey.Shop(new AutoPlan{Recipes=recipes,Family=ProductionKind,Stock=s,Outside=outside,ItemIds=items},inside,orders,shopMode);
             var kept=shopShelf.Find(shopKey,s,localFeeds);
             if(kept!=null){ShowShop(kept);return;}
             var work=new ShopSearch{Ticket=AtWorkspace?shopTicket:null,Key=shopKey,Local=localFeeds};
-            work.Build=stop=>BuildShop(recipes,s,orders,speeds,modes,automatic,outside,inside,localFeeds,stop);
+            work.Build=stop=>ShopPlanner.Build(recipes,s,orders,speeds,modes,automatic,ProductionKind,outside,inside,localFeeds,stop);
             shopSearch=work;
             lineUi.ActiveStock=s;
             System.Threading.ThreadPool.QueueUserWorkItem(work.Run);
-        }
-        static ShopPlan BuildShop(Planner planner,Stock s,Dictionary<int,int> orders,double[] speeds,
-            int[] modes,bool automatic,HashSet<int> outside,HashSet<int> inside,Dictionary<int,LocalFeed> local,Func<bool> stop){
-            ShopPlan chosen=null;
-            string issue="";
-            foreach(int mode in modes){
-                if(stop())throw new OperationCanceledException();
-                var candidateStock=s.Fresh();
-                candidateStock.Mode=mode==3?2:1;
-                candidateStock.ShopBoundary=mode==0?0:mode==1?1:2;
-                candidateStock.Dock=mode>=4?mode-3:0;
-                for(int i=0;i<speeds.Length;i++){
-                    try{
-                        var candidate=new ShopPlanner(planner,candidateStock,ProductionKind,orders,speeds[i],outside,inside,local).ChooseBus(stop);
-                        if(automatic&&mode>=3){
-                            var layout=candidate.Layout;
-                            int needed=mode!=3?layout.Docks:layout.ShopPorts.Count==0?
-                                layout.Layouts.Strips[0].Feeds.Length:layout.ShopPorts.Values.Count(k=>k==InletKind.Box);
-                            if(s.Bag(ShopDevice(mode))<needed)break;
-                        }
-                        bool fits=s.Limit<=0||candidate.Layout.Parts<=s.Limit;
-                        bool previous=chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit);
-                        if(chosen==null||fits&&!previous||fits&&previous&&ShopPlanner.CompareService(candidate,chosen)<0||
-                            !fits&&!previous&&candidate.Layout.Parts<chosen.Layout.Parts)chosen=candidate;
-                        if(fits)break;
-                    }catch(ShopPlanner.PageLimit ex){
-                        // Try the next equipment count with the same recipes and bin targets.
-                        issue=ex.Message;
-                        if(s.Limits.Count==0)break;
-                    }catch(InvalidOperationException ex){issue=ex.Message;break;}
-                }
-                if(chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit)&&
-                    (ShopPlanner.Prompt(chosen)||ShopPlanner.ServedStarter(chosen)))break;
-            }
-            if(chosen==null)throw new InvalidOperationException(issue==""?"无法生成完整的一体超市":issue);
-            if(stop())throw new OperationCanceledException();
-            chosen=ShopPlanner.Refit(chosen,stop);
-            chosen.Layout.Trial=chosen.Service??chosen.Layout.Forecast(chosen.Chain,chosen.Stock,stop);
-            return chosen;
         }
         void ShowShop(ShopPlan chosen){
             shopResult=chosen;chain=chosen.Chain;sheets=chosen.Layout;

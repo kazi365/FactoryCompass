@@ -48,6 +48,7 @@ $v031 = 'FacilityEstimates','PlanKey','PlanCache','ClosedLines','LineSections'
     if ($root -eq $current -or $byName.ContainsKey('SupplyTrial')) { $units += 'SupplyTrial' }
     if ($root -eq $current -or $byName.ContainsKey('ShelfRows')) { $units += 'ShelfRows' }
     if ($root -eq $current -or $byName.ContainsKey('ShopBlocks')) { $units += 'ShopBlocks' }
+    if ($root -eq $current -or $byName.ContainsKey('ClosedShop')) { $units += 'ClosedShop' }
     if ($root -eq $current -or $byName.ContainsKey('PlanShelf')) { $units += 'PlanShelf','ShopShelf' }
     if ($root -eq $current -or $byName.ContainsKey('SteelPairs')) { $units += 'SteelPairs' }
     if ($root -eq $current -or $byName.ContainsKey('PackingSearch')) { $units += 'PackingSearch','MixedShelves','PatchBoard' }

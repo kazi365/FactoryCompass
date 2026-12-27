@@ -141,14 +141,14 @@ namespace FactoryCompass {
             if(fromShop)entries.Add(new MenuEntry("与左侧供料预设同步，点材料旁的按钮可单选",null));
             for(int i=0;i<=(int)SupplyPreset.Belt;i++){
                 var option=(SupplyPreset)i;
-                bool known=i<3||i>5||(i==3?CanUseBoxes():World.Item(ShopDevice(i)));
+                bool known=i<3||i>5||(i==3?CanUseBoxes():World.Item(ShopPlanner.Device(i)));
                 string reason=!known?"未解锁":ProductionWorkspace.Unsupported(option,Target.Inventory)!=""?
                     (Target.Inventory?"仅按产量":"仅按库存"):"";
                 entries.Add(new MenuEntry(FeedName(option),reason!=""?null:(Action)delegate{
                     ResetInlets();lineUi.DockSide=0;
                     foreach(var row in workspace.Targets)row.ClearPorts();
                     workspace.Feed=option;SettingsChanged();
-                },workspace.Feed==option,i>=3&&i<=5?ShopDevice(i):0,reason));
+                },workspace.Feed==option,i>=3&&i<=5?ShopPlanner.Device(i):0,reason));
             }
             if(Target.Inventory&&shopPorts.Count>0)entries.Add(new MenuEntry("清除逐项接入（"+shopPorts.Count+"）",()=>SetShopPort(0,0)));
             if(Target.Inventory)entries.Add(new MenuEntry("保守塔距（18 / 28 格）",delegate{

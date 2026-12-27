@@ -44,6 +44,9 @@ namespace FactoryCompass {
         public string Boundary="";
         public List<Request> Machines=new List<Request>();
         public bool IsFinal {get{return MinCount>0;}}
+        // Made among the shelves of a shop, for a part that needs their goods.
+        internal bool Kept;
+        internal bool OnShelf {get{return IsFinal||Kept;}}
         public double Import {get{return Recipe==null?Math.Max(0,Input-Reused):Borrow;}}
         public double Load {get{return Capacity>0?Rate/Capacity:0;}}
     }

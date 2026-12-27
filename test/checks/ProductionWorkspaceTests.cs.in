@@ -72,7 +72,7 @@ namespace FactoryCompass {
             internal static bool Item(int item){return !Locked.Contains(item);}
             internal static string Name(int item){return item.ToString();}
         }
-        static class ShopPlanner {internal static bool CanSelectRecipe(int item){return true;}}
+        static class ShopPlanner {internal static int Device(int mode){return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;} internal static bool CanSelectRecipe(int item){return true;}}
         UI lineUi=new UI();Orders mallUi=new Orders();Desk desk=new Desk();Field rateField=new Field();
         RecipeBook planner=new RecipeBook();
         int[] targets={2,6,12};

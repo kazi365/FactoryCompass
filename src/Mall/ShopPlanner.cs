@@ -11,6 +11,7 @@ namespace FactoryCompass {
         internal Stock Stock;
         internal HashSet<int> External;
         internal int Required,OrePreviewParts;
+        internal int[] Hastened=new int[0]; // parts bought only to start the shelves sooner
         internal FlowResult Service;
         // Materials the player arranged. Null when no part was left to the planet.
         internal HashSet<int> Arranged;
@@ -23,6 +24,9 @@ namespace FactoryCompass {
         internal readonly Dictionary<int,double> Cycles=new Dictionary<int,double>();
         internal readonly Dictionary<int,double> Goals=new Dictionary<int,double>();
         internal readonly Dictionary<int,double> Incoming=new Dictionary<int,double>();
+        // By-products that nothing on the sheet uses.
+        internal readonly Dictionary<int,double> Spare=new Dictionary<int,double>();
+        internal readonly Dictionary<int,double> Byproducts=new Dictionary<int,double>();
         internal readonly bool Batch;
         // Allocate complete batches across consumers once, in route order.
         // Leftovers from a previous branch reduce the next branch's input.
@@ -54,6 +58,13 @@ namespace FactoryCompass {
                 double outside=Batch?Math.Max(0,Total[n.Id]-reused):n.Import;
                 if(outside>1e-7)Incoming[n.Id]=outside;
             }
+            foreach(var p in secondary){
+                Need n;
+                bool used=chain.Nodes.TryGetValue(p.Key,out n)&&n.Reused>1e-7;
+                double left=p.Value-(used?PlantBalance.At(Total,p.Key):0);
+                if(left>1e-7)Spare[p.Key]=left;
+                Byproducts[p.Key]=p.Value;
+            }
         }
     }
 
@@ -82,10 +93,13 @@ namespace FactoryCompass {
         // equator band. A shop that may buy more parts makes fewer on site:
         // it is smaller and fills its first shelf in seconds, not in an hour.
         internal const int TowerLimit=6,PreviewTowers=2;
-        const int RefillWindow=6*60*60;
+        const int RefillWindow=6*60*60,Tardy=5*60;
+        // One bus never wins for this many goods. Below, both are compared.
+        internal const int ManyGoods=22;
         internal const string GroupAdvice="请把共用零件的建筑分到同一组，分组生成超市。";
         internal static int FeedLimit(Stock s){
-            return s.StationLimit*(s.Dock==2&&!s.DockWarper?5:4);
+            // Every bus of a folded shop has stations of its own.
+            return s.ShopFold?999:s.StationLimit*(s.Dock==2&&!s.DockWarper?5:4);
         }
         bool NeedsTowerSlot(int id){
             return InletPolicy.TowerFeed(stock,id)&&(stock.Dock!=2||!stock.DockWarper||id!=GameIds.SpaceWarper);
@@ -168,6 +182,118 @@ namespace FactoryCompass {
                 TryLayout(edge);
             }
         }
+        internal static int Device(int mode){
+            return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;
+        }
+        internal static Dictionary<int,LocalFeed> Unclaimed(Dictionary<int,LocalFeed> feeds,ISet<int> claimed){
+            return feeds==null||claimed.Count==0?feeds:feeds.Where(f=>!claimed.Contains(f.Key)).ToDictionary(f=>f.Key,f=>f.Value);
+        }
+        // What the panel runs: every supply that is allowed, each at the
+        // largest size that fits, until one fills its shelves at once.
+        internal static ShopPlan Build(Planner planner,Stock s,Dictionary<int,int> orders,double[] speeds,
+            int[] modes,bool automatic,Func<int,int> family,HashSet<int> outside,HashSet<int> inside,Dictionary<int,LocalFeed> local,Func<bool> stop){
+            ShopPlan chosen=null;
+            string issue="",blocked;
+            int large;
+            var closed=MakeAll(planner,s,orders,speeds,modes,automatic,family,outside,stop,out blocked,out large);
+            if(closed!=null)return closed;
+            foreach(int mode in modes){
+                if(stop())throw new OperationCanceledException();
+                var candidateStock=s.Fresh();
+                candidateStock.Mode=mode==3?2:1;
+                candidateStock.ShopBoundary=mode==0?0:mode==1?1:2;
+                candidateStock.Dock=mode>=4?mode-3:0;
+                candidateStock.ShopFold=orders.Count>=ManyGoods&&s.Limits.Count>0&&s.Inlets==null&&!s.KeepLanes&&!s.PreferHistory;
+                for(int i=0;i<speeds.Length;i++){
+                    try{
+                        var candidate=new ShopPlanner(planner,candidateStock,family,orders,speeds[i],outside,inside,local).ChooseBus(stop);
+                        candidate=Fold(candidate,automatic,stop);
+                        if(automatic&&mode>=3){
+                            var layout=candidate.Layout;
+                            int needed=mode!=3?layout.Docks:layout.ShopPorts.Count==0?
+                                layout.Layouts.Strips[0].Feeds.Length:layout.ShopPorts.Values.Count(k=>k==InletKind.Box);
+                            if(s.Bag(Device(mode))<needed)break;
+                        }
+                        bool fits=s.Limit<=0||candidate.Layout.Parts<=s.Limit;
+                        bool previous=chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit);
+                        if(chosen==null||fits&&!previous||fits&&previous&&CompareService(candidate,chosen)<0||
+                            !fits&&!previous&&candidate.Layout.Parts<chosen.Layout.Parts)chosen=candidate;
+                        if(fits)break;
+                    }catch(PageLimit ex){
+                        // Try the next equipment count with the same recipes and bin targets.
+                        issue=ex.Message;
+                        if(s.Limits.Count==0)break;
+                    }catch(InvalidOperationException ex){issue=ex.Message;break;}
+                }
+                if(chosen!=null&&(s.Limit<=0||chosen.Layout.Parts<=s.Limit)&&
+                    (Prompt(chosen)||ServedStarter(chosen)||chosen.Stock.ShopFold&&Restocked(chosen)&&chosen.Service.First.Values.Max()<=Tardy))break;
+            }
+            if(chosen==null)throw new InvalidOperationException(issue==""?"无法生成完整的一体超市":issue);
+            if(stop())throw new OperationCanceledException();
+            if(!chosen.Stock.ShopFold)chosen=Refit(chosen,stop);
+            chosen.Layout.Trial=chosen.Service??chosen.Layout.Forecast(chosen.Chain,chosen.Stock,stop);
+            if(chosen.Hastened.Length>0)chosen.Layout.Constraints.Add("为了早出货，外接了"+string.Join("、",chosen.Hastened.Take(3).Select(s.Name).ToArray())+
+                (chosen.Hastened.Length>3?"等 "+chosen.Hastened.Length+" 种零件":"")+"，可点名称改回自制");
+            if(large>0)chosen.OrePreviewParts=large;
+            else if(blocked!=""&&chosen.External.Any(Component))chosen.Layout.Constraints.Insert(0,"只进原料排不下，已外接零件。原因："+blocked);
+            return chosen;
+        }
+        // A shop takes in raw materials and makes every part itself. Parts come
+        // from outside only when the player asks for it, or when no such sheet
+        // fits, which is then said on the panel.
+        static ShopPlan MakeAll(Planner planner,Stock s,Dictionary<int,int> orders,double[] speeds,int[] modes,bool automatic,
+            Func<int,int> family,HashSet<int> outside,Func<bool> stop,out string blocked,out int large){
+            blocked="";large=0;
+            // The three goods of the first hour have a sheet of their own.
+            if(s.Limits.Count==0||s.Inlets!=null||speeds[0]>1)return null;
+            foreach(int mode in modes.Where(m=>m!=2&&m!=3)){
+                if(stop())throw new OperationCanceledException();
+                var own=s.Fresh();
+                own.Mode=1;own.ShopBoundary=1;own.Dock=mode>=4?mode-3:0;
+                SupplyChain chain=null;ChainSheets sheet=null;
+                try{sheet=ChainSheets.ClosedShop(planner,own,family,orders,outside,0,stop,null,out chain,out blocked);}
+                catch(InvalidOperationException ex){blocked=ex.Message;}
+                catch(System.IO.InvalidDataException ex){blocked=ex.Message;}
+                if(sheet==null)continue;
+                if(automatic&&mode>=4&&s.Bag(Device(mode))<sheet.Docks)continue;
+                if(s.Limit>0&&sheet.Parts>s.Limit){large=large==0?sheet.Parts:Math.Min(large,sheet.Parts);continue;}
+                large=0;blocked="";
+                var made=new HashSet<int>(chain.Active.Where(n=>n.Import>1e-7&&!Raw(n.Id)).Select(n=>n.Id));
+                return new ShopPlan{Chain=chain,Layout=sheet,Stock=own,External=made,Service=sheet.Trial};
+            }
+            return null;
+        }
+        // The same goods on several short buses. Worth it when it takes less
+        // ground and no shelf has to wait noticeably longer.
+        static ShopPlan Fold(ShopPlan selected,bool automatic,Func<bool> stop){
+            var stock=selected.Stock;
+            if(stock.ShopFold||stock.Limits.Count==0||stock.Inlets!=null||stock.KeepLanes||stock.PreferHistory||
+                selected.Chain.Steps.Count(n=>n.IsFinal)<6)return selected;
+            // A station on the planet needs half the clearance and no longer
+            // runs out of slots, as every bus has its own.
+            foreach(int dock in automatic&&stock.Dock==2&&stock.Unlocked(GameIds.PLS)?new[]{1,2}:new[]{stock.Dock})try{
+                var setup=stock.Fresh();
+                setup.ShopFold=true;setup.FitShop=false;setup.Dock=dock;
+                if(setup.ShopPattern==Stock.SplitBranches)setup.ShopPattern=0;
+                var sheet=ChainSheets.Mall(selected.Chain,setup,stop);
+                var old=selected.Layout;
+                if(automatic&&sheet.Docks>old.Docks&&stock.Bag(Device(dock+3))<sheet.Docks)continue;
+                if(GroundCost(sheet)>=GroundCost(old))continue;
+                var before=selected.Service??old.Forecast(selected.Chain,stock,stop);
+                var after=sheet.Forecast(selected.Chain,setup,stop);
+                if(after.HasFatalStop||after.Fulfilment+1e-8<before.Fulfilment||after.First.Count<before.First.Count||
+                    after.First.Values.DefaultIfEmpty(0).Max()>Math.Max(Tardy/2,before.First.Values.DefaultIfEmpty(0).Max()*5/4)||
+                    after.Seconds>Math.Max(2*Tardy,before.Seconds*5/4))continue;
+                foreach(string note in old.Constraints)if(selected.OrePreviewParts>0)sheet.Constraints.Add(note);
+                selected.Layout=sheet;selected.Stock=setup;selected.Service=after;
+                break;
+            }catch(InvalidOperationException){}catch(System.IO.InvalidDataException){}
+            return selected;
+        }
+        static double GroundCost(ChainSheets sheet){
+            var page=sheet.Layouts.Pages[0];
+            return sheet.Area*Layout.ShopShape(page.dragBoxSize_x,page.dragBoxSize_y)+.4*sheet.Parts+55*sheet.Docks;
+        }
         Func<bool> canceled;
         public ShopPlan Choose(Func<bool> stop=null){
             var selected=ChooseBus(stop);
@@ -181,6 +307,7 @@ namespace FactoryCompass {
         }
         static ShopPlan FitEnvelope(ShopPlan selected,Func<bool> stop){
             var stock=selected.Stock;
+            if(stock.ShopFold)return selected;
             var options=selected.Layout.ShelfAlternatives;
             selected.Layout.ShelfAlternatives=null;
             if(stock.KeepLanes||stock.PreferHistory)return selected;
@@ -230,19 +357,18 @@ namespace FactoryCompass {
         internal ShopPlan ChooseBus(Func<bool> stop){
             var selected=SelectBus(stop);
             if(stock.Limits.Count>0&&Fits(selected)&&stock.ShopBoundary==1&&!Restocked(selected)){
-                // A long raw-material chain may simply need more time. Never
-                // cut a pure ore graph, or a branch the player pinned.
                 selected.Service=selected.Layout.Forecast(selected.Chain,selected.Stock,canceled,false,RefillWindow);
                 if(!Restocked(selected)){
                     best=selected;
                     var edge=new HashSet<int>(external);
                     edge.UnionWith(selected.External);
-                    if(TryLayout(edge,pattern:Stock.PairShelves,verifyRefill:true)==null&&
-                        selected.External.Count>0&&selected.Chain.Active.Any(n=>n.Import>1e-7&&Raw(n.Id)))
-                        ShortenBus(selected,true);
+                    TryLayout(edge,pattern:Stock.PairShelves,verifyRefill:true);
                     selected=best;
                 }
             }
+            // Before the first parts lines exist, ores are all a starter shop can get.
+            bool starter=stock.ShopBoundary==0&&ServedStarter(selected);
+            if(stock.Limits.Count>0&&stock.Dock==0&&!starter&&!stock.ShopClosed&&Late(selected))selected=Hasten(selected);
             // Never accept a failed transport edit as a finished blueprint.
             // The route editor restores its previous choices on rejection.
             if(stock.Inlets!=null&&stock.Limits.Count>0&&Fits(selected)&&!Restocked(selected)){
@@ -268,8 +394,8 @@ namespace FactoryCompass {
             return requestedPorts.Count==0||requestedPorts.IsSubsetOf(plan.Active.Where(n=>n.Import>1e-7).Select(n=>n.Id));
         }
         // If changing presets hid a requested material, retain one path
-        // from a shelf to that inlet. The graph visits consumers first.
-        void KeepPortPaths(){
+        // from a shelf to it. The graph visits consumers first.
+        void KeepPath(int id){
             var cost=new Dictionary<int,int>();
             var via=new Dictionary<int,int>();
             foreach(var step in full.Steps.Where(OnBus)){
@@ -282,10 +408,8 @@ namespace FactoryCompass {
                     cost[input]=length;via[input]=step.Id;
                 }
             }
-            foreach(int id in requestedPorts){
-                int parent,item=id;
-                while(via.TryGetValue(item,out parent)&&keep.Add(parent))item=parent;
-            }
+            int parent;
+            while(via.TryGetValue(id,out parent)&&keep.Add(parent))id=parent;
         }
         // Start from the same production boundary the preset would choose.
         // A transport-only edit should not turn a shelf into a second factory.
@@ -317,13 +441,20 @@ namespace FactoryCompass {
             // An explicit purchase pins its consumer chain. Changing an
             // inlet only pins the end point: forcing every possible consumer
             // of a shared input would rebuild unrelated external branches.
-            full.KeepConsumers(keep,purchased);
+            // A step that needs a line of its own ends the chain: the shop buys
+            // its product. Only a recipe the player picked by hand is an error.
+            foreach(var n in full.Active.Where(n=>keep.Contains(n.Id)&&n.Recipe!=null&&!n.IsFinal&&!OnBus(n)&&
+                !stock.RecipeIds.ContainsKey(n.Id)))keep.Remove(n.Id);
+            // A choice about one material needs one place where it shows. Forcing
+            // every possible consumer turns a shop of 185 parts into 5600.
+            foreach(var n in full.Active.Where(n=>!n.IsFinal&&(keep.Contains(n.Id)||purchased.Contains(n.Id))).ToArray())
+                KeepPath(n.Id);
             if(stock.Inlets!=null)requestedPorts.UnionWith(full.Active.Where(n=>n.Import>1e-7&&
                 stock.Inlets.Get(n.Id)!=InletKind.Auto).Select(n=>n.Id));
             if(requestedPorts.Count>0){
                 var connected=ReconnectShop();
                 if(connected!=null)return connected;
-                KeepPortPaths();
+                foreach(int id in requestedPorts)KeepPath(id);
                 edited=true;
             }
             foreach(var n in full.Active.Where(n=>keep.Contains(n.Id)&&!OnBus(n)))
@@ -339,7 +470,8 @@ namespace FactoryCompass {
                 // required step was already checked above and cannot be cut.
                 foreach(var n in full.Steps.Where(n=>!OnBus(n)))edge.Add(n.Id);
                 var ore=TryLayout(edge);
-                if(ore==null?preferOre&&edge.Count>0:ore.External.Count>0){
+                if(stock.ShopClosed&&ore!=null)return Fits(ore)?Accelerate(ore):ore;
+                if(!stock.ShopClosed&&(ore==null?preferOre&&edge.Count>0:ore.External.Count>0)){
                     if(Fits(ore))ore=Accelerate(ore);
                     if(preferOre){
                         if(Fits(ore)&&Prompt(ore))return ore;
@@ -355,11 +487,19 @@ namespace FactoryCompass {
                 if(ore!=null&&(preferOre||Fits(ore)&&!local&&
                     (stock.Limits.Count==0?ore.Service==null||ore.Service.Fulfilment>=.999:ore.Layout.Balanced&&Prompt(ore))))return Accelerate(ore);
             }
+            // All of it from ore may be more than one sheet holds.
+            if(preferOre&&best==null&&stock.Limits.Count>0&&!stock.ShopClosed){
+                var edge=new HashSet<int>(external);
+                foreach(var n in full.Steps.Where(n=>!OnBus(n)))edge.Add(n.Id);
+                var part=Hasten(new ShopPlan{Chain=Graph(edge,true),External=edge});
+                if(part!=null)return part;
+            }
             if(preferOre&&narrow!="")throw new SiteTooSmall(narrow);
             if(preferOre)throw new InvalidOperationException(error!=""?error:"无法按原矿优先接通这组配方，请调整外接材料。");
             // Simulate cuts at the actual recipes. Common single-step parts
             // can be made at the head of the bus to avoid extra inputs.
             var known=new HashSet<string>();
+            ShopPlan lean=null;
             for(int pass=0;pass<7;pass++){
                 var edge=new HashSet<int>(external);
                 foreach(var n in full.Active){
@@ -381,9 +521,13 @@ namespace FactoryCompass {
                     demand.Steps.Any(n=>n.Kind!=0)))continue;
                 if(tower&&TowerSlots(feeds)>FeedLimit(stock))continue;
                 if(!known.Add(string.Join(",",feeds.Select(n=>n.Id))))continue;
+                if(tower&&stock.Limits.Count>0&&(lean==null||Work(demand)<Work(lean.Chain)))
+                    lean=new ShopPlan{Chain=demand,External=new HashSet<int>(feeds.Where(n=>!Raw(n.Id)).Select(n=>n.Id))};
                 TryLayout(edge);
             }
             if(tower&&best==null&&known.Count==0&&stock.Limits.Count>0)FitTowerSlots(edited);
+            // Every preset is too big for one page, but buying more may not be.
+            if(best==null&&lean!=null)ShortenBus(lean);
             if(best==null&&overLimit!=null)throw overLimit;
             if(best==null&&narrow!="")throw new SiteTooSmall(narrow);
             if(best==null)throw new InvalidOperationException(error!=""?error:
@@ -393,8 +537,10 @@ namespace FactoryCompass {
             // before accepting a long bus of several towers on geometry alone.
             if(tower&&stock.Limits.Count>0&&Fits(chosen)){
                 if(chosen.Service==null)chosen.Service=chosen.Layout.Forecast(chosen.Chain,chosen.Stock,canceled);
-                if(!Restocked(chosen)){
-                    ShortenBus(chosen,false);
+                // A preset that misses the station slots by one may make a dozen
+                // steps more on site and fill its last shelf hours later.
+                if(!Restocked(chosen)||chosen.Service.First.Values.Max()>Tardy){
+                    ShortenBus(chosen);
                     chosen=best;
                 }
             }
@@ -456,24 +602,74 @@ namespace FactoryCompass {
                 for(int v=sink;v!=source;v=via[v]){residual[via[v],v]--;residual[v,via[v]]++;}
             }
         }
+        // Machine time of one round, before speeds.
+        static double Work(SupplyChain chain){
+            return chain.Steps.Sum(t=>t.Rate*t.Recipe.Ticks/(t.Gain*t.Recipe.Amount(t.Id)));
+        }
         static bool Restocked(ShopPlan plan){
             return plan.Service!=null&&!plan.Service.HasFatalStop&&plan.Service.Fulfilment>=.999999&&
                 plan.Service.First.Count==plan.Layout.Shelf.Count;
         }
-        // A coarse preset may leave one tower slot free while making a very
-        // costly intermediate on site. Price optional cuts without laying out
-        // a page. Each cut can free slots that its own inputs used to occupy.
-        void ShortenBus(ShopPlan selected,bool retainOre){
+        bool Late(ShopPlan plan){
+            if(plan.Service==null)plan.Service=plan.Layout.Forecast(plan.Chain,plan.Stock,canceled);
+            return !Restocked(plan)||plan.Service.First.Values.Max()>Tardy;
+        }
+        // Every step on the bus fills its own stretch of belt and the buffers
+        // of its machines before the next one starts, so a long chain keeps the
+        // last shelf empty for an hour, and more machines do not help. Buy the
+        // parts that cost the most machine time, and only as many as it takes.
+        ShopPlan Hasten(ShopPlan selected){
             var edge=new HashSet<int>(external);
             edge.UnionWith(selected.External);
             var graph=selected.Chain;
-            // The raw preset can have dozens of eligible intermediate
-            // steps. Bound graph-only trials separately from real layouts.
-            int budget=retainOre?448:96;
+            bool ore=stock.ShopBoundary==1;
+            var cuts=new List<HashSet<int>>();
+            int budget=2048;
+            while(budget>0){
+                var gains=new List<KeyValuePair<double,int>>();
+                foreach(var n in graph.Steps.Where(n=>Component(n.Id)&&!keep.Contains(n.Id)).OrderBy(n=>n.Id)){
+                    if(canceled())throw new OperationCanceledException();
+                    if(budget--<=0)break;
+                    var next=Graph(new HashSet<int>(edge){n.Id},true);
+                    if(!PreservesShopPorts(next)||ore&&!next.Active.Any(t=>t.Import>1e-7&&Raw(t.Id)))continue;
+                    gains.Add(new KeyValuePair<double,int>(Work(next),n.Id));
+                }
+                if(gains.Count==0)break;
+                // One at a time in a small shop. A large one takes several, or
+                // the search costs more than all the drawings.
+                var step=gains.OrderBy(p=>p.Key).Take(1+gains.Count/8).Select(p=>p.Value).ToArray();
+                var cut=new HashSet<int>(edge);cut.UnionWith(step);
+                var reduced=Graph(cut,true);
+                if(step.Length>1&&(!PreservesShopPorts(reduced)||ore&&!reduced.Active.Any(t=>t.Import>1e-7&&Raw(t.Id)))){
+                    cut=new HashSet<int>(edge){step[0]};reduced=Graph(cut,true);
+                }
+                edge=cut;graph=reduced;cuts.Add(edge);
+            }
+            best=selected.Layout==null?null:selected;
+            ShopPlan quick=null;
+            for(int low=0,high=cuts.Count;low<high;){
+                int middle=(low+high)/2;
+                var option=TryLayout(cuts[middle],verifyRefill:true);
+                if(option!=null&&!Late(option)){quick=option;high=middle;}
+                else low=middle+1;
+            }
+            var chosen=quick??best;
+            if(chosen==null)return null;
+            chosen.Hastened=chosen.External.Where(id=>!selected.External.Contains(id)).OrderBy(id=>id).ToArray();
+            return chosen;
+        }
+        // A coarse preset may leave one tower slot free while making a very
+        // costly intermediate on site. Price optional cuts without laying out
+        // a page. Each cut can free slots that its own inputs used to occupy.
+        void ShortenBus(ShopPlan selected){
+            var edge=new HashSet<int>(external);
+            edge.UnionWith(selected.External);
+            var graph=selected.Chain;
+            int budget=1024;
             // If all slots are occupied, free one by making a component
             // whose inputs are already on this bus. Respect local supply,
             // explicit purchases and individually assigned ports.
-            if(!retainOre&&TowerSlots(graph.Active)==FeedLimit(stock)){
+            if(TowerSlots(graph.Active)==FeedLimit(stock)){
                 foreach(var n in graph.Active.Where(n=>n.Import>1e-7&&Component(n.Id)&&!external.Contains(n.Id)&&!Covered(n))){
                     if(canceled())throw new OperationCanceledException();
                     Need make;
@@ -487,27 +683,20 @@ namespace FactoryCompass {
                     graph=next;edge=freed;break;
                 }
             }
-            int checkpoint=(graph.Steps.Count()+keep.Count)/2;
             while(budget>0){
                 SupplyChain choice=null;
-                int cut=0,oreInputs=0;
+                int cut=0;
                 double work=double.PositiveInfinity;
                 foreach(var n in graph.Steps.Where(n=>Component(n.Id)&&!keep.Contains(n.Id)).OrderBy(n=>n.Id)){
                     if(canceled())throw new OperationCanceledException();
                     if(budget--<=0)break;
                     var next=Graph(new HashSet<int>(edge){n.Id},true);
                     if(TowerSlots(next.Active)>FeedLimit(stock)||!PreservesShopPorts(next))continue;
-                    int ores=retainOre?next.Active.Count(t=>t.Import>1e-7&&Raw(t.Id)):0;
-                    if(retainOre&&(ores==0||ores<oreInputs))continue;
-                    double ticks=next.Steps.Sum(t=>t.Rate*t.Recipe.Ticks/(t.Gain*t.Recipe.Amount(t.Id)));
-                    if(ores>oreInputs||ticks<work){cut=n.Id;work=ticks;choice=next;oreInputs=ores;}
+                    double ticks=Work(next);
+                    if(ticks<work){cut=n.Id;work=ticks;choice=next;}
                 }
                 if(choice==null)break;
                 edge.Add(cut);graph=choice;
-                if(retainOre&&checkpoint>0&&graph.Steps.Count()<=checkpoint){
-                    if(TryLayout(edge,pattern:Stock.PairShelves,verifyRefill:true)!=null)return;
-                    checkpoint=0;
-                }
             }
             if(TryLayout(edge,pattern:Stock.PairShelves,verifyRefill:true)==null&&graph!=selected.Chain)
                 TryLayout(edge,verifyRefill:true);
@@ -535,6 +724,8 @@ namespace FactoryCompass {
             return best;
         }
         void Improve(ShopPlan selected){
+            // Several buses already part the consumers that would compete.
+            if(selected.Stock.ShopFold)return;
             if(!Fits(selected)||Prompt(selected))PackPairs(selected,0);
             if(!Fits(selected)||stock.Limits.Count==0||Prompt(best)||selected.Service==null)return;
             if(stock.Mode==2&&stock.Dock==0&&selected.External.Any(id=>

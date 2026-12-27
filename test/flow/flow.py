@@ -738,7 +738,7 @@ def build(run, mode):
             r = load(to / 'result.json', None)
             if code or not r:
                 return False, tail(text)
-            note = r['note'] or f"{r['shelves']} 个货架 {r['minutes']:g} 分钟装满，预计 {r['forecast']:g} 分钟，配送机 {r['couriers']} 架"
+            note = r['note'] or f"{r['shelves']} 个货架 {r['minutes']:g} 分钟装满，最晚的首件 {r['last']:g} 分钟，预计 {r['forecast']:g} 分钟装满，配送机 {r['couriers']} 架"
             if r['ok'] and not job.kept:
                 Kept.put(key, {'note': note}, to)
             return r['ok'], note

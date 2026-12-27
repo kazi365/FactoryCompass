@@ -98,7 +98,9 @@ namespace FactoryCompass {
             internal int Side,X;
             internal BlueprintBuilding Unit;
             internal bool East,West;
-            internal bool Chemical {get{return Item.Kind==3;}}
+            // Nothing stands here, so that the next one stays on its side.
+            internal bool Empty;
+            internal bool Chemical {get{return Item.Kind==3&&!Empty;}}
             internal List<ShopTap> Ports=new List<ShopTap>();
         }
         sealed class ShopTap {
@@ -165,6 +167,83 @@ namespace FactoryCompass {
                 }
             }
             return cost;
+        }
+        // A building made of another one stands right after it. A long belt
+        // between the two holds a hundred of them, and at three a minute the
+        // shelf of the first would stay empty for half an hour.
+        // The first shelf along a belt takes all there is until it is full.
+        // Those that need little of what the belts carry stand first, so that
+        // the others do not wait long.
+        List<ShopCell> ChainShop(List<ShopCell> cells){
+            var groups=cells.GroupBy(c=>c.Item).ToList();
+            var total=new Dictionary<int,double>();
+            // One that has no shelf of its own is made for others.
+            Func<Need,double> goal=null;
+            goal=n=>s.Limits.ContainsKey(n.Id)?s.Limits[n.Id]:groups.Select(g=>g.Key).Where(x=>x.Recipe.In.Contains(n.Id))
+                .Sum(x=>goal(x)*x.Recipe.Qty[Array.IndexOf(x.Recipe.In,n.Id)]/x.Recipe.Amount(x.Id));
+            Func<Need,int,double> need=(n,i)=>n.Recipe.Qty[i]*goal(n)/n.Recipe.Amount(n.Id);
+            foreach(var g in groups)for(int i=0;i<g.Key.Recipe.In.Length;i++)Plan.Add(total,g.Key.Recipe.In[i],need(g.Key,i));
+            groups=groups.OrderBy(g=>Enumerable.Range(0,g.Key.Recipe.In.Length).Max(i=>need(g.Key,i)/Math.Max(1e-9,total[g.Key.Recipe.In[i]])*
+                (groups.Count(x=>x.Key.Recipe.In.Contains(g.Key.Recipe.In[i]))>1?1:0))).ToList();
+            var made=new HashSet<int>(groups.Select(g=>g.Key.Id));
+            var done=new HashSet<int>();
+            var order=new List<ShopCell>();
+            Action<IGrouping<Need,ShopCell>> add=null;
+            add=g=>{
+                if(!done.Add(g.Key.Id))return;
+                order.AddRange(g);
+                foreach(var next in groups.Where(x=>x.Key.Recipe.In.Contains(g.Key.Id)&&
+                        x.Key.Recipe.In.All(id=>!made.Contains(id)||done.Contains(id))).ToArray())add(next);
+            };
+            // What nothing else waits for keeps its place.
+            foreach(var g in groups)if(g.Key.Recipe.In.All(id=>!made.Contains(id)||done.Contains(id)))add(g);
+            foreach(var g in groups)add(g);
+            return order;
+        }
+        // Better still, a sorter hands it over without any belt. Then the next
+        // machine only takes what two or three rounds need, and the shelf gets
+        // every other piece from the start. Every second cell stands on the
+        // same side, so the chains go down the two sides next to each other.
+        static List<ShopCell> WeaveChains(List<ShopCell> cells,bool gaps){
+            var single=cells.GroupBy(c=>c.Item.Id).Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.First());
+            var uses=cells.SelectMany(c=>c.Job.Input.Distinct()).ToLookup(id=>id);
+            var next=new Dictionary<ShopCell,ShopCell>();
+            foreach(var c in cells.Where(c=>c.Item.Kind==0)){
+                // The dearest is what the belt would hold back longest.
+                var a=c.Job.Input.Where(id=>single.ContainsKey(id)&&single[id].Item.Kind==0&&uses[id].Count()==1)
+                    .Select(id=>single[id]).OrderByDescending(x=>x.Item.Level).ThenBy(x=>x.Item.Id).FirstOrDefault();
+                if(a!=null)next[a]=c;
+            }
+            if(next.Count==0)return cells;
+            var rest=new List<ShopCell>(cells);
+            var order=new List<ShopCell>();
+            var due=new ShopCell[2];
+            Func<ShopCell,bool> ready=c=>!rest.Any(p=>p!=c&&c.Job.Input.Contains(p.Item.Id));
+            Func<ShopCell,int> chain=null;
+            chain=c=>{ShopCell then;return c==null?0:1+(next.TryGetValue(c,out then)?chain(then):0);};
+            while(rest.Count>0){
+                int side=order.Count%2;
+                var c=due[side];
+                if(!gaps&&(c==null||!ready(c)))c=rest.FirstOrDefault(x=>x!=due[1-side]&&ready(x))??rest.First(ready);
+                if(c==null||!ready(c)){
+                    var other=due[1-side];
+                    var open=rest.Where(x=>x!=other&&ready(x)).ToList();
+                    // Something has to stand across from every link but the
+                    // last. Begin the longest chain while there is enough.
+                    var longest=open.OrderByDescending(chain).FirstOrDefault();
+                    c=chain(longest)>1&&rest.Count-chain(longest)-chain(other)<chain(longest)?longest:open.FirstOrDefault();
+                    if(c==null&&other!=null&&ready(other)){
+                        order.Add(new ShopCell{Item=other.Item,Job=other.Job,Empty=true});
+                        continue;
+                    }
+                    if(c==null)c=rest.First(ready);
+                }
+                order.Add(c);rest.Remove(c);
+                for(int i=0;i<2;i++)if(due[i]==c)due[i]=null;
+                ShopCell then;
+                due[side]=next.TryGetValue(c,out then)?then:null;
+            }
+            return order;
         }
         void ClusterShop(List<ShopCell> cells){
             if(cells.Count>32)return;
@@ -306,7 +385,7 @@ namespace FactoryCompass {
                 int pitch=east?flank*2-(flank>2?0:-1):4;
                 room=east?1:2;
                 if(chemicalShop)pitch=ChemicalPitch(pair.Any(c=>c.Chemical));
-                if(sideShelves&&pair.Any(c=>c.Item.IsFinal)){pitch=chemicalShop?10:8;room=1;}
+                if(sideShelves&&pair.Any(c=>c.Item.IsFinal&&!c.Empty)){pitch=chemicalShop?10:8;room=1;}
                 x+=shift+pitch;
             }
             if(s.FitShop&&!sideShelves&&flank==2)PackShopColumns(cells);
@@ -699,18 +778,28 @@ namespace FactoryCompass {
                 yield return new ShopLane{Id=lane.Id,Y=lane.Y,Ports=taps.Skip(cut).ToList()};
             }
         }
-        internal Draft ShopBus(SupplyChain plan,ChainSheets sheets,int limit,Func<bool> stop){
-            if(s.Spray!=0||plan.Steps.Any(n=>!ShopPlanner.OnBus(n)))
-                throw new InvalidOperationException("超市仅支持单产物制造、熔炼和化工中间品");
-            var starter=ShopStarter(plan,sheets,limit,stop);
-            if(starter!=null)return starter;
+        ShopDemand BusDemand(SupplyChain plan){
             var targets=new Dictionary<int,int>(s.Limits);
             foreach(var n in plan.Steps.Where(n=>n.IsFinal)){
                 int target;
                 if(targets.TryGetValue(n.Id,out target))
                     targets[n.Id]=Math.Max(n.Machines.Count*s.Stack(n.Id),target);
             }
-            var demand=new ShopDemand(plan,targets);
+            return new ShopDemand(plan,targets);
+        }
+        // The goods that share a bus, without drawing all of them together.
+        internal static List<int[]> GroupShop(SupplyChain plan,Stock source){
+            var s=source.Fresh();
+            s.IntegratedMall=s.Suite=true;s.Feed=s.Shape=0;s.Limit=-1;
+            var one=new Layout(s);
+            return one.ShopBlocks(plan,one.BusDemand(plan)).Select(b=>b.Steps.Where(n=>n.IsFinal).Select(n=>n.Id).ToArray()).ToList();
+        }
+        internal Draft ShopBus(SupplyChain plan,ChainSheets sheets,int limit,Func<bool> stop){
+            if(s.Spray!=0||plan.Steps.Any(n=>!ShopPlanner.OnBus(n)))
+                throw new InvalidOperationException("超市仅支持单产物制造、熔炼和化工中间品");
+            var starter=ShopStarter(plan,sheets,limit,stop);
+            if(starter!=null)return starter;
+            var demand=BusDemand(plan);
             var record=new StripInfo{Form=demand.Batch?8:9,Orders=new List<Request>(),Delivery=s.Mode==2,Ore=ShopPlanner.IsOre(plan)};
             var blocks=ShopBlocks(plan,demand);
             if(blocks.Count==1)DrawShop(blocks[0],plan,sheets,record);
@@ -718,11 +807,11 @@ namespace FactoryCompass {
             if(!new HashSet<int>(record.Feeds).SetEquals(demand.Incoming.Keys))
                 throw new InvalidOperationException("超市总线与需求不一致");
             if(parts.Count>LayoutLimits.PageParts)
-                throw new InvalidOperationException("一体超市过大，请减少建筑种类或调低目标。");
+                throw new OneBusTooLong();
             record.Delivery=sheets.Bots;
             GridPower(compactEnds:s.FitShop&&s.Inlets==null);
             var bp=Finish(record.Orders,sheets.Bots);
-            if(blocks.Count>1&&!ShopEnds(bp))throw new InvalidOperationException("超市入口受阻，请更换进料方式");
+            if(blocks.Count>1&&!ShopEnds(bp)&&!(s.ShopFold&&AccessibleEnds(bp)))throw new InvalidOperationException("超市入口受阻，请更换进料方式");
             var draft=new Draft{Bill=s.Used,Short=s.Miss};
             draft.Pages.Add(bp);draft.Strips.Add(record);draft.Delivery.Add(sheets.Bots);
             return draft;
@@ -751,15 +840,17 @@ namespace FactoryCompass {
             bool paired=!chemicalShop&&(s.ShopPattern==Stock.PairShelves?
                 PairShopShelves(cells):s.ShopPattern>0&&PairEnds(cells,s.ShopPattern));
             if(!paired&&!divided)ClusterShop(cells);
+            if(s.ShopClosed)cells=s.ShopBelts?ChainShop(cells):WeaveChains(ChainShop(cells),s.ShopGaps);
             var lanes=ShopLanes(cells);
             // Adjacent workshops with one producer and one consumer can
             // share a direct sorter. Keep every multi-consumer trunk intact.
             var direct=new List<ShopLane>();
-            if(westShop||paired){
+            bool woven=s.ShopClosed&&!s.ShopBelts&&!sideShelves;
+            if(westShop||paired||woven){
                 foreach(var l in lanes.Values.Where(l=>!l.Import&&l.Ports.Count==2)){
                     var a=l.Ports.First(t=>t.Supply).Cell;
                     var b=l.Ports.First(t=>!t.Supply).Cell;
-                    if(cells.IndexOf(b)!=cells.IndexOf(a)+2||a.East||b.West)continue;
+                    if(cells.IndexOf(b)!=cells.IndexOf(a)+2||a.East||b.West||woven&&(a.Item.Kind!=0||b.Item.Kind!=0))continue;
                     a.East=b.West=true;direct.Add(l);
                 }
             }
@@ -767,16 +858,23 @@ namespace FactoryCompass {
                 foreach(var l in direct)foreach(var t in l.Ports)t.Cell.Ports.Remove(t);
                 lanes=ShopLanes(cells);
                 ArrangeShop(cells,lanes);
-                if(direct.Any(l=>Math.Abs(l.Ports[0].Cell.X-l.Ports[1].Cell.X)>5)){
-                    foreach(var l in direct)foreach(var t in l.Ports){
-                        t.Cell.Ports.Add(t);t.Cell.East=t.Cell.West=false;
+                Func<ShopLane,bool> apart=l=>Math.Abs(l.Ports[0].Cell.X-l.Ports[1].Cell.X)>5;
+                while(direct.Any(apart)){
+                    // In a shop of many chains only the ones too far apart
+                    // go back to a belt.
+                    foreach(var l in direct.Where(l=>!woven||apart(l)).ToArray()){
+                        foreach(var t in l.Ports){
+                            t.Cell.Ports.Add(t);
+                            if(t.Supply)t.Cell.East=false;else t.Cell.West=false;
+                        }
+                        direct.Remove(l);
                     }
-                    direct.Clear();lanes=ShopLanes(cells);ArrangeShop(cells,lanes);
+                    lanes=ShopLanes(cells);ArrangeShop(cells,lanes);
                 }
             }else ArrangeShop(cells,lanes);
             FoldShopLanes(lanes);
             CompressShop(lanes);
-            foreach(var c in cells){
+            foreach(var c in cells.Where(c=>!c.Empty)){
                 int y=c.Side==0?(c.Chemical?-3:-2):shopTop+2;
                 c.Unit=Machine(c.Job,c.X,y);
                 if(!c.Item.IsFinal)continue;
@@ -829,7 +927,7 @@ namespace FactoryCompass {
             else if(s.Mode==2)ShopDepots(heads,lanes);
             else shortShop=true;
             if(cells.Max(c=>c.X)>950)
-                throw new InvalidOperationException("一体超市过大，请减少建筑种类或调低目标。");
+                throw new OneBusTooLong();
         }
         void ShopStations(List<BlueprintBuilding> heads,ChainSheets sheets){
             int id=s.Dock==1?GameIds.PLS:GameIds.ILS;

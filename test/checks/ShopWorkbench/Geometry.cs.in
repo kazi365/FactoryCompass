@@ -296,7 +296,7 @@ namespace FactoryCompass {
       public const string EquatorAdvice="赤道";
       public static bool CompactTowers(Blueprint bp){return true;}
     }
-    static class ShopPlanner{
+    static class ShopPlanner{internal static int Device(int mode){return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;}
       public static bool Raw(int id){return id==ids.Last();}
       public static string FeedName(IEnumerable<int> keys){return "原矿";}
     }
