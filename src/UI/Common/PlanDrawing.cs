@@ -3,7 +3,36 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 namespace FactoryCompass {
+    // Keep the blueprint and its overlays under the pointer together. Both
+    // rectangles have the same size and a top-left pivot at the fitted scale.
+    public sealed class PreviewZoom : MonoBehaviour, IScrollHandler, IDragHandler {
+        internal RectTransform Map;
+        void Place(Vector2 at,float scale){
+            var bounds=Map.rect.size*(scale-1);
+            Map.localScale=new Vector3(scale,scale,1);
+            Map.anchoredPosition=new Vector2(Mathf.Clamp(at.x,-bounds.x,0),Mathf.Clamp(at.y,0,bounds.y));
+        }
+        public void OnScroll(PointerEventData e){
+            Vector2 point;
+            if(e.scrollDelta.y==0||!RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                (RectTransform)transform,e.position,e.enterEventCamera,out point))return;
+            float prior=Map.localScale.x;
+            float scale=Mathf.Clamp(prior*(e.scrollDelta.y>0?1.25f:.8f),1,8);
+            Place(point+(Map.anchoredPosition-point)*(scale/prior),scale);
+            e.Use();
+        }
+        public void OnDrag(PointerEventData e){
+            var view=(RectTransform)transform;
+            Vector2 a,b;
+            if(e.button==PointerEventData.InputButton.Left&&Map.localScale.x>1&&
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(view,e.position-e.delta,e.pressEventCamera,out a)&&
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(view,e.position,e.pressEventCamera,out b))
+                Place(Map.anchoredPosition+b-a,Map.localScale.x);
+        }
+    }
+
     // One batched UI mesh per displayed sheet, several for a very large one.
     // Local coordinates are the actual blueprint offsets.
     public sealed class PlanDrawing:MaskableGraphic {
@@ -305,7 +334,14 @@ namespace FactoryCompass {
         // Returns what draws the icons of one part of the map. A very large
         // sheet is only filled in close up, and only where the player looks.
         Func<Rect,RectTransform> PaintPlan(Transform host,BlueprintData bp,float x,float y,float w,float h,bool small){
-            var map=Box(host,"Blueprint",x,y,w,h);
+            RectTransform map;
+            if(!small&&(page==Page.Calc||page==Page.Goals)){
+                var viewport=Box(host,"Preview",x,y,w,h);
+                Fill(viewport,Color.clear,true);
+                viewport.gameObject.AddComponent<RectMask2D>();
+                map=Box(viewport,"Blueprint",0,0,w,h);
+                viewport.gameObject.AddComponent<PreviewZoom>().Map=map;
+            }else map=Box(host,"Blueprint",x,y,w,h);
             var drawing=map.gameObject.AddComponent<PlanDrawing>();
             drawing.Configure(bp,w,h,small,SpotFor(bp));
             if(!small&&drawing.Site!=null)LatitudeMarks(map,drawing,w,h);

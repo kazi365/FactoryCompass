@@ -5,17 +5,25 @@
 
 ## 下载和安装
 
-[国内下载页](https://42.193.243.223/factorycompass/) · [GitHub Release 及校验值](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.7) · [实机记录](docs/UiRefresh.md#047-发布前实测) · [提交问题](https://github.com/kazi365/FactoryCompass/issues)
+[国内下载页](https://42.193.243.223/factorycompass/) · [GitHub Release 及校验值](https://github.com/kazi365/FactoryCompass/releases/tag/v0.4.8) · [实机记录](docs/UiRefresh.md#048-发布前实测) · [提交问题](https://github.com/kazi365/FactoryCompass/issues)
 
 适用 Windows x64、BepInEx 5、原版配方。游戏实测版本为 0.10.35.29659。**只选一个包，先退出游戏再安装。**
 
 | 你的情况 | 选择 | 安装方法 |
 | --- | --- | --- |
-| 第一次装模组 | [一体包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.7_AllInOne_BepInEx.zip) | 含 BepInEx 5.4.23.5。把压缩包内容放到 `DSPGAME.exe` 所在目录。已有加载器请用单插件包。 |
-| 手动装过 BepInEx 5 | [单插件包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.7_PluginOnly.zip) | 将包内 `BepInEx` 文件夹合并到游戏根目录。不要多套一层同名目录。 |
-| 使用 r2modman | [管理器包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.7_Thunderstore.zip) | 在游戏配置中本地导入 ZIP，安装依赖，用 Mod 模式启动。不要同时启用手动版。 |
+| 第一次装模组 | [一体包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.8_AllInOne_BepInEx.zip) | 含 BepInEx 5.4.23.5。把压缩包内容放到 `DSPGAME.exe` 所在目录。已有加载器请用单插件包。 |
+| 手动装过 BepInEx 5 | [单插件包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.8_PluginOnly.zip) | 将包内 `BepInEx` 文件夹合并到游戏根目录。不要多套一层同名目录。 |
+| 使用 r2modman | [管理器包](https://42.193.243.223/factorycompass/FactoryCompass_0.4.8_Thunderstore.zip) | 在游戏配置中本地导入 ZIP，安装依赖，用 Mod 模式启动。不要同时启用手动版。 |
 
 **第一次使用**　按 `F8` → 生产规划 → 添加物品 → 设每分钟产量。查看「物流与布局」，确认原料来源和副产物出口，再点「建造」。左侧小窗可查看施工进度、缺件、供电和产量。
+
+## 0.4.8 · 建筑超市与图纸复用
+
+- **从空箱开始备货。** 建筑超市优先从原料做起，原料图放不下时会说明哪些零件需要外接。看「进料明细」接齐原料，给余氢留出储存空间。储液罐满后要把氢接走。
+- **重开规划时沿用原图。** 同一局游戏里，目标、供料、科技和纬度带等条件不变时，助手会复用最近的图纸，按当前背包显示缺件。想重新选设备，在产线点「更多 → 按现在的背包重算」，在超市点「刷新」。已开工的图会保留，改设备时另画一张。
+- **滚轮与快捷键。** 列表可以滚动，图纸预览可以缩放。打开游戏面板会收起助手，输入框里的按键留给输入框。
+
+「每样都有货」指每种建筑至少一件入箱，「预计备齐」指所有货架达到箱上限。两项都是估算。物流站、轨道采集器等建筑还会供给下一道工序，部分货架可能比预计晚很多。请以实际入箱为准。原有方案与清单格式不变。
 
 ## 0.4.7 · 半成品留在产线上，多张图一次开工
 

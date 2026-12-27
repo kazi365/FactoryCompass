@@ -51,6 +51,8 @@ namespace FactoryCompass
             public double Qty, Room, Rate, Sent, Flow;
             public int Start;
             public bool Source, Sends;
+            public double[] Arrivals;
+            public double Taken;
             public int Id;
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
             public double Move(Buffer destination, double limit)
@@ -64,6 +66,7 @@ namespace FactoryCompass
                 double moved=supply<allowed?supply:allowed;
                 Qty -= moved;
                 Sent += moved;
+                if (Arrivals != null) Taken += moved;
                 destination.Qty += moved;
                 return moved;
             }
@@ -74,7 +77,7 @@ namespace FactoryCompass
             public Buffer From, To;
             public double Speed, Share, Flow;
             public int Index = -1;
-            public int Rank, Wait;
+            public int Rank, Wait, Transit;
             public bool Half, Drain;
             public FeedLink OtherOutput;
         }
@@ -86,6 +89,8 @@ namespace FactoryCompass
             public Buffer Output, Side;
             public double Yield, SideYield;
             public double Cycles, Made;
+            public bool WholeBatches;
+            public double Progress;
             public int Index;
             public double[] InputLoss;
             public Plant Total;
@@ -157,12 +162,13 @@ namespace FactoryCompass
         {
             var needs = plant.Item.Recipe.Qty;
             var inputs = plant.Input;
-            double possible = plant.Cycles;
+            double possible = plant.Cycles + plant.Progress;
             missing = -1;
             stop = 0;
             for (int j = 0; j < inputs.Length; j++)
             {
                 double inputCycles = inputs[j].Qty / needs[j];
+                if (plant.WholeBatches) inputCycles = Math.Floor(inputCycles + 1e-8);
                 if (inputCycles + 1e-8 < possible)
                 {
                     possible = inputCycles;
@@ -180,12 +186,21 @@ namespace FactoryCompass
                 room = Math.Min(room, spare);
             }
 
+            if (plant.WholeBatches) room = Math.Floor(room + 1e-8);
             if (room + 1e-8 < possible)
             {
                 possible = Math.Max(0, room);
                 stop = sideFull ? SideFull : MainFull;
             }
 
+            // A shelf maker cannot pass a fraction of a station to the next
+            // recipe. Keep partial work on the machine until a batch finishes.
+            if (plant.WholeBatches)
+            {
+                double complete = Math.Floor(possible + 1e-8);
+                plant.Progress = Math.Max(0, possible - complete);
+                possible = complete;
+            }
             for (int j = 0; j < inputs.Length; j++){
                 var bin=inputs[j];
                 double left=bin.Qty-possible*needs[j];
@@ -261,7 +276,7 @@ namespace FactoryCompass
 
         public FlowResult Forecast(SupplyChain plan, Stock inventory, Func<bool> cancel = null, bool inspect = false, int duration = 0, bool rejectBlocked = false)
         {
-            return SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null);
+            return SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null, coldStart: TimeWholeBatches);
         }
 
         // Reuse the same finite inlet in planning, the inspector and after
@@ -391,12 +406,15 @@ namespace FactoryCompass
             return shipped;
         }
 
+        // Replay uses the same timing model that accepted this layout.
+        internal bool TimeWholeBatches;
+
         FlowResult SimulateFlow(SupplyChain plan, Stock inventory, Func<bool> cancel, bool inspect,
             int duration, bool rejectBlocked, IDictionary<int, double> supplyPerMinute, bool limitExports = false, int sampleSeconds = 0,
             IDictionary<int,double> headRates = null, bool passOnly = false, DeliveryReplay replay = null, bool omitLoads = false,
-            int firstDeadline = 0)
+            int firstDeadline = 0, bool coldStart = false)
         {
-            if(Modular&&Trial!=null)return Trial;
+            if(!coldStart&&Modular&&Trial!=null)return Trial;
             if(IsFractionator)return ForecastFraction(inventory,cancel);
             if(refining!=null)plan=refining;
             var result = new FlowResult();
@@ -488,6 +506,8 @@ namespace FactoryCompass
                     bool supplied = false;
                     int discharge = 0, spill = 0, layers = 4;
                     double secondsToTap=0;
+                    double entrySum=0;
+                    int entries=0;
                     for (var piece = cell; piece != null && Stock.IsBelt(piece.itemId) && !lines.ContainsKey(piece.index); piece = piece.outputObj)
                     {
                         if ((Single || refill) && (piece.outputObj == null || Layout.Tower(piece.outputObj.itemId)))
@@ -501,7 +521,16 @@ namespace FactoryCompass
                         // Capacity and arrival follow the length of the run,
                         // not the number of foundations. Two 1.5-cell edges
                         // carry the same nine slots as three ordinary edges.
-                        if (Single || refill)
+                        if(coldStart){
+                            // With several producers on one run, travel starts
+                            // at their drop points, not the head of the belt.
+                            foreach(var injector in injections[piece.index]){
+                                entries++;
+                                entrySum+=secondsToTap;
+                            }
+                            double distanceTime=secondsToTap-(entries>0?entrySum/entries:0);
+                            arrival[piece.index]=(int)Math.Round(distanceTime);
+                        }else if (Single || refill)
                             arrival[piece.index] = (int)Math.Ceiling(secondsToTap - 1e-8);
                         var next = piece.outputObj;
                         double distance = 1;
@@ -785,6 +814,7 @@ namespace FactoryCompass
                     {
                         Index = piece.index,
                         Item = stage,
+                        WholeBatches = coldStart,
                         InputLoss = supplyPerMinute==null || passOnly ? null : new double[recipe.In.Length],
                         Yield = recipe.Amount(stage.Id) * stage.Gain,
                         Cycles = 60 * speed * stage.Speed / recipe.Ticks,
@@ -846,8 +876,16 @@ namespace FactoryCompass
                     }
 
                     int wait=position/6;
-                    if ((Single || refill) && arrival.TryGetValue(arm.inputObj.index, out wait)) wait++;
-                    links.Add(new FeedLink { Index = arm.index, From = fromBuffer, To = toBuffer, Speed = ArmTransport.Rate(inventory, arm) / 60, Rank = 1 + position, Wait = wait });
+                    int transit=0;
+                    if ((Single || refill) && arrival.TryGetValue(arm.inputObj.index, out wait)){
+                        if(coldStart && wait>0){
+                            transit=wait;
+                            if(fromBuffer.Arrivals==null||fromBuffer.Arrivals.Length<=wait)
+                                fromBuffer.Arrivals=new double[wait+1];
+                        }
+                        else wait++;
+                    }
+                    links.Add(new FeedLink { Index = arm.index, From = fromBuffer, To = toBuffer, Speed = ArmTransport.Rate(inventory, arm) / 60, Rank = 1 + position, Wait = wait, Transit = transit });
                 }
 
                 if (inspect)
@@ -921,6 +959,14 @@ namespace FactoryCompass
             }
             int measureFrom = result.Seconds - window, mainStops = 0;
             var cells = buffers.ToArray();
+            // A common reservoir does not identify which upstream pickup took
+            // which item. Do not charge a downstream delay to a different tap.
+            if(coldStart)foreach(var track in ordered.Where(x=>x.From.Arrivals!=null).GroupBy(x=>x.From)){
+                if(track.Count()==1)continue;
+                track.Key.Arrivals=null;
+                foreach(var link in track)link.Transit=0;
+            }
+            var travelling = cells.Where(b=>b.Arrivals!=null).ToArray();
             var units = plants.ToArray();
             // Sent is only read on withdrawal. Source.Sent is also observed
             // by the timed delivery replay before the next reset.
@@ -998,6 +1044,15 @@ namespace FactoryCompass
                     if (second >= link.Wait)
                     {
                         double rate = link.Drain ? link.From.Rate : link.Speed;
+                        // A pickup can only take units that had time to reach
+                        // it. Subtract what upstream sorters already took.
+                        if (link.Transit > 0)
+                        {
+                            var history = link.From.Arrivals;
+                            double free = history[(second - link.Transit) % history.Length] - link.From.Taken;
+                            if (free <= 0) continue;
+                            rate = Math.Min(rate, free);
+                        }
                         if (link.Half)
                             rate = Math.Min(rate, Math.Min(link.From.Qty, link.From.Rate - link.From.Sent) * .5);
                         if(link.OtherOutput!=null){
@@ -1014,6 +1069,8 @@ namespace FactoryCompass
                         }
                     }
 
+                foreach(var belt in travelling)
+                    belt.Arrivals[second % belt.Arrivals.Length]=belt.Taken+belt.Qty;
                 if(probe && fixedInputs)
                     for(int i=0;i<cells.Length;i++)afterLinks[i]=cells[i].Qty;
                 if (courier != null) courier.Tick(second);

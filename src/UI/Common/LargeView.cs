@@ -5,6 +5,15 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 namespace FactoryCompass {
+    public sealed class BlueprintScroll : ScrollRect {
+        internal Action<int> Zoom;
+        public override void OnScroll(PointerEventData e){
+            if(Zoom==null||e.scrollDelta.y==0){base.OnScroll(e);return;}
+            Zoom(e.scrollDelta.y>0?1:-1);
+            e.Use();
+        }
+    }
+
     public sealed class MapPick:MonoBehaviour,IPointerClickHandler {
         internal PlanDrawing Drawing;
         internal Action<int> Click;
@@ -213,7 +222,13 @@ namespace FactoryCompass {
             float h=Mathf.Max(height,(bp.dragBoxSize_y+3.5f)*size+5);
             var sheet=Box(viewport,"Pan",-(w-1076)*Mathf.Clamp01(lineUi.SavedPan.x),-(h-height)*(1-Mathf.Clamp01(lineUi.SavedPan.y)),w,h);
             var icons=PaintPlan(sheet,bp,0,0,w,h,false);
-            var pan=lineUi.EditorPan=viewport.gameObject.AddComponent<ScrollRect>();
+            var pan=viewport.gameObject.AddComponent<BlueprintScroll>();
+            lineUi.EditorPan=pan;
+            pan.Zoom=delta=>{
+                int next=Mathf.Clamp(lineUi.ZoomIndex+delta,0,3);
+                if(next==lineUi.ZoomIndex)return;
+                lineUi.ZoomIndex=next;RefreshEditor();
+            };
             pan.viewport=viewport;pan.content=sheet;pan.inertia=false;pan.movementType=ScrollRect.MovementType.Clamped;
             pan.horizontal=w>1076;pan.vertical=h>height;
             // Icons and the lit material cover the part on screen and a little

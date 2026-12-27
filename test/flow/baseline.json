@@ -1,5 +1,5 @@
 {
- "version": "4e4b515 加上未提交的改动",
+ "version": "1fcdd7e 加上未提交的改动",
  "orders": {
   "white-60": {
    "ok": true,
@@ -610,7 +610,7 @@
    "mw": 297,
    "sheets": 1.0,
    "cells": 9500.0,
-   "parts": 3804.0,
+   "parts": 3806.0,
    "stand": {
     "good": 40,
     "rows": 62
@@ -772,13 +772,13 @@
    "goal": 120,
    "reach": 4,
    "towers": 4,
-   "mw": 499,
+   "mw": 496.8,
    "sheets": 1.0,
-   "cells": 11792.0,
-   "parts": 4811.0,
+   "cells": 11970.0,
+   "parts": 4657.0,
    "stand": {
-    "good": 47,
-    "rows": 74
+    "good": 72,
+    "rows": 72
    }
   },
   "white-120-start": {
@@ -828,16 +828,16 @@
   },
   "rocket-180-closed": {
    "ok": true,
-   "steady": 116,
+   "steady": 114.9,
    "goal": 90,
    "reach": 6,
    "towers": 10,
-   "mw": 2480.8,
+   "mw": 2500.5,
    "sheets": 1.0,
-   "cells": 89488.0,
-   "parts": 37375.0,
+   "cells": 86870.0,
+   "parts": 35226.0,
    "stand": {
-    "good": 27,
+    "good": 28,
     "rows": 43
    }
   },

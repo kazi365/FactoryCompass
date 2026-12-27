@@ -355,7 +355,9 @@ namespace FactoryCompass {
         // the last thing in the way, so it opens the list of what is missing.
         void BuildStatus(ChainSheets q,int x,int y,int width,int times=1){
             var bill=times<2?q.Layouts.Bill:q.Layouts.Bill.ToDictionary(p=>p.Key,p=>p.Value*times);
-            int missing=!World.Playing?0:times<2?q.Missing:bill.Sum(p=>Math.Max(0,p.Value-World.Have(p.Key)));
+            // The first candidate can have been designed with a virtual stock.
+            // Show the same live inventory as the shortage breakdown.
+            int missing=!World.Playing?0:bill.Sum(p=>Math.Max(0,p.Value-World.Have(p.Key)));
             bool lacking=World.Playing&&missing>0;
             string text=!World.Playing?"进入存档后可以建造":lacking?(times<2?"背包还缺 ":times+" 张还缺 ")+missing+" 件":"建造用料已备齐";
             Label(body,text,x,y,Math.Min(width,150),24,14,lacking?Gold:World.Playing?Teal:Ice);

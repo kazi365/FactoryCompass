@@ -48,6 +48,10 @@ public static partial class ChainTests {
             new HashSet<int>(Setting("FC_OUT").Split(new[]{'+'},StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)),new HashSet<int>(),new Dictionary<int,LocalFeed>(),()=>false);
         string took=Took(clock);
         var q=plan.Layout;var page=q.Layouts.Pages.Single();var flow=q.Trial??q.Forecast(plan.Chain,plan.Stock);
+        // A timed-out prediction otherwise looks like a very generous
+        // deadline, so even a shop the panel marks incomplete would pass.
+        if(flow.Fulfilment<.999999||ids.Any(id=>!flow.First.ContainsKey(id)))
+            throw new InvalidOperationException("预计无法备齐所有货架");
         Directory.CreateDirectory(folder);
         string path=Path.Combine(folder,name+"-01.txt"),text=page.ToBase64String();
         File.WriteAllText(path,text);SaveRows(path,text,s.Zone??Latitude.Zones(Latitude.Stock)[0]);

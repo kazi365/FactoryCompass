@@ -31,6 +31,17 @@ namespace FactoryCompass {
         const string Unfilled="补不满 ";
         static ChainSheets ClosedShop(Planner data,Stock source,Func<int,int> family,Dictionary<int,int> orders,
                 ISet<int> outside,double minutes,bool belts,Func<bool> stop,Action<string> trace,out SupplyChain chain,out string why){
+            var set=ChooseSections(data,source,family,orders,outside,minutes,belts,stop,trace,out chain,out why,false);
+            if(set==null||set.Trial.Fulfilment<.999999)return set;
+            // Fractional parts can hide a stalled branch. Pay for a full
+            // comparison of the other routes only when the winner runs short.
+            set.TimeWholeBatches=true;
+            set.Trial=set.Forecast(chain,source,stop,false,6*3600);
+            if(set.Trial.Fulfilment>=.999999&&!set.Trial.HasFatalStop)return set;
+            return ChooseSections(data,source,family,orders,outside,minutes,belts,stop,trace,out chain,out why,true);
+        }
+        static ChainSheets ChooseSections(Planner data,Stock source,Func<int,int> family,Dictionary<int,int> orders,
+                ISet<int> outside,double minutes,bool belts,Func<bool> stop,Action<string> trace,out SupplyChain chain,out string why,bool timeBatches){
             chain=null;why="";
             var bought=new HashSet<int>(outside){GameIds.Hydrogen,GameIds.Deuterium,GameIds.Photon};
             bought.ExceptWith(orders.Keys);
@@ -135,7 +146,11 @@ namespace FactoryCompass {
                         var laid=new List<ChainSheets>();
                         JoinSections(chains[i],lines,some[i].Count,chains[i].SizeStationModules(null,1.1),FewSpans,new Dictionary<string,Rows>(),stop??(()=>false),out issue,some[i].Pages,laid);
                         issues[i]=issue;
-                        foreach(var x in laid){if(pile)Upgrade(x,source);FinishShop(x,chains[i],source,outside,some[i].Pages,stop);}
+                        foreach(var x in laid){
+                            if(pile)Upgrade(x,source);
+                            x.TimeWholeBatches=timeBatches;
+                            FinishShop(x,chains[i],source,outside,some[i].Pages,stop);
+                        }
                         return laid.OrderByDescending(x=>x.Trial.Fulfilment).ThenBy(ShopCost).FirstOrDefault();
                     });
                     for(int i=0;i<some.Length;i++){

@@ -178,7 +178,9 @@ namespace FactoryCompass {
             if(page!=Page.Calc||AtWorkspace&&Target==null)return;
             if(waitLine!=null)waitLine.text=WaitText();
             var check=deliveryPreview;
-            if(check!=null&&check.Ready&&!check.Canceled&&!check.Reported){
+            // Redrawing the preview dismisses an open menu. Publish the
+            // background measurement after the player has made a choice.
+            if(check!=null&&check.Ready&&!check.Canceled&&!check.Reported&&flyout==null){
                 check.Reported=true;
                 if(check.Error!=null)Logger.LogWarning("Planned feed check: "+check.Error);
                 if(!CheckingSupply()&&lineUi.Tab==PlanTab.Preview)Dirty();

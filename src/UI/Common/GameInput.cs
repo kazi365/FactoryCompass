@@ -49,6 +49,14 @@ namespace FactoryCompass {
             if(ui.buildMenu!=null&&ui.buildMenu.currentCategory>0)open|=1<<windows.Length;
             return open;
         }
+        static bool CanOpenAssistant(){
+            if(!World.Playing||!VFInput.inFullscreenGUI)return true;
+            var ui=UIRoot.instance!=null?UIRoot.instance.uiGame:null;
+            // Planning is safe over either camera. PasteBlock still requires
+            // returning to the planet before a placement can start.
+            return ui!=null&&(ui.escMenu==null||!ui.escMenu.active)&&
+                (ui.starmap!=null&&ui.starmap.active||ui.dysonEditor!=null&&ui.dysonEditor.active);
+        }
         static bool WindowKey(){
             return !VFInput.inputing&&(VFInput._openInventoryPanel||VFInput._openMechaPanel||VFInput._openReplicatorPanel||
                 VFInput._openProductionPanel||VFInput._openControlPanel||VFInput._openBlueprintLibrary||VFInput._openTechTree||
