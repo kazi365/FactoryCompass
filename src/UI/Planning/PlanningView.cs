@@ -371,19 +371,22 @@ namespace FactoryCompass {
             if(lacking.Length==0){Alert("背包里已经够了，可以直接建造。");return;}
             CloseFlyout();ClearHint();
             int shown=Math.Min(lacking.Length,9);
-            float w=340,h=86+34*shown;
+            float w=400,h=86+34*shown;
             flyout=Box(window,"Missing",0,0,window.rect.width,window.rect.height);
             Fill(flyout,C(0,0),true);ActionOn(flyout,()=>CloseFlyout());
             var layer=Box(flyout,"List",0,0,w,h);
             PlaceNear(anchor,layer,false);
             var card=FloatCard(layer,w,h);
             Title(card,"还缺 "+lacking.Length+" 种设备",16,8,180,30,14);
-            Right(card,"背包 / 需要",190,8,134,30,12,Mute);
+            Right(card,"超市存货",w-226,8,86,30,12,Mute);
+            Right(card,"背包 / 需要",w-134,8,114,30,12,Mute);
             Rows(card,"missing",10,42,(int)w-20,34*shown,lacking.Length,34,(host,i)=>{
                 int id=lacking[i].Key,need=lacking[i].Value;
                 float width=host.sizeDelta.x;
                 var line=Round(host,0,0,width,31,C(0x203650,.5f),5);
-                Icon(line,id,7,4,23);Label(line,World.Name(id),37,0,width-150,31,13,Ice);
+                Icon(line,id,7,4,23);Label(line,World.Name(id),37,0,width-234,31,13,Ice);
+                long kept=ShopStock(id,LocalId);
+                if(kept>0)Right(line,kept.ToString("N0"),width-196,0,76,31,13,Teal,true);
                 Right(line,World.Have(id)+" / "+need,width-112,0,102,31,13,Gold,true);
                 ActionOn(line,delegate{CloseFlyout();FindItem(id);});
             });

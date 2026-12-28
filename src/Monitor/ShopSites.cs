@@ -11,6 +11,9 @@ namespace FactoryCompass {
         internal int Entity,Proto,Recipe,Shelf;
         internal Vector3 Position;
         internal ShopSite Site;
+        // What the machines beside a box put into it, null when nobody looked.
+        // Never saved.
+        internal int[] Holds;
         internal bool Ready(PlanetFactory f){
             return f!=null&&f.planet!=null&&(Site==null||Site.Planet==f.planet.id)&&
                 (Entity<0?f.prebuildPool!=null&&f.prebuildCursor>0:f.entityPool!=null&&f.entityCursor>0);

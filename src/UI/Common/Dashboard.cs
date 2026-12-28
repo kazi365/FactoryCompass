@@ -15,12 +15,14 @@ namespace FactoryCompass {
             string list=string.Join(",",new[]{id}.Concat(RecentProducts()).Distinct().Take(6).Select(i=>i.ToString()).ToArray());
             if(list!=recentItems.Value)recentItems.Value=list;
         }
+        // Three wide cards above four narrower ones.
         void DashboardCard(int k,string name,string subtext,int id,Color accent,Action run){
-            var block=Round(body,24+288*(k%3),126+78*(k/3),280,70,k==0?Selected:Panel,9);
+            int w=k<3?280:208;
+            var block=Round(body,k<3?24+288*k:24+216*(k-3),k<3?126:204,w,70,k==0?Selected:Panel,9);
             ActionOn(block,run);
             MapIcon(Round(block,12,13,44,44,Color.Lerp(Ink,accent,.16f),8),id,7,7,30);
-            Title(block,name,70,11,176,26,18);
-            Label(block,subtext,70,36,204,23,12,k==0?Ice:Mute);
+            Title(block,name,70,11,w-76,26,18);
+            Label(block,subtext,70,36,w-74,23,12,k==0?Ice:Mute);
         }
         // A titled strip of product shortcuts, six to a row.
         void QuickRow(string title,int[] items,int y,int rows){
@@ -69,9 +71,10 @@ namespace FactoryCompass {
             DashboardCard(0,"生产规划","算好用料，直接生成蓝图",Target==null?lineUi.Product:Target.Item,Teal,OpenProduction);
             DashboardCard(1,"工厂诊断","找出停机和缺料的原因",GameIds.Dispenser,Gold,OpenFactoryMonitor);
             DashboardCard(2,"查找物品","哪里有货，哪里在生产",GameIds.SmallStorage,Blue,()=>OpenLocator(""));
-            DashboardCard(3,"本地蓝图库",catalog.All.Count==0?"保存和管理你的蓝图":"共 "+catalog.All.Count+" 张蓝图",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});
-            DashboardCard(4,"发电阵列","按目标功率生成供电蓝图",GameIds.TeslaTower,Gold,()=>OpenPower(200));
-            DashboardCard(5,"黑雾回收","收集并分拣战场掉落物",GameIds.DarkFogMatrix,C(0xb5abff),()=>Go(Page.Salvage));
+            DashboardCard(3,"我的超市",ShopOverview(),GameIds.AssemblerI,Teal,()=>LocateShelves(new int[0]));
+            DashboardCard(4,"本地蓝图库",catalog.All.Count==0?"保存和管理蓝图":"共 "+catalog.All.Count+" 张蓝图",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});
+            DashboardCard(5,"发电阵列","按功率出供电蓝图",GameIds.TeslaTower,Gold,()=>OpenPower(200));
+            DashboardCard(6,"黑雾回收","收集并分拣战场掉落物",GameIds.DarkFogMatrix,C(0xb5abff),()=>Go(Page.Salvage));
 
             var recent=RecentProducts().Distinct().Take(6).ToArray();
             string caption=recent.Length>0?"最近使用":"开局常用";

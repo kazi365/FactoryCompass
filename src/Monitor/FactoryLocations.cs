@@ -8,7 +8,7 @@ namespace FactoryCompass {
     // Store numeric snapshots only. A search result must never keep a save alive.
     internal sealed class FactoryPlace {
         internal int Planet,Entity,Proto,Item,Amount,Recipe;
-        internal bool Shop,Placed,Running,Counter,AllowEmpty;
+        internal bool Shop,Placed,Running,Counter,AllowEmpty,Fed;
         internal long Output,Tick;
         internal double Rate,Seconds;
         internal int Component;
@@ -188,7 +188,7 @@ namespace FactoryCompass {
             if(e.storageId==i&&fs!=null&&fs.storagePool!=null&&i<Math.Min(fs.storageCursor,fs.storagePool.Length)){
                 var b=fs.storagePool[i];
                 return b!=null&&b.id==i&&b.entityId==id&&target.Kind==PlaceKind.Box&&
-                    (target.AllowEmpty?ShopCard.ShelfItem(b,item)==item:StockIn(b,item)>0);
+                    (target.Fed?ShopFinder.Takes(b,item):target.AllowEmpty?ShopCard.ShelfItem(b,item)==item:StockIn(b,item)>0);
             }
             if(e.tankId==i&&fs!=null&&fs.tankPool!=null&&i<Math.Min(fs.tankCursor,fs.tankPool.Length)){
                 var b=fs.tankPool[i];

@@ -25,7 +25,8 @@ namespace FactoryCompass {
         public static readonly FixtureRecipes recipes=new FixtureRecipes();
         public static readonly FixtureItem items=new FixtureItem();
         internal sealed class FixtureItem {
-            public FixtureItem Select(int id){return this;}
+            public FixtureItem Select(int id){return new FixtureItem{CanBuild=id>2000&&id<3000||id==1131};}
+            public bool CanBuild;
             public FixtureItem prefabDesc {get{return this;}}
             public bool isStorage=true,isStation=false,isTank=false,isFractionator=false;
         }
@@ -34,6 +35,8 @@ namespace FactoryCompass {
                 var r=(RecipeProto)FormatterServices.GetUninitializedObject(typeof(RecipeProto));
                 r.Items=new[]{GameIds.IronIngot};r.ItemCounts=new[]{1};
                 r.Results=new[]{GameIds.Gear,GameIds.Hydrogen};r.ResultCounts=new[]{1,2};
+                // Above the recipes of the game: the number is the product.
+                if(id>1000){r.Results=new[]{id};r.ResultCounts=new[]{1};}
                 return r;
             }
         }
@@ -561,7 +564,7 @@ namespace FactoryCompass {
         }
         public static void Run(){
             checks=0;Power();Shortage();Logistics();ScanAndLine();
-            Priority();News();Surplus();Flights();Locations();Clustering();Impact();MarkerPlacement();
+            Priority();News();Surplus();Flights();Locations();Shops();Clustering();Impact();MarkerPlacement();
             Console.WriteLine("Diagnostic closed loop OK, {0} assertions",checks);
         }
     }

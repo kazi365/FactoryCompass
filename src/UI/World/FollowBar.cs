@@ -215,7 +215,12 @@ namespace FactoryCompass {
                 if(step.Kind!=SiteStepKind.Build||!list)continue;
                 BarLabel(card,"缺件",36,y-2,54,26,14,Gold,false);
                 int shown=missing.Count<=2*FollowCells?missing.Count:2*FollowCells-1;
-                for(int i=0;i<shown;i++)FollowItem(card,missing[i],90+i%FollowCells*60,y-2+i/FollowCells*26);
+                for(int i=0;i<shown;i++){
+                    var part=missing[i];float left=90+i%FollowCells*60,top=y-2+i/FollowCells*26;
+                    // Takes the player to a box that has it.
+                    FollowButton(card,"",left-3,top+1,58,C(0x203650,.45f),Ice,()=>FetchPart(part.Key,part.Value),13);
+                    FollowItem(card,part,left,top);
+                }
                 if(shown<missing.Count)BarLabel(card,"共 "+missing.Count+" 种",90+(FollowCells-1)*60,y+24,60,26,13,Mute,false);
                 y+=rows*26;
             }

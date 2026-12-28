@@ -77,7 +77,7 @@ foreach ($required in 'ShopShelves();','ShopPreview();','ShopRoute();','添加�
 }
 if ($text.Contains('看一体图  →')) { $issues.Add('Shop preview requires an extra step') }
 foreach ($entry in 'DashboardCard(0,"生产规划"','DashboardCard(1,"工厂诊断"','DashboardCard(2,"查找物品"',
-        'ProductionControls(theoretical)','ProductionControls(null)','workspace.Accepts(ready.Ticket)','workspace.Accepts(pendingTicket)','ScanBudget.Step(ref samplingSupply,deadline)','"定位超市"','"自己选位置"','BuildTick();','BarTick();','if(TryBeginJob())BuildJob();','"返回重点"','"查看全部  ›"',
+        'ProductionControls(theoretical)','ProductionControls(null)','workspace.Accepts(ready.Ticket)','workspace.Accepts(pendingTicket)','ScanBudget.Step(ref samplingSupply,deadline)','"我的超市"','"自己选位置"','BuildTick();','BarTick();','if(TryBeginJob())BuildJob();','"返回重点"','"查看全部  ›"',
         'Go(Page.Locate)','FactoryLocations.Current(site)','LocationTick();','PlanetFactory.onFactoryBuildEntity-=SiteComplete;') {
     if (!$text.Contains($entry)) { $issues.Add("Missing workspace or location action $entry") }
 }
@@ -95,7 +95,7 @@ foreach ($entry in 'ReadScan(false)','ScanBudget.Quiet(deadline)','void Resample
 if ($text.Contains('diagnosticsUi.Scan=null')) { $issues.Add('The findings are dropped with the page') }
 # Guard the redraw path, including the globe. Selection and sampling own
 # the cached arrays. Neither scrolling nor changing a marker re-reads pools.
-$views = 'PriorityView','LocationView','LocationRows','ShopLocationView','Globe','GalaxyPage'
+$views = 'PriorityView','LocationView','LocationRows','ShopLocationView','ShopRowsView','ShopNotice','Globe','GalaxyPage'
 $seen = @()
 foreach ($file in $files | Where-Object { $_.BaseName -in 'DiagnosticSummary','LocationView','ShopLocationView','SiteGlobe','PlanetReport' }) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName))
@@ -104,7 +104,7 @@ foreach ($file in $files | Where-Object { $_.BaseName -in 'DiagnosticSummary','L
         $name = $method.Identifier.ValueText
         if ($name -notin $views) { continue }
         $seen += $name
-        if ($method.ToString() -match 'DiagnosticPriority\.Rank|FactoryLocations\.(Read|Scan)|\.\w+Pool\b|\.ReadContext\(|\.Sample\(') {
+        if ($method.ToString() -match 'DiagnosticPriority\.Rank|FactoryLocations\.(Read|Scan)|ShopFinder\.|ReadShops\(|\.\w+Pool\b|\.ReadContext\(|\.Sample\(') {
             $issues.Add("Pool scan or new ranking during $name redraw")
         }
         if ($name -eq 'PriorityView' -and [regex]::Matches($method.ToString(),'查看全部').Count -ne 1) {
@@ -118,7 +118,7 @@ foreach ($entry in 'else if(page==Page.Structure)StructurePage();','"看结构�
         '也跟着停工，先补','出料口堵住了','估计少产','issue.Affected','ScanBudget.Deadline()',
         'ScanBudget.Step(ref locating,deadline)','ScanBudget.Step(ref worldRead,deadline)',
         'ScanBudget.Step(ref diagnosticSample,deadline)','ScanBudget.Step(ref inventoryRead,deadline)',
-        'ScanBudget.Step(ref reading,deadline)','ScanBudget.Step(ref shopRead,deadline)',
+        'ScanBudget.Step(ref reading,deadline)','ScanBudget.Step(ref shopRead,deadline)','ScanBudget.Step(ref indexing,waiting?deadline:ScanBudget.Quiet(deadline))','ScanBudget.Step(ref fetching,deadline)','ShopIndexTick(deadline)','shopList=new ShopEntry[0];shopRow=0;','ShopNotice(details','FetchPart(part.Key,part.Value)',
         'WatchPlacement(pendingShelves)','WatchSavedShop(e)','page==Page.Locate&&!locatingShops',
         'PlanSpec.Parse(job.Spec).Orders.Keys.ToArray():shelves','WatchPlacement(run.Shelves)','distance/GalaxyData.LY') {
     if (!$text.Contains($entry)) { $issues.Add("Missing location or diagnosis behavior $entry") }

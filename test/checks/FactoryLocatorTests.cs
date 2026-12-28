@@ -285,10 +285,37 @@ namespace FactoryCompass {
             check(shops.Count==0&&!FactoryLocations.Current(card.Center),"changed prototype invalidates last member and navigation");
             AfterGameSave("A",true);check(ShopArchive.Load(testPath).Count==0,"successful manual save replaces the pruned snapshot");
             StopWatchingBuild();
+            RebuildAfterAttack(f,check);
             File.WriteAllBytes(testPath,new byte[]{0,1,2,3});
             bool refused=false;
             try{ShopArchive.Load(testPath);}catch(InvalidDataException){refused=true;}
             check(refused,"invalid site archive refused");
+        }
+    }
+    public sealed partial class Assistant {
+        // PlanetFactory.KillEntityFinally leaves a prebuild in place of what the
+        // Dark Fog destroyed and names it in the event. Drones then rebuild it.
+        void RebuildAfterAttack(PlanetFactory f,Action<bool,string> check){
+            var old=f.entityPool[4];
+            f.prebuildPool[1]=new PrebuildData{id=1,protoId=old.protoId,pos=old.pos,recipeId=7};
+            f.prebuildPool[2]=new PrebuildData{id=2,protoId=f.entityPool[5].protoId,pos=f.entityPool[5].pos,recipeId=7};
+            OpenSiteSession(null);WatchPlacement(pendingShelves);
+            frame++;copy=0;f.NotifyPrebuildChange(1,1);f.NotifyPrebuildChange(2,1);StopWatchingPaste();
+            f.OnBuildEntity(4,1);f.OnBuildEntity(5,2);
+            var site=shops.Values.Single();site.Recalculate();
+            check(site.Count==2,"two machines stand");
+            f.prebuildPool[2]=new PrebuildData{id=2,protoId=old.protoId,pos=old.pos,recipeId=9};
+            f.OnKillObject(2,4);site.Recalculate();
+            check(shops.Count==1&&site.Count==1&&site.Members.ContainsKey(-2)&&!builtSites.ContainsKey(SiteKey(f.planet.id,4)),
+                "what the enemy destroyed waits to be rebuilt");
+            AfterGameSave("A",true);StopWatchingBuild();Reopen(testPath);
+            check(shops.Values.Single().Members.ContainsKey(-2),"also across a save");
+            f.OnBuildEntity(4,2);
+            site=shops.Values.Single();site.Recalculate();
+            check(site.Count==2&&site.Members[4].Recipe==9,"the rebuilt machine is part of the shop again");
+            f.prebuildPool[2].pos.x+=3;f.OnKillObject(2,4);
+            check(shops.Values.Single().Members.Count==1,"a prebuild elsewhere is another building");
+            StopWatchingBuild();
         }
     }
     public static partial class DiagnosticClosedLoopTests {
