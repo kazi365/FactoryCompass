@@ -562,10 +562,32 @@ namespace FactoryCompass {
             // Cross unrelated ground outlets one level above. Both legs
             // climb before the junction and the combined belt descends.
             if(bridge)z+=3*Hop;
-            int over=Math.Max(1,(int)Math.Round(width/Hop));
+            // The first transverse run may cross a building even when
+            // both approaches are clear. Keep the nearest clear junction.
+            for(int extra=0;extra<=8;extra++)
+                if(JoinAt(plan,frame,trunk,arm,bridge,a,b,z+extra*Hop,0))return true;
+            // On adjacent lanes the shorter stem can step in before it
+            // meets a wall. Leave space for the final turn into the trunk.
+            if(!bridge&&width>=4*Hop&&a.y-b.y>=3*Hop){
+                int across=(int)Math.Round(width/Hop);
+                for(int step=2;step<=Math.Min(5,across-2);step++)
+                    if(JoinAt(plan,frame,trunk,arm,false,a,b,z,step))return true;
+            }
+            return false;
+        }
+        bool JoinAt(MinePlan plan,MineSpot frame,MineLane trunk,MineLane arm,bool bridge,Vector2 a,Vector2 b,float z,int turn){
+            int over=Math.Max(1,(int)Math.Round(Math.Abs(a.x-b.x)/Hop));
             var main=Stretch(frame,a,z);
             int join=main.Count-1;
-            var side=Stretch(frame,b,z);
+            var side=new List<MineKnot>();
+            if(turn>0){
+                float bend=b.y+Hop;
+                side.Add(new MineKnot{Spot=Along(frame,b.x,bend,0,1)});
+                for(int i=1;i<=turn;i++)side.Add(new MineKnot{Spot=Along(frame,b.x+(a.x-b.x)*i/over,bend,a.x-b.x,0)});
+                b=new Vector2(b.x+(a.x-b.x)*turn/over,bend);
+                over-=turn;
+            }
+            side.AddRange(Stretch(frame,b,z));
             float lift=bridge?Level:0;
             if(bridge)for(int i=0;i<3;i++){
                 main[join-i].Lift=lift*(3-i)/3;

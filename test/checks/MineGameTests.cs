@@ -344,6 +344,29 @@ public static class MineGameTests {
         }
         new MineSearch(tight,Model(2301),1,EVeinType.Iron,Wish(0,3,1)).Combine(packed);
         Need(packed.Lanes.Count==1&&packed.Lanes[0].Machines==8,$"short merge before a bus left {packed.Lanes.Count} exits");
+        // A generator between the two branches does not obstruct either stem.
+        var island=new MineGround(200,200,new Vector3(0,0,-200));
+        island.Walls.Add(new MineBox{At=new Vector3(0,2,-200.2f),X=Vector3.right,Y=Vector3.up,Z=Vector3.forward,Half=new Vector3(3,2,2)});
+        island.Index();
+        var stems=new MinePlan();
+        foreach(int x in new[]{-6,6}){
+            stems.Lanes.Add(new MineLane{Machines=1,Outlet=stems.Knots.Count,Made=750,Rate=750});
+            stems.Knots.Add(new MineKnot{Spot=MineSpot.Of(new Vector3(x,0,-200),200.2f,0)});
+        }
+        new MineSearch(island,Model(2301),1,EVeinType.Iron,Wish(0,3,1)).Combine(stems);
+        Need(stems.Lanes.Count==1,"take the junction past the generator");
+        // The long exit runs beside a machine. The shorter one can turn
+        // in before reaching that machine, but cannot go straight ahead.
+        var corner=new MineGround(200,200,new Vector3(0,0,-200));
+        corner.Walls.Add(new MineBox{At=new Vector3(9,7,-200.2f),X=Vector3.right,Y=Vector3.up,Z=Vector3.forward,Half=new Vector3(2,2,2)});
+        corner.Index();
+        var elbow=new MinePlan();
+        foreach(var pos in new[]{new Vector3(0,23,-200),new Vector3(8,0,-200)}){
+            elbow.Lanes.Add(new MineLane{Machines=1,Outlet=elbow.Knots.Count,Made=900,Rate=900});
+            elbow.Knots.Add(new MineKnot{Spot=MineSpot.Of(pos,200.2f,0)});
+        }
+        new MineSearch(corner,Model(2301),1,EVeinType.Iron,Wish(0,3,1)).Combine(elbow);
+        Need(elbow.Lanes.Count==1,"turn the short branch in before the obstruction");
         var plan=new MinePlan();
         foreach(int load in new[]{300,180,420,540}){
             var at=new Vector3(plan.Knots.Count*3,0,-200);
