@@ -177,11 +177,11 @@ namespace FactoryCompass {
             }
         }
         void DiagnosisBar(Diagnosis cause,int y,string empty,bool line=false){
-            var bar=Round(body,24,y,856,42,cause==null?C(0x132337,.98f):AmberBg,7);
-            if(cause==null){Label(bar,empty,14,0,828,42,13,Mute);return;}
+            var bar=Round(body,24,y,856+Wider,42,cause==null?C(0x132337,.98f):AmberBg,7);
+            if(cause==null){Label(bar,empty,14,0,828+Wider,42,13,Mute);return;}
             Label(bar,line?"停机原因":"先处理",14,0,64,42,12,Gold,TextAnchor.MiddleLeft,true);
-            Label(bar,DiagnosisText(cause),84,0,550,42,13,Ice);
-            int at=846;
+            Label(bar,DiagnosisText(cause),84,0,550+Wider,42,13,Ice);
+            int at=846+Wider;
             Action<string,Action> act=(caption,go)=>{at-=94;ButtonAt(bar,caption,at,6,88,30,go,0,13);};
             if(cause.Action==Remedy.AddPower)act("规划补电",()=>OpenPower(cause.Amount));
             else if(cause.Action==Remedy.MakeItem){
@@ -199,23 +199,23 @@ namespace FactoryCompass {
             Section("工厂诊断");
             if(diagnosticsUi.Scan.Factory==null){
                 if(diagnosticSample!=null){
-                    Center(body,"正在检查本星设施…",45,246,814,56,18,Teal);return;
+                    Center(body,"正在检查本星设施…",45,246,814+Wider,56,18,Teal);return;
                 }
-                MapIcon(Round(body,416,172,72,72,Panel,12),GameIds.Dispenser,16,16,40);
-                Center(body,"降落到行星后再打开工厂诊断",45,262,814,42,21,Ice,true);
-                Center(body,"会检查供电、等料、积货和配送，告诉你哪台设备停了、缺什么、该先做什么",42,304,820,34,13,Mute);
+                MapIcon(Round(body,416+Wider/2,172,72,72,Panel,12),GameIds.Dispenser,16,16,40);
+                Center(body,"降落到行星后再打开工厂诊断",45,262,814+Wider,42,21,Ice,true);
+                Center(body,"会检查供电、等料、积货和配送，告诉你哪台设备停了、缺什么、该先做什么",42,304,820+Wider,34,13,Mute);
                 return;
             }
             if(!scanDetails){PriorityView();return;}
             var found=diagnosticsUi.Scan.Found;
-            Options(body,24,72,856,36,new[]{"全部","供电","等料","积货","物流"}.Select((name,g)=>{
+            Options(body,24,72,856+Wider,36,new[]{"全部","供电","等料","积货","物流"}.Select((name,g)=>{
                     int n=found.Count(q=>g==0||q.Group==g);
                     return n>0?name+"  "+n:name;
                 }).ToArray(),diagnosticsUi.DiagnosticTab,
                 delegate(int k){diagnosticsUi.DiagnosticTab=k;Top("scan");Dirty();},14);
             // Surplus machines come last here as well.
             var rows=found.Where(q=>diagnosticsUi.DiagnosticTab==0||q.Group==diagnosticsUi.DiagnosticTab).OrderBy(IsSurplus).ToList();
-            Rows(body,"scan",24,124,856,376,rows.Count,54,(host,i)=>{
+            Rows(body,"scan",24,124,856+Wider,376+Taller,rows.Count,54,(host,i)=>{
                 var r=rows[i];
                 var row=Round(host,0,0,host.sizeDelta.x,49,Panel,7);
                 Icon(row,r.Item==0?GameIds.BeltI:r.Item,11,11,27);
@@ -223,16 +223,16 @@ namespace FactoryCompass {
                 string detail=r.Group==1&&r.Note=="供电不足"?"供电只有 "+r.Value+"%":r.Note+(r.Item==0?" "+r.Value+"%":"");
                 if(r.Group==2)detail=r.Kind==Fault.Matrix?"研究站缺矩阵":World.Name(r.Product)+"在等它";
                 detail=r.Count+(r.Item==0?" 处":" 台")+"  ·  "+(r.Hits<3?"刚发现  ·  ":"")+detail;
-                Title(row,item,50,3,214,23,15);
-                Label(row,detail,272,3,344,23,13,IsSurplus(r)?Mute:r.Group<=2?Gold:Blue);
+                Title(row,item,50,3,300,23,15);
+                Label(row,detail,372,3,344+Wider/2,23,13,IsSurplus(r)?Mute:r.Group<=2?Gold:Blue);
                 string dist="";
                 var f=diagnosticsUi.Scan.Factory;
                 if(r.Entity>0&&r.Entity<f.entityCursor&&f.entityPool[r.Entity].id==r.Entity){
                     var pos=f.entityPool[r.Entity].pos;
                     dist=Mathf.RoundToInt(Vector3.Distance(pos,GameMain.mainPlayer.position))+" 米外";
                 }
-                Label(row,dist,50,25,214,20,12,Mute);
-                Label(row,UpgradeTip(r),272,25,344,20,12,Mute);
+                Label(row,dist,50,25,300,20,12,Mute);
+                Label(row,UpgradeTip(r),372,25,344+Wider/2,20,12,Mute);
                 float edge=row.sizeDelta.x-10;
                 // More output only helps where something is missing.
                 bool lacking=r.Kind==Fault.Input||r.Kind==Fault.Matrix||r.Kind==Fault.GeneratorFuel||r.Kind==Fault.Warper||r.Kind==Fault.Delivery;
@@ -240,13 +240,13 @@ namespace FactoryCompass {
                     ButtonAt(row,"规划产线",edge-164,9,92,31,delegate{InspectItem(r);},0,13);
                 if(r.Entity>0)ButtonAt(row,"定位",edge-64,9,64,31,delegate{MarkEntity(f,r.Entity);},0,13);
             });
-            if(rows.Count==0)Center(body,diagnosticsUi.Scan.Settled?"没有发现持续异常":WatchTime(diagnosticsUi.Scan)+"…",24,250,856,60,18,Teal);
+            if(rows.Count==0)Center(body,diagnosticsUi.Scan.Settled?"没有发现持续异常":WatchTime(diagnosticsUi.Scan)+"…",24,250,856+Wider,60,18,Teal);
             DiagnosticActions("返回重点",false);
             // What was covered, so that an empty list can be trusted.
             var scan=diagnosticsUi.Scan;
             string covered=string.Join(" · ",new[]{Tally("加工",scan.Workshops),Tally("研究站",scan.Labs),Tally("物流塔",scan.Stations),
                 Tally("需求箱",scan.Boxes),Tally("传送带",scan.Paths)}.Where(s=>s!="").ToArray());
-            Right(body,covered==""?"":"已检查   "+covered+(scan.Partial?"（传送带分批查）":""),320,516,560,45,12,Ghost);
+            Right(body,covered==""?"":"已检查   "+covered+(scan.Partial?"（传送带分批查）":""),320,516+Taller,560+Wider,45,12,Ghost);
         }
         static string Tally(string name,int count){return count>0?name+" "+count:"";}
     }

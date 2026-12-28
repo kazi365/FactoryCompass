@@ -68,7 +68,6 @@ namespace FactoryCompass {
                     searchSession=null;counters.Clear();shopList=new ShopEntry[0];selectedShop=null;shopOpen=false;shopCard=buildingCard=null;
                     groups[0]=groups[1]=new LocationGroup[0];
                 }
-                if(visible&&page==Page.Home&&Input.GetKeyDown(KeyCode.Slash)&&!quickFind.isFocused)OpenLocator("");
                 return;
             }
             if(!Here(searchSession)||homeFactory!=LocalId){
@@ -88,11 +87,6 @@ namespace FactoryCompass {
             if(shopRead!=null){shopRead.Dispose();shopRead=null;}
             Top("location-items");SearchLocations(0,-1);
             Go(Page.Locate);focusLocationSearch=query.Length==0;
-        }
-        void SwitchLocator(int index){
-            if((index==1)==locatingShops)return;
-            if(index==1)LocateShelves(mallUi.Basket.Keys.ToArray());
-            else OpenLocator("");
         }
         void FindItem(int item,int tab=-1){
             OpenLocator("");focusLocationSearch=false;SearchLocations(item,tab);
@@ -208,50 +202,52 @@ namespace FactoryCompass {
                 at+=28+names[i].Length*13;
             }
         }
+        // The list takes the room that the globe beside it has no use for.
+        int ListMore {get{return Wider-180;}}
         void LocationRows(){
             Icon(body,locatorItem,26,124,32);
-            Title(body,World.Name(locatorItem),66,124,170,32,18);
-            if(expanded)ButtonAt(body,"收起明细",336,124,100,32,()=>CloseLocationDetail(),0,13);
+            Title(body,World.Name(locatorItem),66,124,170+ListMore,32,18);
+            if(expanded)ButtonAt(body,"收起明细",336+ListMore,124,100,32,()=>CloseLocationDetail(),0,13);
             else{
-                ButtonAt(body,"更换",366,124,70,32,()=>OpenLocator(""),5,13);
-                if(planner.Recipes.ContainsKey(locatorItem))ButtonAt(body,"规划产线",268,124,92,32,()=>ToProduct(locatorItem),0,13);
+                ButtonAt(body,"更换",366+ListMore,124,70,32,()=>OpenLocator(""),5,13);
+                if(planner.Recipes.ContainsKey(locatorItem))ButtonAt(body,"规划产线",268+ListMore,124,92,32,()=>ToProduct(locatorItem),0,13);
             }
-            TabStrip(body,24,166,412,38,new[]{"去哪取货  "+groups[0].Length,"在哪生产  "+groups[1].Length},Math.Max(0,locatorTab),
+            TabStrip(body,24,166,412+ListMore,38,new[]{"去哪取货  "+groups[0].Length,"在哪生产  "+groups[1].Length},Math.Max(0,locatorTab),
                 i=>{locatorTab=i;locatorIndex=memberIndex=0;expanded=pickedLocation=false;Dirty();});
             var list=groups[Math.Max(0,locatorTab)];var group=SelectedLocation();
             if(group==null){
                 Center(body,locating!=null?"正在查找…":!World.Playing?"进入存档后再查找":locatorTab==0?
-                    "没有找到有货的箱子、储液罐或物流塔":"没有找到正在生产它的设备",24,278,412,64,14,Mute);
+                    "没有找到有货的箱子、储液罐或物流塔":"没有找到正在生产它的设备",24,278,412+ListMore,64,14,Mute);
                 var shop=locating==null&&locatorTab==0?ShopsWith(locatorItem,LocalId).FirstOrDefault():null;
                 if(shop!=null){
-                    Center(body,shop.Name+"在做，现在缺货",24,342,412,28,13,Gold);
-                    ButtonAt(body,"看这座超市",150,378,160,38,()=>LocateShelves(new[]{locatorItem}),2,14);
+                    Center(body,shop.Name+"在做，现在缺货",24,342,412+ListMore,28,13,Gold);
+                    ButtonAt(body,"看这座超市",150+ListMore/2,378,160,38,()=>LocateShelves(new[]{locatorItem}),2,14);
                 }
                 return;
             }
             int current=expanded?memberIndex:locatorIndex,count=expanded?group.Units.Count:list.Length;
-            const int rows=5;
+            const int rows=6;
             int offset=current/rows*rows;
             for(int i=offset;i<Math.Min(offset+rows,count);i++){
                 int index=i;var g=expanded?group:list[i];var p=expanded?g.Units[i]:g.Head;
-                var bar=Round(body,24,212+(i-offset)*59,412,55,index==current?Selected:Panel,7);
-                var row=Box(bar,"Location",0,0,332,55);
+                var bar=Round(body,24,212+(i-offset)*59,412+ListMore,55,index==current?Selected:Panel,7);
+                var row=Box(bar,"Location",0,0,332+ListMore,55);
                 Fill(row,Color.clear);
                 Icon(row,p.Proto,8,12,30);
-                Title(row,expanded?PlaceLabel(p):GroupTitle(g),48,3,282,26,15);
+                Title(row,expanded?PlaceLabel(p):GroupTitle(g),48,3,282+ListMore,26,15);
                 string made=ActualRate(p.Counter,p.Seconds,p.Rate);
                 string detail=expanded?DistanceLabel(p)+"  ·  #"+p.Entity+(p.Stock?"":(p.Running?"  ·  运行中":"  ·  已停机")+(made==""?"":"  ·  "+made)):
                     DistanceLabel(g.Center);
-                Label(row,PlaceWhere(p)+"  ·  "+detail,48,28,282,22,12,p.Kind==PlaceKind.Demand?Gold:Mute);
+                Label(row,PlaceWhere(p)+"  ·  "+detail,48,28,282+ListMore,22,12,p.Kind==PlaceKind.Demand?Gold:Mute);
                 ActionOn(row,()=>PickLocation(index));
-                if(!expanded&&g.Units.Count>1)ButtonAt(bar,"展开",338,11,64,33,()=>{
+                if(!expanded&&g.Units.Count>1)ButtonAt(bar,"展开",338+ListMore,11,64,33,()=>{
                     PickLocation(index);memberIndex=0;expanded=true;
                 },0,13);
-                else ButtonAt(bar,"定位",338,11,64,33,()=>NavigateTo(p),0,13);
+                else ButtonAt(bar,"定位",338+ListMore,11,64,33,()=>NavigateTo(p),0,13);
             }
             int pages=(count+rows-1)/rows;
-            Pager(body,offset/rows,pages,120,508,220,i=>PickLocation(i*rows));
-            if(pages<2)Label(body,locatorTab==0?"需求槽里的货是别处要用的，排在最后，请慎取。":"相近的同类设备合并显示。停留 1 分钟后给出实际产量。",24,530,412,34,12,Ghost);
+            Pager(body,offset/rows,pages,120+ListMore/2,508+Taller,220,i=>PickLocation(i*rows));
+            if(pages<2)Label(body,locatorTab==0?"需求槽里的货是别处要用的，排在最后，请慎取。":"相近的同类设备合并显示。停留 1 分钟后给出实际产量。",24,530+Taller,412+ListMore,34,12,Ghost);
         }
         void LocationView(){
             if(locatingShops){ShopLocationView();return;}
@@ -263,8 +259,8 @@ namespace FactoryCompass {
                     LDB.items.dataArray.Where(x=>x!=null&&x.ID>0).Select(x=>x.ID)
                     .Where(i=>World.Match(World.Name(i)+" "+World.Alias(i)+" "+i,q))
                     .OrderByDescending(i=>World.Name(i)==q||i.ToString()==q).ThenBy(i=>i).ToArray();
-                Label(body,q.Length>0?"找到 "+items.Length+" 种物品":"选一个物品，看哪里有货、哪里在生产",456,72,424,36,13,Mute);
-                Grid(body,"location-items",24,126,856,440,items.Length,4,48,(host,i,width)=>{
+                Label(body,q.Length>0?"找到 "+items.Length+" 种物品":"选一个物品，看哪里有货、哪里在生产",456,72,424+Wider,36,13,Mute);
+                Grid(body,"location-items",24,126,856+Wider,440+Taller,items.Length,7,48,(host,i,width)=>{
                     int item=items[i];
                     var bar=Round(host,0,0,width,43,item==locatorItem?Selected:Panel,7);
                     Icon(bar,item,9,7,28);Label(bar,World.Name(item),47,0,width-52,43,14,item==locatorItem?Teal:Ice);
@@ -272,23 +268,23 @@ namespace FactoryCompass {
                         locationQuery.text="";SearchLocations(item,-1);
                     });
                 });
-                if(items.Length==0)Center(body,"没有找到「"+q+"」，换个名称或编号再试",24,250,856,56,14,Mute);
+                if(items.Length==0)Center(body,"没有找到「"+q+"」，换个名称或编号再试",24,250,856+Wider,56,14,Mute);
                 return;
             }
             LocationRows();
-            var panel=Round(body,452,72,428,494,Ink,9);
+            var panel=Round(body,452+ListMore,72,608,494+Taller,Ink,9);
             var group=SelectedLocation();
             if(group==null){
-                Center(panel,locating!=null?"":"选中左侧的位置后，在这里显示方位",12,206,404,40,14,Mute);
+                Center(panel,locating!=null?"":"选中左侧的位置后，在这里显示方位",12,206,584,40,14,Mute);
                 return;
             }
             var hit=expanded?group.Units[memberIndex]:group.Units.Count==1?group.Head:group.Center;
-            Title(panel,hit.WorldName,18,11,280,30,16);
-            Right(panel,DistanceLabel(hit),300,11,110,30,14,Teal,true);
-            Globe(panel,428,46,304,hit,expanded?group.Units:groups[locatorTab].Select(g=>g.Center),locationCamera);
-            Center(panel,Coordinates(hit.Position),9,356,410,26,13,Blue);
-            Legend(panel,384,428,"目标","同类","你");
-            ButtonAt(panel,(hit.Planet==LocalId?"定位":"跨星导航至")+(hit.Caption??ThisPlace(hit)),16,428,396,48,()=>NavigateTo(hit),2,16);
+            Title(panel,hit.WorldName,18,11,440,30,16);
+            Right(panel,DistanceLabel(hit),480,11,110,30,14,Teal,true);
+            Globe(panel,608,46,304+Taller,hit,expanded?group.Units:groups[locatorTab].Select(g=>g.Center),locationCamera);
+            Center(panel,Coordinates(hit.Position),9,356+Taller,590,26,13,Blue);
+            Legend(panel,384+Taller,608,"目标","同类","你");
+            ButtonAt(panel,(hit.Planet==LocalId?"定位":"跨星导航至")+(hit.Caption??ThisPlace(hit)),16,428+Taller,576,48,()=>NavigateTo(hit),2,16);
         }
         // Offered before a search. Everyday materials come first.
         static readonly int[] EverydayItems=new[]{GameIds.IronIngot,GameIds.CopperIngot,GameIds.Steel,GameIds.StoneBrick,

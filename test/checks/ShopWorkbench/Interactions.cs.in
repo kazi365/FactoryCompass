@@ -31,7 +31,7 @@ namespace FactoryCompass {
       public string title;public Action click;
       public MenuEntry(string t,Action fn,bool selected=false,int id=0,string status=""){title=t;click=fn;}
     }
-    class Line {public bool FactoryMode=false;public int DockSide;public PlanSpec LineSpec=new PlanSpec();}
+    class Line {public bool FactoryMode=false;public int DockSide;public Dictionary<int,int> Ports=new Dictionary<int,int>();public PlanSpec LineSpec=new PlanSpec();}
     class Ground {public int Index=0;}
     static Ground ZoneHere(){return new Ground();}
     class Request {public Action<string> Rejected;}
@@ -126,6 +126,12 @@ namespace FactoryCompass {
       SetShopGroup(metals,id=>true,false);
       SetShopGroup(metals,id=>false,false);
       Need(refreshes==4&&shopSelf.SetEquals(metals)&&buy.Count==0,"group make must replan once");
+      // Several steps can be taken back, one by one.
+      ChangeShopRoute(shopUndo,true);
+      Need(buy.SetEquals(metals)&&shopSelf.Count==0&&shopUndo!=null,"second step back");
+      ChangeShopRoute(shopUndo,true);
+      Need(shopUndo==null&&buy.Count==0&&shopSelf.SetEquals(metals),"first step back");
+      SetShopGroup(metals,id=>true,false);SetShopGroup(metals,id=>false,false);refreshes=4;
       var previous=shopUndo;
       deferred=true;
       SetShopGroup(new[]{iron,copper,other},id=>id!=copper,true);

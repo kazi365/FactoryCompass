@@ -386,13 +386,13 @@ namespace FactoryCompass {
 
         void SiteView(){
             Section("选位置");
-            if(board==null){Center(body,"这次选址已经结束，请从图纸页重新打开。",24,250,856,40,15,Mute);return;}
+            if(board==null){Center(body,"这次选址已经结束，请从图纸页重新打开。",24,250,856+Wider,40,15,Mute);return;}
             var order=board.Order;var plan=order.Plans[0];
             Title(body,order.Name,24,66,300,30,18);
             Label(body,plan.dragBoxSize_x+" × "+plan.dragBoxSize_y+" 格  ·  "+plan.buildings.Length+" 件"+
                 (order.Plans.Count>1?"  ·  第 1 张，共 "+order.Plans.Count+" 张":""),24,94,300,22,13,Mute);
             if(board.Local)SitePicks();else SiteVeins();
-            SiteMap(Round(body,340,66,540,498,Ink,9));
+            SiteMap(Round(body,340,66,540+Wider,498+Taller,Ink,9));
         }
         void SitePicks(){
             string wait=board.Reading!=null?"正在看这颗星球的地形…":board.Picks==null?"正在找能放的地方…":"";
@@ -414,8 +414,8 @@ namespace FactoryCompass {
                 });
             }
             bool free=PasteBlock(new Entry{Count=board.Order.Parts})=="";
-            HintOn(ButtonAt(body,"自己选位置",24,522,146,42,free?(Action)PlaceByHand:null,free?0:4,14),HandTip);
-            HintOn(ButtonAt(body,"重新找",178,522,146,42,wait==""?(Action)(()=>ShowPlanet(board.Planet)):null,wait==""?0:4,14),"从你现在站的地方重新找一遍");
+            HintOn(ButtonAt(body,"自己选位置",24,522+Taller,146,42,free?(Action)PlaceByHand:null,free?0:4,14),HandTip);
+            HintOn(ButtonAt(body,"重新找",178,522+Taller,146,42,wait==""?(Action)(()=>ShowPlanet(board.Planet)):null,wait==""?0:4,14),"从你现在站的地方重新找一遍");
         }
         void PlaceByHand(){
             var o=board.Order;
@@ -428,7 +428,7 @@ namespace FactoryCompass {
                 Center(body,board.Reading!=null?"正在读取…":board.Explored?"这颗星球没有矿脉。":board.Scanned?"宇宙探索的等级还不够，看不到这颗星球的矿脉。":"还没有探明这颗星球，看不到矿脉。在星图里点开它，探明以后再来看。",24,230,300,70,14,Mute);
                 return;
             }
-            Rows(body,"site-ores",24,176,300,388,ores.Length,35,(slot,i)=>{
+            Rows(body,"site-ores",24,176,300,388+Taller,ores.Length,35,(slot,i)=>{
                 var g=ores[i];var row=Round(slot,0,0,slot.rect.width,31,Panel,6);
                 Round(row,10,11,9,9,GlobeMarks.Tone(g.Key),3);
                 Icon(row,LDB.veins.Select((int)g.Key).MiningItem,27,5,21);
@@ -443,20 +443,20 @@ namespace FactoryCompass {
                 string note=id==LocalId?"你在这里":p.factory!=null?"有工厂":!ResourceSurveyLive.Visible(false,false,p.scanned,GameMain.history.universeObserveLevel)?"没探明":"";
                 return new MenuEntry(p.displayName,()=>ShowPlanet(id),id==board.Planet,0,note);
             }).ToList(),0,300);
-            var globe=Box(panel,"Globe",4,48,532,326).gameObject.AddComponent<SiteGlobe>();
+            var globe=Box(panel,"Globe",4,48,532+Wider,326+Taller).gameObject.AddComponent<SiteGlobe>();
             globe.View=siteCamera;globe.Marks=board.Marks;
             if(board.Local)globe.Player=GameMain.mainPlayer.position.normalized;
             globe.Pick=(way,spot,vein)=>{
                 try{ClickGlobe(way,spot,vein);}
                 catch(Exception ex){Logger.LogWarning(ex);Alert("这一步没有完成  "+ex.Message);}
             };
-            ButtonAt(panel,"+",494,53,33,32,()=>globe.Scale(1.4f),0,17);
-            ButtonAt(panel,"−",494,90,33,32,()=>globe.Scale(1/1.4f),0,17);
+            ButtonAt(panel,"+",494+Wider,53,33,32,()=>globe.Scale(1.4f),0,17);
+            ButtonAt(panel,"−",494+Wider,90,33,32,()=>globe.Scale(1/1.4f),0,17);
             string[] names={"矿脉","工厂和超市","电网","能放的空地"};
             var tones=new[]{GlobeMarks.Tone(EVeinType.Copper),Teal,GlobeMarks.Wire,GlobeMarks.Dry};
             for(int i=0;i<4;i++){
                 int layer=i;bool on=siteLayers[i],there=i<3||board.Local;
-                var chip=Round(panel,12+130*i,380,126,31,on&&there?Selected:C(0x203650,.35f),6);
+                var chip=Round(panel,12+Wider/2+130*i,380+Taller,126,31,on&&there?Selected:C(0x203650,.35f),6);
                 Round(chip,11,11,9,9,on&&there?tones[i]:Ghost,3);
                 Label(chip,names[i],27,0,95,30,13,there?on?Ice:Mute:Ghost);
                 if(there)ActionOn(chip,()=>{siteLayers[layer]=!siteLayers[layer];Dirty();});
@@ -464,11 +464,11 @@ namespace FactoryCompass {
             var pick=board.Current;
             string tip=board.Info!=""?board.Info:board.Clicks.Waiting?"正在找离那里最近的空地…":!board.Local?"点矿脉看是什么矿，拖动可以转，滚轮缩放":
                 "点哪里，就在离那里最近的空地上放。拖动可以转，滚轮缩放";
-            Center(panel,tip,12,415,516,26,13,board.Info!=""?Ice:Mute);
+            Center(panel,tip,12,415+Taller,516+Wider,26,13,board.Info!=""?Ice:Mute);
             if(!board.Local){
                 bool local=board.Planet==LocalId;
-                ButtonAt(panel,local?"正在降落…":"去这颗星球，落地以后接着选",12,444,516,42,local?(Action)null:TravelToSite,local?4:2,16);
-            }else ButtonAt(panel,pick!=null&&pick.Option.Wet>0?"建在这里，先看要铺多少地基":"建在这里",12,444,516,42,pick==null||board.Clicks.Waiting?(Action)null:BuildChosen,pick==null||board.Clicks.Waiting?4:2,16);
+                ButtonAt(panel,local?"正在降落…":"去这颗星球，落地以后接着选",12+Wider/2,444+Taller,516,42,local?(Action)null:TravelToSite,local?4:2,16);
+            }else ButtonAt(panel,pick!=null&&pick.Option.Wet>0?"建在这里，先看要铺多少地基":"建在这里",12+Wider/2,444+Taller,516,42,pick==null||board.Clicks.Waiting?(Action)null:BuildChosen,pick==null||board.Clicks.Waiting?4:2,16);
         }
     }
 }

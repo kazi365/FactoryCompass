@@ -21,7 +21,7 @@ namespace FactoryCompass {
             var catalogIds=Enumerable.Range(GameIds.DarkFogMatrix, GameIds.FogDropCount).Concat(LDB.items.dataArray
                 .Where(x=>x!=null&&x.ID>=GameIds.IronOre&&x.ID<=1499&&x.EnemyDropCount>0&&x.EnemyDropLevel>=0)
                 .OrderBy(x=>x.EnemyDropLevel).ThenBy(x=>x.ID).Select(x=>x.ID)).Distinct().ToList();
-            Grid(body,"loot",24,160,278,252,catalogIds.Count,7,40,(slot,i,width)=>{
+            Grid(body,"loot",24,160,278,252+Taller,catalogIds.Count,7,40,(slot,i,width)=>{
                 int id=catalogIds[i],index=recoveryUi.SalvageGoods.IndexOf(id);
                 bool on=index>=0;
                 var card=Round(slot,0,0,width,36,on?Selected:Panel,6);
@@ -37,14 +37,14 @@ namespace FactoryCompass {
                     Dirty();
                 });
             });
-            Label(body,"传送带",24,424,60,34,13,Mute);
-            Options(body,84,424,218,34,new[]{"自动","I","II","III"},recoveryUi.SalvageBelt,k=>{recoveryUi.SalvageBelt=k;Dirty();},13);
-            Label(body,"分拣器",24,468,60,34,13,Mute);
-            Options(body,84,468,218,34,new[]{"自动","I","II","III","集装"},recoveryUi.SalvageArm,k=>{recoveryUi.SalvageArm=k;Dirty();},13);
-            var map=Round(body,320,120,560,328,Ink,9);
-            Label(body,recoveryUi.OwnPorts?"每个基站从两侧单独接出，适合某种掉落特别多的时候。":"同种材料共用一条传送带，从图的上沿接走。堵带时换高速带，或改成各站独立。",322,454,558,24,12,Mute);
-            Label(body,"放好通电后，给每个基站打开自动拾取。预留格不能阻止其他物品入库。",322,478,558,24,12,Mute);
-            if(recoveryUi.SalvageGoods.Count==0){Center(map,"点左侧的材料，最多选 6 种",24,130,512,60,14,Mute);return;}
+            Label(body,"传送带",24,424+Taller,60,34,13,Mute);
+            Options(body,84,424+Taller,218,34,new[]{"自动","I","II","III"},recoveryUi.SalvageBelt,k=>{recoveryUi.SalvageBelt=k;Dirty();},13);
+            Label(body,"分拣器",24,468+Taller,60,34,13,Mute);
+            Options(body,84,468+Taller,218,34,new[]{"自动","I","II","III","集装"},recoveryUi.SalvageArm,k=>{recoveryUi.SalvageArm=k;Dirty();},13);
+            var map=Round(body,320,120,560+Wider,328+Taller,Ink,9);
+            Label(body,recoveryUi.OwnPorts?"每个基站从两侧单独接出，适合某种掉落特别多的时候。":"同种材料共用一条传送带，从图的上沿接走。堵带时换高速带，或改成各站独立。",322,454+Taller,558+Wider,24,12,Mute);
+            Label(body,"放好通电后，给每个基站打开自动拾取。预留格不能阻止其他物品入库。",322,478+Taller,558+Wider,24,12,Mute);
+            if(recoveryUi.SalvageGoods.Count==0){Center(map,"点左侧的材料，最多选 6 种",24,130,512+Wider,60,14,Mute);return;}
             bool known=World.Item(GameIds.AnalysisBase)&&World.Item(GameIds.TeslaTower)&&
                 (recoveryUi.SalvageBelt==0?Stock.Belts.Any(World.Item):World.Item(GameIds.Belt(recoveryUi.SalvageBelt)))&&
                 (recoveryUi.SalvageArm==0?Stock.Arms.Any(World.Item):World.Item(GameIds.Sorter(recoveryUi.SalvageArm)));
@@ -52,10 +52,10 @@ namespace FactoryCompass {
             if(!known){st.Unlocked=id=>true;st.InGame=false;}
             BlueprintData bp;
             try{bp=new Layout(st).Salvage(recoveryUi.SalvageGoods.ToArray(),recoveryUi.Collectors,!recoveryUi.OwnPorts,recoveryUi.KeepSlots);}
-            catch(Exception ex){Center(map,ex.Message,20,118,520,54,14,Gold);return;}
+            catch(Exception ex){Center(map,ex.Message,20,118,520+Wider,54,14,Gold);return;}
             int count=recoveryUi.SalvageGoods.Count*(recoveryUi.OwnPorts?recoveryUi.Collectors:1);
             Label(map,count+" 个出口  ·  "+bp.buildings.Length+" 件  ·  "+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",14,5,440,32,13,Ice);
-            ButtonAt(map,"放大",480,7,70,28,()=>OpenLarge(bp),0,13);
+            ButtonAt(map,"放大",480+Wider,7,70,28,()=>OpenLarge(bp),0,13);
             for(int m=0;m<recoveryUi.SalvageGoods.Count;m++){
                 int id=recoveryUi.SalvageGoods[m];
                 var entry=Round(map,10,46+38*m,138,34,Panel,6);
@@ -64,19 +64,19 @@ namespace FactoryCompass {
                 HintOn(entry,World.Name(id)+"  ·  点击取消");
                 ActionOn(entry,delegate{recoveryUi.SalvageGoods.Remove(id);Dirty();});
             }
-            PaintPlan(map,bp,156,42,394,276,false);
+            PaintPlan(map,bp,156,42,394+Wider,276+Taller,false);
             bool fits=!World.Playing||World.Fits(bp.buildings.Length);
             string status=!known?"设备未解锁，可存参考图":!World.Playing?"主菜单试排":!fits?"蓝图超出本档上限 "+World.Limit:st.Miss==0?"背包已备齐":"背包缺 "+st.Miss+" 件";
-            Label(body,status,24,516,300,26,14,!known||!fits||st.Miss>0?Gold:Teal);
-            Label(body,"传送带 "+Stock.Belts.Sum(id=>st.Used.ContainsKey(id)?st.Used[id]:0)+"  ·  分拣器 "+recoveryUi.SalvageGoods.Count*recoveryUi.Collectors+"  ·  电力感应塔 "+(recoveryUi.Collectors+1),24,541,420,24,12,Mute);
+            Label(body,status,24,516+Taller,300,26,14,!known||!fits||st.Miss>0?Gold:Teal);
+            Label(body,"传送带 "+Stock.Belts.Sum(id=>st.Used.ContainsKey(id)?st.Used[id]:0)+"  ·  分拣器 "+recoveryUi.SalvageGoods.Count*recoveryUi.Collectors+"  ·  电力感应塔 "+(recoveryUi.Collectors+1),24,541+Taller,420,24,12,Mute);
             bool place=known&&fits&&World.Playing;
-            ButtonAt(body,"保存蓝图",World.Playing?474:690,522,World.Playing?104:190,42,delegate{
+            ButtonAt(body,"保存蓝图",(World.Playing?474:690)+Wider,522+Taller,World.Playing?104:190,42,delegate{
                 bool added=WritePage(bp,"黑雾回收",bp.shortDesc+" ");
                 catalog.Scan();Alert(added?"已保存到「我的定制／黑雾回收」":"已保存过同一布局");
             },World.Playing?0:2,14);
-            if(!World.Playing){Right(body,OnlyInGame,402,522,276,42,13,Mute);return;}
-            HintOn(ButtonAt(body,"自己选位置",586,522,96,42,place?(Action)(()=>PreviewPage(bp)):null,place?0:4,14),HandTip);
-            BuildButtons(690,522,"建造",place?(Action)(()=>BuildHere("黑雾回收",new[]{bp})):null,place?(Action)(()=>PickSite("黑雾回收",new[]{bp})):null,15);
+            if(!World.Playing){Right(body,OnlyInGame,402+Wider,522+Taller,276,42,13,Mute);return;}
+            HintOn(ButtonAt(body,"自己选位置",586+Wider,522+Taller,96,42,place?(Action)(()=>PreviewPage(bp)):null,place?0:4,14),HandTip);
+            BuildButtons(690+Wider,522+Taller,"建造",place?(Action)(()=>BuildHere("黑雾回收",new[]{bp})):null,place?(Action)(()=>PickSite("黑雾回收",new[]{bp})):null,15);
         }
     }
 }

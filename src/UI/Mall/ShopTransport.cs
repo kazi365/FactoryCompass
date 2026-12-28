@@ -27,7 +27,7 @@ namespace FactoryCompass {
             int value;
             var kind=shopPorts.TryGetValue(id,out value)?(InletKind)value:InletKind.Auto;
             RectTransform button=null;
-            button=ButtonAt(host,PortShort(kind),x,1,32,19,
+            button=ButtonAt(host,PortShort(kind),x,1,32,23,
                 ()=>OpenFlyout(button,ShopPortMenu(id,kind,editable),268),kind==InletKind.Auto?3:0,11);
             HintOn(button,"怎么送进来："+(kind==InletKind.Auto?"自动，现在用":"指定")+ShopChannel(id)+"    ·    点击更换，或改成自制");
         }

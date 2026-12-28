@@ -9,6 +9,8 @@ namespace FactoryCompass {
     public sealed partial class Assistant {
         sealed class RouteEdit {
             internal HashSet<int> External,Inside;
+            // The edit before this one, so that undo can go on.
+            internal RouteEdit Prior;
             internal Dictionary<int,int> Ingredients;
             internal Dictionary<int,Formula> Sources;
         }
@@ -92,7 +94,7 @@ namespace FactoryCompass {
             return rate.ToString(rate<1?"0.###":rate<100?"0.##":"0.#",CultureInfo.InvariantCulture);
         }
         bool FeederReady(){
-            if(!HasLayout||!lineUi.Displayed.Complete||lineUi.Product!=desk.Feeder)return false;
+            if(!HasLayout||!lineUi.Displayed.Complete||rateStale||lineUi.Product!=desk.Feeder)return false;
             double predicted;
             return lineUi.Displayed.Pick.Trial.Rate.TryGetValue(desk.Feeder,out predicted)&&predicted*lineUi.Displayed.Repeat+.01>=desk.Minimum&&
                 (!World.Playing||World.Fits(lineUi.Displayed.Pick.LargestPage));
@@ -108,7 +110,7 @@ namespace FactoryCompass {
             lineUi.LastSources.Clear();
         }
         void RememberFeeds(){
-            desk.Before=new RouteEdit{External=new HashSet<int>(planner.External),Inside=new HashSet<int>(desk.Inside),
+            desk.Before=new RouteEdit{Prior=desk.Before,External=new HashSet<int>(planner.External),Inside=new HashSet<int>(desk.Inside),
                 Sources=new Dictionary<int,Formula>(lineUi.LastSources),
                 Ingredients=planner.Choices.Where(p=>p.Key!=lineUi.Product).ToDictionary(p=>p.Key,p=>p.Value)};
         }
@@ -135,7 +137,7 @@ namespace FactoryCompass {
         }
         void UndoFeeds(){
             if(desk.Before==null)return;
-            var edit=desk.Before;desk.Before=null;
+            var edit=desk.Before;desk.Before=edit.Prior;
             planner.External.Clear();planner.External.UnionWith(edit.External);
             desk.Inside.Clear();desk.Inside.UnionWith(edit.Inside);
             planner.ClearIngredientRecipes(lineUi.Product);
@@ -197,11 +199,11 @@ namespace FactoryCompass {
             if(!Here(lineUi.CalcSession)||lineUi.CalcLocation!=Location()){Alert("星球已变化，请刷新本星产能");return;}
             double gap=localFeed.Gap(need);if(gap<1e-7)return;
             if(gap>10000.0000001){Alert("补产超过单图上限，请先拆分主线目标");return;}
-            int restoreLoop=manualLoop;var preference=planner.Preference;manualLoop=0;
+            int restoreLoop=manualLoop;manualLoop=0;
             int product=lineUi.Product,grade=lineUi.CalcGrade,spray=planner.Spray,tier=planner.Tier;
-            int grid=lineUi.CalcGrid,belt=lineUi.CalcBelt,arm=lineUi.CalcArm,routing=lineUi.CalcRouting,outlet=lineUi.CalcOutlet;
-            int form=lineUi.FormMode,width=lineUi.SiteW,height=lineUi.SiteH,station=lineUi.StationMode,side=lineUi.DockSide,stack=lineUi.DockStack;
-            bool seconds=lineUi.Seconds,coat=lineUi.CoatFeed,reverse=lineUi.ReverseLine,history=lineUi.LikeHistory;
+            int grid=lineUi.CalcGrid,belt=lineUi.CalcBelt,arm=lineUi.CalcArm,outlet=lineUi.CalcOutlet;
+            int station=lineUi.StationMode,side=lineUi.DockSide;
+            bool seconds=lineUi.Seconds,coat=lineUi.CoatFeed;
             var choices=new Dictionary<int,int>(planner.Choices);var byType=new Dictionary<int,int>(planner.ByType);
             var byProduct=new Dictionary<int,int>(planner.ByProduct);var trades=new Dictionary<int,int>(lineUi.Trades);
             var folded=new HashSet<int>(lineUi.Folded);var previous=desk.Before;
@@ -214,14 +216,13 @@ namespace FactoryCompass {
                 desk.Return=null;desk.Split="";desk.Feeder=0;
                 lineUi.Product=product;lineUi.Seconds=seconds;lineUi.LoopRecipe=0;lineUi.Fractionate=false;
                 lineUi.CalcGrid=grid;lineUi.CalcBelt=belt;lineUi.CalcArm=arm;
-                lineUi.CalcRouting=routing;lineUi.CalcOutlet=outlet;lineUi.FormMode=form;lineUi.SiteW=width;lineUi.SiteH=height;
+                lineUi.CalcOutlet=outlet;
                 restorePorts();lineUi.UndoPorts=undoPorts;
                 lineUi.BeltOnly=beltOnly;lineUi.WideRoute=wideRoute;lineUi.ClosedLine=closed;
                 lineUi.LastSources.Clear();foreach(var pair in sources)lineUi.LastSources[pair.Key]=pair.Value;
-                lineUi.StationMode=station;lineUi.DockSide=side;lineUi.DockStack=stack;lineUi.CoatFeed=coat;
-                lineUi.ReverseLine=reverse;lineUi.LikeHistory=history;
+                lineUi.StationMode=station;lineUi.DockSide=side;lineUi.CoatFeed=coat;
                 ApplyGrade(grade);planner.Spray=spray;planner.Tier=tier;
-                manualLoop=restoreLoop;planner.Preference=preference;planner.Choices=choices;planner.ByType=byType;planner.ByProduct=byProduct;
+                manualLoop=restoreLoop;planner.Choices=choices;planner.ByType=byType;planner.ByProduct=byProduct;
                 lineUi.Trades.Clear();foreach(var q in trades)lineUi.Trades.Add(q.Key,q.Value);
                 planner.External.Clear();planner.External.UnionWith(feeds);desk.Before=previous;
                 desk.Inside.Clear();desk.Inside.UnionWith(inside);

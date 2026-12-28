@@ -32,7 +32,7 @@ namespace FactoryCompass {
         Stock alternativePageStock;
         void GoalsView(){
             if(MallGoals){ShopWorkbench();return;}
-            Section("高级调整");
+            Section("调整目标");
             mallUi.Refill=false;
             var items=mallUi.Basket.OrderBy(q=>q.Key).ToArray();
             int listHeight=Math.Min(items.Length,3)*54;
@@ -61,7 +61,7 @@ namespace FactoryCompass {
                 GoalStatus(inputs,pending);
             }else if(!pending)Center(body,planIssue,33,424,838,56,16,Gold);
             if(pending)ButtonAt(body,"计算中…",690,522,190,42,null,4,15);
-            else if(sheets!=null)ButtonAt(body,"看布局",690,522,190,42,BeginJob,2,16);
+            else if(sheets!=null)ButtonAt(body,"看图纸",690,522,190,42,BeginJob,2,16);
             else ButtonAt(body,"重新计算",690,522,190,42,delegate{ComputePlan(true);},2,16);
         }
         void GoalMetric(RectTransform bar,int x,int w,string label,string value){

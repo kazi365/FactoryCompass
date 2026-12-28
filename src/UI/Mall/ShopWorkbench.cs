@@ -38,9 +38,8 @@ namespace FactoryCompass {
 
         void ShopWorkbench(){
             Header("建筑超市");
-            HintOn(ButtonAt(body,"我的超市",262,13,84,33,()=>LocateShelves(mallUi.Basket.Keys.OrderBy(i=>i).ToArray()),0,13),"看已经建好的超市在哪里，还有多少存货");
             LatitudeSelector(body,354,13,176,33);
-            HintOn(ButtonAt(body,"刷新",WorkWidth-199,13,74,33,RefreshProduction,0,13),"按现在的背包、科技和本星存货重新规划");
+            HintOn(ButtonAt(body,"刷新",WorkWidth-94,13,74,33,RefreshProduction,0,13),"按现在的背包、科技和本星存货重新规划");
             ShopShelves();
             if(!ShopExpanded)ShopPreview();
             ShopRoute();
@@ -100,7 +99,12 @@ namespace FactoryCompass {
             if(!ready){
                 var blank=Border(body,x,66,w,597,Ink,LineC,6);
                 ShopNotice(blank,16,16,w-34);
-                Center(blank,busy?"正在规划超市…":planIssue==""?"先在左边选要备货的建筑":planIssue,26,172,w-54,100,16,busy?Ice:Gold,true);
+                if(!busy&&mallUi.Basket.Count==0){
+                    Center(blank,"选好要备货的建筑，会排成一张超市图",26,172,w-54,100,16,Ice,true);
+                    ButtonAt(blank,"批量选建筑",w/2-80,284,160,42,OpenShelfPicker,2,14);
+                    return;
+                }
+                Center(blank,busy?"正在规划超市…":planIssue==""?"目标改过了，重新计算后出图":planIssue,26,172,w-54,100,16,busy||planIssue==""?Ice:Gold,true);
                 string research=busy||planIssue==""?"":ResearchFirst(0);
                 var lower=busy||research!=""?null:NextZone(planIssue);
                 if(research!="")Center(blank,research,26,284,w-54,39,13,Mute);
@@ -110,7 +114,7 @@ namespace FactoryCompass {
             }
             var bp=sheets.Layouts.Pages[0];
             var details=Border(body,x,66,w,430,Ink,LineC,6);
-            Title(details,workspace.HasPair?"超市 · 一体图":"一体图预览",14,6,150,34,15);
+            Title(details,"一体图预览",14,6,150,34,15);
             ButtonAt(details,"进料明细",w-388,8,80,29,()=>{Top("ports");Go(Page.Ports);},0,13);
             ButtonAt(details,"材料明细",w-300,8,80,29,()=>{Top("bill");Go(Page.SuiteBill);},0,13);
             ButtonAt(details,"功耗与配船",w-212,8,100,29,()=>{Top("facility");Go(Page.Facilities);},0,13);
@@ -129,8 +133,8 @@ namespace FactoryCompass {
             Metric(0,"占地",bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格",Ice);
             Metric(1,"建造用料",sheets.Parts+" 件",limited?Gold:Ice);
             HintOn(Metric(2,"总功率",Num(sheets.TotalMW)+" MW",Ice),FacilityPower(sheets,false));
-            HintOn(Metric(3,"每样都有货",first>0?ShopDuration(first):trial==null?"还没算出":"出不齐",first>0?Ice:Gold),"从空箱开始，每种成品都至少出一件要多久");
-            HintOn(Metric(4,"预计备齐",stocked?ShopDuration(trial.Seconds):trial==null?"还没算出":"备不齐",stocked?Teal:Gold),"从空箱开始，全部补到箱上限要多久");
+            HintOn(Metric(3,"每样都有货",first>0?"约 "+ShopDuration(first):trial==null?"还没算出":"出不齐",first>0?Ice:Gold),"从空箱开始，每种成品都至少出一件要多久。按满供料、满供电估算");
+            HintOn(Metric(4,"预计备齐",stocked?"约 "+ShopDuration(trial.Seconds):trial==null?"还没算出":"备不齐",stocked?Teal:Gold),"从空箱开始，全部补到箱上限要多久。按满供料、满供电估算");
             string block=World.Playing?PasteBlock(new Entry{Count=bp.buildings.Length}):"";
             if(limited)block="整图超出蓝图上限 "+(bp.buildings.Length-limit)+" 件，可以外供一些零件";
             bool warn=block!=""||!stocked;

@@ -55,7 +55,13 @@ foreach ($ref in [regex]::Matches($text,'\bPage\.(\w+)')) {
 }
 if ($text -match 'LineDrawer|\bTuning\s*\(|计算设置') { $issues.Add('Retired settings or drawer found') }
 if (!$text.Contains('new[]{"合成路线","本星产能"}') -or !$text.Contains('new[]{"图纸预览","物流与布局"}')) { $issues.Add('Unexpected planning tabs') }
-if (!$text.Contains('workspace.HasPair?new[]{"产线 · 图纸预览","物流与布局"}') -or !$text.Contains('workspace.HasPair?"超市 · 一体图"')) { $issues.Add('Missing paired workbench titles') }
+# Lines and shops are pages of their own, reached by the same six tabs.
+foreach ($entry in '{"规划产线","建筑超市","发电与黑雾","监测与查找","蓝图库","矿区规划"}','new[]{"规划超市","我的超市"}','NavBar(w);','if(dirty&&!MenuHolds)') {
+    if (!$text.Contains($entry)) { $issues.Add("Missing navigation $entry") }
+}
+foreach ($retired in 'DashboardCard(','workspace.HasPair','自己划','"更多选项"','"高级调整"','跟随位置') {
+    if ($text.Contains($retired)) { $issues.Add("Retired page or setting found $retired") }
+}
 if ($text -notmatch 'KeyCode\.Escape\)\)\s*\{\s*VFInput\.UseEscape\(\);\s*Back\(\)') { $issues.Add('Escape no longer uses Back') }
 foreach ($tab in '图纸预览','物流与布局','工厂诊断','星球供需','施工验收','科技建议') {
     if (!$text.Contains('"' + $tab + '"')) { $issues.Add("Missing panel $tab") }
@@ -66,7 +72,7 @@ foreach ($removed in '补库存','持续生产','批量设置','返回选料','�
 if (!$text.Contains('internal bool ClosedLine = true;') -or !$text.Contains('new[]{"不进塔","可以进塔"}') -or $text.Contains('new[]{"可以进塔","不进塔"}')) { $issues.Add('Intermediates must stay out of towers by default') }
 if ($text -match 'int ChangedOptions\(\)\s*\{[^}]*ClosedLine') { $issues.Add('The default line counts as a changed option') }
 if ($text.Contains('黑盒')) { $issues.Add('Say 整条产线 on the panel') }
-foreach ($required in '"允许半成品进塔"','"每张产量 / 分"','"每张用料"','SheetsPerPlanet(','Go(Page.Power)','Go(Page.Upgrade)','配电方案','规划补电','(ray?"透镜":"燃料")','Go(Page.Facilities)','LogisticsDetail.More','PowerRow(','"自己划"','"全球"','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowFinished)','planShelf.Find(shelfKey,model.Stock,desk.Local,ShowCandidate,planCache.Detach)','shopShelf.Find(shopKey,s,localFeeds)','|| LeftForGame()) { Hide(); return; }','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
+foreach ($required in '"允许半成品进塔"','"每张产量 / 分"','"每张用料"','SheetsPerPlanet(','Go(Page.Power)','Go(Page.Upgrade)','配电方案','规划补电','(ray?"透镜":"燃料")','Go(Page.Facilities)','PowerRow(','PreferRare(','WeightOverlay(map,height)','DraftPreview(live)','TryCached(ShowFinished)','planShelf.Find(shelfKey,model.Stock,desk.Local,ShowCandidate,planCache.Detach)','shopShelf.Find(shopKey,s,localFeeds)','|| LeftForGame()) { Hide(); return; }','RecipeSearch(model,desk.Local','自动配方','GoalMetric(bar','建造用料','一体图预览','看布局','GoalStatus(inputs,pending)') {
     if (!$text.Contains($required)) { $issues.Add("Missing automatic planning result $required") }
 }
 $shop = [IO.File]::ReadAllText((Join-Path $Source 'UI/Mall/ShopWorkbench.cs'))
@@ -76,14 +82,13 @@ foreach ($required in 'ShopShelves();','ShopPreview();','ShopRoute();','添加�
     if (!$shop.Contains($required)) { $issues.Add("Missing shop workbench control $required") }
 }
 if ($text.Contains('看一体图  →')) { $issues.Add('Shop preview requires an extra step') }
-foreach ($entry in 'DashboardCard(0,"生产规划"','DashboardCard(1,"工厂诊断"','DashboardCard(2,"查找物品"',
-        'ProductionControls(theoretical)','ProductionControls(null)','workspace.Accepts(ready.Ticket)','workspace.Accepts(pendingTicket)','ScanBudget.Step(ref samplingSupply,deadline)','"我的超市"','"自己选位置"','BuildTick();','BarTick();','if(TryBeginJob())BuildJob();','"返回重点"','"查看全部  ›"',
+foreach ($entry in 'ProductionControls(theoretical)','ProductionControls(null)','workspace.Accepts(ready.Ticket)','workspace.Accepts(pendingTicket)','ScanBudget.Step(ref samplingSupply,deadline)','"我的超市"','"自己选位置"','BuildTick();','BarTick();','if(TryBeginJob())BuildJob();','"返回重点"','"查看全部  ›"',
         'Go(Page.Locate)','FactoryLocations.Current(site)','LocationTick();','PlanetFactory.onFactoryBuildEntity-=SiteComplete;') {
     if (!$text.Contains($entry)) { $issues.Add("Missing workspace or location action $entry") }
 }
 # A second click on the page switch must never hit the resample button.
 foreach ($entry in 'DiagnosticActions("查看全部  ›",true)','DiagnosticActions("返回重点",false)',
-        'ButtonAt(body,caption,23,516,147,45','ButtonAt(body,"重新采样",180,516,121,45,Resample',
+        'ButtonAt(body,caption,24,516+Taller,147,45','ButtonAt(body,"重新采样",180,516+Taller,121,45,Resample',
         'ui.inventoryWindow!=null&&ui.inventoryWindow.active') {
     if (!$text.Contains($entry)) { $issues.Add("Missing diagnosis or marker guard $entry") }
 }
@@ -101,7 +106,7 @@ foreach ($entry in 'else if(page==Page.Site)SiteView();','"选位置"','"建在�
 }
 # A mining field: read in steps, planned on a worker, and built where it was
 # drawn. Another place would have no ore under the machines.
-foreach ($entry in 'else if(page==Page.Mine)MineView();','DashboardCard(7,"矿区规划"','MineTick(deadline);','ScanBudget.Step(ref work.Reading,deadline)',
+foreach ($entry in 'else if(page==Page.Mine)MineView();','MineTick(deadline);','ScanBudget.Step(ref work.Reading,deadline)',
         'ThreadPool.QueueUserWorkItem(work.Task.Run)','if(!Here(mine.Session)||!visible||page!=Page.Mine||!OnGround(mine.Planet)){','if(run.Map==null&&!fixedPlace){','"回矿区规划"','ground.Reserve(t.Plan,t.Machine,t.Pole)','if(run.Order.Batch){LeaveField(run,build,tool);return;}') {
     if (!$text.Contains($entry)) { $issues.Add("Missing part of planning a mining field: $entry") }
 }

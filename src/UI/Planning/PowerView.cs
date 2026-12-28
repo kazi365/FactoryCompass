@@ -92,7 +92,7 @@ namespace FactoryCompass {
             bool feed=!ray||plantFuel==1;
             Section("发电阵列",World.Playing?"":"主菜单试算");
             if(!ray)LatitudeSelector(body,300,13,176,33);
-            Options(body,24,72,856,38,PowerPlant.Types.Select(t=>World.Name(t.Building)+(World.Item(t.Building)?"":"  未解锁")).ToArray(),
+            Options(body,24,72,856+Wider,38,PowerPlant.Types.Select(t=>World.Name(t.Building)+(World.Item(t.Building)?"":"  未解锁")).ToArray(),
                 plantKind,k=>{plantKind=k;plantMode=0;plantFuel=FirstFuel(k);ResetPower();},14);
             Label(body,photon?"接收功率":"发电功率",24,126,84,36,13,Mute);
             Options(body,284,126,98,36,new[]{"MW","GW"},plantUnit,k=>{plantUnit=k;ResetPower();},13);
@@ -127,47 +127,48 @@ namespace FactoryCompass {
             }
             Label(body,photon?"只生产光子，不发电。按当前太阳角度估算，不含增产。":ray?"按当前太阳角度估算，不含增产。":
                 "按满负荷耗料计算，不含增产和供料设施的耗电。",24,456,358,30,12,Ghost);
-            var map=Round(body,402,126,478,250,Ink,9);
+            var map=Round(body,402,126,478+Wider,250+Taller,Ink,9);
             var p=generation;
             if(p==null){
-                Center(map,powerError==""?"正在出图…":powerError,20,84,438,82,14,powerError==""?Mute:Gold);
+                Center(map,powerError==""?"正在出图…":powerError,20,84,438+Wider,82,14,powerError==""?Mute:Gold);
                 return;
             }
             var sheet=p.Sheets[plantPage];var bp=sheet.Data;
             string reaches=ReachText(p.Sheets.Select(t=>t.Data).ToList());
-            Label(map,sheet.Units+" 台  ·  "+bp.buildings.Length+" 件"+(reaches==""?"":"  ·  "+reaches)+(sheet.Copies>1?"  ·  这张要铺 "+sheet.Copies+" 次":""),14,5,360,32,13,Ice);
-            ButtonAt(map,"放大",398,7,70,28,()=>OpenLarge(bp),0,13);
-            PaintPlan(map,bp,10,42,458,198,false);
+            Label(map,sheet.Units+" 台  ·  "+bp.buildings.Length+" 件"+(reaches==""?"":"  ·  "+reaches)+(sheet.Copies>1?"  ·  这张要铺 "+sheet.Copies+" 次":""),14,5,360+Wider,32,13,Ice);
+            ButtonAt(map,"放大",398+Wider,7,70,28,()=>OpenLarge(bp),0,13);
+            PaintPlan(map,bp,10,42,458+Wider,198+Taller,false);
             // The three figures a player checks before building.
             string[] titles={p.Photon?"接收功率":"发电功率","设备",p.Photon?"光子 / 分":p.Fuel==0?"戴森球供能":World.Name(p.Fuel)+" / 分"};
             string[] values={Num(p.Rated)+" MW",p.Count+" 台",p.Photon?Num(p.Photons):p.Fuel==0?Num(p.SphereGW)+" GW":Num(p.FuelRate)};
             for(int k=0;k<3;k++){
-                var tile=Round(body,402+162*k,386,154,60,Panel,8);
+                int span=(486+Wider)/3;
+                var tile=Round(body,402+span*k,386+Taller,span-8,60,Panel,8);
                 Label(tile,titles[k],12,6,134,20,12,Mute);
                 Label(tile,values[k],12,25,134,30,18,k==0?Teal:Ice,TextAnchor.MiddleLeft,true);
             }
             string hint=(p.Sheets.Count>1?"共 "+p.Parts+" 件  ·  ":"")+(p.Fuel==0?"":p.Feeds+" 路进料  ·  ")+(p.Outlets==0?"":p.Outlets+" 路光子  ·  ")+
                 (ray?"日照 "+Num(100*p.Strength)+"%  ·  "+(p.Photon||p.Fuel!=0?"需戴森球 "+Num(p.SphereGW)+" GW":"效率 "+Num(p.Efficiency*100)+"%"):
                 "单台 "+Num(p.UnitMW)+" MW"+(plantDock==0?"":"  ·  物流塔需要另配运输机"));
-            Label(body,hint,404,450,476,26,12,Mute);
-            Pager(body,plantPage,p.Sheets.Count,402,478,176,k=>{plantPage=k;Dirty();});
+            Label(body,hint,404,450+Taller,476+Wider,26,12,Mute);
+            Pager(body,plantPage,p.Sheets.Count,402,478+Taller,176,k=>{plantPage=k;Dirty();});
             int fuelX=p.Sheets.Count>1?594:402;
             if(feed&&planner.Recipes.ContainsKey(p.Fuel)){
                 int copies=(int)Math.Ceiling(p.FuelRate/10000);
                 string line="规划"+(ray?"透镜":"燃料")+"产线";
-                ButtonAt(body,copies==1?"去"+line:line+"，建 "+copies+" 条",fuelX,480,copies==1?160:220,32,
+                ButtonAt(body,copies==1?"去"+line:line+"，建 "+copies+" 条",fuelX,480+Taller,copies==1?160:220,32,
                     ()=>Gap(p.Fuel,p.FuelRate/copies),0,13);
-            }else if(feed)Label(body,World.Name(p.Fuel)+"靠采集获得，需要持续供应",fuelX+2,480,280,32,12,Gold);
+            }else if(feed)Label(body,World.Name(p.Fuel)+"靠采集获得，需要持续供应",fuelX+2,480+Taller,280,32,12,Gold);
             bool fits=World.Playing&&World.Fits(bp.buildings.Length);
-            ButtonAt(body,"保存蓝图",World.Playing?474:690,522,World.Playing?104:190,42,delegate{
+            ButtonAt(body,"保存蓝图",(World.Playing?474:690)+Wider,522+Taller,World.Playing?104:190,42,delegate{
                 int saved=0;
                 foreach(var part in p.Sheets)
                     if(WritePage(part.Data,"发电阵列","铺设"+part.Copies+"次 "))saved++;
                 catalog.Scan();Alert(saved==0?"已保存过同一布局":"已保存 "+saved+" 张至「发电阵列」");
             },World.Playing?0:2,14);
-            if(!World.Playing){Right(body,OnlyInGame,402,522,276,42,13,Mute);return;}
-            HintOn(ButtonAt(body,"自己选位置",586,522,96,42,fits?(Action)(()=>PreviewPage(bp)):null,fits?0:4,14),HandTip);
-            BuildButtons(690,522,fits?"建造":"超出蓝图上限 "+World.Limit,
+            if(!World.Playing){Right(body,OnlyInGame,402+Wider,522+Taller,276,42,13,Mute);return;}
+            HintOn(ButtonAt(body,"自己选位置",586+Wider,522+Taller,96,42,fits?(Action)(()=>PreviewPage(bp)):null,fits?0:4,14),HandTip);
+            BuildButtons(690+Wider,522+Taller,fits?"建造":"超出蓝图上限 "+World.Limit,
                 fits?(Action)(()=>BuildHere("发电阵列",p.Sheets.SelectMany(s=>Enumerable.Repeat(s.Data,s.Copies)))):null,
                 fits?(Action)(()=>PickSite("发电阵列",p.Sheets.SelectMany(s=>Enumerable.Repeat(s.Data,s.Copies)))):null,fits?15:13);
         }

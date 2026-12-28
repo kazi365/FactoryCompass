@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace FactoryCompass {
     // Where plans are to stand. One choice serves lines, shops and power. A
@@ -43,9 +44,10 @@ namespace FactoryCompass {
             if(mallUi.Transient)return ZoneOf(lineUi.LineSpec.Zone);
             int site=workspace.Site;
             // With the whole planet to choose from, the widest cells are best.
-            return site==0?ZoneHere():site==ProductionWorkspace.Anywhere?ZoneOf(0):ZoneOf(SiteRange.Is(site)?site:site-1);
+            return site==ProductionWorkspace.Anywhere?ZoneOf(0):ZoneOf(SiteRange.Is(site)?site:site-1);
         }
-        // Where the search for free ground may go. Null keeps it near the player.
+        // Where the search for free ground may go. Null keeps it near the
+        // player, which is left to plans saved for one zone.
         double[] SiteArea(){
             int site=workspace.Site;
             return site==ProductionWorkspace.Anywhere?new double[]{0,90}:
@@ -61,11 +63,10 @@ namespace FactoryCompass {
         // The limit the player set. That of the zone comes back with the zone.
         static int OwnHeight(Stock s){return s.Zone!=null&&s.SiteHeight==s.Zone.Rows?0:s.SiteHeight;}
 
-        bool FollowsPlayer {get{return workspace.Site==0&&!mallUi.Transient;}}
         void ChooseSite(int site){
             if(mallUi.Transient){
                 // Only the order on screen moves, the workspace keeps its choice.
-                lineUi.LineSpec.Zone=site==0?ZoneHere().Index:site==ProductionWorkspace.Anywhere?0:SiteRange.Is(site)?site:site-1;
+                lineUi.LineSpec.Zone=site==ProductionWorkspace.Anywhere?0:SiteRange.Is(site)?site:site-1;
                 ComputePlan();return;
             }
             if(workspace.Site==site)return;
@@ -83,83 +84,74 @@ namespace FactoryCompass {
         // What does not fit here mostly fits one zone closer to the equator.
         LatitudeZone NextZone(string issue){
             var zone=SiteZone();
-            bool named=issue.Contains(zone.Name)||issue.Contains("场地范围")&&lineUi.SiteW==0&&lineUi.SiteH==0;
+            bool named=issue.Contains(zone.Name)||issue.Contains("场地范围");
             return zone.Middle||!named?null:ZoneOf(Math.Max(0,zone.Index-1));
         }
         RectTransform LatitudeSelector(Transform host,float x,float y,float w,float h){
             double sun;
-            int site=TypedLatitude(out sun)?0:mallUi.Transient?lineUi.LineSpec.Zone:workspace.Site;
+            int site=TypedLatitude(out sun)?ProductionWorkspace.Around:mallUi.Transient?lineUi.LineSpec.Zone:workspace.Site;
             bool room=SiteRange.Is(site)&&Latitude.Within(GridSegments(),SiteRange.Low(site),SiteRange.High(site))!=null;
-            string name=SiteRange.Title(site,room,SiteZone().Name);
+            string name=SiteRange.Title(site,room&&!TypedLatitude(out sun),SiteZone().Name);
             var box=Round(host,x,y,w,h,C(0x1b3048),6);
-            Label(box,"纬度  "+(FollowsPlayer?"自动 "+name:!mallUi.Transient&&workspace.Site==ProductionWorkspace.Anywhere?"全球":name),10,0,w-36,h-1,14,Ice);
+            Label(box,"纬度  "+(!mallUi.Transient&&workspace.Site==ProductionWorkspace.Anywhere?"全球":name),10,0,w-36,h-1,14,Ice);
             Stroke(box,w-19,h/2,7,1.5f,-42,Mute);Stroke(box,w-14,h/2,7,1.5f,42,Mute);
             ActionOn(box,()=>OpenLatitude(box));
             HintOn(box,"图纸按这个纬度画。越靠两极格子越窄，图也要越矮");
             return box;
         }
-        // Pick a zone on the globe. Pointing at a row lights up its rings.
+        // Two numbers and a globe that shows them while they are typed. The
+        // sheets are only drawn again once the player confirms.
         void OpenLatitude(RectTransform anchor){
             if(!anchor)return;
             CloseFlyout();ClearHint();
             flyout=Box(window,"Dismiss",0,0,window.rect.width,window.rect.height);
             Fill(flyout,C(0,0),true);ActionOn(flyout,delegate{CloseFlyout();});
-            var zones=Latitude.Zones(GridSegments());
-            const int width=446,pitch=40,side=196,typed=72;
-            int list=16+pitch*(zones.Length+2),height=Math.Max(side+16,list+typed);
+            const int width=446,height=212,side=196,x=side+20;
             var layer=Box(flyout,"Latitude",0,0,width,height);
             PlaceNear(anchor,layer,false);
             var host=FloatCard(layer,width,height);
-            var current=SiteZone();
             var globe=Box(host,"Globe",8,(height-side)/2,side,side).gameObject.AddComponent<SiteGlobe>();
-            double here=PlayerLatitude();
+            int site=mallUi.Transient?lineUi.LineSpec.Zone:workspace.Site;
+            var current=SiteZone();
             globe.raycastTarget=false;globe.Zone=current;
-            globe.View=new GlobeView{Latitude=(here<0?-1:1)*20*Mathf.Deg2Rad};
+            globe.Whole=!mallUi.Transient&&site==ProductionWorkspace.Anywhere;
+            globe.View=new GlobeView{Latitude=(PlayerLatitude()<0?-1:1)*20*Mathf.Deg2Rad};
             if(World.Playing&&GameMain.localPlanet!=null&&GameMain.mainPlayer!=null){
                 globe.Player=GameMain.mainPlayer.position.normalized;
                 globe.View.Longitude=Mathf.Atan2(globe.Player.x,-globe.Player.z);
             }
-            int site=mallUi.Transient?lineUi.LineSpec.Zone:workspace.Site;
-            bool any=!mallUi.Transient&&site==ProductionWorkspace.Anywhere;
-            globe.Whole=any;
-            int x=side+16,w=width-side-24;
-            for(int i=-1;i<=zones.Length;i++){
-                bool whole=i<0;
-                int pick=whole?ProductionWorkspace.Anywhere:i;
-                var zone=whole?zones[0]:i==0?ZoneHere():zones[i-1];
-                bool chosen=mallUi.Transient?i>0&&!SiteRange.Is(site)&&zone.Index==current.Index:site==pick;
-                // Follow the player first, then the whole planet.
-                var row=Round(host,x,8+pitch*(i==0?0:whole?1:i+1),w,pitch-4,chosen?Selected:C(0x203650,.45f),6);
-                Label(row,whole?"全球":i==0?"跟随我的位置":zone.Name,11,0,120,pitch-4,14,chosen?Teal:Ice);
-                Right(row,whole?"自动找空地":i==0?World.Playing?"现在 "+Math.Round(Math.Abs(here))+"°":zone.Name:"最高 "+zone.Rows+" 格",
-                    w-(chosen?128:106),0,96,pitch-4,12,Mute);
-                if(chosen)Tick(row,w-19,(pitch-4)/2,Teal);
-                ActionOn(row,delegate{CloseFlyout();ChooseSite(pick);});
-                row.gameObject.AddComponent<ItemHover>().Display=show=>{
-                    if(!globe)return;
-                    globe.Whole=show?whole:any;
-                    globe.Zone=show?zone:current;globe.SetVerticesDirty();
-                };
-            }
             bool own=SiteRange.Is(site);
-            int y=8+pitch*(zones.Length+2);
-            Label(host,"自己划",x+11,y,52,32,14,own?Teal:Ice);
-            var low=InputBox(x+62,y,42,32,"0",own?SiteRange.Low(site).ToString():"",2,delegate{},host);
-            Center(host,"到",x+106,y,22,32,13,Mute);
-            var high=InputBox(x+130,y,42,32,"40",own?SiteRange.High(site).ToString():"",2,delegate{},host);
-            var tip=Label(host,"度数，南北纬都算，回车确认",x+11,y+36,w-14,24,12,Mute);
-            Action apply=delegate{
+            Title(host,"按哪段纬度出图",x,12,width-x-12,28,14);
+            InputField low=null,high=null;
+            Text tip=null;
+            Func<int> read=delegate{
                 int from,to;
+                string issue="";LatitudeZone zone=null;
                 // An empty first box means from the equator.
                 if(!int.TryParse(low.text.Trim()==""?"0":low.text,out from)||!int.TryParse(high.text,out to)||from<0||to>90||from>=to){
-                    tip.color=Gold;tip.text="填 0 到 90 的整数，先小后大";return;
-                }
-                if(Latitude.Within(GridSegments(),from,to)==null){
-                    tip.color=Gold;tip.text="太窄了，同一段里至少留 6°";return;
-                }
-                CloseFlyout();ChooseSite(SiteRange.Code(from,to));
+                    from=to=0;issue="填 0 到 90 的整数，先小后大";
+                }else if((zone=Latitude.Within(GridSegments(),from,to))==null)issue="太窄了，同一段里至少留 6°";
+                tip.color=issue==""?Mute:Gold;
+                tip.text=issue!=""?issue:"图最高 "+zone.Rows+" 格，南北纬都算";
+                if(zone==null)return 0;
+                globe.Zone=zone;globe.Whole=false;globe.SetVerticesDirty();
+                return SiteRange.Code(from,to);
             };
-            ButtonAt(host,"用",x+w-44,y,44,32,apply,own?2:0,13);
+            Action<string> typed=text=>read();
+            low=InputBox(x,52,48,34,"0",(globe.Whole?0:own?SiteRange.Low(site):current.From).ToString(),2,typed,host);
+            Center(host,"到",x+50,52,26,34,13,Mute);
+            high=InputBox(x+78,52,48,34,"29",(globe.Whole?90:own?SiteRange.High(site):current.To).ToString(),2,typed,host);
+            Label(host,"度",x+132,52,20,34,13,Mute);
+            tip=Label(host,"",x,94,width-x-12,24,12,Mute);
+            Action apply=delegate{
+                int code=read();
+                if(code==0)return;
+                CloseFlyout();ChooseSite(code);
+            };
+            ButtonAt(host,"用",x+160,52,54,34,apply,2,14);
+            Label(host,"越靠两极格子越窄，图也要越矮。自动找空地只在这段纬度里找。",x,122,width-x-12,60,12,Mute,TextAnchor.UpperLeft,false,true);
+            read();
+            if(!own){globe.Zone=current;globe.Whole=!mallUi.Transient&&site==ProductionWorkspace.Anywhere;}
             foreach(var box in new[]{low,high})box.onEndEdit.AddListener(delegate(string text){
                 if(flyout&&low&&low.gameObject.activeInHierarchy&&
                     (Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.KeypadEnter)))apply();

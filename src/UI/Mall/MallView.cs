@@ -31,11 +31,11 @@ namespace FactoryCompass {
             Options(body,380,72,500,36,new[]{"常用","物流","生产","供电","全部","已选 "+mallUi.Basket.Count},query?-1:mallUi.MallGroup,
                 delegate(int k){mallSearch.text="";mallUi.MallGroup=k;Top("choose");Dirty();},13);
             string[] titles={"开局四件","共线七件","基础工厂","物流升级","黄带与分拣器","开局三件"};
-            int at=0;
+            int at=0,span=(856+Wider+8)/6;
             foreach(int ix in new[]{4,5,0,1,2,3}){
                 int k=ix;int[] set=PresetItems[k];
                 bool possible=set.Any(id=>IsBuilding(id)&&Available(id));
-                var cell=Round(body,24+144*at++,122,136,54,possible?Strip:C(0x1a2c41,.45f),7);
+                var cell=Round(body,24+span*at++,122,span-8,54,possible?Strip:C(0x1a2c41,.45f),7);
                 Label(cell,titles[k],10,3,120,22,13,possible?Ice:Ghost);
                 int step=Math.Min(21,120/set.Length);
                 for(int j=0;j<set.Length;j++)Icon(cell,set[j],8+j*step,27+(21-step)/2,step);
@@ -46,7 +46,7 @@ namespace FactoryCompass {
             }
             var all=planner.Recipes.Keys.Where(x=>IsBuilding(x)&&Category(x))
                 .OrderByDescending(x=>Available(x)).ThenBy(x=>x).ToList();
-            Grid(body,"choose",24,190,856,318,ByUse(all),5,37,(slot,id,w)=>{
+            Grid(body,"choose",24,190,856+Wider,318+Taller,ByUse(all),8,37,(slot,id,w)=>{
                 bool on=mallUi.Basket.ContainsKey(id),can=Available(id);
                 var card=Round(slot,0,0,w,34,on?Selected:can?Panel:C(0x132337,.6f),6);
                 ActionOn(card,delegate{ToggleBuilding(id);});
@@ -60,12 +60,12 @@ namespace FactoryCompass {
                 }
                 Label(card,name,33,6,w-59,22,name.Length>=8?12:13,on?Teal:can?Ice:Ghost);
             });
-            if(all.Count==0)Center(body,mallUi.MallGroup==5&&!query?"还没有勾选建筑，切到「全部」挑选":"没有找到这个建筑，换个名称再试",24,300,856,60,14,Mute);
+            if(all.Count==0)Center(body,mallUi.MallGroup==5&&!query?"还没有勾选建筑，切到「全部」挑选":"没有找到这个建筑，换个名称再试",24,300,856+Wider,60,14,Mute);
             int picked=mallUi.Basket.Count;
-            if(picked>0)ButtonAt(body,"清空勾选",24,526,110,42,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();},0,13);
-            Label(body,picked>0?"所选建筑会排进同一张超市蓝图，内部传送带自动接好":"勾选要量产的建筑，或直接点上面的组合",picked>0?150:24,526,520,42,13,Mute);
+            if(picked>0)ButtonTwice(body,"清空勾选",24,526+Taller,110,42,delegate{ClearBasket();mallUi.ShelfTargets.Clear();mallUi.RateTargets.Clear();Dirty();});
+            Label(body,picked>0?"所选建筑会排进同一张超市蓝图，内部传送带自动接好":"勾选要量产的建筑，或直接点上面的组合",picked>0?150:24,526+Taller,520,42,13,Mute);
             bool ready=choosingShelves||picked>0;
-            ButtonAt(body,picked>0?"规划超市   "+picked+" 种":"规划超市",690,526,190,42,ready?(Action)ConfirmShelfPicker:null,ready?2:4,14);
+            ButtonAt(body,picked>0?"规划超市   "+picked+" 种":"规划超市",690+Wider,526+Taller,190,42,ready?(Action)ConfirmShelfPicker:null,ready?2:4,14);
         }
         void Setup() {
             Section("调整设备与供料");
@@ -109,7 +109,7 @@ namespace FactoryCompass {
             Section(mallUi.LineProduct>0?"产线布局":"超市布局",mallUi.LineProduct>0?"只做最后一道工序":"");
             if(mallUi.Draft==null) {
                 Center(body,mallUi.MallError==""?"请先选择建筑":mallUi.MallError,62,155,W-124,88,20,Gold);
-                if(mallUi.LineProduct==0&&mallUi.Basket.Count>0)ButtonAt(body,"生产规划",345,385,216,48,OpenPlanning,0,17);
+                if(mallUi.LineProduct==0&&mallUi.Basket.Count>0)ButtonAt(body,"规划产线",345,385,216,48,OpenPlanning,0,17);
                 if(mallUi.MallFeed==1)ButtonAt(body,"改用统一零件",236,315,210,50,delegate{mallUi.MallFeed=2;Replan();},0,17);
                 else ButtonAt(body,"调整设备与供料",236,315,210,50,delegate{Go(Page.Equipment);},0,17);
                 ButtonAt(body,mallUi.Transient?"返回":"重新选建筑",462,315,206,50,Back,2,17);
@@ -147,7 +147,7 @@ namespace FactoryCompass {
             Rule();
             ButtonAt(body,"建筑清单",24,522,104,42,delegate{Top("bill");Go(Page.Bill);},0,14);
             ButtonAt(body,"需要的原料",136,522,112,42,delegate{Top("feed");Go(Page.Feed);},0,14);
-            if(mallUi.LineProduct==0)ButtonAt(body,"生产规划",256,522,104,42,OpenPlanning,0,14);
+            if(mallUi.LineProduct==0)ButtonAt(body,"规划产线",256,522,104,42,OpenPlanning,0,14);
             string block=PasteBlock(new Entry{Count=bp.buildings.Length});
             string save=mallUi.Draft.Pages.Count>1?"保存这张":"保存蓝图";
             if(block=="") {

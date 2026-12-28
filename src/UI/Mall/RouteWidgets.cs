@@ -32,7 +32,9 @@ namespace FactoryCompass {
                     int id=row.Item;
                     string name=World.Name(id);
                     string rate=(direct||width<440?"":row.Level+"级 · ")+row.Quantity;
-                    int action=(row.Transport!=null?35:4)+(row.Source!=null?27:row.Cancel!=null?22:0);
+                    bool second=row.Source!=null||row.Cancel!=null;
+                    // Leave a gap, a miss on either button changes the plan.
+                    int action=(row.Transport==null?4:second?42:35)+(row.Source!=null?27:row.Cancel!=null?24:0);
                     // A Chinese unit such as 件/批 needs two full-width glyphs.
                     int right=rate.Sum(c=>c>127?13:8)+4;
                     int w=Math.Min(limit,27+Math.Min(width<440?74:118,name.Length*13)+right+action);
@@ -42,20 +44,20 @@ namespace FactoryCompass {
                     int x=used;used+=w+4;
                     band.Add(host=>{
                         bool focused=focus==id;
-                        var chip=Border(host,x,1,w,23,focused?Selected:C(0x1a3049),focused?Teal:NoEdge,5);
-                        Icon(chip,id,4,2,17);
-                        Label(chip,name,23,0,w-action-right-25,21,12,Ice);
-                        Right(chip,rate,w-action-right-2,0,right,21,12,Mute);
+                        var chip=Border(host,x,1,w,27,focused?Selected:C(0x1a3049),focused?Teal:NoEdge,5);
+                        Icon(chip,id,4,4,17);
+                        Label(chip,name,23,0,w-action-right-25,25,12,Ice);
+                        Right(chip,rate,w-action-right-2,0,right,25,12,Mute);
                         ActionOn(chip,row.Focus);HintOn(chip,row.Tip);
                         if(row.Transport!=null)row.Transport(chip,w-action);
-                        if(row.Source!=null)RouteSource(chip,w-27,0,row.Source);
-                        else if(row.Cancel!=null)HintOn(ButtonAt(chip,"×",w-23,1,20,19,row.Cancel,3,14),"改回自制");
+                        if(row.Source!=null)RouteSource(chip,w-27,2,row.Source);
+                        else if(row.Cancel!=null)HintOn(ButtonAt(chip,"×",w-23,1,20,23,row.Cancel,3,14),"改回自制");
                     });
                 }
             }
             // Keep the controls at the same baseline when switching targets.
-            const int height=4*25;
-            Rows(tree,key,9,72,width-18,height,bands.Count,25,(host,i)=>{
+            const int pitch=29,height=4*pitch;
+            Rows(tree,key,9,72,width-18,height,bands.Count,pitch,(host,i)=>{
                 foreach(var draw in bands[i])draw(host);
             },false);
             Tile(tree,10,75+height,width-20,1,LineC);
@@ -124,13 +126,17 @@ namespace FactoryCompass {
                 x+=21;
             }
             Icon(cell,r.Id,x,3,19);x+=22;
-            int right=r.Supply!=null?84:64;
+            bool narrow=w<=300;
+            int right=r.Supply!=null?narrow?54:84:64;
             string name=World.Name(r.Id);
             int end=w>540?w/3:w-right;
             int textWidth=Math.Min(name.Length*15+5,end-x-(r.Source!=null?28:3));
             Label(cell,name,x,1,textWidth,20,14,highlight?Teal:Ice);
             if(r.Source!=null)RouteSource(cell,x+textWidth,0,r.Source);
-            if(r.Supply!=null){
+            if(r.Supply!=null&&narrow)
+                HintOn(ButtonAt(cell,outside?"外供":"自制",w-50,6,44,27,()=>r.Supply(!outside),outside?1:3,12),
+                    outside?"现在从外面送来，点击改成自制":"现在自己做，点击改成从外面送来");
+            else if(r.Supply!=null){
                 // The filled half is where the material comes from now.
                 ButtonAt(cell,"自制",w-82,6,37,27,()=>{if(outside)r.Supply(false);},outside?3:1,12);
                 ButtonAt(cell,"外供",w-43,6,37,27,()=>{if(!outside)r.Supply(true);},outside?1:3,12);
@@ -144,9 +150,19 @@ namespace FactoryCompass {
         void RouteFooter(RectTransform tree,int width,string count,Action cancel,Action undo,Action reset){
             Tile(tree,10,555,width-22,1,LineC);
             if(cancel!=null)ButtonAt(tree,"取消定位",10,561,82,27,cancel,0,12);
-            else Label(tree,count,11,560,width-181,29,12,Mute);
+            else{
+                bool rare=planner.Preference==RoutePreference.Rare;
+                HintOn(ButtonAt(tree,"优先稀有矿",10,561,82,27,()=>PreferRare(!rare),rare?1:5,12),
+                    "有稀有矿配方时先用稀有矿，产线和超市都按这个来    ·    "+count);
+                if(width>380)Label(tree,count,102,560,width-272,29,12,Mute);
+            }
             if(undo!=null)ButtonAt(tree,"撤销",width-162,561,60,27,undo,0,12);
             HintOn(ButtonAt(tree,"恢复自动",width-98,561,86,27,reset,5,12),"清掉手动改过的自制、外供和配方，重新自动选择");
+        }
+        void PreferRare(bool on){
+            planner.Preference=on?RoutePreference.Rare:RoutePreference.Standard;
+            if(MallGoals){ComputePlan(true);return;}
+            lineUi.LastSources.Clear();Schedule();
         }
         bool CapacityHeader(RectTransform tree,string time,bool online){
             int wide=(int)tree.sizeDelta.x-276;

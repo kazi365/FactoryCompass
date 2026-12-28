@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,7 +13,7 @@ namespace FactoryCompass {
         WeakReference workspaceSession;
         string workspacePlace;
         int workspaceTech,supplyRevision;
-        bool bindingTarget,choosingShelves,showWeights,openedWorkspace;
+        bool bindingTarget,choosingShelves,openedWorkspace;
         WorkspaceTicket lineTicket,pendingTicket,shopTicket;
         ProductionTarget Target {get{return workspace.Selected;}}
         bool AtWorkspace {get{return !mallUi.Transient&&desk.Return==null&&(page==Page.Calc||MallGoals);}}
@@ -56,8 +56,7 @@ namespace FactoryCompass {
                 stamp=(stamp*31+h.logisticCourierCarries)*31+h.logisticCourierSpeedModified.GetHashCode();
                 stamp=stamp*31+h.dispenserDeliveryMaxAngle.GetHashCode();
                 foreach(int id in WorkspaceDevices)stamp=stamp*31+(World.Item(id)?1:0);
-                // A plan that follows the player changes with the latitude zone.
-                return workspace.Site==0?stamp*31+ZoneHere().Index:stamp;
+                return stamp;
             }
         }
         static readonly int[] WorkspaceDevices=Stock.Pools.SelectMany(p=>p).Concat(Stock.Arms).Concat(Stock.Belts)
@@ -151,23 +150,20 @@ namespace FactoryCompass {
         }
 
         void ResetLineChoices(){
-            ResetInlets();manualLoop=0;planner.Preference=RoutePreference.Standard;
+            ResetInlets();manualLoop=0;
             planner.Choices.Clear();planner.External.Clear();planner.ByProduct.Clear();
             desk.Inside.Clear();lineUi.LastSources.Clear();lineUi.Folded.Clear();
-            lineUi.CalcGrid=lineUi.CalcRouting=lineUi.CalcOutlet=0;
-            lineUi.SiteW=lineUi.SiteH=lineUi.FormMode=lineUi.DockSide=lineUi.DockStack=0;
-            lineUi.LikeHistory=lineUi.ReverseLine=lineUi.WideRoute=false;lineUi.ClosedLine=true;
+            lineUi.CalcGrid=lineUi.CalcOutlet=lineUi.DockSide=0;
+            lineUi.WideRoute=false;lineUi.ClosedLine=true;
             lineUi.Trades.Clear();
         }
         Action SnapshotLayout(){
-            int grid=lineUi.CalcGrid,routing=lineUi.CalcRouting,outlet=lineUi.CalcOutlet;
-            int width=lineUi.SiteW,height=lineUi.SiteH,form=lineUi.FormMode,stack=lineUi.DockStack;
-            bool history=lineUi.LikeHistory,reverse=lineUi.ReverseLine,wide=lineUi.WideRoute,closed=lineUi.ClosedLine;
+            int grid=lineUi.CalcGrid,outlet=lineUi.CalcOutlet;
+            bool wide=lineUi.WideRoute,closed=lineUi.ClosedLine;
             var trades=new Dictionary<int,int>(lineUi.Trades);
             return delegate{
-                lineUi.CalcGrid=grid;lineUi.CalcRouting=routing;lineUi.CalcOutlet=outlet;
-                lineUi.SiteW=width;lineUi.SiteH=height;lineUi.FormMode=form;lineUi.DockStack=stack;
-                lineUi.LikeHistory=history;lineUi.ReverseLine=reverse;lineUi.WideRoute=wide;lineUi.ClosedLine=closed;
+                lineUi.CalcGrid=grid;lineUi.CalcOutlet=outlet;
+                lineUi.WideRoute=wide;lineUi.ClosedLine=closed;
                 foreach(var p in trades)lineUi.Trades[p.Key]=p.Value;
             };
         }
@@ -183,11 +179,11 @@ namespace FactoryCompass {
             var sources=lineUi.LastSources.ToArray();var folds=lineUi.Folded.ToArray();
             var ports=SnapshotInlets();var layout=SnapshotLayout();
             var previous=desk.Before;int loop=manualLoop,localRevision=supplyRevision;
-            var preference=planner.Preference;var feed=workspace.Feed;
+            var feed=workspace.Feed;
             var tab=lineUi.Tab;int route=lineUi.RouteTab;
             lineRoutes[Target.Key]=delegate{
                 planner.Choices=new Dictionary<int,int>(recipes);planner.ByProduct=new Dictionary<int,int>(row.MachinePins);
-                planner.Preference=preference;manualLoop=loop;
+                manualLoop=loop;
                 layout();
                 if(localRevision==supplyRevision){
                     planner.External.UnionWith(imports);desk.Inside.UnionWith(inside);desk.Before=previous;
@@ -214,17 +210,18 @@ namespace FactoryCompass {
                 parentTargets.Remove(trail.Count);
             }
             if(AtWorkspace)RememberTarget();
-            else trail.Push(page);
+            else PushPage();
         }
         void ShowTarget(bool reveal=true){
             openedWorkspace=true;
             CloseFlyout();CancelGoalSearch();DropPreview();
-            showWeights=editingWeights=false;weightDrawing=null;
+            weightDrawing=null;
             CheckPlace();ResetFactory();SyncShelves();shopUndo=null;
             shopResult=null;chain=null;sheets=null;mallUi.Choices.Clear();
             ResetPlanTabs();savedRevision="";notice="";
             var row=Target;
-            if(row==null){page=Page.Calc;Dirty();return;}
+            if(row==null){page=area==Area.Shop?Page.Goals:Page.Calc;Dirty();return;}
+            if(row.Inventory){lastShelf=row.Key;area=Area.Shop;}else{lastLine=row.Key;area=Area.Line;}
             EnsureVisible(row,reveal);
             page=row.Inventory?Page.Goals:Page.Calc;
             bindingTarget=true;
@@ -253,7 +250,7 @@ namespace FactoryCompass {
             RecomputeTarget();
         }
         void EnsureVisible(ProductionTarget row,bool reveal){
-            int pitch=TargetPitch,top=workspace.Targets.IndexOf(row)*pitch;
+            int pitch=TargetPitch,top=workspace.Targets.Where(t=>t.Inventory==row.Inventory).ToList().IndexOf(row)*pitch;
             float offset;
             if(reveal||!offsets.TryGetValue("production-targets",out offset)||top<offset||top+pitch>offset+TargetViewportHeight)
                 offsets["production-targets"]=Math.Max(0,top-pitch);
@@ -265,28 +262,16 @@ namespace FactoryCompass {
             }
             RememberTarget();workspace.Select(row);ShowTarget(false);
         }
-        void JoinShop(ProductionTarget row){
-            if(row==null||row.Inventory||!workspace.Targets.Contains(row))return;
-            string reason=ShelfRestriction(row.Item);
-            if(reason!=""){Alert(reason);return;}
-            RememberTarget();
-            var shelf=workspace.Find(row.Item,true);
-            if(shelf==null){
-                shelf=workspace.Add(row.Item,StackFor(row.Item),true);
-                shelf.Shelf=row.Shelf;
-                workspace.Targets.Remove(shelf);
-                workspace.Targets.Insert(workspace.Targets.IndexOf(row)+1,shelf);
-            }else workspace.Select(shelf);
-            ShowTarget();
-            Alert(World.Name(row.Item)+" 将建两套设施，产线与超市独立生产。");
-        }
         void ChangeKind(ProductionTarget row,bool inventory){
             RememberTarget();
             if(!workspace.SetKind(row,inventory,!inventory||ShelfRestriction(row.Item)==""))return;
             ShowTarget(false);
         }
         void RemoveTarget(ProductionTarget row){
-            RememberTarget();lineRoutes.Remove(row.Key);workspace.Remove(row);ShowTarget();
+            RememberTarget();lineRoutes.Remove(row.Key);workspace.Remove(row);
+            // The next one of the same kind, never the page of the other.
+            if(Target==null||Target.Inventory!=row.Inventory)workspace.Select(LastTarget(row.Inventory));
+            ShowTarget();
         }
         void OpenShelfPicker(){
             RememberTarget();SyncShelves();choosingShelves=true;OpenTask(Page.Choose);
@@ -296,10 +281,10 @@ namespace FactoryCompass {
             int[] selected=mallUi.Basket.Keys.OrderBy(i=>i).ToArray();
             choosingShelves=false;StartWorkspace();
             workspace.ReplaceShelves(selected,StackFor);
+            if(Target==null||!Target.Inventory)workspace.Select(LastTarget(true));
+            area=Area.Shop;
             foreach(int key in lineRoutes.Keys.Where(k=>!workspace.Targets.Any(t=>t.Key==k)).ToArray())lineRoutes.Remove(key);
             ShowTarget();
-            if(selected.Any(i=>workspace.Targets.Any(t=>t.Item==i&&!t.Inventory)))
-                Alert("同名目标将建两套设施，产线与超市独立生产。");
         }
         void SaveWorkspace(){
             try{SyncLineSettings();workspace.Save(WorkspacePath);Alert("已保存目标清单和公共设置。");}
@@ -337,11 +322,9 @@ namespace FactoryCompass {
                 int localRevision=supplyRevision;
                 imported.MachinePins=new Dictionary<int,int>(spec.Machines);
                 lineRoutes[imported.Key]=delegate{
-                    lineUi.CalcRouting=spec.Routing;lineUi.CalcGrid=spec.Grid;lineUi.CalcOutlet=spec.Outlet;
-                    lineUi.FormMode=spec.Matrix?5:spec.Narrow?4:spec.RowSpan>0?3:spec.Cluster?2:0;
-                    lineUi.ReverseLine=spec.Reverse;lineUi.SiteW=spec.SiteWidth;lineUi.SiteH=spec.SiteHeight;
+                    lineUi.CalcGrid=spec.Grid;lineUi.CalcOutlet=spec.Outlet;
                     foreach(var p in spec.Trade)lineUi.Trades[p.Key]=p.Value;
-                    lineUi.DockSide=spec.DockSide;lineUi.DockStack=spec.DockStack;
+                    lineUi.DockSide=spec.DockSide;
                     lineUi.Ports=new Dictionary<int,int>(spec.Ports);lineUi.DeliveryMetres=spec.DeliveryMetres;
                     lineUi.SenderDispatch=spec.SenderDispatch;lineUi.ClosedLine=spec.Closed;manualLoop=spec.Fractionate?115:spec.LoopRecipe;
                     foreach(var p in spec.Recipes)planner.ChooseRecipe(p.Key,p.Value);

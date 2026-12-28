@@ -7,7 +7,7 @@ namespace FactoryCompass {
 
         void ResetFactory(){
             lineUi.LineSpec=new PlanSpec();
-            lineUi.FactoryMode=false;lineUi.LineBelt=lineUi.LineArm=lineUi.LineOutlet=lineUi.LineRouting=lineUi.LineGrid=lineUi.LineSpray=lineUi.LabCap=lineUi.PlanVariant=0;lineUi.LineGrade=3;lineUi.ExpandedTarget=0;
+            lineUi.FactoryMode=false;lineUi.LineBelt=lineUi.LineArm=lineUi.LineOutlet=lineUi.LineRouting=lineUi.LineGrid=lineUi.LineSpray=lineUi.LabCap=lineUi.PlanVariant=0;lineUi.LineGrade=3;
             lineUi.LockedUnits=new Dictionary<int,int>();lineUi.LockedRecipes=new Dictionary<int,int>();
         }
         static int StorageDepth(){return World.Playing?Math.Max(1,GameMain.history.storageLevel):2;}
@@ -36,14 +36,13 @@ namespace FactoryCompass {
                 s.RowSpan=lineUi.LineSpec.RowSpan;s.SiteWidth=lineUi.LineSpec.SiteWidth;s.SiteHeight=lineUi.LineSpec.SiteHeight;
             }
             s.LabDepth=lineUi.LabCap>0?Math.Min(lineUi.LabCap,LabDepth()):LabDepth();s.BoxDepth=StorageDepth();
-            s.Variant=lineUi.PlanVariant;s.Pattern=PatternRank;
+            s.Variant=lineUi.PlanVariant;s.Pattern=item=>item;
             if(!s.Single&&s.Variant>=10)s.LabDepth=1;
             int point=LDB.items.Select(GameIds.Proliferator(lineUi.LineGrade)).Ability;
             s.Bonus=Cargo.incTableMilli[point];s.Acc=Cargo.accTableMilli[point];s.Power=Cargo.powerTableRatio[point];
         }
         // One line per setting: name, what it does, and the control.
         void FactorySettings(int y){
-            int id=mallUi.Basket.Keys.First();
             var other=mallUi.Choices.FirstOrDefault(q=>q!=sheets &&
                 (q.ModulesBeforePlacement==sheets || sheets!=null&&sheets.ModulesBeforePlacement==q));
             Action<string,string,Action<RectTransform>> setting=(name,note,control)=>{
@@ -52,24 +51,6 @@ namespace FactoryCompass {
                 Label(row,note,18,29,560,20,12,Mute);
                 control(row);y+=62;
             };
-            if(canBorrow&&!mallUi.Refill){
-                double make=local==null?0:PlantBalance.At(local.Make,id);
-                bool partial=lineUi.ExpandedTarget>0;
-                setting(partial?"只补缺口，总目标 "+Num(lineUi.ExpandedTarget)+" / 分":"本星现有产能 "+Num(make)+" / 分","减去本星现有的产能，只建还差的部分",row=>
-                    ButtonAt(row,partial?"恢复原目标":"只补缺口",650,11,192,34,delegate{
-                        if(lineUi.ExpandedTarget>0){mallUi.RateTargets[id]=lineUi.ExpandedTarget;lineUi.ExpandedTarget=0;ComputePlan(true);return;}
-                        var balance=ReadPlanet();
-                        double existing=PlantBalance.At(balance.Make,id);
-                        double target=TargetFor(id,false),delta=target-existing;
-                        if(delta<=0){Alert("现有设备全开就够用，先检查供料、供电和堵塞。");return;}
-                        if(existing<=0){Alert("本星还没有同产物的设备。");return;}
-                        lineUi.ExpandedTarget=target;mallUi.RateTargets[id]=delta;borrowLocal=false;ComputePlan(true);
-                        Alert("已减去本星满速产能 "+Num(existing)+" / 分，只建还差的 "+Num(delta)+" / 分。");
-                    },0,14));
-            }
-            if(chain!=null&&chain.Steps.Any(n=>n.Kind==2))
-                setting("研究站","叠起来省地，平铺只用一层",row=>
-                    Options(row,570,11,272,34,new[]{"最多叠 "+LabDepth()+" 层","平铺"},lineUi.LabCap==1?1:0,k=>{lineUi.LabCap=k;ComputePlan();},13));
             if(sheets!=null&&other!=null){
                 setting("现在是 "+sheets.Level.Count+" 张","可以"+PageSwitchHint(sheets,other),row=>
                     ButtonAt(row,(other.ReducedPages?"合成 ":"分成 ")+other.Level.Count+" 张",650,11,192,34,()=>{

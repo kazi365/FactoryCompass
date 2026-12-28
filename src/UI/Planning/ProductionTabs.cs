@@ -3,15 +3,29 @@ using System.Linq;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
-        void OpenProduction(){
+        void OpenLines(){
             StartWorkspace();
+            var row=LastTarget(false);
             // Someone who never picked a product starts from the recommended goals.
-            if(!openedWorkspace&&RecentProducts().Any())workspace.Add(lineUi.Product,StackFor(lineUi.Product));
-            ShowTarget();
+            if(row==null&&!openedWorkspace&&RecentProducts().Any())row=workspace.Add(lineUi.Product,StackFor(lineUi.Product));
+            workspace.Select(row);area=Area.Line;ShowTarget();
+        }
+        void OpenShop(){
+            StartWorkspace();
+            workspace.Select(LastTarget(true));area=Area.Shop;ShowTarget();
+        }
+        // Lines and shelves share one list. Each page shows its own kind only.
+        ProductionTarget LastTarget(bool shelf){
+            int key=shelf?lastShelf:lastLine;
+            return workspace.Targets.FirstOrDefault(t=>t.Inventory==shelf&&t.Key==key)??workspace.Targets.LastOrDefault(t=>t.Inventory==shelf);
         }
         void OpenProductTarget(int item){
             StartWorkspace();
-            workspace.FocusOrAdd(item,StackFor(item));ShowTarget();
+            workspace.Add(item,StackFor(item));ShowTarget();
+        }
+        void AddShelf(int item){
+            StartWorkspace();
+            workspace.Add(item,StackFor(item),true);ShowTarget();
         }
         void ReturnToTarget(Page prior){
             if(prior==Page.Choose&&choosingShelves){choosingShelves=false;SyncShelves();}
@@ -23,8 +37,8 @@ namespace FactoryCompass {
                 workspace.Select(parent);ShowTarget();return;
             }
             // A nested lookup can change the type of the very same row.
-            if(MallGoals!=(Target!=null&&Target.Inventory)){ShowTarget();return;}
             if(Target==null)return;
+            if(MallGoals!=Target.Inventory){ShowTarget();return;}
             if(page==Page.Calc&&(!Overlay(prior)||!HasLayout))Schedule();
             if(MallGoals&&shopSearch==null&&(shopResult==null||shopResult.Layout!=sheets))ComputePlan();
         }

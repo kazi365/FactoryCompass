@@ -138,8 +138,7 @@ namespace FactoryCompass {
                 if(s.Single&&mallUi.Basket.Count==1&&mallUi.Basket.Values.First()==1&&!(borrowLocal&&canBorrow)){
                     int id=mallUi.Basket.Keys.First();
                     if(!PreferCompactPages(id,s.Rates[id]))compactPageProduct=0;
-                    var order=new Dictionary<int,int>(ranks);
-                    s.Pattern=item=>order.ContainsKey(item)?order[item]:10000+item;
+                    s.Pattern=item=>item;
                     s.MachineIds=new Dictionary<int,int>(s.MachineIds);
                     s.RecipeIds=new Dictionary<int,int>(s.RecipeIds);
                     var factoryPlan=new AutoPlan{Recipes=FreezePlanner(s),Family=ProductionKind,Product=id,
@@ -173,7 +172,7 @@ namespace FactoryCompass {
             // Capture game-owned data before handing off to the planning
             // thread. No Unity objects or mutable selection state escape.
             var known=planner.KnownRecipes(World.Known);
-            var recipes=new Planner{Recipes=planner.Recipes,Machines=planner.Machines,Known=known.Contains};
+            var recipes=new Planner{Recipes=planner.Recipes,Machines=planner.Machines,Known=known.Contains,Preference=planner.Preference};
             foreach(var loop in planner.Loops)recipes.Loops.Add(loop.Key,loop.Value);
             var orders=new Dictionary<int,int>(mallUi.Basket);
             s.RecipeIds=new Dictionary<int,int>(shopRecipes);
@@ -303,18 +302,21 @@ namespace FactoryCompass {
             var names=row.Orders.Select(q=>q.Product).Distinct().ToArray();
             var goods=mall?"建筑超市":sheets.Single||sheets.Grouped?World.Name(bp.icon0):string.Join("、",names.Select(World.Name).ToArray());
             Section("建造");
-            Selector(body,674,13,105,33,"更多",delegate{
-                var choices=new List<MenuEntry>();
-                choices.Add(new MenuEntry(mall?"进料明细":"接线表",delegate{Top("ports");Go(Page.Ports);}));
-                choices.Add(new MenuEntry("材料明细",delegate{Top("bill");Go(Page.SuiteBill);}));
-                choices.Add(new MenuEntry("功耗与配船",delegate{Top("facility");Go(Page.Facilities);}));
-                if(World.Playing&&total>1)choices.Add(new MenuEntry("只建这一张",BuildOnePage));
-                if(World.Playing)choices.Add(new MenuEntry("施工验收",OpenMonitor));
-                if(trail.Count>0&&trail.Peek()!=Page.Goals)
-                    choices.Add(new MenuEntry("调整目标",delegate{StartHome();RestoreIntent(PlanSpec.Parse(job.Spec),true);}));
-                if(mall||!sheets.Single)choices.Add(new MenuEntry(mall?"保存蓝图":"保存整套",SaveSeries));
-                return choices;
-            },0,164);
+            var links=new List<KeyValuePair<string,Action>>();
+            Action<string,Action> link=(name,act)=>links.Add(new KeyValuePair<string,Action>(name,act));
+            if(trail.Count>0&&trail.Peek()!=Page.Goals)
+                link("调整目标",delegate{StartHome();RestoreIntent(PlanSpec.Parse(job.Spec),true);});
+            link(mall?"进料明细":"接线表",delegate{Top("ports");Go(Page.Ports);});
+            link("材料明细",delegate{Top("bill");Go(Page.SuiteBill);});
+            link("功耗与配船",delegate{Top("facility");Go(Page.Facilities);});
+            if(World.Playing)link("施工验收",OpenMonitor);
+            if(World.Playing&&total>1)link("只建这一张",BuildOnePage);
+            if(mall||!sheets.Single)link(mall?"保存蓝图":"保存整套",SaveSeries);
+            int right=880;
+            for(int i=links.Count-1;i>=0;i--){
+                int w=links[i].Key.Length*13+26;
+                right-=w;ButtonAt(body,links[i].Key,right,13,w,33,links[i].Value,0,13);right-=6;
+            }
             Title(body,goods+(mall?"，"+names.Length+" 种":""),28,66,396,34,17);
             Right(body,(done?"已完成    ":"")+bp.dragBoxSize_x+" × "+bp.dragBoxSize_y+" 格    "+bp.buildings.Length+" 件",430,66,234,34,13,done?Teal:Mute);
             if(many)Pager(body,stagePage,d.Pages.Count,684,65,196,delegate(int k){SetPage(k);});

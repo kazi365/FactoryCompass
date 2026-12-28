@@ -27,17 +27,17 @@ namespace FactoryCompass {
             internal Stock ActiveStock;
             internal bool FactoryMode;
             internal int LineBelt, LineArm, LineOutlet, LineRouting, LineGrid;
-            internal double ExpandedTarget;
             internal int LineSpray, LineGrade = 3, LabCap, PlanVariant, CalcGrade = 3;
             internal Dictionary<int, int> LockedUnits = new Dictionary<int, int>(), LockedRecipes = new Dictionary<int, int>();
             internal PlanSpec LineSpec = new PlanSpec();
             internal BlueprintData Enlarged, Editing;
-            internal int ZoomIndex, PickedIndex = -1, MaterialTrace;
+            internal int PickedIndex = -1, MaterialTrace;
+            internal float LargeZoom = 1;
             internal bool HeatMap, GridMap, WholeTrack;
             internal readonly Stack<Dictionary<int, int>> UndoLine = new Stack<Dictionary<int, int>>(), RedoLine = new Stack<Dictionary<int, int>>();
             internal ScrollRect EditorPan;
             internal Vector2 SavedPan = new Vector2(.5f, .5f);
-            internal int CalcBelt, CalcArm, CalcOutlet, CalcRouting, CalcGrid;
+            internal int CalcBelt, CalcArm, CalcOutlet, CalcGrid;
             internal string CalcLocation = "";
             internal WeakReference CalcSession;
             internal int CurrentDesign;
@@ -48,15 +48,13 @@ namespace FactoryCompass {
             internal readonly object PendingLock = new object();
             internal AutoPlan.Result PendingResult;
             internal int PendingDesign;
-            // Set by the worker once the plan on screen can be compared.
-            internal volatile bool AlternativesReady;
             internal string Invalid = "";
             internal bool Awaiting;
             internal bool ClosedLine = true;
-            internal bool LikeHistory, ReverseLine, CoatFeed, Fractionate;
+            internal bool CoatFeed, Fractionate;
             internal PlanTab Tab;
             internal LogisticsDetail Detail;
-            internal int StationMode, DockSide, DockStack, LoopRecipe, FormMode, SiteW, SiteH;
+            internal int StationMode, DockSide, LoopRecipe;
             internal readonly Dictionary<int, int> Trades = new Dictionary<int, int>();
         }
 

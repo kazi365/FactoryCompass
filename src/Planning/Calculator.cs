@@ -67,8 +67,8 @@ namespace FactoryCompass {
         }
         void Products() {
             Header("选择产品");
-            Right(body,"点产品后",486,13,96,33,13,Mute);
-            Options(body,590,13,192,33,new[]{"规划产线","看结构图"},lineUi.PickStructure?1:0,k=>{lineUi.PickStructure=k==1;Dirty();},13);
+            Right(body,"点产品后",586+Wider,13,96,33,13,Mute);
+            Options(body,690+Wider,13,190,33,new[]{"规划产线","看结构图"},lineUi.PickStructure?1:0,k=>{lineUi.PickStructure=k==1;Dirty();},13);
             string query=productSearch.text.Trim();
             var items=planner.Recipes.Keys.Where(id=>query!=""?
                 World.Match(World.Name(id)+" "+World.Alias(id)+" "+id,query):MatchesType(id))
@@ -78,8 +78,8 @@ namespace FactoryCompass {
             Options(body,380,72,500,36,shown.Select(k=>names[k]).ToArray(),query==""?Array.IndexOf(shown,lineUi.ProductFilter):-1,k=>{
                 productSearch.text="";lineUi.ProductFilter=shown[k];Top("products");Dirty();
             },13);
-            if(query==""&&lineUi.ProductFilter==StarterFilter){StarterCards(body,24,140,856);return;}
-            Grid(body,"products",24,124,856,448,ProductGroups(items,query!=""),6,37,(slot,id,w)=>{
+            if(query==""&&lineUi.ProductFilter==StarterFilter){StarterCards(body,24,140,856+Wider);return;}
+            Grid(body,"products",24,124,856+Wider,448+Taller,ProductGroups(items,query!=""),9,37,(slot,id,w)=>{
                 bool on=id==lineUi.Product;
                 bool locked=World.Playing&&!UnlockedProduct(id);
                 var cell=Round(slot,0,0,w,34,on?Selected:locked?C(0x132337,.6f):Panel,6);
@@ -89,7 +89,7 @@ namespace FactoryCompass {
                 if(locked)HintOn(cell,label+"    ·    尚未解锁，可先试算");
                 ActionOn(cell,()=>{if(lineUi.PickStructure)OpenStructure(id);else ToProduct(id);});
             });
-            if(items.Length==0)Center(body,query==""?"这一类还没有产品":"没有找到「"+query+"」，换个名称或编号再试",24,257,856,79,14,Mute);
+            if(items.Length==0)Center(body,query==""?"这一类还没有产品":"没有找到「"+query+"」，换个名称或编号再试",24,257,856+Wider,79,14,Mute);
         }
         void ResetLists(){Top("steps");Top("related");Top("supply");}
         void Defaults() {

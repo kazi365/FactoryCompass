@@ -6,10 +6,13 @@ using UnityEngine;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
-        // Two sizes. Look things up in W by H, plan production in this one. It
-        // depends on the screen only, so tabs never move the window edge.
-        const int BenchW=1112,BenchH=640,CalcW=1512,CalcH=684;
-        int WorkWidth {get{return page==Page.Enlarge?BenchW:Screen.width<1460?1404:CalcW;}}
+        // Every page has this size. It depends on the screen only, so no tab
+        // and no button ever moves the window edge.
+        const int CalcW=1512,CalcH=684;
+        // What the window has over the size that lists and forms were drawn for.
+        const int Taller=CalcH-H;
+        int Wider {get{return WorkWidth-W;}}
+        int WorkWidth {get{return Screen.width<1460?1404:CalcW;}}
 
         // Keep only the user's paging choice for this order. Every recompute
         // gets its own verified pair of layouts, never a previous blueprint.
@@ -78,7 +81,16 @@ namespace FactoryCompass {
             MeasurePlannedDelivery();
             Dirty();
         }
+        // The sheet on screen still belongs to the rate before the last key.
+        // It may be looked at, but not saved or built.
+        bool rateStale;
+        void RateEdge(){
+            double value;
+            bool wrong=rateField.text!=""&&!Goal(out value);
+            rateField.transform.parent.GetComponent<UnityEngine.UI.Image>().color=wrong?Gold:C(0x3a5873);
+        }
         void Schedule(bool typing=false){
+            bool keep=typing&&HasLayout,again=keep&&rateStale;
             SyncLineSettings();
             lineTicket=AtWorkspace?workspace.Begin():null;
             ClearPlannedDelivery();
@@ -87,16 +99,22 @@ namespace FactoryCompass {
             ClearSupplyTrial();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
             lock(lineUi.PendingLock){lineUi.PendingResult=null;lineUi.PendingModel=null;}
+            rateStale=keep;
+            if(!keep)ForgetPreview();
+            lineUi.RunAfter=Time.unscaledTime+(typing?.35f:0);
+            lineUi.Awaiting=true;RateEdge();
+            if(!again)Dirty();
+        }
+        void ForgetPreview(){
+            rateStale=false;
             lineUi.Displayed=null;lineUi.PreviewModel=null;lineUi.Invalid="";
             lineUi.Fractionate=false;lineUi.LoopRecipe=0;
-            lineUi.RunAfter=Time.unscaledTime+(typing?.16f:0);
-            lineUi.Awaiting=true;Dirty();
         }
         void DropPreview(){
             ClearPlannedDelivery();
             ClearSupplyTrial();lineUi.FocusItem=0;
             Interlocked.Increment(ref lineUi.CurrentDesign);
-            lineUi.Awaiting=false;lineUi.PreviewModel=null;lineUi.Displayed=null;
+            lineUi.Awaiting=false;rateStale=false;lineUi.PreviewModel=null;lineUi.Displayed=null;
             lock(lineUi.PendingLock){lineUi.PendingResult=null;lineUi.PendingModel=null;}
         }
         bool Goal(out double value){
@@ -135,7 +153,7 @@ namespace FactoryCompass {
         }
         AutoPlan Capture(double rate){
             var s=Snapshot(1,0);s.Factory=true;s.Single=true;s.Grade=lineUi.CalcGrade;s.Doses=LDB.items.Select(GameIds.Proliferator(lineUi.CalcGrade)).HpMax;s.ExternalSender=false;
-            s.Grid=lineUi.CalcGrid;s.Routing=lineUi.CalcRouting;s.Outlet=lineUi.CalcOutlet;s.BeltTier=lineUi.CalcBelt;s.ArmTier=lineUi.CalcArm;s.Spray=planner.Spray;
+            s.Grid=lineUi.CalcGrid;s.Outlet=lineUi.CalcOutlet;s.BeltTier=lineUi.CalcBelt;s.ArmTier=lineUi.CalcArm;s.Spray=planner.Spray;
             s.Feed=0;s.LabDepth=LabDepth();s.BoxDepth=StorageDepth();
             s.Acc=planner.Acc;s.Bonus=planner.Bonus;s.Power=planner.Power;
             s.Weights=CurrentWeights;
@@ -201,8 +219,6 @@ namespace FactoryCompass {
                     Alert(name+"尚未解锁，已切回自动供电");
                 }
                 if(!AtWorkspace&&lineUi.StationMode!=0&&!World.Item(lineUi.StationMode==1?GameIds.PLS:GameIds.ILS)){lineUi.StationMode=0;lineUi.Detail=LogisticsDetail.None;changed=true;Alert("物流站尚未解锁，已恢复纯带接入");}
-                int maxStack=MaxStationStack();
-                if(lineUi.DockStack>maxStack){lineUi.DockStack=0;changed=true;Alert("当前档集装上限 "+maxStack+" 层，已切回自动");}
                 if(changed||tech!=lineUi.LastPowerTech){
                     lineUi.LastPowerTech=tech;lineUi.CalcLocation=Location();lineUi.CalcSession=SessionRef();
                     Schedule();
@@ -213,9 +229,12 @@ namespace FactoryCompass {
                 lineUi.Awaiting=false;
                 var ticket=lineTicket;
                 if(ticket!=null&&!workspace.Accepts(ticket))return;
+                double requested;
+                // Half a number is no reason to take the sheet away.
+                if(rateStale&&!Goal(out requested)){Dirty();return;}
+                if(rateStale){ForgetPreview();Dirty();}
                 lineUi.Invalid=WorkspaceIssue();
                 if(lineUi.Invalid!=""){Dirty();return;}
-                double requested;
                 if(!Goal(out requested)){
                     lineUi.Invalid=requested>10000?"图纸目标最多 10,000 件 / 分，可拆成多条线":"输入大于零的产量或算式";Dirty();return;
                 }
@@ -229,7 +248,6 @@ namespace FactoryCompass {
                     shelfKey=PlanKey.Request(model,inputs);
                     if(planShelf.Find(shelfKey,model.Stock,desk.Local,ShowCandidate,planCache.Detach))return;
                     var search=new RecipeSearch(model,desk.Local,inputs,planCache);
-                    search.Prepared=()=>lineUi.AlternativesReady=true;
                     if(search.TryCached(ShowFinished))return;
                     ThreadPool.QueueUserWorkItem(delegate(object state){
                         search.Run(()=>{
@@ -251,10 +269,6 @@ namespace FactoryCompass {
                     if(pendingTicket==null||workspace.Accepts(pendingTicket))ShowFinished(lineUi.PendingModel,lineUi.PendingResult);
                     lineUi.PendingModel=null;lineUi.PendingResult=null;
                 }
-            }
-            if(lineUi.AlternativesReady){
-                lineUi.AlternativesReady=false;
-                if(showWeights&&!editingWeights)Dirty();
             }
         }
         void ShowFinished(AutoPlan model,AutoPlan.Result result){
@@ -327,7 +341,7 @@ namespace FactoryCompass {
                 ArmTier=chosen.IsMatrix?MatrixTier(chosen,Stock.Arms,s.ArmTier):s.ArmTier,Outlet=s.Outlet,Routing=chosen.Routing,Grid=s.Grid,Spray=s.Spray,Grade=lineUi.CalcGrade};
         }
         void SaveLive(){
-            if(!HasLayout||!lineUi.Displayed.Complete)return;
+            if(!HasLayout||!lineUi.Displayed.Complete||rateStale)return;
             var old=job;
             try{
                 var set=lineUi.Displayed.Pick;var spec=PreviewSpec().Encode();
@@ -336,8 +350,8 @@ namespace FactoryCompass {
                 SaveSeries();
             }finally{job=old;}
         }
-        void UseLive(bool plan,bool build=false,bool byHand=false,bool choose=false){
-            if(!HasLayout||!lineUi.Displayed.Complete)return;
+        void UseLive(bool build,bool byHand=false,bool choose=false){
+            if(!HasLayout||!lineUi.Displayed.Complete||rateStale)return;
             var spec=PreviewSpec();var model=lineUi.PreviewModel;
             CancelGoalSearch();
             // The preview is gone once the player has moved on to building.
@@ -351,20 +365,11 @@ namespace FactoryCompass {
             mallUi.MallMode=spec.Mode;mallUi.MallFeed=spec.Feed;lineUi.PlanVariant=spec.Variant;lineUi.LabCap=spec.Height;
             planIssue=savedRevision="";local=workspaceBalance??new PlantBalance();Top("goals");
             lineUi.ActiveStock=lineUi.Displayed.Equipment;chain=model.Chain;sheets=best;
-            if(plan){
-                mallUi.Choices.Clear();
-                mallUi.Choices.Add(best);
-                alternativePageStock=lineUi.Displayed.AlternativeEquipment;
-                if(lineUi.Displayed.AlternativePages!=null)mallUi.Choices.Add(lineUi.Displayed.AlternativePages);
-                Go(Page.Goals);
-            }
-            else{
-                if(!TryBeginJob()||!build||!World.Playing)return;
-                // A plan with a caveat stops at the building page to show it.
-                // A by-product is named in the bar once the work has begun.
-                if(byHand)PreviewPage(sheets.Layouts.Pages[stagePage]);
-                else if(sheets.CanStart)BuildJob(choose);
-            }
+            if(!TryBeginJob()||!build||!World.Playing)return;
+            // A plan with a caveat stops at the building page to show it.
+            // A by-product is named in the bar once the work has begun.
+            if(byHand)PreviewPage(sheets.Layouts.Pages[stagePage]);
+            else if(sheets.CanStart)BuildJob(choose);
         }
         void SetFamily(int type,int index){
             int kind=ProductionKind(type);

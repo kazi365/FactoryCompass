@@ -6,7 +6,8 @@ using UnityEngine.EventSystems;
 
 namespace FactoryCompass {
     public sealed partial class Assistant {
-        const int W=904,H=588;
+        // The column of a page with little on it, see Slim.
+        const int W=904,H=588,ToastW=720;
         static Color C(int hex,float a=1f) { return new Color(((hex>>16)&255)/255f,((hex>>8)&255)/255f,(hex&255)/255f,a); }
         static readonly Color NoEdge=C(0,0);
         // Depth comes from tone: a well, the window, a card, then a control.
@@ -14,7 +15,9 @@ namespace FactoryCompass {
         static readonly Color Ink=C(0x08121e),Side=C(0x0e1b2b,.98f),Panel=C(0x15273b,.98f),Strip=C(0x203650),LineC=C(0x2b4865,.6f),
             Teal=C(0x4cd4e8),Ice=C(0xedf6ff),Mute=C(0xa2b8ce),Ghost=C(0x738ba3),Gold=C(0xf5b95e),Selected=C(0x17475d),Blue=C(0x9acbf0),
             AmberBg=C(0x3b2c17),AmberLine=C(0xb88438,.6f),CyanLine=C(0x3f8fb0,.7f),Track=C(0x0a1522,.9f);
-        RectTransform root,window,body,toast;
+        // Pages draw on the body. It is the frame itself, or a column in the
+        // middle of it for pages with little on them.
+        RectTransform root,window,frame,body,fields,toast;
         Canvas canvas;
         Font font;
         bool createdFont;
@@ -27,7 +30,7 @@ namespace FactoryCompass {
             Calc, Products, Library, Details, Facilities, Power, Upgrade, Locate, Structure, Site, Mine }
         enum MonitorTab { Diagnostics, Supply, Acceptance, Tech }
         enum PlanTab { Preview, Logistics }
-        enum LogisticsDetail { None, Ports, More }
+        enum LogisticsDetail { None, Ports }
         Page page;
         readonly Stack<Page> trail=new Stack<Page>();
         void OpenTask(Page target) {
@@ -44,25 +47,29 @@ namespace FactoryCompass {
             if(page==Page.Calc&&next!=Page.Calc&&!Overlay(next))DropPreview();
             if(next==Page.Calc)Schedule();
             if(page!=next) {
-                if(!child&&trail.Contains(next)) {
+                if(!child&&next!=Page.Home&&trail.Contains(next)) {
                     do { page=trail.Pop(); } while(page!=next);
                     RestoreIfLeavingWorkshop();
-                } else { trail.Push(page);page=next; }
+                } else { PushPage();page=next; }
             }
             notice="";Dirty();
         }
         void Back() {
             if(CloseFlyout())return;
-            if(page==Page.Calc&&showWeights){editingWeights=showWeights=false;Dirty();return;}
-            if(page==Page.Home) {Hide();return;}
+            if(page==Page.Home) {
+                if(quickFind.text!="")quickFind.text="";else Hide();
+                return;
+            }
             if(page==Page.Locate&&CloseLocationDetail()||CloseStructure())return;
             if(page==Page.Calc && lineUi.Tab==PlanTab.Logistics && lineUi.Detail!=LogisticsDetail.None) {
                 lineUi.Detail=LogisticsDetail.None; Dirty(); return;
             }
             if(page==Page.Calc&&desk.Return!=null){desk.Return(false);return;}
+            if(!CanGoBack()){Hide();return;}
             if(AtWorkspace)RememberTarget();
             var prior=page;if(page==Page.Calc)DropPreview();
-            page=trail.Count>0?trail.Pop():Page.Home;
+            do page=trail.Count>0?trail.Pop():Page.Home;
+            while(page==Page.Home&&Query==""&&trail.Count>0);
             if(page==Page.Home)compactPageProduct=0;
             if(prior==Page.Equipment && page==Page.Goals)ComputePlan(true);
             RestoreIfLeavingWorkshop();
@@ -187,7 +194,7 @@ namespace FactoryCompass {
             img.sprite=item.iconSprite; img.preserveAspect=true; img.raycastTarget=false;
         }
         InputField InputBox(float x,float y,float w,float h,string prompt,string initial,int length,Action<string> changed,Transform host=null) {
-            var t=Border(host??window,x-1,y-1,w+2,h+2,Ink,C(0x3a5873),7);
+            var t=Border(host??fields,x-1,y-1,w+2,h+2,Ink,C(0x3a5873),7);
             var im=t.GetComponent<Image>(); im.raycastTarget=true;
 
             var a=Label(t,"",10,0,w-20,h,14,Ice);
@@ -202,8 +209,8 @@ namespace FactoryCompass {
             return f;
         }
         // Lists filter while typing, so a search box needs no button beside it.
-        InputField SearchBox(float x,float y,float w,float h,string prompt,Action<string> changed) {
-            var f=InputBox(x,y,w,h,prompt,"",60,changed);
+        InputField SearchBox(float x,float y,float w,float h,string prompt,Action<string> changed,Transform host=null) {
+            var f=InputBox(x,y,w,h,prompt,"",60,changed,host);
             var frame=(RectTransform)f.transform;
             Round(frame,12,h/2-7,12,12,Mute,5);Round(frame,13.5f,h/2-5.5f,9,9,Ink,4);
             Stroke(frame,25,h/2+6,6,1.7f,-45,Mute);
@@ -250,8 +257,9 @@ namespace FactoryCompass {
             Fill(mask,C(0x020a19,.65f),true);
             window=Box(root,"Industrial Assistant",0,0,W,H);
             window.anchorMin=window.anchorMax=window.pivot=new Vector2(.5f,.5f);
+            fields=Box(window,"Fields",0,NavH,W,H);
             worldFilter=SearchBox(24,72,412,36,"搜物品或星球",delegate(string text){Top("worlds");Dirty();});
-            quickFind=SearchBox(24,72,856,40,"搜产品、建筑或蓝图，例如  涡轮  /  黄糖  /  建筑超市",delegate(string text){Top("home-products");Top("home-books");Dirty();});
+            quickFind=SearchBox(24,8,236,30,"搜产品、建筑或蓝图",delegate(string text){SearchAll();},window);
             locationQuery=SearchBox(24,72,412,36,"搜物品名称、简称或编号",delegate(string value){Top("location-items");Dirty();});
             bookSearch=SearchBox(196,72,452,36,"搜全部蓝图，例如「黄糖」或「大塔」",delegate(string t){Top("books");pick=null;Dirty();});
             productSearch=SearchBox(24,72,340,36,"搜产品名称、简称或编号",delegate(string t){Top("products");Dirty();});
@@ -264,39 +272,66 @@ namespace FactoryCompass {
             });
             rateField=InputBox(36,170,151,39,"如 60 × 3","90",60,delegate(string t){if(bindingTarget)return;ResetLists();if(page==Page.Calc)Schedule(true);else Dirty();});
             rateField.textComponent.fontSize=14;rateField.textComponent.fontStyle=FontStyle.Bold;
-            toast=Border(window,0,H+10,W,48,C(0x122b40),C(0x597185));
-            foot=Label(toast,"",16,0,W-32,46,16,Gold,TextAnchor.MiddleCenter);
+            toast=Border(window,0,NavH+4,ToastW,46,C(0x122b40),C(0x597185));
+            foot=Label(toast,"",16,0,ToastW-32,44,16,Gold,TextAnchor.MiddleCenter);
             Resize();
         }
         void Resize() {
             resX=Screen.width;resY=Screen.height;
-            float fit=Mathf.Min(resX/(Broad?WorkWidth+36f:946f),resY/(Roomy?CalcH+109f:Broad?749f:697f));
-            if(Roomy&&window!=null&&window.sizeDelta.x!=WorkWidth)Dirty();
+            float fit=Mathf.Min(resX/(WorkWidth+36f),resY/(CalcH+NavH+30f));
+            if(window!=null&&window.sizeDelta.x!=WorkWidth)Dirty();
             float target=Mathf.Max(1,Mathf.Min(resX/1410f,resY/910f));
-            canvas.scaleFactor=Mathf.Clamp(page==Page.Enlarge?Mathf.Min(resX/1150f,resY/696f):Mathf.Min(fit,target),.40f,2.7f);
+            canvas.scaleFactor=Mathf.Clamp(Mathf.Min(fit,target),.40f,2.7f);
         }
         void Footer() {
             if(foot==null)return;
             foot.text=notice;toast.parent.gameObject.SetActive(notice!="");
+            if(notice=="")return;
+            // As wide as its text, so that it hides as little as possible.
+            float w=Mathf.Clamp(Mathf.Ceil(foot.preferredWidth)+44,180,ToastW);
+            var edge=(RectTransform)toast.parent;
+            edge.sizeDelta=new Vector2(w,edge.sizeDelta.y);
+            edge.anchoredPosition=new Vector2((window.sizeDelta.x-w)*.5f,-NavH-4);
+            toast.sizeDelta=new Vector2(w-2,toast.sizeDelta.y);
+            foot.rectTransform.sizeDelta=new Vector2(w-34,foot.rectTransform.sizeDelta.y);
+        }
+        // A slip on a button that throws work away should cost nothing.
+        string armed="";
+        float armedUntil;
+        void ButtonTwice(Transform host,string text,float x,float y,float w,float h,Action act){
+            bool on=armed==text;
+            ButtonAt(host,on?"再点一次":text,x,y,w,h,delegate{
+                if(armed==text){armed="";act();return;}
+                armed=text;armedUntil=Time.unscaledTime+4;Dirty();
+            },on?1:0,13);
         }
         void Field(InputField f,bool on) {
             var frame=f.transform.parent;
             if(frame.gameObject.activeSelf!=on)frame.gameObject.SetActive(on);
             if(on)frame.SetAsLastSibling();
         }
+        Page drawnPage;
+        // Fresh background results wait until the open menu is closed.
+        // Rebuilding the page under it would take the choice away.
+        bool MenuHolds {get{return flyout&&!flyoutStays&&page==drawnPage;}}
         void Redraw() {
-            CloseFlyout();ClearHint();
+            bool keep=flyout&&flyoutStays&&page==drawnPage;
+            if(!keep)CloseFlyout();
+            ClearHint();drawnPage=page;
             dirty=false;flip=null;
-            if(body!=null) { body.gameObject.SetActive(false);Destroy(body.gameObject); }
-            bool wide=Broad;
-            int w=wide?WorkWidth:W,h=Roomy?CalcH:wide?BenchH:H;
-            window.sizeDelta=new Vector2(w,h);
+            if(frame!=null) { frame.gameObject.SetActive(false);Destroy(frame.gameObject); }
+            int w=WorkWidth,h=CalcH;
+            window.sizeDelta=new Vector2(w,h+NavH);
             Resize();
-            body=Box(window,"Panel",0,0,w,h);
-            Round(body,-8,4,w+16,h+12,C(0x010712,.5f),16);
-            Round(body,-1,-1,w+2,h+2,C(0x35597a,.9f),13);
-            Round(body,0,0,w,h,Side,12,true);
-            if(page==Page.Home) Home();
+            NoteArea();
+            frame=body=Box(window,"Panel",0,NavH,w,h);
+            Round(body,-8,4-NavH,w+16,h+NavH+12,C(0x010712,.5f),16);
+            Round(body,-1,-1-NavH,w+2,h+NavH+2,C(0x35597a,.9f),13);
+            Round(body,0,-NavH,w,h+NavH,Side,12,true);
+            NavBar(w);
+            float column=Slim?(w-W)/2:0;
+            if(Slim)body=Box(frame,"Column",column,0,W,h);
+            if(page==Page.Home) SearchResults();
             else if(page==Page.Enlarge)LargeView();
             else if(page==Page.Structure)StructurePage();
             else if(page==Page.Site)SiteView();
@@ -314,9 +349,10 @@ namespace FactoryCompass {
             else if(page==Page.Upgrade) UpgradePanel();
             else if(page>=Page.Library) Book();
             else Calculator();
-            ButtonAt(body,"关闭   "+toggle.Value,w-110,13,90,33,Hide,5,13);
+            fields.anchoredPosition=new Vector2(column,-NavH);fields.SetAsLastSibling();
+            ((RectTransform)quickFind.transform.parent).anchoredPosition=new Vector2(w-509,-7);
             Field(worldFilter,ViewingMonitor(MonitorTab.Supply));
-            Field(quickFind,page==Page.Home);
+            Field(quickFind,true);
             Field(locationQuery,page==Page.Locate&&!locatingShops);
             if(page==Page.Locate&&!locatingShops&&focusLocationSearch){
                 focusLocationSearch=false;locationQuery.Select();locationQuery.ActivateInputField();
@@ -327,11 +363,12 @@ namespace FactoryCompass {
             Field(plantTarget,page==Page.Power);
             Field(plantLatitude,page==Page.Power&&plantKind==3);
             ((RectTransform)rateField.transform.parent).anchoredPosition=new Vector2(35,desk.Return!=null?-169:-256);
-            Field(rateField,page==Page.Calc&&!showWeights&&(desk.Return!=null||Target!=null));
+            Field(rateField,page==Page.Calc&&(desk.Return!=null||Target!=null));
             Field(goalField,page==Page.EditTarget);
             if(page==Page.EditTarget&&focusGoal){focusGoal=false;goalField.Select();goalField.ActivateInputField();}
-            ((RectTransform)toast.parent).anchoredPosition=new Vector2((w-W)*.5f,-h-9);
-            Footer();
+            if(keep)flyout.SetAsLastSibling();
+            toast.parent.SetAsLastSibling();
+            RateEdge();Footer();
         }
     }
 }

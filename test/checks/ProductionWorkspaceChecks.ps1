@@ -15,8 +15,10 @@ function Get-WorkspaceCode([string]$file,[string]$begin,[string]$end){
 }
 $extract=@{
     Nav=Get-WorkspaceCode 'UI\Common\View' 'void Go(Page next)' 'void StartHome()'
+    Areas=Get-WorkspaceCode 'UI\Common\Navigation' 'enum Area ' '// Where the panel was put away.'
+    Roots=Get-WorkspaceCode 'UI\Common\Navigation' 'string Query ' 'void OpenArea('
     Overlay=Get-WorkspaceCode 'UI\Planning\StructureView' 'static bool Overlay(Page p)' '// Any two of these'
-    Entry=Get-WorkspaceCode 'UI\Planning\ProductionTabs' 'void OpenProduction()' 'void ShopNavigation('
+    Entry=Get-WorkspaceCode 'UI\Planning\ProductionTabs' 'void OpenLines()' 'void ShopNavigation('
     Starter=Get-WorkspaceCode 'UI\Planning\StarterView' 'void UseStarter(' '#end'
     ShopBar=Get-WorkspaceCode 'UI\Planning\ProductionTabs' 'void ShopNavigation(' '#end'
     Site=Get-WorkspaceCode 'Monitor\DirectBuild' 'void BuildJob(bool choose=false)' '// A plan of several latitude bands'

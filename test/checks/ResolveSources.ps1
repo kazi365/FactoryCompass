@@ -66,7 +66,7 @@ $v031 = 'FacilityEstimates','PlanKey','PlanCache','ClosedLines','LineSections'
     if (!$legacy) {
         $required = $units + @(
             'Assistant','Industry','PanelState','PlanSpec','Profile','Updater',
-            'Optimise','ShopRoute','Blueprints','Diagnostics','Examples','PlanetReport',
+            'Optimise','ShopRoute','Blueprints','Diagnostics','PlanetReport',
             'SavedPages','Calculator','Goals','Job','LivePlanner',
             'Acceptance','BookView','Dashboard','Dense','DiagnosticView','FactoryMode',
             'Generator','HoverCards','LargeView','LinePanel','MallView','PlanDrawing',

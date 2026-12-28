@@ -395,7 +395,7 @@ exit 5";
 #endif
         }
 
-        void RenderUpdateBadge() {
+        void RenderUpdateBadge(float x, float y, float w) {
             string label;
             int style = 5;
             string tip = "从腾讯云镜像检查新版本（" + DefaultDownloadPage + "）";
@@ -439,7 +439,7 @@ exit 5";
                     label = "v" + PluginVersion + " · 检查更新";
                     break;
             }
-            var btn = ButtonAt(body, label, 24, 526, style == 5 ? 150 : 248, 34, TriggerUpdateAction, style, 12);
+            var btn = ButtonAt(frame, label, x, y, w, 30, TriggerUpdateAction, style, 12);
             HintOn(btn, tip);
         }
     }

@@ -27,7 +27,6 @@ namespace FactoryCompass {
         ConfigEntry<bool> autoSpray,allowCouriers;
         readonly ConfigEntry<int>[] custom=new ConfigEntry<int>[4];
         readonly int[] draftWeights=new int[4];
-        bool editingWeights;
         static readonly string[] PresetTitles={"均衡","省地省件","省电","省原矿"};
         static readonly string[] WeightTitles={"占地","建筑件数","供电","原矿"};
         Objective? referenceMetrics;
@@ -62,7 +61,7 @@ namespace FactoryCompass {
                 referenceName=WeightTitle;
             }
             if(index==4)for(int i=0;i<4;i++)custom[i].Value=draftWeights[i];
-            preset.Value=index;editingWeights=false;Schedule();
+            preset.Value=index;Schedule();
             LiveTick();
         }
         void WeightOverlay(RectTransform map,int height){
@@ -95,40 +94,46 @@ namespace FactoryCompass {
                 });
             }catch(InvalidOperationException e){label.text=e.Message;}
         }
-        void OpenWeights(){
-            for(int k=0;k<4;k++)draftWeights[k]=Mathf.Clamp(custom[k].Value,0,100);
-            showWeights=true;Dirty();
-        }
-        // One list of goals with a line of explanation each. The sliders
+        // One goal for each entry with a line of explanation. The sliders
         // belong to the last one and stay out of sight for the others.
-        void WeightControls(){
-            Title(body,"优先考虑什么",36,146,200,28,15);
-            editingWeights=WeightIndex==4;
-            string[] names={"均衡","省地省件","省电","省原矿","施工优先","自定义"};
-            string[] notes={"占地、件数、供电和原矿都兼顾","占地小，用的建筑少","生产设备的功率最低","消耗的矿石最少",
-                "张数少、接线简单，好摆放","自己定占地、件数、供电和原矿的比重"};
-            int[] presets={0,1,2,3,5,4};
-            for(int i=0;i<presets.Length;i++){
-                int index=presets[i];
-                bool on=WeightIndex==index;
-                var row=Round(body,30,178+42*i,296,38,on?Selected:C(0x203650,.45f),6);
-                Label(row,names[i],12,2,272,19,13,on?Teal:Ice,TextAnchor.MiddleLeft,on);
-                Label(row,notes[i],12,20,272,16,12,Mute);
-                if(!on)ActionOn(row,()=>PickWeights(index));
-            }
-            bool ready=HasAlternatives;
-            bool soon=!ready&&HasLayout&&lineUi.Displayed.Preparing;
-            bool again=!ready&&!soon&&HasLayout&&lineUi.Displayed.Unfinished;
-            ButtonAt(body,soon?"正在准备备选方案…":again?"重新计算备选方案":"比较备选方案",30,618,296,33,
-                ready?(Action)(()=>ShowAlternatives(0)):again?(Action)PlanAfresh:null,ready||again?0:4,13);
-            weightDrawing=null;
-            if(!editingWeights)return;
-            var live=Label(body,"松开滑块就生效",36,562,284,24,12,Mute);
+        static readonly string[] GoalNames={"均衡","省地省件","省电","省原矿","施工优先"};
+        static readonly string[] GoalNotes={"都兼顾","占地小，用的建筑少","生产设备的功率最低","消耗的矿石最少","张数少、接线简单"};
+        static readonly int[] GoalPresets={0,1,2,3,5};
+        void WeightSelector(int x,int y,int w,int h){
+            RectTransform box=null;
+            box=Selector(body,x,y,w,h,"偏好 "+WeightTitle,delegate{
+                var menu=new List<MenuEntry>();
+                for(int i=0;i<GoalPresets.Length;i++){
+                    int index=GoalPresets[i];
+                    menu.Add(new MenuEntry(GoalNames[i]+" · "+GoalNotes[i],()=>{if(index!=WeightIndex)PickWeights(index);},WeightIndex==index));
+                }
+                menu.Add(new MenuEntry("自定义…",()=>OpenWeights(box),WeightIndex==4));
+                bool ready=HasAlternatives;
+                bool soon=!ready&&HasLayout&&lineUi.Displayed.Preparing;
+                bool again=!ready&&!soon&&HasLayout&&lineUi.Displayed.Unfinished;
+                menu.Add(new MenuEntry(soon?"正在准备备选方案…":again?"重新计算备选方案":"比较备选方案",
+                    ready?(Action)(()=>ShowAlternatives(0)):again?(Action)PlanAfresh:null));
+                return menu;
+            },0,276);
+            HintOn(box,"优先省地、省电、省原矿，还是好施工");
+        }
+        void OpenWeights(RectTransform anchor){
+            if(!anchor)return;
+            CloseFlyout();ClearHint();
+            for(int k=0;k<4;k++)draftWeights[k]=Mathf.Clamp(custom[k].Value,0,100);
+            flyout=Box(window,"Dismiss",0,0,window.rect.width,window.rect.height);
+            Fill(flyout,C(0,0),true);ActionOn(flyout,delegate{CloseFlyout();});
+            flyoutStays=true;
+            var layer=Box(flyout,"Weights",0,0,308,190);
+            PlaceNear(anchor,layer,false);
+            var card=FloatCard(layer,308,190);
+            Title(card,"自定义偏好",12,6,200,28,14);
+            var live=Label(card,"松开滑块就生效",12,158,284,24,12,Mute);
             for(int i=0;i<4;i++){
-                int k=i,y=438+i*30;
-                Label(body,WeightTitles[i],36,y,67,28,12,Ice);
-                var number=Label(body,draftWeights[i].ToString(),279,y,41,28,13,Ice,TextAnchor.MiddleRight);
-                var host=Box(body,"Weight",106,y,172,28);
+                int k=i,y=36+i*30;
+                Label(card,WeightTitles[i],12,y,67,28,12,Ice);
+                var number=Label(card,draftWeights[i].ToString(),255,y,41,28,13,Ice,TextAnchor.MiddleRight);
+                var host=Box(card,"Weight",82,y,172,28);
                 Fill(host,Color.clear,true);
                 Round(host,6,12,160,4,Track,2);
                 var track=Box(host,"Track",6,0,160,28);
@@ -146,7 +151,7 @@ namespace FactoryCompass {
         // Reuse the existing flyout lifecycle (including Esc, redraw and
         // session changes). Only frozen values enter the comparison table.
         bool HasAlternatives {get{return HasLayout&&lineUi.Displayed.Complete&&
-            lineUi.Displayed.Current!=null&&lineUi.Displayed.Alternatives!=null;}}
+            lineUi.Displayed.Current!=null&&!rateStale&&lineUi.Displayed.Alternatives!=null;}}
         void ShowAlternatives(int index){
             CloseFlyout();ClearHint();
             if(!HasAlternatives)return;
@@ -244,8 +249,7 @@ namespace FactoryCompass {
                     q.Coaters>0?"喷涂机 "+q.Coaters+" 台":""}.Where(t=>t!="").ToArray();
                 return "用紧凑矩阵排布"+(links.Length>0?"，"+string.Join("，",links):"");
             }
-            if(q.IsSeam)return lineUi.FormMode==5?"用紧凑矩阵不划算，已把原来的布局压紧":"已把布局压紧，机器直接相连";
-            if(lineUi.FormMode==5)return "紧凑矩阵放不下或供料不够，保留了原布局";
+            if(q.IsSeam)return "已把布局压紧，机器直接相连";
             bool same=referenceMetrics.HasValue&&referenceProduct==lineUi.Product&&Math.Abs(goal-referenceRate)<1e-8;
             if(r.CoatedAlternativeRaw>0 && q.Coaters==0)
                 return "这次不喷涂更合适，每分钟耗原矿 "+Num(q.Raw)+"，喷涂要 "+Num(r.CoatedAlternativeRaw);

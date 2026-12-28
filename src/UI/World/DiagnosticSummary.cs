@@ -106,8 +106,8 @@ namespace FactoryCompass {
         // Keep resampling away from the second click of a fast double click
         // on the page switch, in either direction.
         void DiagnosticActions(string caption,bool details){
-            ButtonAt(body,caption,23,516,147,45,()=>{scanDetails=details;if(details)Top("scan");Dirty();},0,15);
-            ButtonAt(body,"重新采样",180,516,121,45,Resample,0,14);
+            ButtonAt(body,caption,24,516+Taller,147,45,()=>{scanDetails=details;if(details)Top("scan");Dirty();},0,15);
+            ButtonAt(body,"重新采样",180,516+Taller,121,45,Resample,0,14);
         }
         // Asks for as much as the details page says is missing.
         void PlanIssue(FocusIssue issue,int need){
@@ -119,31 +119,31 @@ namespace FactoryCompass {
             var scan=diagnosticsUi.Scan;
             DiagnosticActions("查看全部  ›",true);
             if(focus.Count==0){
-                var empty=Round(body,24,72,856,424,Ink,9);
-                MapIcon(Round(empty,392,118,72,72,Panel,12),GameIds.TeslaTower,16,16,40);
-                Center(empty,scan.Settled?"没有持续的问题":WatchTime(scan)+"…",30,208,796,40,21,scan.Settled?Teal:Ice,true);
-                Center(empty,scan.Settled?"供电、供料、出料和配送都检查过了":"刚发现的问题会先列出来，持续 10 秒才算确认",23,248,810,32,13,Mute);
+                var empty=Round(body,24,72,856+Wider,424+Taller,Ink,9);
+                MapIcon(Round(empty,392+Wider/2,118+Taller/2,72,72,Panel,12),GameIds.TeslaTower,16,16,40);
+                Center(empty,scan.Settled?"没有持续的问题":WatchTime(scan)+"…",30,208+Taller/2,796+Wider,40,21,scan.Settled?Teal:Ice,true);
+                Center(empty,scan.Settled?"供电、供料、出料和配送都检查过了":"刚发现的问题会先列出来，持续 10 秒才算确认",23,248+Taller/2,810+Wider,32,13,Mute);
                 return;
             }
             Title(body,"优先处理",24,70,155,32,18);
-            Right(body,(rankedCount>3?"另有 "+(rankedCount-3)+" 项  ·  ":"")+WatchTime(scan),172,70,264,32,12,Ghost);
+            Right(body,(rankedCount>3?"另有 "+(rankedCount-3)+" 项  ·  ":"")+WatchTime(scan),172+ListMore,70,264,32,12,Ghost);
             for(int i=0;i<focus.Count;i++){
                 var issue=focus[i];
                 bool active=issue==selectedIssue;
-                var row=Round(body,24,108+i*84,412,78,active?Selected:Panel,8);
+                var row=Round(body,24,108+i*108,412+ListMore,100,active?Selected:Panel,8);
                 int icon=issue.Kind==Fault.GeneratorFuel?issue.Product:issue.Item>0?issue.Item:GameIds.TeslaTower;
-                MapIcon(row,icon,14,22,34);
+                MapIcon(row,icon,14,33,34);
                 // A card without a measured loss closes up instead of leaving a gap.
                 string impact=issue.Fresh?"刚发现，正在确认":IssueImpact(issue);
-                int top=impact==""?15:4;
-                Title(row,IssueTitle(issue),62,top,340,26,18);
-                if(impact!="")Label(row,impact,62,29,340,22,13,issue.Spare?Mute:Gold);
-                Label(row,IssueReason(issue),62,impact==""?42:50,340,22,12,active?Ice:Mute);
+                int top=impact==""?26:14;
+                Title(row,IssueTitle(issue),62,top,340+ListMore,26,18);
+                if(impact!="")Label(row,impact,62,39,340+ListMore,22,13,issue.Spare?Mute:Gold);
+                Label(row,IssueReason(issue),62,impact==""?53:61,340+ListMore,22,12,active?Ice:Mute);
                 ActionOn(row,()=>{SelectIssue(issue);Dirty();});
             }
             var choice=selectedIssue;
             int item=Subject(choice);
-            var advice=Round(body,24,366,412,130,Ink,8);
+            var advice=Round(body,24,440,412+ListMore,152,Ink,8);
             Label(advice,"下一步",14,8,163,24,12,Teal,TextAnchor.MiddleLeft,true);
             string action=choice.Spare?"可以先不处理。想让这几台也跑满，再检查进料带和分拣器。":
                 choice.Kind==Fault.Range?"核对最近的有货供货塔，在有运输机的一端提高运输范围。":
@@ -153,34 +153,34 @@ namespace FactoryCompass {
                 stock.Count>0&&(choice.Kind==Fault.Input||choice.Kind==Fault.Matrix||choice.Kind==Fault.GeneratorFuel)?
                     "本星"+World.Name(stock[0].Proto)+"里有 "+stock[0].Amount+" 件"+World.Name(item)+"，先查它怎么送到设备":
                 choice.Tip;
-            Label(advice,action,14,34,386,42,13,Ice,TextAnchor.UpperLeft,false,true);
+            Label(advice,action,14,36,386+ListMore,56,13,Ice,TextAnchor.UpperLeft,false,true);
             // Offer only what can solve this fault. A tower without ships needs
             // ships, and more output does not help a full belt or a dead grid.
             int need=choice.Kind==Fault.Vessel?GameIds.LogisticsVessel:choice.Kind==Fault.Drone?GameIds.LogisticsDrone:item;
             if(item>0&&choice.Kind!=Fault.Unpowered){
                 bool made=choice.Kind!=Fault.Blocked&&planner.Recipes.ContainsKey(need);
-                if(made)ButtonAt(advice,"规划产线",14,84,188,34,()=>PlanIssue(choice,need),0,13);
-                ButtonAt(advice,"查找"+World.Name(need),made?210:14,84,188,34,()=>FindItem(need),0,13);
+                if(made)ButtonAt(advice,"规划产线",14,104,188,34,()=>PlanIssue(choice,need),0,13);
+                ButtonAt(advice,"查找"+World.Name(need),made?210:14,104,188,34,()=>FindItem(need),0,13);
             }else if(choice.Kind==Fault.Grid)
-                ButtonAt(advice,"规划补电",14,84,188,34,()=>OpenPower(scan.PowerIssue.Amount),0,13);
-            var map=Round(body,452,72,428,424,Ink,9);
+                ButtonAt(advice,"规划补电",14,104,188,34,()=>OpenPower(scan.PowerIssue.Amount),0,13);
+            var map=Round(body,452+ListMore,72,608,424+Taller,Ink,9);
             var points=diagnosticStock?stock:devices;
             // One tab decides what the globe, the pager and the button refer to.
-            if(stock.Count>0)TabStrip(map,14,6,400,38,new[]{"异常设备  "+devices.Count,"有货库存  "+stock.Count},
+            if(stock.Count>0)TabStrip(map,14,6,580,38,new[]{"异常设备  "+devices.Count,"有货库存  "+stock.Count},
                 diagnosticStock?1:0,k=>{diagnosticStock=k==1;diagnosticIndex=0;Dirty();});
             else Title(map,"异常设备  "+devices.Count,18,8,300,34,18);
             if(points.Count==0){
-                Center(map,inventoryRead!=null?"正在核对设备和库存…":"暂无可标记的设备",10,186,408,53,14,Mute);return;
+                Center(map,inventoryRead!=null?"正在核对设备和库存…":"暂无可标记的设备",10,186,588,53,14,Mute);return;
             }
             diagnosticIndex=Math.Min(diagnosticIndex,points.Count-1);
             var point=points[diagnosticIndex];
-            Globe(map,428,50,266,point,points,diagnosticCamera);
+            Globe(map,608,50,266+Taller,point,points,diagnosticCamera);
             Center(map,(diagnosticStock?PlaceLabel(point):World.Name(point.Proto)+"  #"+point.Entity)+"  ·  "+DistanceLabel(point),
-                8,318,412,26,14,Ice,true);
-            Center(map,Coordinates(point.Position),8,344,412,24,13,Blue);
-            if(points.Count>1)Pager(map,diagnosticIndex,points.Count,104,376,220,i=>{diagnosticIndex=i;Dirty();});
-            else Legend(map,382,428,diagnosticStock?"库存":"设备","同类","你");
-            ButtonAt(body,diagnosticStock?"定位"+World.Name(item)+"库存":"定位设备",452,516,428,45,()=>NavigateTo(point),2,16);
+                8,318+Taller,592,26,14,Ice,true);
+            Center(map,Coordinates(point.Position),8,344+Taller,592,24,13,Blue);
+            if(points.Count>1)Pager(map,diagnosticIndex,points.Count,194,376+Taller,220,i=>{diagnosticIndex=i;Dirty();});
+            else Legend(map,382+Taller,608,diagnosticStock?"库存":"设备","同类","你");
+            ButtonAt(body,diagnosticStock?"定位"+World.Name(item)+"库存":"定位设备",452+ListMore,516+Taller,608,45,()=>NavigateTo(point),2,16);
         }
     }
 }

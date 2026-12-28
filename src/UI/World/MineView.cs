@@ -76,6 +76,7 @@ namespace FactoryCompass {
         MineBoard mine;
         // Parts the game would not have, until the page is opened anew.
         readonly List<KeyValuePair<Vector3,Vector3>> mineRefused=new List<KeyValuePair<Vector3,Vector3>>();
+        int mineAt=-1;
         EVeinType mineKind;
         // What the player picked for miners with belts. Below zero: the best
         // side, and the fastest belt there is.
@@ -104,14 +105,17 @@ namespace FactoryCompass {
 
         void OpenMine(){OpenMine(-1,false);}
         void OpenMine(int group,bool again){
-            if(building!=null||undoing!=null){Alert("上一次建造还没有结束，请稍等。");return;}
-            if(!World.Playing||!OnGround(LocalId)){Alert("先降落到一颗有矿的星球，再来规划。");return;}
+            // The page says why there is nothing to plan, and starts by itself.
+            if(!MineOpens()){CloseMine();Go(Page.Mine);Dirty();return;}
             CloseMine();
             if(!again)mineRefused.Clear();
-            mine=new MineBoard{Session=SessionRef(),Planet=LocalId,Chosen=group};
-            mine.Listing=ReadFields(mine,GameMain.localPlanet).GetEnumerator();
-            Go(Page.Mine);Dirty();
+            StartMine(group);Go(Page.Mine);Dirty();
         }
+        void StartMine(int group){
+            mine=new MineBoard{Session=SessionRef(),Planet=LocalId,Chosen=group<0?mineAt:group};
+            mine.Listing=ReadFields(mine,GameMain.localPlanet).GetEnumerator();
+        }
+        bool MineOpens(){return World.Playing&&building==null&&undoing==null&&OnGround(LocalId);}
         void CloseMine(){
             if(mine==null)return;
             if(mine.Listing!=null)mine.Listing.Dispose();
@@ -143,7 +147,7 @@ namespace FactoryCompass {
         void ChooseField(int group){
             if(mine.Chosen==group||mine.Rows.All(r=>r.Group!=group))return;
             HaltMine(e=>e==null);
-            mine.Loose=null;mine.Chosen=group;
+            mine.Loose=null;mine.Chosen=mineAt=group;
             Dirty();
         }
         IEnumerable<int> ReadField(MineWork work,MineRow row,PlanetData planet,MineTask[] before){
@@ -161,7 +165,10 @@ namespace FactoryCompass {
                 Endless=GameMain.data.gameDesc.isInfiniteResource};
         }
         void MineTick(long deadline){
-            if(mine==null)return;
+            if(mine==null){
+                if(visible&&page==Page.Mine&&MineOpens()){StartMine(-1);Dirty();}
+                return;
+            }
             if(!Here(mine.Session)||!visible||page!=Page.Mine||!OnGround(mine.Planet)){
                 bool stay=visible&&page==Page.Mine;
                 CloseMine();
@@ -229,7 +236,7 @@ namespace FactoryCompass {
             const int list=344,side=312;
             int high=CalcH-66-20,middle=WorkWidth-48-list-side-28;
             if(mine==null){
-                Center(body,World.Playing?"先降落到一颗有矿的星球，再来规划。":"进入存档，站到一颗有矿的星球上再来规划。",24,250,WorkWidth-48,40,15,Mute);return;
+                Center(body,building!=null||undoing!=null?"上一次建造还没有结束，请稍等。":World.Playing?"先降落到一颗有矿的星球，再来规划。":"进入存档，站到一颗有矿的星球上再来规划。",24,250,WorkWidth-48,40,15,Mute);return;
             }
             var kinds=mine.Rows==null?new EVeinType[0]:mine.Rows.Select(r=>r.Type).Distinct().OrderBy(t=>t).ToArray();
             Selector(body,24,66,list-96,34,mineKind==EVeinType.None?"全部矿种":VeinName(mineKind),()=>

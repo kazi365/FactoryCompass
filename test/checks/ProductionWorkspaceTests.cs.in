@@ -12,15 +12,15 @@ namespace FactoryCompass {
     class Stock { /*Pools*/ }
     internal static class InletPolicy {internal const int MostKinds=5;}
     public sealed partial class Assistant {
-        enum Page { Home,Choose,Equipment,Goals,Stages,Calc,Products,Enlarge,Monitor,Locate,Facilities,Ports,SuiteBill,Library,Structure }
+        enum Page { Home,Choose,Equipment,Goals,Stages,Calc,Products,Enlarge,Monitor,Locate,Facilities,Ports,SuiteBill,Library,Structure,Power,Salvage,Details,Upgrade,Mine }
         enum PlanTab {Preview,Logistics}
         enum RoutePreference { Standard, Rare, Economy }
         enum LogisticsDetail {None,Ports}
         class Formula {internal int Id;}
         class UI {
             internal int Product=GameIds.AssemblerI,CalcGrade=3,CalcArm,CalcBelt,RouteTab,StationMode,DockSide,
-                DockStack,DeliveryMetres,CalcRouting,CalcGrid,CalcOutlet,FormMode,SiteW,SiteH,LoopRecipe;
-            internal bool Seconds,CoatFeed,BeltOnly,SenderDispatch,ReverseLine,Fractionate,WideRoute,LikeHistory,HideRoute,ClosedLine;
+                DeliveryMetres,CalcGrid,CalcOutlet,LoopRecipe;
+            internal bool Seconds,CoatFeed,BeltOnly,SenderDispatch,Fractionate,WideRoute,HideRoute,ClosedLine;
             internal Dictionary<int,int> Ports=new Dictionary<int,int>(),Trades=new Dictionary<int,int>();
             internal Dictionary<int,Formula> LastSources=new Dictionary<int,Formula>();
             internal Dictionary<int,double> InletRates=new Dictionary<int,double>();
@@ -73,7 +73,7 @@ namespace FactoryCompass {
             internal static string Name(int item){return item.ToString();}
         }
         static class ShopPlanner {internal static int Device(int mode){return mode==3?GameIds.Dispenser:mode==4?GameIds.PLS:GameIds.ILS;} internal static bool CanSelectRecipe(int item){return true;}}
-        UI lineUi=new UI();Orders mallUi=new Orders();Desk desk=new Desk();Field rateField=new Field();
+        UI lineUi=new UI();Orders mallUi=new Orders();Desk desk=new Desk();Field rateField=new Field(),quickFind=new Field{text=""};
         RecipeBook planner=new RecipeBook();
         int[] targets={2,6,12};
         static readonly int[] WorkTypes={0,1,2,3};
@@ -92,7 +92,7 @@ namespace FactoryCompass {
         int shopMode,manualLoop,shopFocus,compactPageProduct,tests;
         Action shopUndo;
         int planet=1;
-        bool wideShopTowers,borrowLocal,pendingShop,editingWeights,HasLayout,popup,detail;
+        bool wideShopTowers,borrowLocal,pendingShop,HasLayout,popup,detail;
         string planIssue,notice,savedRevision;
         void ResetShopRoute(){shopPorts.Clear();shopSelf.Clear();shopRecipes.Clear();}
         int StackFor(int id){return id==GameIds.AssemblerI?50:100;}
@@ -122,9 +122,10 @@ namespace FactoryCompass {
         void Schedule(){SyncLineSettings();lineTicket=AtWorkspace?workspace.Begin():null;}
         void ComputePlan(bool refresh=false){CancelGoalSearch();if(PrepareShop())shopResult=new Response{Layout=sheets=new Drawings()};}
         void DropPreview(){lineTicket=null;}
-        void Dirty(){}void ClearSupplyContext(){desk.Before=null;lineUi.RouteTab=0;}void CheckPlace(){}void Top(string key){offsets.Remove(key);}
-        void ResetLists(){}void RememberProduct(int item){}void ResetFactory(){}void Hide(){}void Footer(){}
+        void Dirty(){NoteArea();}void ClearSupplyContext(){desk.Before=null;lineUi.RouteTab=0;}void CheckPlace(){}void Top(string key){offsets.Remove(key);}
+        void ResetLists(){}void RememberProduct(int item){}void ResetFactory(){}void Hide(){hidden++;}void Footer(){}
         void OpenPlanning(){throw new Exception("unexpected legacy path");}
+        bool locatingShops;int hidden;
         void InvalidateWorkspaceSupply(){}bool SupplyReady(){return true;}
         sealed class Ground {internal int Index;}
         Ground ground=new Ground();
@@ -145,7 +146,7 @@ namespace FactoryCompass {
             if(refused){Alert("blocked");return false;}
             hasJob=true;if(show)Go(Page.Stages);return true;
         }
-        void UseLive(bool plan){if(!HasLayout)return;sheets=new Drawings();TryBeginJob();}
+        void UseLive(bool build,bool byHand=false,bool choose=false){if(!HasLayout)return;sheets=new Drawings();TryBeginJob();}
         sealed class BuildSet {internal Drawings Pages=new Drawings();internal int Copies=1;}
         int NextNumber(int index){for(int k=0;k<job.Copies;k++)if(!marked.Contains(3*k+index))return 3*k+index;return index;}
         BuildSet job=new BuildSet();
@@ -171,6 +172,8 @@ namespace FactoryCompass {
         /*Presets*/
         /*MenuEntry*/
         /*Feeder*/
+        /*Areas*/
+        /*Roots*/
         /*Nav*/
         /*Entry*/
         /*Units*/
@@ -217,33 +220,31 @@ namespace FactoryCompass {
             planner.External.Add(part);desk.Before=new object();lineUi.LastSources[b]=new Formula{Id=3};
             manualLoop=115;lineUi.Ports[part]=2;lineUi.Folded.Add(part);
             lineUi.Tab=PlanTab.Logistics;lineUi.RouteTab=1;planner.ByProduct[part]=Stock.Pools[0].First();
-            lineUi.Trades[part]=2;lineUi.FormMode=5;lineUi.SiteW=80;lineUi.SiteH=44;
-            lineUi.DockStack=3;lineUi.ReverseLine=true;lineUi.CalcGrid=2;
+            lineUi.Trades[part]=2;lineUi.CalcGrid=2;
             OpenProductTarget(b);var two=Target;
-            Check(planner.Choices.Count==0&&lineUi.Trades.Count==0&&lineUi.FormMode==0&&lineUi.SiteW==0&&
-                lineUi.DockStack==0&&planner.Preference==RoutePreference.Standard,"fresh layout per row");
-            planner.Choices[b]=2;planner.Choices[part]=4;planner.Preference=RoutePreference.Economy;
+            Check(planner.Choices.Count==0&&lineUi.Trades.Count==0&&lineUi.CalcGrid==0,"fresh layout per row");
+            Check(planner.Preference==RoutePreference.Rare,"rare ores are one choice for all rows");
+            planner.Choices[b]=2;planner.Choices[part]=4;
             desk.Inside.Add(part);planner.External.Add(a);lineUi.LastSources[a]=new Formula{Id=8};
-            lineUi.SiteW=40;lineUi.FormMode=2;lineUi.Trades[part]=1;lineUi.DockStack=2;
+            lineUi.CalcGrid=1;lineUi.Trades[part]=1;
             lineUi.Ports[part]=1;lineUi.RouteTab=1;lineUi.Folded.Add(a);
             planet++;WorkspaceTick();
             Check(planner.Choices[b]==2&&planner.Choices[part]==4&&lineUi.RouteTab==1&&lineUi.Ports[part]==1,
                 "planet change preserves current design");
             Check(desk.Inside.Count==0&&planner.External.Count==0&&lineUi.LastSources.Count==0,"forget current planetary supply");
             ChooseTarget(one);
-            Check(planner.Choices[a]==1&&planner.Choices[part]==7&&planner.Preference==RoutePreference.Rare&&
+            Check(planner.Choices[a]==1&&planner.Choices[part]==7&&
                 manualLoop==115&&planner.ByProduct[part]==Stock.Pools[0].First(),"inactive recipe preferences after travel");
             Check(lineUi.Tab==PlanTab.Logistics&&lineUi.RouteTab==1&&lineUi.Folded.Contains(part)&&lineUi.Ports[part]==2,
                 "inactive tabs folds and ports after travel");
-            Check(lineUi.Trades[part]==2&&lineUi.FormMode==5&&lineUi.SiteW==80&&lineUi.SiteH==44&&
-                lineUi.DockStack==3&&lineUi.ReverseLine&&lineUi.CalcGrid==2,"row restores its own layout");
+            Check(lineUi.Trades[part]==2&&lineUi.CalcGrid==2,"row restores its own layout");
             Check(planner.External.Count==0&&desk.Before==null&&lineUi.LastSources.Count==0,"inactive supply expired");
             ChooseTarget(two);
-            Check(planner.Choices[b]==2&&planner.Choices[part]==4&&planner.Preference==RoutePreference.Economy&&
-                lineUi.Trades[part]==1&&lineUi.FormMode==2&&lineUi.SiteW==40&&lineUi.DockStack==2&&lineUi.Folded.Contains(a),
+            Check(planner.Choices[b]==2&&planner.Choices[part]==4&&planner.Preference==RoutePreference.Rare&&
+                lineUi.Trades[part]==1&&lineUi.CalcGrid==1&&lineUi.Folded.Contains(a),
                 "second row restores its own choices");
             ReadWorkspace();
-            Check(Target.Item==a&&lineUi.Trades.Count==0&&lineUi.SiteW==0&&lineUi.FormMode==0&&lineUi.DockStack==0,
+            Check(Target.Item==a&&lineUi.Trades.Count==0&&lineUi.CalcGrid==0,
                 "clean workspace does not inherit layout");
             one=Target;planner.Choices[a]=1;OpenProductTarget(b);planner.Choices[b]=2;lineUi.Ports[part]=3;
             buy.Add(part);shopRecipes[a]=3;shopPorts[part]=2;shopSelf.Add(b);save=new object();WorkspaceTick();
@@ -254,46 +255,45 @@ namespace FactoryCompass {
             Back();
         }
         void CheckAccess(ProductionTarget line,ProductionTarget shelf){
-            Check(Target==shelf&&workspace.HasPair,"paired shop");
+            Check(Target==shelf&&workspace.Find(line.Item,false)==line,"shop beside a line of the same product");
             var old=workspace.Feed;
             World.Locked.Add(GameIds.PLS);World.Locked.Add(GameIds.Dispenser);
-            var menu=FeedMenu(true);
-            Check(menu[4].Select==null&&menu[5].Select==null&&menu[5].Note=="未解锁","locked boxes and tower");
-            Check(menu[7].Select==null&&menu[7].Note=="仅按产量","unsupported forced belt");
+            var menu=FeedMenu();
+            Check(menu[3].Select==null&&menu[4].Select==null&&menu[4].Note=="未解锁","locked boxes and tower");
+            Check(menu[6].Select==null&&menu[6].Note=="仅按产量","unsupported forced belt");
             World.Locked.Clear();
             var previous=shopTicket;
-            FeedMenu(true).Single(m=>m.Label=="行星物流塔").Select();
+            FeedMenu().Single(m=>m.Label=="行星物流塔").Select();
             Check(!workspace.Accepts(previous)&&workspace.Accepts(shopTicket)&&shopMode==4&&
-                workspace.Feed==SupplyPreset.Planet&&FeedMenu(false).Single(m=>m.Label=="行星物流塔").Chosen,
+                workspace.Feed==SupplyPreset.Planet&&FeedMenu().Single(m=>m.Label=="行星物流塔").Chosen,
                 "right selector refreshes shop and shared preset");
             ChooseTarget(line);
-            Check(workspace.HasPair&&lineUi.StationMode==1&&!lineUi.BeltOnly&&FeedMenu(false).Single(m=>m.Label=="行星物流塔").Chosen,
-                "station visible on paired line");
-            Check(FeedMenu(false).Single(m=>m.Label=="零件总线").Select==null,"line rejects bus");
-            FeedMenu(false).Single(m=>m.Label=="星际物流塔").Select();
+            Check(lineUi.StationMode==1&&!lineUi.BeltOnly&&FeedMenu().Single(m=>m.Label=="行星物流塔").Chosen,
+                "station visible on the line page");
+            Check(FeedMenu().Single(m=>m.Label=="零件总线").Select==null,"line rejects bus");
+            FeedMenu().Single(m=>m.Label=="星际物流塔").Select();
             ChooseTarget(shelf);
-            Check(shopMode==5&&FeedMenu(true).Single(m=>m.Label=="星际物流塔").Chosen,"line preset visible on shop");
+            Check(shopMode==5&&FeedMenu().Single(m=>m.Label=="星际物流塔").Chosen,"line preset visible on shop");
             workspace.Feed=old;SettingsChanged();
         }
         void CheckPairs(int a,int b,int part){
             OpenProductTarget(a);
             var line=Target;
             rateField.text="75";Schedule();
-            lineUi.Ports[part]=2;lineUi.FormMode=5;planner.Choices[b]=1;
+            lineUi.Ports[part]=2;lineUi.CalcGrid=2;planner.Choices[b]=1;
             var ticket=lineTicket;
-            World.Locked.Add(a);JoinShop(line);
-            Check(Target==line&&workspace.Targets.Count==1&&notice.Contains("解锁"),"locked shelf cannot join");
-            World.Locked.Clear();JoinShop(line);var shelf=Target;
+            World.Locked.Add(a);ChangeKind(line,true);
+            Check(Target==line&&!line.Inventory&&workspace.Targets.Count==1&&ShelfRestriction(a).Contains("解锁"),"locked product cannot move to the shop");
+            World.Locked.Clear();AddShelf(a);var shelf=Target;
             Check(shelf!=line&&shelf.Item==a&&shelf.Inventory&&!line.Inventory&&line.Key!=shelf.Key&&
-                workspace.Targets.Count==2&&mallUi.Basket.Count==1&&notice.Contains("两套"),"join makes two independent rows");
-            Check(!workspace.Accepts(ticket)&&workspace.Accepts(shopTicket),"joining invalidates line result");
+                workspace.Targets.Count==2&&mallUi.Basket.Count==1&&page==Page.Goals,"a shelf beside the line makes two independent rows");
+            Check(!workspace.Accepts(ticket)&&workspace.Accepts(shopTicket),"the shop invalidates the line result");
             mallUi.ShelfTargets[a]=111;ComputePlan();buy.Add(b);shopRecipes[part]=8;
             Check(shelf.Shelf==150&&line.Rate=="75"&&line.Shelf==50,"shelf rounds without changing line");
-            JoinShop(line);Check(Target==shelf&&shelf.Shelf==150&&workspace.Targets.Count==2,"join is idempotent");
-            Go(Page.Products);OpenProductTarget(a);
-            Check(Target==shelf&&trail.Count==1,"repeat add on inventory");
+            Go(Page.Choose);AddShelf(a);
+            Check(Target==shelf&&shelf.Shelf==150&&workspace.Targets.Count==2&&trail.Count==0,"repeat add on inventory");
             ChangeKind(shelf,false);
-            Check(Target==line&&rateField.text=="75"&&lineUi.Ports[part]==2&&lineUi.FormMode==5&&
+            Check(Target==line&&rateField.text=="75"&&lineUi.Ports[part]==2&&lineUi.CalcGrid==2&&
                 planner.Choices[b]==1&&planner.External.Count==0,"switch to existing line keeps independent route");
             Go(Page.Products);OpenProductTarget(a);Check(Target==line&&workspace.Targets.Count==2,"repeat add on rate");
             rateField.text="33";Schedule();planner.External.Add(part);
@@ -306,26 +306,32 @@ namespace FactoryCompass {
             workspace.ShopGrid=0;ReadWorkspace();Check(workspace.ShopGrid==3&&shopGear.Grid==3&&shopGear.OnlyPile,"restore shop power and sorter policy");
             workspace.ShopGrid=0;workspace.Arm=arm;workspace.OnlyPile=false;
             workspace.Site=3;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==3,"FCW version three");
-            workspace.Site=0;ReadWorkspace();Check(workspace.Site==3&&workspace.Targets.Count==2,"restore the latitude");
+            workspace.Site=ProductionWorkspace.Around;ReadWorkspace();Check(workspace.Site==3&&workspace.Targets.Count==2,"restore the latitude");
             foreach(int place in new[]{ProductionWorkspace.Anywhere,SiteRange.Code(0,20),SiteRange.Code(25,40),SiteRange.Code(0,90)}){
                 workspace.Site=place;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==4,"FCW version four");
-                workspace.Site=0;ReadWorkspace();Check(workspace.Site==place&&workspace.Targets.Count==2,"restore the range "+place);
+                workspace.Site=ProductionWorkspace.Around;ReadWorkspace();Check(workspace.Site==place&&workspace.Targets.Count==2,"restore the range "+place);
             }
-            workspace.Site=0;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==2,"back to version two");
+            workspace.Site=ProductionWorkspace.Around;SaveWorkspace();Check(BitConverter.ToInt32(File.ReadAllBytes(WorkspacePath),4)==2,"back to version two");
+            ReadWorkspace();Check(workspace.Site==SiteRange.Code(0,29),"a list without a latitude gets 0 to 29 degrees");
             line=workspace.Find(a,false);shelf=workspace.Find(a,true);
-            RemoveTarget(line);Check(Target==shelf&&shelf.Shelf==150&&mallUi.Basket.ContainsKey(a),"delete rate only");
+            ChooseTarget(line);RemoveTarget(line);
+            Check(Target==null&&page==Page.Calc&&workspace.Shelves.Single()==shelf,"deleting the only line stays on the line page");
+            OpenShop();Check(Target==shelf&&shelf.Shelf==150&&mallUi.Basket.ContainsKey(a),"delete rate only");
             ReadWorkspace();
             line=workspace.Find(a,false);shelf=workspace.Find(a,true);
             Check(Target==shelf&&shelf.Shelf==150&&line.Rate=="33"&&line!=shelf,"restore FCW pair and selected kind");
             CheckAccess(line,shelf);
-            ChooseTarget(line);RemoveTarget(shelf);
+            ChooseTarget(shelf);RemoveTarget(shelf);
+            Check(Target==null&&page==Page.Goals&&workspace.Targets.Single()==line,"deleting the only shelf stays on the shop page");
+            OpenLines();
             Check(Target==line&&rateField.text=="33"&&mallUi.Basket.Count==0,"delete shelf only");
             OpenShelfPicker();mallUi.Basket[a]=1;ConfirmShelfPicker();
             Check(Target.Inventory&&workspace.Targets.Count==2&&workspace.Find(a,false)==line,"bulk add preserves rate");
             OpenShelfPicker();mallUi.Basket.Clear();ConfirmShelfPicker();
-            Check(Target==line&&!Target.Inventory&&line.Rate=="33","bulk removal preserves rate");
-            OpenProductTarget(part);var unsupported=Target;JoinShop(unsupported);
-            Check(Target==unsupported&&workspace.Find(part,true)==null&&notice.Contains("不支持"),"unsupported join explains why");
+            Check(Target==null&&page==Page.Goals&&workspace.Targets.Single()==line&&line.Rate=="33","bulk removal preserves rate");
+            OpenLines();Check(Target==line&&rateField.text=="33","the line is still there");
+            OpenProductTarget(part);var unsupported=Target;ChangeKind(unsupported,true);
+            Check(Target==unsupported&&workspace.Find(part,true)==null&&ShelfRestriction(part).Contains("不支持"),"an unsupported product stays a line and says why");
             // The frozen FCW v1 wire format, written independently of the new writer.
             using(var w=new BinaryWriter(File.Create(WorkspacePath))){
                 w.Write(0x574346);w.Write(1);w.Write(0);w.Write(false);w.Write(2);w.Write(1);
@@ -339,7 +345,7 @@ namespace FactoryCompass {
             var known=planner.Recipes[a];planner.Recipes.Remove(a);ReadWorkspace();
             Check(workspace.Targets.Count==1&&Target.Item==b&&notice.Contains("跳过")&&!notice.Contains("损坏"),"v1 skips unknown before selection");
             planner.Recipes[a]=known;
-            OpenProductTarget(a);JoinShop(Target);SaveWorkspace();planner.Recipes.Remove(a);
+            OpenProductTarget(a);AddShelf(a);SaveWorkspace();planner.Recipes.Remove(a);
             ReadWorkspace();
             Check(workspace.Targets.Count==1&&Target.Item==b&&workspace.MissingRecipes.Count==1&&
                 notice.Contains(a.ToString()),"v2 skips both missing rows and falls back to a valid selection");
@@ -358,19 +364,19 @@ namespace FactoryCompass {
                 ChooseTarget(saved);
                 lineUi.Ports[part]=kind;lineUi.ClosedLine=kind==5;lineUi.DeliveryMetres=45;Schedule();
                 if(kind==4)ChooseTarget(workspace.Find(a,true));
-                workspace.Site=kind==4?0:3;
+                workspace.Site=kind==4?ProductionWorkspace.Around:3;
                 SaveWorkspace();Check(version()==5,"FCW version five");
                 lineRoutes.Clear();ReadWorkspace();
-                Check(workspace.Site==(kind==4?0:3)&&Target.Inventory==(kind==4),"supplied list keeps site and selection");
+                Check(workspace.Site==(kind==4?ProductionWorkspace.Around:3)&&Target.Inventory==(kind==4),"supplied list keeps site and selection");
                 saved=workspace.Find(a,false);ChooseTarget(saved);
                 Check(lineUi.Ports.Count==1&&lineUi.Ports[part]==kind&&lineUi.ClosedLine==(kind==5)&&
                     lineUi.DeliveryMetres==45,"restore the chosen inlets "+kind);
                 ChooseTarget(workspace.Find(a,true));ChooseTarget(saved);
                 Check(lineUi.Ports[part]==kind,"chosen inlets stay on the row "+kind);
             }
-            FeedMenu(false).Single(m=>m.Label=="行星物流塔").Select();
-            Check(lineUi.Ports.Count==0&&saved.Ports.Count==0,"a new preset clears single inlets");
-            workspace.Feed=SupplyPreset.Auto;workspace.Site=0;lineUi.ClosedLine=false;SettingsChanged();
+            FeedMenu().Single(m=>m.Label=="行星物流塔").Select();
+            Check(lineUi.Ports.Count==0&&saved.Ports.Count==0&&notice.Contains("1 种进料方式已清掉"),"a new preset clears single inlets");
+            workspace.Feed=SupplyPreset.Auto;workspace.Site=ProductionWorkspace.Around;lineUi.ClosedLine=false;SettingsChanged();
             ChooseTarget(workspace.Find(a,true));
             foreach(var row in workspace.Targets)row.Closed=false;
             SaveWorkspace();Check(version()==2,"plain list stays readable for older versions");
@@ -386,13 +392,13 @@ namespace FactoryCompass {
             Check(workspace.Find(other,false).Closed&&!workspace.Find(a,false).Closed,"both choices survive");
             workspace.Remove(workspace.Find(other,false));ChooseTarget(workspace.Find(a,true));
         }
-        void CheckViewport(int a,int b,int c){
+        void CheckViewport(int a,int b,int c,int d,int e){
             var saved=workspace;
             workspace=new ProductionWorkspace();
             var first=workspace.Add(a,1);
-            workspace.Add(a,1,true);workspace.Add(b,1);
-            var fourth=workspace.Add(b,1,true);
-            var fifth=workspace.Add(c,1);
+            var shelf=workspace.Add(a,1,true);workspace.Add(b,1);workspace.Add(c,1);
+            var fourth=workspace.Add(d,1);
+            var fifth=workspace.Add(e,1);
             EnsureVisible(first,true);EnsureVisible(fourth,false);
             Check(offsets["production-targets"]==0&&TargetViewportHeight==4*TargetPitch,"fourth target fits without scrolling");
             EnsureVisible(fifth,false);
@@ -400,13 +406,15 @@ namespace FactoryCompass {
             Check(offset>0&&offset%TargetPitch==0&&offset+TargetViewportHeight>=5*TargetPitch,"scroll reveals full fifth row");
             EnsureVisible(first,false);
             Check(offsets["production-targets"]==0,"first target restored after scrolling");
+            EnsureVisible(fifth,false);EnsureVisible(shelf,false);
+            Check(offsets["production-targets"]==0,"rows of the other page take no room");
             workspace=saved;Top("production-targets");
         }
         // Nobody has to know a product and a rate to begin with.
         void Newcomer(){
             int line=GameIds.BlueMatrix,a=GameIds.AssemblerI,b=GameIds.BeltI;
             foreach(int item in new[]{line,a,b})planner.Recipes.Add(item,new List<Formula>{new Formula{Id=item}});
-            newcomer=true;OpenProduction();
+            newcomer=true;OpenLines();
             Check(page==Page.Calc&&Target==null&&workspace.Targets.Count==0,"a newcomer starts without a product");
             var matrix=new StarterGoal{Item=line,Rate=60};
             UseStarter(new[]{matrix,new StarterGoal{Shelves=new[]{a,b}}});
@@ -418,10 +426,10 @@ namespace FactoryCompass {
         }
         void Run(){
             int a=GameIds.AssemblerI,b=GameIds.BeltI,c=GameIds.SorterI,part=GameIds.Gear;
-            CheckViewport(a,b,c);
+            CheckViewport(a,b,c,part,GameIds.IronIngot);
             foreach(int item in new[]{a,b,c,part})planner.Recipes.Add(item,new List<Formula>{new Formula{Id=item}});
-            OpenProduction();
-            Check(page==Page.Calc&&trail.Single()==Page.Home&&Target.Item==a,"home");
+            OpenLines();
+            Check(page==Page.Calc&&trail.Count==0&&Target.Item==a,"the first tab");
             var first=Target;
             rateField.text="60*3";ToggleUnit();Schedule();
             Check(Target.Rate=="3"&&Target.Seconds,"per second");
@@ -439,16 +447,16 @@ namespace FactoryCompass {
                 ChangeKind(first,false);
                 Check(Target.Seconds&&rateField.text=="3"&&lineUi.CalcBelt==2&&planner.Spray==2&&lineUi.CalcGrade==2,"restore rate + grade");
                 Check(planner.Choices[part]==7&&desk.Inside.Contains(part),"line-specific recipes");
-                ChangeKind(first,true);Check(Target.Shelf==100&&trail.Count==1,"restore inventory without history");
+                ChangeKind(first,true);Check(Target.Shelf==100&&trail.Count==0,"restore inventory without history");
             }
             offsets["production-targets"]=88;
             Go(Page.Products);Back();
-            Check(Target==first&&offsets["production-targets"]==88&&trail.Count==1,"picker cancel");
+            Check(Target==first&&offsets["production-targets"]==88&&trail.Count==0,"picker cancel");
             OpenShelfPicker();mallUi.Basket.Clear();Back();
             Check(mallUi.Basket.ContainsKey(a)&&Target==first&&offsets["production-targets"]==88,"bulk cancel");
             OpenShelfPicker();mallUi.Basket[b]=1;mallUi.Basket[c]=1;ConfirmShelfPicker();
-            Check(Target.Item==c&&mallUi.Basket.Count==3&&trail.Count==1&&first.Shelf==100,"bulk confirmation");
-            Go(Page.Products);OpenProductTarget(a);
+            Check(Target.Item==c&&mallUi.Basket.Count==3&&trail.Count==0&&first.Shelf==100,"bulk confirmation");
+            Go(Page.Choose);AddShelf(a);
             Check(Target==first&&workspace.Targets.Count==3&&offsets["production-targets"]==0,"duplicate focus");
             OpenShelfPicker();mallUi.Basket.Remove(b);ConfirmShelfPicker();
             Check(workspace.Targets.Count==2&&!mallUi.Basket.ContainsKey(b)&&Target==first,"remove a shelf");
@@ -458,9 +466,9 @@ namespace FactoryCompass {
             var material=Target;
             Go(Page.Products);Go(Page.Structure);looked=2;Back();Back();
             Check(page==Page.Structure,"step through the recipe structure");Back();Back();
-            Check(page==Page.Calc&&Target==material&&trail.Count==1,"leave the recipe structure");
+            Check(page==Page.Calc&&Target==material&&trail.Count==0,"leave the recipe structure");
             Go(Page.Products);Go(Page.Structure);OpenProductTarget(part);
-            Check(page==Page.Calc&&Target==material&&trail.Count==1,"plan from the recipe structure");
+            Check(page==Page.Calc&&Target==material&&trail.Count==0,"plan from the recipe structure");
             workspace.Feed=SupplyPreset.Bus;SettingsChanged();
             Check(WorkspaceIssue()!=""&&workspace.Feed==SupplyPreset.Bus,"preserve unsupported line preset");
             ChooseTarget(first);
@@ -478,9 +486,7 @@ namespace FactoryCompass {
             before=shopTicket;GameMain.history.dispenserDeliveryMaxAngle++;WorkspaceTick();
             Check(!workspace.Accepts(before),"courier range changes invalidate old plans");
             before=shopTicket;ground.Index=2;WorkspaceTick();
-            Check(!workspace.Accepts(before),"automatic plans follow the player's latitude");
-            workspace.Site=2;WorkspaceTick();before=shopTicket;ground.Index=0;WorkspaceTick();
-            Check(workspace.Accepts(before),"a chosen latitude stays");workspace.Site=0;WorkspaceTick();
+            Check(workspace.Accepts(before),"walking to another latitude leaves the sheet alone");
             World.Locked.Add(a);GameMain.history.recipeUnlocked.Add(10);WorkspaceTick();
             Check(planIssue!=""&&Target.Inventory&&Target.Shelf==100,"shelf stays on technology change");
             World.Locked.Clear();GameMain.history.recipeUnlocked.Add(20);WorkspaceTick();
@@ -493,13 +499,14 @@ namespace FactoryCompass {
             current=workspace.Begin();workspace.Begin();Check(!workspace.Accepts(current),"two runs one row");
             foreach(var child in new[]{Page.Enlarge,Page.Facilities,Page.SuiteBill,Page.Ports,Page.Stages}){
                 Go(child);popup=true;Back();Check(page==child,"dismiss popup "+child);
-                Back();Check(page==Page.Goals&&Target==first&&trail.Count==1,"return to inventory "+child);
+                Back();Check(page==Page.Goals&&Target==first&&trail.Count==0,"return to inventory "+child);
             }
             Go(Page.Locate);detail=true;OpenProductTarget(part);Back();
             Check(page==Page.Locate&&detail,"nested locate retains detail");Back();Check(page==Page.Locate&&!detail,"dismiss location detail");
-            Back();Check(page==Page.Goals&&Target==first,"nested shop restored");Back();Check(page==Page.Home,"back home");
-            OpenProductTarget(a);Go(Page.Locate);OpenProductTarget(a);ChangeKind(first,false);Back();Back();
-            Check(page==Page.Calc&&Target==first&&trail.Count==1,"nested type switch selects correct panel");
+            Back();Check(page==Page.Goals&&Target==first,"nested shop restored");
+            int put=hidden;Back();Check(page==Page.Goals&&Target==first&&hidden==put+1,"the first page of a tab closes the panel");
+            AddShelf(a);Go(Page.Locate);AddShelf(a);ChangeKind(first,false);Back();Back();
+            Check(page==Page.Calc&&Target==first&&trail.Count==0,"nested type switch selects correct panel");
             ChangeKind(first,true);Back();
             foreach(var caller in new[]{Page.Monitor,Page.Locate,Page.Stages}){
                 Go(caller);offsets["caller"]=77;OpenProductTarget(part);
@@ -507,13 +514,13 @@ namespace FactoryCompass {
                 Go(Page.Ports);Back();Check(page==Page.Calc&&Target==material,"line after its inlets");
                 lineUi.Tab=PlanTab.Logistics;lineUi.Detail=LogisticsDetail.Ports;
                 Back();Check(lineUi.Detail==LogisticsDetail.None&&page==Page.Calc,"logistics detail");
-                Back();Check(page==caller&&offsets["caller"]==77&&trail.Single()==Page.Home,"restore "+caller);
+                Back();Check(page==caller&&offsets["caller"]==77&&trail.Single()==Page.Goals,"restore "+caller);
                 Back();
             }
             OpenProductTarget(part);rateField.text="75";Schedule();
             StartFeeder(b,65,new LocalFeed{Available=15});
             Check(desk.Return!=null&&rateField.text=="50"&&Target==material&&material.Rate=="75","temporary feeder");
-            Back();Check(rateField.text=="75"&&!planner.External.Contains(b)&&lineUi.Product==part&&trail.Count==1,"cancel feeder");
+            Back();Check(rateField.text=="75"&&!planner.External.Contains(b)&&lineUi.Product==part&&trail.Count==0,"cancel feeder");
             StartFeeder(b,65,new LocalFeed{Available=15});desk.Return(true);
             Check(rateField.text=="75"&&planner.External.Contains(b)&&Target==material,"confirm feeder");
             Go(Page.Products);OpenProductTarget(b);var next=Target;
@@ -531,7 +538,7 @@ namespace FactoryCompass {
             spec.Orders[a]=1;spec.Rates[a]=11.25;spec.Ports[b]=2;
             string text=spec.Encode();
             Check(ImportWorkspace(PlanSpec.Parse(text))&&Target.Item==a&&!Target.Inventory&&Target.Rate=="11.25"&&workspace.Targets.Count==1,"legacy single");
-            Check(lineUi.FormMode==5&&lineUi.Ports[b]==2&&lineUi.CalcGrade==2&&lineUi.CalcBelt==3&&text==spec.Encode(),"legacy layout and ports");
+            Check(lineUi.Ports[b]==2&&lineUi.CalcGrade==2&&lineUi.CalcBelt==3&&text==spec.Encode(),"legacy settings and ports");
             planner.ByProduct[a]=Stock.Pools[0].First();planner.ByProduct[b]=Stock.Pools[1].First();
             ChangeKind(Target,true);workspace.Machines[0]=Stock.Pools[0].Last();ClearFamilyPins(0);SettingsChanged();
             ChangeKind(Target,false);
@@ -559,8 +566,8 @@ namespace FactoryCompass {
                 "shop port import independent of line overrides");
             Check(workspace.ShopGrid==0&&shopGear.Grid==0,"no power override in old plan");
             RemoveTarget(Target);RemoveTarget(Target);
-            Check(Target==null&&page==Page.Calc&&mallUi.Basket.Count==0,"empty workspace");
-            Back();OpenProduction();Check(Target==null,"empty workspace stays empty");Back();
+            Check(Target==null&&page==Page.Goals&&mallUi.Basket.Count==0,"empty workspace");
+            Back();OpenLines();Check(Target==null,"empty workspace stays empty");Back();
             CheckTravel(a,b,part);
             CheckPairs(a,b,part);
             CheckSites(a,part);

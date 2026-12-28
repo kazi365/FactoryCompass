@@ -52,17 +52,13 @@ namespace FactoryCompass {
                     Entry b=pending; pending=null; StartPaste(b);
                 }
                 if(Input.GetKeyDown(toggle.Value) && (visible || !VFInput.inputing)) {
-                    if(visible) Hide(); else if(CanOpenAssistant()) {
-                        if(ScanKept()&&ViewingMonitor(MonitorTab.Diagnostics))Show();
-                        else { bool resume=hasJob&&page==Page.Stages;StartHome();Show();if(SiteWaits)ContinueSite();else if(resume)ResumeJob(); }
-                    }
+                    if(visible) Hide(); else if(CanOpenAssistant()) OpenPanel();
                     return;
                 }
                 CheckPlanSession();
                 if(visible&&playingAtOpen==World.Playing)WorkspaceTick();
                 LocationTick();BuildTick();BarTick();
                 PollLine();
-                if(historyPending&&lineUi.LikeHistory&&visible&&page==Page.Calc&&Time.frameCount%2==0)ReadHistory();
                 if(!visible)return;
                 if(playingAtOpen!=World.Playing || UIRoot.instance==null || LeftForGame()) { Hide(); return; }
                 if(page==Page.Stages&&hasJob&&(!Here(job.Session)||Location()!=job.World)){StartHome();Dirty();Alert("星球已变化，请点继续建造重新核对。");return;}
@@ -71,13 +67,20 @@ namespace FactoryCompass {
                 if(notice!="" && Time.unscaledTime>noticeEnd) { notice=""; Footer(); }
                 LiveTick();AssistTick();PowerTick();ReachTick();
                 if((ViewingMonitor(MonitorTab.Diagnostics)||ViewingMonitor(MonitorTab.Acceptance))&&!diagnosticCamera.Dragging&&Time.unscaledTime>=diagnosticsUi.ScanTime)ReadScan();
-                if(dirty) Redraw();
-                if(Time.unscaledTime-openAt>0.35f && EventSystem.current!=null && (EventSystem.current.currentSelectedGameObject==null||EventSystem.current.currentSelectedGameObject.GetComponent<InputField>()==null) &&
+                if(page==Page.Home&&Query=="")OpenRoot();
+                if(Input.GetKeyDown(KeyCode.Slash)&&!Typing()){quickFind.Select();quickFind.ActivateInputField();}
+                if(armed!=""&&Time.unscaledTime>armedUntil){armed="";Dirty();}
+                if(dirty&&!MenuHolds) Redraw();
+                if(Time.unscaledTime-openAt>0.35f && EventSystem.current!=null && !Typing() &&
                    (Input.GetKeyDown(KeyCode.PageDown) || Input.GetKeyDown(KeyCode.PageUp))) {
                     int shift=Input.GetKeyDown(KeyCode.PageDown)?1:-1;
                     if(flip!=null)flip(shift);
                 }
             } catch(Exception ex) { Hide(); Logger.LogError("Window error: "+ex); }
+        }
+        static bool Typing(){
+            var chosen=EventSystem.current==null?null:EventSystem.current.currentSelectedGameObject;
+            return chosen!=null&&chosen.GetComponent<InputField>()!=null;
         }
         void Init() {
             planner=World.CreatePlanner();
@@ -86,7 +89,7 @@ namespace FactoryCompass {
                 Logger.LogInfo("Building sizes read from the game."+(other.Length==0?"":" Changed since 0.10.35: "+string.Join(",",other.Select(i=>i.ToString()).ToArray())));
             }catch(Exception ex){Logger.LogWarning("Building sizes not readable, using the table: "+ex.Message);}
             lineUi.Product=RecentProducts().DefaultIfEmpty(lineUi.Product).First();
-            catalog.Scan();historyPending=catalog.All.Count>0;
+            catalog.Scan();
             Logger.LogInfo("Database: "+planner.Recipes.Count+" craftable outputs. Blueprint files: "+catalog.All.Count+" / absent: "+catalog.Missing+".");
             foreach(var group in planner.Machines) Logger.LogInfo("Workshop "+(ERecipeType)group.Key+" = "+
                 string.Join(", ",group.Value.Select(m=>m.Id+" x"+m.Speed+" @"+m.MW+" MW").ToArray()));
@@ -125,7 +128,10 @@ namespace FactoryCompass {
         void Hide() {
             RememberTarget();
             CloseFlyout();ClearHint();
-            DropPreview();CancelGoalSearch();
+            // A finished sheet stays for when the panel comes back.
+            if(!HasLayout||!lineUi.Displayed.Complete||rateStale)DropPreview();
+            CancelGoalSearch();
+            hiddenAt=Location();hiddenSession=SessionRef();
             visible=resumeScan=false;
             if(root==null) return;
             if(EventSystem.current!=null && EventSystem.current.currentSelectedGameObject!=null &&
@@ -145,7 +151,7 @@ namespace FactoryCompass {
         void Dirty() { dirty=true; }
         void Alert(string message) { notice=message; noticeEnd=Time.unscaledTime+6; Footer(); }
         void Refresh() {
-            catalog.Scan();patterns.Clear();historyIndex=historySkipped=0;historyPending=catalog.All.Count>0; pick=null; Top("books");Top("book-folders"); Dirty();
+            catalog.Scan();pick=null; Top("books");Top("book-folders"); Dirty();
             Alert("已刷新 "+catalog.All.Count+" 张蓝图"+(catalog.Missing>0?"，缺失 "+catalog.Missing+" 张":"")+(catalog.Unreadable>0?"，读取失败 "+catalog.Unreadable+" 项":""));
         }
         void ToggleStar(Entry e) {

@@ -11,7 +11,12 @@ namespace FactoryCompass {
         // Exact recipe IDs are shared by the shelves, independent of the line calculator.
         readonly Dictionary<int,int> shopRecipes=new Dictionary<int,int>();
         readonly Dictionary<int,int> shopPorts=new Dictionary<int,int>();
-        Action shopUndo;
+        readonly Stack<Action> shopEdits=new Stack<Action>();
+        // Another basket or setting starts a new history.
+        Action shopUndo {
+            get{return shopEdits.Count>0?shopEdits.Peek():null;}
+            set{shopEdits.Clear();if(value!=null)shopEdits.Push(value);}
+        }
         bool ShopEdited {get{return buy.Count+shopSelf.Count+shopRecipes.Count+shopPorts.Count>0;}}
         int ShopRecipe(int id){int recipe;return shopRecipes.TryGetValue(id,out recipe)?recipe:0;}
         int shopTab,shopView,shopFocus;
@@ -99,14 +104,15 @@ namespace FactoryCompass {
         }
         void ChangeShopRoute(Action edit,bool undo=false){
             var before=shopResult!=null?CaptureShopRoute():null;
-            var previous=shopUndo;
+            var history=shopEdits.Reverse().ToArray();
             edit();
             shopFocus=0;Top("shop-chips");
             ComputePlan(true);
             if(before==null)return;
-            shopUndo=undo?null:before;
+            if(!undo)shopEdits.Push(before);
+            else if(shopEdits.Count>0)shopEdits.Pop();
             Action<string> restore=reason=>{
-                before();shopUndo=previous;
+                before();shopEdits.Clear();foreach(var past in history)shopEdits.Push(past);
                 ComputePlan(true);
                 Alert(reason+" 已保留原路线。");
             };
@@ -149,7 +155,7 @@ namespace FactoryCompass {
             if(shopView==1&&surveySnapshot!=null&&DrawResourceSurvey(tree))return;
             if(shopResult==null||sheets==null||chain==null){
                 if(shopView==0)InletHeader(tree,w-2,-1,true);
-                Center(tree,shopSearch!=null?"正在核对供料和产量…":"调整目标后重新计算用量",13,184,w-26,38,15,Mute);
+                Center(tree,shopSearch!=null?"正在核对供料和产量…":mallUi.Basket.Count==0?"选好建筑后，这里显示每样怎么做":"调整目标后重新计算用量",13,184,w-26,38,15,Mute);
                 if(shopSearch==null&&ShopEdited)
                     ButtonAt(tree,"恢复自动",(w-110)/2,238,110,32,()=>SetShopFeed(0,false),0,13);
                 return;

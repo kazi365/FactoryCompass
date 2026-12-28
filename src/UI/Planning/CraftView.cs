@@ -264,7 +264,7 @@ namespace FactoryCompass {
                 else if(row.Level>1&&Changeable(row,plan))chip.Cancel=()=>ToggleFeed(id,true);
                 chip.Transport=(parent,x)=>{
                     var via=RequestedPort(id);
-                    var button=ButtonAt(parent,PortShort(via),x,1,32,19,()=>CyclePort(id),via==InletKind.Auto?3:0,11);
+                    var button=ButtonAt(parent,PortShort(via),x,1,32,23,()=>CyclePort(id),via==InletKind.Auto?3:0,11);
                     BoxSupply flight;
                     string tip=via==InletKind.Box&&HasLayout&&lineUi.Displayed.Pick.BoxSupplies.TryGetValue(id,out flight)
                         ?"，"+(lineUi.SenderDispatch?"运输机放在图外供货端":"每箱放 "+flight.Count+" 架运输机")+"，单程约 "+lineUi.DeliveryMetres+" 米":"";

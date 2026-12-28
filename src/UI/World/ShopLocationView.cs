@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -45,13 +45,13 @@ namespace FactoryCompass {
                 indexing=ReadShops().GetEnumerator();
             }
             try{
-                bool waiting=page==Page.Home||page==Page.Locate||MallGoals;
+                bool waiting=page==Page.Locate||MallGoals;
                 if(!ScanBudget.Step(ref indexing,waiting?deadline:ScanBudget.Quiet(deadline)))return;
                 indexNext=Time.unscaledTime+1;
                 indexDue=Time.unscaledTime+(page==Page.Locate?5:15);
                 if(indexSummary==shopSummary)return;
                 shopSummary=indexSummary;
-                if(page==Page.Home||MallGoals)shopNews=true;
+                if(MallGoals)shopNews=true;
             }catch(Exception ex){
                 // The panel has to stay usable when a factory cannot be read.
                 if(indexing!=null)indexing.Dispose();
@@ -114,12 +114,6 @@ namespace FactoryCompass {
             int kinds=e.Stocked.Count(),empty=e.Stocked.Count(s=>s.Amount==0);
             return kinds==0?"还没有成品箱":empty==0?kinds+" 种成品都有货":kinds+" 种成品，"+(empty==kinds?"全部缺货":empty+" 种缺货");
         }
-        string ShopOverview(){
-            if(!World.Playing||!ShopsKnown)return "在哪里，有什么货";
-            if(shopIndex.Length==0)return "还没有建成的超市";
-            int empty=shopIndex.Sum(e=>e.Stocked.Count(s=>s.Amount==0));
-            return "共 "+shopIndex.Length+" 座"+(empty>0?"，"+empty+" 种缺货":"，都有货");
-        }
         void RenameShop(RectTransform anchor){
             var shop=selectedShop;
             if(shop==null)return;
@@ -150,7 +144,7 @@ namespace FactoryCompass {
         }
         void ShopRowsView(){
             Title(body,"共 "+shopList.Length+" 座超市",24,70,300,32,18);
-            Rows(body,"my-shops",24,110,412,456,shopList.Length,60,(host,i)=>{
+            Rows(body,"my-shops",24,110,412+ListMore,456+Taller,shopList.Length,60,(host,i)=>{
                 var e=shopList[i];float width=host.sizeDelta.x;
                 var bar=Round(host,0,0,width,55,i==shopRow?Selected:Panel,7);
                 var row=Box(bar,"Location",0,0,width-80,55);
@@ -162,41 +156,41 @@ namespace FactoryCompass {
                 ActionOn(row,()=>ChooseShop(i));
                 ButtonAt(bar,"定位",width-74,11,64,33,()=>NavigateTo(e.Card.Center),0,13);
             });
-            var panel=Round(body,452,72,428,494,Ink,9);
+            var panel=Round(body,452+ListMore,72,608,494+Taller,Ink,9);
             var shown=shopList[shopRow];var center=shown.Card.Center;
-            Title(panel,shown.Name,18,11,280,30,16);
-            Right(panel,DistanceLabel(center),300,11,110,30,14,Teal,true);
-            Globe(panel,428,46,304,center,shopList.Select(e=>e.Card.Center),locationCamera);
-            Center(panel,Coordinates(center.Position),9,356,410,26,13,Blue);
-            Legend(panel,384,428,"这座超市","其他超市","你");
-            ButtonAt(panel,"看有什么货",16,428,396,48,()=>ChooseShop(shopRow),2,16);
+            Title(panel,shown.Name,18,11,440,30,16);
+            Right(panel,DistanceLabel(center),480,11,110,30,14,Teal,true);
+            Globe(panel,608,46,304+Taller,center,shopList.Select(e=>e.Card.Center),locationCamera);
+            Center(panel,Coordinates(center.Position),9,356+Taller,590,26,13,Blue);
+            Legend(panel,384+Taller,608,"这座超市","其他超市","你");
+            ButtonAt(panel,"看有什么货",16,428+Taller,576,48,()=>ChooseShop(shopRow),2,16);
         }
         void ShopLocationView(){
             Section("我的超市");
             if(!shopOpen&&shopList.Length>0){ShopRowsView();return;}
             if(shopCard==null||selectedShop==null){
                 bool scanning=World.Playing&&(!ShopsKnown||shopVersion!=indexVersion||shopOpen);
-                if(scanning){Center(body,"正在找超市…",24,250,856,54,18,Teal);return;}
-                MapIcon(Round(body,416,150,72,72,Panel,12),GameIds.SmallStorage,16,16,40);
-                Center(body,World.Playing?"还没有建成的超市":"进入存档后可以看超市",24,238,856,42,21,Ice,true);
-                Center(body,"做建筑的机器经分拣器直接送进箱子，就会列在这里，手动建的也算",24,280,856,34,13,Mute);
-                if(locatorShelves.Length>0)ButtonAt(body,"查找"+World.Name(locatorShelves[0]),342,336,220,42,
+                if(scanning){Center(body,"正在找超市…",24,250,856+Wider,54,18,Teal);return;}
+                MapIcon(Round(body,416+Wider/2,150,72,72,Panel,12),GameIds.SmallStorage,16,16,40);
+                Center(body,World.Playing?"还没有建成的超市":"进入存档后可以看超市",24,238,856+Wider,42,21,Ice,true);
+                Center(body,"做建筑的机器经分拣器直接送进箱子，就会列在这里，手动建的也算",24,280,856+Wider,34,13,Mute);
+                if(locatorShelves.Length>0)ButtonAt(body,"查找"+World.Name(locatorShelves[0]),342+Wider/2,336,220,42,
                     ()=>FindItem(locatorShelves[0],0),2,14);
-                else ButtonAt(body,"规划超市",372,336,160,42,OpenShelfPicker,2,14);
+                else ButtonAt(body,"规划超市",372+Wider/2,336,160,42,OpenShelfPicker,2,14);
                 return;
             }
             var card=shopCard;
             var center=card.Center;
             bool local=center.Planet==LocalId;
-            Title(body,selectedShop.Name,24,70,shopList.Length>1?238:322,32,18);
+            Title(body,selectedShop.Name,24,70,(shopList.Length>1?238:322)+ListMore,32,18);
             RectTransform rename=null;
-            rename=ButtonAt(body,"改名",shopList.Length>1?270:376,71,60,31,()=>RenameShop(rename),5,13);
-            if(shopList.Length>1)ButtonAt(body,"全部 "+shopList.Length+" 座",336,71,100,31,()=>ChooseShop(-1),0,13);
+            rename=ButtonAt(body,"改名",(shopList.Length>1?270:376)+ListMore,71,60,31,()=>RenameShop(rename),5,13);
+            if(shopList.Length>1)ButtonAt(body,"全部 "+shopList.Length+" 座",336+ListMore,71,100,31,()=>ChooseShop(-1),0,13);
             bool low=!selectedShop.Stocked.Any()||selectedShop.Stocked.Any(s=>s.Amount==0);
             Label(body,ShopState(selectedShop),24,106,280,32,13,low?Gold:Teal);
             // The diagnosis only reads the planet the player stands on.
-            if(low&&local)ButtonAt(body,"查缺货原因",320,108,116,32,OpenScan,0,13);
-            Rows(body,"site-stock",24,148,412,418,card.Shelves.Count,45,(host,i)=>{
+            if(low&&local)ButtonAt(body,"查缺货原因",320+ListMore,108,116,32,OpenScan,0,13);
+            Rows(body,"site-stock",24,148,412+ListMore,418+Taller,card.Shelves.Count,45,(host,i)=>{
                 var stock=card.Shelves[i];float width=host.sizeDelta.x;
                 var bar=Round(host,0,0,width,41,selectedShelf==stock.Item?Selected:Panel,7);
                 Icon(bar,stock.Item,9,6,29);Label(bar,World.Name(stock.Item),48,0,width-188,41,14,Ice);
@@ -204,31 +198,31 @@ namespace FactoryCompass {
                     width-138,0,126,41,13,stock.Boxes.Count==0?Ghost:stock.Amount==0?Gold:Mute);
                 ActionOn(bar,()=>SelectShelf(stock.Item));
             });
-            var panel=Round(body,452,72,428,494,Ink,9);
+            var panel=Round(body,452+ListMore,72,608,494+Taller,Ink,9);
             var shelf=card.Shelves.FirstOrDefault(s=>s.Item==selectedShelf);
             bool detail=shelf!=null;
-            Title(panel,detail?World.Name(shelf.Item):center.WorldName,18,11,220,30,16);
+            Title(panel,detail?World.Name(shelf.Item):center.WorldName,18,11,220+180,30,16);
             if(detail&&shelf.Boxes.Count==0){
-                Center(panel,"这个成品箱还没建成，或者已经拆除",10,178,408,46,14,Mute);
-                ButtonAt(panel,"到其他地方找货",114,240,200,40,()=>FindItem(shelf.Item,0),2,14);
+                Center(panel,"这个成品箱还没建成，或者已经拆除",10,178,588,46,14,Mute);
+                ButtonAt(panel,"到其他地方找货",204,240,200,40,()=>FindItem(shelf.Item,0),2,14);
                 return;
             }
             if(detail&&boxIndex>=shelf.Boxes.Count)boxIndex=0;
             var target=detail?shelf.Boxes[boxIndex]:center;
-            if(detail&&shelf.Boxes.Count>1)Pager(panel,boxIndex,shelf.Boxes.Count,240,10,174,i=>{boxIndex=i;Dirty();});
-            else Right(panel,DistanceLabel(target),300,11,110,30,14,Teal,true);
-            Globe(panel,428,46,detail?272:304,target,detail?shelf.Boxes:card.Facilities,locationCamera);
+            if(detail&&shelf.Boxes.Count>1)Pager(panel,boxIndex,shelf.Boxes.Count,420,10,174,i=>{boxIndex=i;Dirty();});
+            else Right(panel,DistanceLabel(target),480,11,110,30,14,Teal,true);
+            Globe(panel,608,46,(detail?272:304)+Taller,target,detail?shelf.Boxes:card.Facilities,locationCamera);
             if(detail){
-                Center(panel,"箱内 "+target.Amount.ToString("N0")+" 件  ·  "+Coordinates(target.Position),9,324,410,26,13,Blue);
-                Legend(panel,350,428,"成品箱","同类","你");
-                ButtonAt(panel,"返回整个超市",16,384,193,34,()=>SelectShelf(0),0,13);
-                ButtonAt(panel,"查找其他库存",219,384,193,34,()=>FindItem(shelf.Item,0),0,13);
+                Center(panel,"箱内 "+target.Amount.ToString("N0")+" 件  ·  "+Coordinates(target.Position),9,324+Taller,590,26,13,Blue);
+                Legend(panel,350+Taller,608,"成品箱","同类","你");
+                ButtonAt(panel,"返回整个超市",16,384+Taller,283,34,()=>SelectShelf(0),0,13);
+                ButtonAt(panel,"查找其他库存",309,384+Taller,283,34,()=>FindItem(shelf.Item,0),0,13);
             }else{
-                Center(panel,Coordinates(target.Position),9,356,410,26,13,Blue);
-                Legend(panel,384,428,"超市中心","设施","你");
+                Center(panel,Coordinates(target.Position),9,356+Taller,590,26,13,Blue);
+                Legend(panel,384+Taller,608,"超市中心","设施","你");
             }
             ButtonAt(panel,detail?local?"定位成品箱":"跨星导航至成品箱":local?"定位超市中心":"跨星导航至超市",
-                16,428,396,48,()=>NavigateTo(target),2,16);
+                16,428+Taller,576,48,()=>NavigateTo(target),2,16);
         }
         // Before a second shop is drawn: what is already on the shelves.
         bool ShopNotice(RectTransform host,float x,float y,float w){

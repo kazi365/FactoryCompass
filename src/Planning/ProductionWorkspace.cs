@@ -52,16 +52,15 @@ namespace FactoryCompass {
         internal readonly List<ProductionTarget> Targets=new List<ProductionTarget>();
         internal readonly Dictionary<int,int> Machines=new Dictionary<int,int>();
         internal ProductionTarget Selected {get;private set;}
-        internal bool HasPair {get{return Selected!=null&&Find(Selected.Item,!Selected.Inventory)!=null;}}
         internal IEnumerable<ProductionTarget> Shelves {get{return Targets.Where(t=>t.Inventory);}}
         internal SupplyPreset Feed;
         internal int Arm,Belt,ShopGrid,Spray,Grade=3;
         internal bool Wide,Coat,OnlyPile;
-        // Where the plans are to stand: 0 follows the player, 1 and up picks a
-        // latitude zone, counted from the equator. Anywhere leaves the place to
-        // the search for free ground, a SiteRange code keeps it between two
-        // latitudes.
-        internal int Site;
+        // Where the plans are to stand, a SiteRange code. Lists from before
+        // 0.5.0 may hold a latitude zone counted from the equator, or
+        // Anywhere, which leaves the place to the search for free ground.
+        internal static readonly int Around=SiteRange.Code(0,29);
+        internal int Site=Around;
         internal const int Anywhere=100;
         internal int SettingsVersion,Generation,ContextVersion;
         int sequence;
@@ -134,7 +133,7 @@ namespace FactoryCompass {
             if(config.Orders.Count==0||config.Factory&&(config.Refill||config.Orders.Count!=1))return null;
             var state=new ProductionWorkspace{Belt=config.BeltTier,Arm=config.ArmTier,ShopGrid=config.Factory?0:config.Grid,OnlyPile=config.OnlyPile,
                 Spray=config.Spray,Grade=Math.Max(1,config.Grade),Coat=config.SelfSpray,
-                Wide=!config.Factory&&config.Narrow,Site=SiteRange.Is(config.Zone)?config.Zone:config.Zone>0?config.Zone+1:0};
+                Wide=!config.Factory&&config.Narrow,Site=SiteRange.Is(config.Zone)?config.Zone:config.Zone>0?config.Zone+1:Around};
             if(config.Dock>0)state.Feed=(SupplyPreset)(config.Dock+3);
             else if(!config.Factory)state.Feed=config.Mode==2?SupplyPreset.Box:(SupplyPreset)config.Feed;
             foreach(int id in config.Orders.Keys.OrderBy(x=>x)){
@@ -154,13 +153,15 @@ namespace FactoryCompass {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             bool equipment=ShopGrid!=0||OnlyPile;
             bool supplied=equipment||Targets.Any(t=>t.Supplied);
+            // The usual range is left out, so that older versions still read it.
+            int site=Site==Around?0:Site;
             string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
                 using(var w=new BinaryWriter(File.Create(temp))){
-                    w.Write(0x574346);w.Write(equipment?GridFormat:supplied?SuppliedFormat:Site>9?RangedFormat:Site>0?PlacedFormat:Format);
+                    w.Write(0x574346);w.Write(equipment?GridFormat:supplied?SuppliedFormat:site>9?RangedFormat:site>0?PlacedFormat:Format);
                     w.Write((int)Feed);w.Write(Wide);w.Write(Belt);w.Write(Arm);
                     w.Write(Spray);w.Write(Grade);w.Write(Coat);
-                    if(Site>0||supplied)w.Write(Site);
+                    if(site>0||supplied)w.Write(site);
                     if(equipment){w.Write(ShopGrid);w.Write(OnlyPile);}
                     w.Write(Machines.Count);
                     foreach(var p in Machines.OrderBy(x=>x.Key)){w.Write(p.Key);w.Write(p.Value);}
@@ -189,6 +190,7 @@ namespace FactoryCompass {
                 if(version==PlacedFormat)Require((state.Site=r.ReadInt32())>0&&state.Site<=9);
                 if(version==RangedFormat)Require((state.Site=r.ReadInt32())==Anywhere||SiteRange.Is(state.Site));
                 if(version>=SuppliedFormat)Require((state.Site=r.ReadInt32())>=0&&state.Site<=9||state.Site==Anywhere||SiteRange.Is(state.Site));
+                if(state.Site==0)state.Site=Around;
                 if(version==GridFormat){
                     Require((state.ShopGrid=r.ReadInt32())>=0&&state.ShopGrid<=3);
                     state.OnlyPile=r.ReadBoolean();Require(!state.OnlyPile||state.Arm==4);

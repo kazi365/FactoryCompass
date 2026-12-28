@@ -45,7 +45,7 @@ namespace FactoryCompass {
         }
         void LibraryFilters(int stage,bool searching){
             int[] shown=catalog.HasStages?GroupsShown:LocalGroups;
-            var side=Box(body,"Categories",24,72,151,500);
+            var side=Box(body,"Categories",24,72,151,500+Taller);
             for(int j=0;j<shown.Length;j++){
                 int g=shown[j],id=g==-1?stage:g;
                 int count=catalog.All.Count(e=>g==-2?stars.Contains(e.Key):g==-3?!e.Custom&&Basic.Contains(e.Id):g==0||e.Group==id);
@@ -55,7 +55,7 @@ namespace FactoryCompass {
             if(catalog.HasStages||catalog.Folders.Count==0)return;
             var folders=catalog.Folders.ToArray();
             Label(side,"本地文件夹",12,108,138,28,12,Ghost);
-            Rows(side,"book-folders",0,138,151,360,folders.Length,36,(row,i)=>{
+            Rows(side,"book-folders",0,138,151,360+Taller,folders.Length,36,(row,i)=>{
                 string folder=folders[i].Key;
                 GroupButton(row,0,folder,folders[i].Value,!searching&&bookFolder==folder,()=>SelectGroup(0,folder));
             },false);
@@ -76,17 +76,17 @@ namespace FactoryCompass {
             if(searching)found=found.OrderByDescending(e=>World.Match(e.Title,query)).ThenBy(e=>e.Group).ToList();
             else if(stageList)found=found.OrderByDescending(e=>Basic.Contains(e.Id)).ToList();
             Header("蓝图库");
-            ButtonAt(body,"刷新",808,72,72,36,Refresh,5,13);
+            ButtonAt(body,"刷新",808+Wider,72,72,36,Refresh,5,13);
             if(stageList){
-                Options(body,660,72,140,36,new[]{"精选","全部"},slim?0:1,k=>{slim=k==0;Top("books");Dirty();},13);
-            }else if(searching)Right(body,"找到 "+found.Count+" 张",660,72,136,36,13,Mute);
+                Options(body,660+Wider,72,140,36,new[]{"精选","全部"},slim?0:1,k=>{slim=k==0;Top("books");Dirty();},13);
+            }else if(searching)Right(body,"找到 "+found.Count+" 张",660+Wider,72,136,36,13,Mute);
             LibraryFilters(stage,searching);
             bool intro=stageList&&found.Count<=9;
             if(intro){
-                Label(body,Catalog.Group(current)+"  ·  "+Catalog.Tips[current],196,114,684,34,13,Mute);
+                Label(body,Catalog.Group(current)+"  ·  "+Catalog.Tips[current],196,114,684+Wider,34,13,Mute);
             }
-            int columns=intro?1:2,pitch=intro?51:42;
-            Grid(body,"books",196,intro?154:122,684,intro?417:450,found.Count,columns,pitch,(slot,i,w)=>{
+            int columns=intro?1:3,pitch=intro?51:42;
+            Grid(body,"books",196,intro?154:122,684+Wider,(intro?417:450)+Taller,found.Count,columns,pitch,(slot,i,w)=>{
                 Entry e=found[i];int h=pitch-4;
                 var r=Round(slot,0,0,w,h,e==pick?Selected:Panel,6);
                 ActionOn(r,()=>GoToBook(e));
@@ -103,16 +103,16 @@ namespace FactoryCompass {
             });
             if(found.Count==0){
                 if(!searching&&group==0&&catalog.All.Count==0){
-                    Icon(body,GameIds.ILS,512,196,56);
-                    Center(body,"还没有本地蓝图",196,262,684,40,18,Ice,true);
-                    Center(body,"在生产规划里保存蓝图，或把蓝图文件放进游戏的蓝图目录再点「刷新」",196,302,684,34,13,Mute);
-                    ButtonAt(body,"去规划产线",458,352,160,40,OpenProduction,2,14);
+                    Icon(body,GameIds.ILS,512+Wider/2,196,56);
+                    Center(body,"还没有本地蓝图",196,262,684+Wider,40,18,Ice,true);
+                    Center(body,"在「规划产线」里保存蓝图，或把蓝图文件放进游戏的蓝图目录再点「刷新」",196,302,684+Wider,34,13,Mute);
+                    ButtonAt(body,"去规划产线",458+Wider/2,352,160,40,OpenLines,2,14);
                     return;
                 }
                 string hint=group==-2&&!searching?"在蓝图详情中点「收藏」就能在这里看到。":group==99&&!searching?
                     "在产线规划或建筑超市里保存蓝图后，就能在这里找到。":"没有匹配的蓝图";
-                Center(body,hint,196,227,684,69,14,Mute);
-                ButtonAt(body,intro&&slim?"查看本阶段全部":"浏览全部",458,305,160,36,delegate{if(intro&&slim){slim=false;Top("books");Dirty();}else SelectGroup(0);},0,13);
+                Center(body,hint,196,227,684+Wider,69,14,Mute);
+                ButtonAt(body,intro&&slim?"查看本阶段全部":"浏览全部",458+Wider/2,305,160,36,delegate{if(intro&&slim){slim=false;Top("books");Dirty();}else SelectGroup(0);},0,13);
             }
         }
         int ProductOf(Entry e) {
@@ -171,7 +171,7 @@ namespace FactoryCompass {
                 more("继续原图",110,"按保存时的图样和进度继续建造",delegate{ReadOriginal(e);});
                 more("整套重新规划",140,"按现在的科技和背包，把整套产线重新算一遍",delegate{LoadSeries(e);});
             }
-            if(custom || target>0)more(custom?(HasSpec(e)?"只重算这张":"重新规划"):"规划产线",120,custom?"按现在的科技和背包，只重算这一张":"用这张图的产品和产量打开生产规划",delegate{
+            if(custom || target>0)more(custom?(HasSpec(e)?"只重算这张":"重新规划"):"规划产线",120,custom?"按现在的科技和背包，只重算这一张":"用这张图的产品和产量打开规划产线",delegate{
                 if(custom){Reopen(e);return;}
                 ToProduct(target);
                 if(page==Page.Calc&&limit>0) {

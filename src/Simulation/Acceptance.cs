@@ -276,7 +276,7 @@ namespace FactoryCompass {
         void PlantMonitor(PlanSpec intent){
             nextRead=0;PollLine();
             var a=liveLine;
-            if(a==null||diagnosticsUi.WatchList.Count==0){Center(body,"正在读取本地生产设备…",24,250,856,50,18,Teal);return;}
+            if(a==null||diagnosticsUi.WatchList.Count==0){Center(body,"正在读取本地生产设备…",24,250,856+Wider,50,18,Teal);return;}
             var r=diagnosticsUi.WatchList[0];int id=r.Item;double target;
             if(!intent.Rates.TryGetValue(id,out target))target=intent.Orders[id];
             // Several copies of one sheet are judged together.
@@ -284,7 +284,7 @@ namespace FactoryCompass {
             double actual=0;bool valid=a.Rates.TryGetValue(id,out actual);
             double model=0;bool simulated=job.Pages.Trial!=null&&job.Pages.Trial.Rate.TryGetValue(id,out model);model*=a.Times;
             Icon(body,id,24,72,32);Title(body,World.Name(id),66,70,250,36,18);
-            Right(body,a.Status,330,70,550,36,13,a.Complete?Mute:Gold);
+            Right(body,a.Status,330,70,550+Wider,36,13,a.Complete?Mute:Gold);
             bool ready=valid&&a.Seconds>=60&&a.Complete;
             bool gap=ready&&actual<target*FlowResult.Target;
             double change=DiagnosticClosedLoop.Deviation(actual,target);
@@ -292,7 +292,8 @@ namespace FactoryCompass {
             string[] values={Num(target),ready?Num(actual):a.Complete?"还需 "+Math.Max(1,60-(int)a.Seconds)+" 秒":"—",
                 ready?change.ToString("+0.0%;-0.0%;0.0%"):"—",r.Make.ToString("N0")+" / "+r.Use.ToString("N0")};
             for(int k=0;k<4;k++){
-                var tile=Round(body,24+216*k,114,208,72,Panel,8);
+                int span=(856+Wider+8)/4;
+                var tile=Round(body,24+span*k,114,span-8,72,Panel,8);
                 Label(tile,titles[k],14,8,184,20,12,Mute);
                 Label(tile,values[k],14,30,184,34,21,k!=1&&k!=2||!ready?Ice:gap?Gold:Teal,TextAnchor.MiddleLeft,true);
             }
@@ -301,8 +302,8 @@ namespace FactoryCompass {
                 !ready?"正在统计，满 1 分钟后给出结论":gap?"每分钟少 "+Num(target-actual):"实际产量已达标";
             // The design can fall short even with full inlets. Say so only then.
             if(ready&&simulated&&model<target*FlowResult.Target)conclusion+="。这套方案进料充足时也只有 "+Num(model)+" / 分";
-            Label(body,conclusion,24,194,600,28,14,gap?Gold:ready?Teal:Ice);
-            Right(body,StopSummary(a),520,194,360,28,12,Mute);
+            Label(body,conclusion,24,194,600+Wider/2,28,14,gap?Gold:ready?Teal:Ice);
+            Right(body,StopSummary(a),520+Wider/2,194,360+Wider/2,28,12,Mute);
             var cause=!a.Complete||ready&&!gap?null:LineCause(a);
             // A line that meets its target needs no cause, so the table moves up.
             int y=234;
@@ -314,11 +315,11 @@ namespace FactoryCompass {
             var raw=job.Pages.NetInlets.ToArray();
             if(raw.Length>0){
                 Title(body,"进料",24,y,160,26,14);
-                Label(body,ready?"每分钟用量 / 需要":"每分钟需要",224,y,190,26,12,Ghost);
-                Label(body,"本星余缺",444,y,150,26,12,Ghost);
-                Right(body,"本星供应塔",604,y,264,26,12,Ghost);
+                Label(body,ready?"每分钟用量 / 需要":"每分钟需要",224+Wider/6,y,190,26,12,Ghost);
+                Label(body,"本星余缺",444+Wider/3,y,150,26,12,Ghost);
+                Right(body,"本星供应塔",604+Wider,y,264,26,12,Ghost);
             }
-            Rows(body,"incoming90",24,y+28,856,480-y-28,raw.Length,34,(host,i)=>{
+            Rows(body,"incoming90",24,y+28,856+Wider,480+Taller-y-28,raw.Length,34,(host,i)=>{
                 var e=raw[i];int site;long num;int n=SupplySlots(e.Key,out site,out num);
                 var info=Measure(GameMain.localPlanet.factory,e.Key);
                 // An ingredient also produced inside the line may be recycled.
@@ -326,21 +327,21 @@ namespace FactoryCompass {
                 double used=0,need=e.Value*a.Times;
                 bool comparable=ready&&!a.Rates.ContainsKey(e.Key)&&a.Consumed.TryGetValue(e.Key,out used);
                 var row=Round(host,0,0,host.sizeDelta.x,31,RowTone(i),6);
-                Icon(row,e.Key,8,4,23);Label(row,World.Name(e.Key),40,0,150,31,13,Ice);
-                Label(row,(!ready?"":comparable?CompactRate(used)+" / ":"—  / ")+CompactRate(need),200,0,210,31,13,comparable&&used<need*FlowResult.Target?Gold:Ice);
+                Icon(row,e.Key,8,4,23);Label(row,World.Name(e.Key),40,0,150+Wider/6,31,13,Ice);
+                Label(row,(!ready?"":comparable?CompactRate(used)+" / ":"—  / ")+CompactRate(need),200+Wider/6,0,210,31,13,comparable&&used<need*FlowResult.Target?Gold:Ice);
                 long net=info.Make-info.Use;
-                Label(row,info.Make+info.Use==0?"—":net<0?"缺 "+(-net).ToString("N0"):net>0?"余 "+net.ToString("N0"):"持平",420,0,150,31,13,net<0?Gold:Mute);
-                Right(row,n>0?n+" 座，有 "+num.ToString("N0"):"没有",580,0,row.sizeDelta.x-592,31,13,n>0?Mute:Ghost);
+                Label(row,info.Make+info.Use==0?"—":net<0?"缺 "+(-net).ToString("N0"):net>0?"余 "+net.ToString("N0"):"持平",420+Wider/3,0,150,31,13,net<0?Gold:Mute);
+                Right(row,n>0?n+" 座，有 "+num.ToString("N0"):"没有",580+Wider/3,0,row.sizeDelta.x-592-Wider/3,31,13,n>0?Mute:Ghost);
             });
-            Label(body,"每 3 秒统计一次最近 1 分钟。用量按已完成的生产周期折算，不是传送带流量；本星余缺包含其他产线。",24,488,856,24,12,Ghost);
-            HintOn(ButtonAt(body,"就近选取",24,522,104,42,()=>{a.Nearby(GameMain.mainPlayer.position);RefreshMonitor();},0,13),"把离你最近的同配方设备当作这条产线来统计");
-            HintOn(ButtonAt(body,"重新采样",136,522,104,42,()=>{a.Reset();RefreshMonitor();},0,13),"清空已有统计，重新计满 1 分钟");
+            Label(body,"每 3 秒统计一次最近 1 分钟。用量按已完成的生产周期折算，不是传送带流量；本星余缺包含其他产线。",24,488+Taller,856+Wider,24,12,Ghost);
+            HintOn(ButtonAt(body,"就近选取",24,522+Taller,104,42,()=>{a.Nearby(GameMain.mainPlayer.position);RefreshMonitor();},0,13),"把离你最近的同配方设备当作这条产线来统计");
+            HintOn(ButtonAt(body,"重新采样",136,522+Taller,104,42,()=>{a.Reset();RefreshMonitor();},0,13),"清空已有统计，重新计满 1 分钟");
             int left=248;
-            if(gap){ButtonAt(body,"规划补产",left,522,104,42,()=>Gap(id,target-actual),0,13);left+=112;}
+            if(gap){ButtonAt(body,"规划补产",left,522+Taller,104,42,()=>Gap(id,target-actual),0,13);left+=112;}
             int loc;long count;
             if(cause!=null&&cause.Item>0&&cause.Kind!=Fault.Blocked&&SupplySlots(cause.Item,out loc,out count)>0&&loc>0)
-                ButtonAt(body,"定位供应塔",left,522,116,42,()=>MarkEntity(GameMain.localPlanet.factory,loc),0,13);
-            ButtonAt(body,"返回建造",690,522,190,42,ResumeJob,2,14);
+                ButtonAt(body,"定位供应塔",left,522+Taller,116,42,()=>MarkEntity(GameMain.localPlanet.factory,loc),0,13);
+            ButtonAt(body,"返回建造",690+Wider,522+Taller,190,42,ResumeJob,2,14);
         }
     }
 }

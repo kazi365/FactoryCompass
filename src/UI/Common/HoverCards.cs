@@ -7,6 +7,8 @@ using UnityEngine.UI;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         RectTransform flyout, hintLayer, hintOwner;
+        // Set by a small panel that shows its effect on the page behind it.
+        bool flyoutStays;
         sealed class MenuEntry {
             internal string Label,Note;
             internal Action Select;
@@ -17,6 +19,7 @@ namespace FactoryCompass {
             }
         }
         bool CloseFlyout(){
+            flyoutStays=false;
             if(!flyout)return false;
             flyout.gameObject.SetActive(false);Destroy(flyout.gameObject);flyout=null;return true;
         }

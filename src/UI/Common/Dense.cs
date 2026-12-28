@@ -38,32 +38,29 @@ namespace FactoryCompass {
         // Rows are separate cards already. A light step keeps long lists readable.
         static Color RowTone(int index){return index%2==0?Panel:C(0x132337,.98f);}
         bool MallGoals {get{return page==Page.Goals&&!lineUi.FactoryMode;}}
-        // The planner's own size, and the wide panel around it.
-        bool Roomy {get{return MallGoals||page==Page.Calc||page==Page.Structure||page==Page.Mine;}}
-        bool Broad {get{return Roomy||page==Page.Enlarge;}}
+        // Every page has the same window. Those with a few rows or one form
+        // keep to a column in the middle, all others use the full width.
+        bool Slim {get{
+            if(IsWorkshop(page))return !MallGoals&&page!=Page.Choose;
+            return page==Page.Details||page==Page.Upgrade;
+        }}
         readonly Dictionary<string,float> offsets=new Dictionary<string,float>();
         void Top(string key){offsets.Remove(key);}
-        // Every page goes back from the same place.
-        void BackKey(){
-            var back=Round(body,20,13,78,33,C(0x203650,.5f),6);
+        // Every page goes back from the same place. The first page of a tab has
+        // nothing to go back to. Tells where the title starts.
+        float BackKey(){
+            if(!CanGoBack())return 24;
+            var back=Round(frame,20,13,78,33,C(0x203650,.5f),6);
             ActionOn(back,Back);
             Arrow(back,17,16,Mute,true);
-            Center(back,trail.Count>0&&trail.Peek()==Page.Home?"首页":"返回",26,0,46,33,13,Ice);
+            Center(back,"返回",26,0,46,33,13,Ice);
+            return 114;
         }
         void Header(string title,string detail=""){
-            int width=Roomy?WorkWidth:Broad?BenchW:W;
-            BackKey();
-            Tile(body,24,56,width-48,1,LineC);
-            if(page==Page.Monitor||page==Page.Locate){
-                // Pages with tabs keep the title short and the tabs in one place.
-                bool find=page==Page.Locate;
-                Title(body,find?"查找":"工厂监测",114,8,170,42,23);
-                if(find)TabStrip(body,331,8,223,49,new[]{"查找物品","我的超市"},locatingShops?1:0,SwitchLocator);
-                else TabStrip(body,331,8,445,49,new[]{"工厂诊断","星球供需","施工验收","科技建议"},(int)diagnosticsUi.Tab,SwitchMonitor);
-                return;
-            }
-            Title(body,MallGoals?"生产规划":title,114,8,MallGoals?137:412,42,23);
-            if(detail!="")Right(body,detail,width-442,9,315,40,13,Mute);
+            float x=BackKey();
+            Tile(frame,20,56,WorkWidth-40,1,LineC);
+            if(!SubTabs())Title(frame,title,x,8,412,42,23);
+            if(detail!="")Right(frame,detail,WorkWidth-344,9,320,40,13,Mute);
         }
 
         // Only rows in or directly beside the viewport own GameObjects. Keep
