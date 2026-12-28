@@ -86,7 +86,7 @@ namespace FactoryCompass {
         bool rateStale;
         void RateEdge(){
             double value;
-            bool wrong=rateField.text!=""&&!Goal(out value);
+            bool wrong=!Goal(out value);
             rateField.transform.parent.GetComponent<UnityEngine.UI.Image>().color=wrong?Gold:C(0x3a5873);
         }
         void Schedule(bool typing=false){

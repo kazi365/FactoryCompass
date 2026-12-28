@@ -20,6 +20,8 @@ namespace FactoryCompass {
         List<Landmark> context=new List<Landmark>();
         WeakReference factory;
         long sampled;
+        bool changed;
+        Vector3 sampledPlayer;
         IEnumerator<int> reading;
         internal void Reset(){
             if(reading!=null)reading.Dispose();
@@ -35,7 +37,7 @@ namespace FactoryCompass {
                 reading=null;context.Clear();factory=new WeakReference(f);
             }else if(reading==null&&tick-sampled<300)return false;
             if(reading==null){sampled=tick;reading=ReadContext(f).GetEnumerator();}
-            return ScanBudget.Step(ref reading,deadline);
+            return ScanBudget.Step(ref reading,deadline)&&changed;
         }
         IEnumerable<int> ReadContext(PlanetFactory f){
             var nextContext=new List<Landmark>();
@@ -59,7 +61,16 @@ namespace FactoryCompass {
                 if(traffic.beltPool[next].id!=next||target<=0||target>=end||f.entityPool[target].id!=target)continue;
                 nextContext.Add(new Landmark(e.pos.normalized,f.entityPool[target].pos.normalized,false));
             }
-            context=nextContext;
+            var player=GameMain.localPlanet==f.planet&&GameMain.mainPlayer!=null?GameMain.mainPlayer.position:Vector3.zero;
+            bool playerMoved=(sampledPlayer-player).sqrMagnitude>.25f;
+            if(playerMoved)sampledPlayer=player;
+            changed=playerMoved||nextContext.Count!=context.Count;
+            for(int i=0;!changed&&i<context.Count;i++){
+                if((i&127)==0)yield return 0;
+                var a=context[i];var b=nextContext[i];
+                changed=a.Machine!=b.Machine||a.Start!=b.Start||a.End!=b.End;
+            }
+            if(changed)context=nextContext;
         }
         internal void Draw(SiteGlobe globe,VertexHelper mesh){
             var belt=new Color(.42f,.70f,.90f,.34f);

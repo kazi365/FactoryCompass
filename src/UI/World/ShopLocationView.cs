@@ -81,6 +81,20 @@ namespace FactoryCompass {
             if(look==shopLook)return;
             shopLook=look;Dirty();
         }
+        static bool SameStock(ShopCard a,ShopCard b){
+            if(a==null||b==null||a.Facilities.Count!=b.Facilities.Count||a.Shelves.Count!=b.Shelves.Count)return false;
+            for(int i=0;i<a.Facilities.Count;i++){
+                var p=a.Facilities[i];var q=b.Facilities[i];
+                if(p.Entity!=q.Entity||p.Position!=q.Position||p.Proto!=q.Proto)return false;
+            }
+            for(int i=0;i<a.Shelves.Count;i++){
+                var x=a.Shelves[i];var y=b.Shelves[i];
+                if(x.Item!=y.Item||x.Amount!=y.Amount||x.Boxes.Count!=y.Boxes.Count)return false;
+                for(int n=0;n<x.Boxes.Count;n++)
+                    if(x.Boxes[n].Entity!=y.Boxes[n].Entity||x.Boxes[n].Amount!=y.Boxes[n].Amount)return false;
+            }
+            return true;
+        }
         void ShopLocationTick(long deadline){
             if(flyout||Input.GetMouseButton(0))return;
             OrderShops();
@@ -92,6 +106,7 @@ namespace FactoryCompass {
                 shopRead=buildingCard.Read(site,FactoryLocations.Planet(site.Planet)).GetEnumerator();
             }
             if(!ScanBudget.Step(ref shopRead,deadline))return;
+            bool same=SameStock(shopCard,buildingCard);
             shopCard=buildingCard;buildingCard=null;stockDue=Time.unscaledTime+2;
             // Unloaded components are unknown. Prune only positively stale
             // identities, even if the rest of the site is still operational.
@@ -102,7 +117,7 @@ namespace FactoryCompass {
             }
             if(shopCard.Center==null)shopCard=null;
             else selectedShop.Card=shopCard;
-            Dirty();
+            if(!same)Dirty();
         }
         void SelectShelf(int item){selectedShelf=item;boxIndex=0;locationCamera.Entity=0;Dirty();}
         // Short enough to stay in one row with a planet and a distance.
