@@ -45,6 +45,11 @@ ALWAYS = {'verify-core', 'Ui', 'ShopWorkbench', 'ProductionWorkspace', 'Catalog'
 # Shops of up to 23 buildings, planned about forty times. After a change to the shops or to the way sheets are laid out, run the full test.
 SHOP_PARTS = ['choice-5-metal', 'choice-5-parts', 'choice-23-iron', 'choice-23-strange', 'raw-small', 'raw-23-belt', 'raw-23-tower', 'many-feeds']
 
+# The dear shops take a minute each, so a process gets only a few.
+SHOP_SPLIT = 23
+# Steps that plan with helper threads, as in the game, and how many cores they count for. All others plan in turn.
+THREADS = {'Parallel': 4, 'speed': 1}
+
 LONG = [
     *[('DualTarget-' + p, 'DualTargetChecks', F + ['-Part', p]) for p in SHOP_PARTS],
     ('verify-upgrade', 'verify', G + ['-Only', 'ChainTests.UpgradeTests']),
@@ -78,8 +83,8 @@ LONG = [
     ('ProcessMerge-Fog', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-f', '-Technology', 'Fog']),
     ('ProcessMerge-pinned', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-p', '-Technology', 'Pinned']),
     ('ProcessMerge-low', 'ProcessMergeChecks', F + ['-Directory', '{out}/pm-l', '-Technology', 'Fog', '-Inventory', 'Offline', '-Depths', '3', '-Limits', '-1']),
-    # 92 shops, a seventh of them in each process; -Samples 4 draws 294 and takes hours
-    *[(f'ShopCombination-{i}', 'ShopCombinationChecks', F + ['-Mixed', '-SixHourProbe', '-Samples', '1', '-Part', str(i), '-Parts', '7', '-Report', f'{{out}}/shops-{i}.tsv']) for i in range(7)],
+    # 92 shops, some of them in each process; -Samples 4 draws 294 and takes hours
+    *[(f'ShopCombination-{i}', 'ShopCombinationChecks', F + ['-Mixed', '-SixHourProbe', '-Samples', '1', '-Part', str(i), '-Parts', str(SHOP_SPLIT), '-Report', f'{{out}}/shops-{i}.tsv']) for i in range(SHOP_SPLIT)],
     ('Latitude-0', 'LatitudeChecks', F + ['-Zone', '0']),
     ('Latitude-1', 'LatitudeChecks', F + ['-Zone', '1']),
     ('Latitude-2', 'LatitudeChecks', F + ['-Zone', '2']),
@@ -243,9 +248,9 @@ SWEEPS = [
     ('white', '白糖 30–120/分', 6006, [30, 60, 90, 120], LATE),
 ]
 
-# Most seconds until the first sheet, each order planned by itself at the end of a full run. Half as much again as version 0.4.7 took on
+# Most seconds until the first sheet, two orders side by side at the end of a full run and the longest first. Half as much again as version 0.4.7 took on
 # a laptop that was saving power, which is twice as slow as when it is not.
-SPEED = {'yellow-120': 5, 'white-60': 10, 'purple-1000-z1': 18, 'white-1000': 25, 'purple-1000-closed': 22}
+SPEED = {'white-1000': 25, 'purple-1000-closed': 22, 'purple-1000-z1': 18, 'white-60': 10, 'yellow-120': 5}
 
 # A step of a quick run that takes more seconds of processor time than this is marked yellow. Whoever adds a slow one has to split it, move it
 # to the full run or put it here with a reason, by its name or by how the name begins.
@@ -267,7 +272,7 @@ TITLES = {
    
     'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
     'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'Optimization-pool': '缓存规则', 'Optimization-cold': '缓存与重新搜索一致', 'EarlySupply': '前期供料', 'EarlySupply-sheets': '前期大图', 'EarlySupply-levels': '手选等级', 'ModuleSupply': '物流塔供料',
-    'StarterShop': '前期超市', 'Parallel': '并行出图', 'PlanShelf': '已出的图', 'Inlet': '指定入口', 'Inlet-tower': '指定物流塔的大图', 'Inlet-mixed': '混接的大图', 'Inlet-tower-z1': '指定物流塔的高纬大图', 'Inlet-mixed-z1': '混接的高纬大图', **{f'ShopCombination-{i}': f'超市组合 {i + 1}/7' for i in range(7)}, 'SharedFeed': '共用进料', 'Topology': '连线',
+    'StarterShop': '前期超市', 'Parallel': '并行出图', 'PlanShelf': '已出的图', 'Inlet': '指定入口', 'Inlet-tower': '指定物流塔的大图', 'Inlet-mixed': '混接的大图', 'Inlet-tower-z1': '指定物流塔的高纬大图', 'Inlet-mixed-z1': '混接的高纬大图', **{f'ShopCombination-{i}': f'超市组合 {i + 1}/{SHOP_SPLIT}' for i in range(SHOP_SPLIT)}, 'SharedFeed': '共用进料', 'Topology': '连线',
     'Steel': '钢材', 'ShopPort': '超市入口', 'Matrix': '矩阵', 'ShopEquipment': '超市设备', 'StarterMatrix': '前期矩阵',
     'SorterCapacity-Offline': '分拣器运力 1', 'SorterCapacity-InGame': '分拣器运力 2', 'SorterCapacity-regular-Offline': '分拣器运力 3', 'SorterCapacity-regular-InGame': '分拣器运力 4',
     'ProcessMerge-partial': '工序合并 1', 'ProcessMerge-depth-4': '工序合并 2', 'ProcessMerge-depth-5': '工序合并 3', 'ProcessMerge-depth-6': '工序合并 4',

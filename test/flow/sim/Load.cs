@@ -38,8 +38,9 @@ public static class Load {
         for(int k=0;k<1000000;k++){float r=At(k).magnitude;if(r>185&&r<262)shell.Add(k);}
         System.Threading.Tasks.Parallel.ForEach(shell,k=>{var p=At(k);float best=1e9f;for(int i=0;i<n;i++){float d=(p-c[i]).sqrMagnitude;if(d<best){best=d;own[k]=i;}}});
         foreach(int k in shell)far[own[k]]=Math.Max(far[own[k]],(At(k)-c[own[k]]).magnitude);
-        System.Threading.Tasks.Parallel.ForEach(shell,k=>{var p=At(k);var l=new List<(float,int)>();for(int i=0;i<n;i++){float d=(p-c[i]).magnitude-far[i]-cell*1.8f;if(i==own[k])d=-1;if(d<200)l.Add((d,i));}l.Sort();
-            for(int j=0;j<32;j++){ref var e=ref map[k*32+j];if(j<l.Count){e.bucketIndex=(short)l[j].Item2;e.dist=(short)(Math.Max(0,l[j].Item1)*100);}else e.dist=short.MaxValue;}});
+        System.Threading.Tasks.Parallel.ForEach(shell,k=>{var p=At(k);Span<(float,int)> l=stackalloc (float,int)[32];int m=0; // the 32 nearest, in order
+            for(int i=0;i<n;i++){float d=(p-c[i]).magnitude-far[i]-cell*1.8f;if(i==own[k])d=-1;if(!(d<200)||m==32&&d>=l[31].Item1)continue;int j=m<32?m++:31;while(j>0&&l[j-1].Item1>d){l[j]=l[j-1];j--;}l[j]=(d,i);}
+            for(int j=0;j<32;j++){ref var e=ref map[k*32+j];if(j<m){e.bucketIndex=(short)l[j].Item2;e.dist=(short)(Math.Max(0,l[j].Item1)*100);}else e.dist=short.MaxValue;}});
         HashSystem.bucketCount=n;HashSystem.cellSize=cell;HashSystem.bucketMap=map;
     }
     public static GameFiles Files;
@@ -64,8 +65,10 @@ public static class Load {
         Try("chance",RandomTable.Init);Try("space prefabs",SpaceSector.InitPrefabDescArray);Try("ground",PlanetModelingManager.PrepareWorks);Try("drops",ItemProto.InitEnemyDropTables);Try("constructable",ItemProto.InitConstructableItems);Try("fighters",ItemProto.InitFighterIndices);
         Odd.AddRange(Files.Odd);Host.Quiet=false;
     }
+    static bool ready;
+    /// <summary>Once per program: the tables never change.</summary>
     public static void Protos(string d){
-        Buckets();Files=GameFiles.In(Environment.GetEnvironmentVariable("SIM_GAME")??"");
+        if(ready)return;ready=true;Buckets();Files=GameFiles.In(Environment.GetEnvironmentVariable("SIM_GAME")??"");
         if(Files!=null)FromGame();else FromExport(d);
         Try("fuel",ItemProto.InitFuelNeeds);Try("catalyst",ItemProto.InitCatalystNeeds);Try("catalyst2",ItemProto.InitCatalystAbilityById);Try("turret",ItemProto.InitTurretNeeds);Try("fluids",ItemProto.InitFluids);Try("turrets",ItemProto.InitTurrets);
         Try("ids",ItemProto.InitItemIds);Try("indices",ItemProto.InitItemIndices);Try("power",ItemProto.InitPowerFacilityIndices);Try("mask",ItemProto.InitProductionMask);

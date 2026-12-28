@@ -13,6 +13,7 @@
 Needs the game's own files, which must never be put into this repository. See README.md beside this file.
 """
 import argparse, ctypes, gzip, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request, webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -226,6 +227,53 @@ class Ran:
         return Kept.key(key, cls.mark(names, marks))
 
 
+class Simulator:
+    """A program that has read the game's tables and runs one scene after another. Reading them takes longer than most scenes."""
+    MOST_GB = 1.5  # what a scene leaves behind adds up, so a program that has grown this large makes room for a new one
+
+    def __init__(self, run, args):
+        self.run, self.dead = run, False
+        with open(run.dir / 'log' / 'simulators.txt', 'ab') as f:
+            self.p = subprocess.Popen([str(a) for a in args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=f, cwd=run.dir,
+                                      env={**os.environ, 'DOTNET_gcConcurrent': '0', 'NO_COLOR': '1'}, creationflags=QUIET)
+        with run.lock:
+            run.procs.add(self.p)
+        self.ready = self.answer(120) == 'READY'
+
+    def answer(self, limit):
+        """The next line, or nothing when the program has ended or took too long."""
+        late = threading.Timer(limit, kill, (self.p,))
+        late.start()
+        try:
+            return self.p.stdout.readline().decode('utf-8', 'replace').strip()
+        finally:
+            late.cancel()
+
+    def scene(self, job, call, args, env, limit):
+        """Returns the exit code of the scene, None when the program did not live to give one."""
+        log, before = self.run.dir / 'log' / (job.id + '.txt'), cpu_seconds(self.p)
+        ask = {'call': call, 'args': [str(a) for a in args] + [''] * (3 - len(args)), 'env': env, 'log': str(log)}
+        try:
+            self.p.stdin.write(json.dumps(ask).encode() + b'\n'); self.p.stdin.flush()
+            said = self.answer(limit)
+        except OSError:
+            said = ''
+        job.cpu += max(0, cpu_seconds(self.p) - before)
+        if not said.startswith('DONE '):
+            self.dead = True
+            return None
+        return int(said[5:])
+
+    def end(self):
+        try:
+            self.p.stdin.close(); self.p.wait(10)
+        except (OSError, subprocess.TimeoutExpired):
+            kill(self.p)
+        self.p.stdout.close()
+        with self.run.lock:
+            self.run.procs.discard(self.p)
+
+
 class Job:
     """One step. `work` returns (ok, note), with None for a step that has nothing to do; `needs` are the steps that must have passed before it, `after` those that only must be over.
     `solo` steps run at the very end, one at a time. An `alone` step that failed beside the others gets a second try there."""
@@ -258,6 +306,7 @@ class Run:
         self.started, self.finished, self.version = time.time(), None, ''
         self.stop, self.lock, self.wake = False, threading.Lock(), threading.Condition()
         self.procs, self.orders, self.results = set(), {}, {}
+        self.idle, self.simulator = [], []  # simulators without work, and how one is started
         self.usual, self.usual_cpu = load(WORK / 'usual.json', {}), load(WORK / 'usual-cpu.json', {})
         self.jobs = []
         build(self, mode)
@@ -276,9 +325,9 @@ class Run:
             self.jobs = [j for j in self.jobs if j.id in keep]
             self.orders = {k: v for k, v in self.orders.items() if any(j.order == k for j in self.jobs)}
 
-    def command(self, job, args, env=None, limit=900):
+    def command(self, job, args, env=None, limit=900, log=''):
         """Run one program, keep its output in the log of the job. Returns (exit code, text)."""
-        log = self.dir / 'log' / (job.id + '.txt')
+        log = self.dir / 'log' / ((log or job.id) + '.txt')
         with open(log, 'ab') as f:
             p = subprocess.Popen([str(a) for a in args], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                  cwd=self.dir, env={**os.environ, 'DOTNET_gcConcurrent': '0', 'NO_COLOR': '1', **(env or {})}, creationflags=QUIET)
@@ -295,8 +344,29 @@ class Run:
                     self.procs.discard(p)
         return p.returncode, text_of(log)
 
-    def pwsh(self, job, script, *args, env=None, limit=900):
-        return self.command(job, [self.t.pwsh, '-NoProfile', '-NonInteractive', '-File', script, *args], env, limit)
+    def pwsh(self, job, script, *args, env=None, limit=900, log=''):
+        return self.command(job, [self.t.pwsh, '-NoProfile', '-NonInteractive', '-File', script, *args], env, limit, log)
+
+    def scene(self, job, call, *args, env=None, limit=900):
+        """Run one scene in a simulator that has nothing else to do. Returns (exit code, text) like `command`."""
+        with self.lock:
+            s = self.idle.pop() if self.idle else None
+        s = s or Simulator(self, self.simulator)
+        code = s.scene(job, call, args, env or {}, limit) if s.ready else None
+        text = text_of(self.dir / 'log' / (job.id + '.txt'))
+        if code is None or self.stop or memory_gb(s.p) > s.MOST_GB or free_gb() < 3:
+            s.end()
+        else:
+            with self.lock:
+                self.idle.append(s)
+        return (1, text or '模拟程序中途停了，见 log/simulators.txt') if code is None else (code, text)
+
+    def dismiss(self):
+        """End the simulators without work."""
+        with self.lock:
+            idle, self.idle = self.idle, []
+        for s in idle:
+            s.end()
 
     def reuse(self, job, key):
         """The kept result of this input, or None when the step has to run."""
@@ -313,8 +383,12 @@ class Run:
         return None, None
 
     def recorder(self, job):
-        """Settings for a program that runs the planner: list its methods, and compile each once instead of twice, which takes a third less time."""
+        """Settings for a program that runs the planner: list its methods, and compile each once instead of twice, which takes a third less time.
+        A planner that sees two cores starts no helpers. A dozen steps with five helpers each only got in each other's way and needed half as
+        much processor time again. The sheets are the same, which `Parallel` checks with the helpers at work."""
         env = {'DOTNET_TieredCompilation': '0'}
+        if job.id not in plan.THREADS:
+            env['DOTNET_PROCESSOR_COUNT'] = '2'
         if self.marks and self.seen:
             (self.dir / 'seen').mkdir(exist_ok=True)
             env.update(DOTNET_STARTUP_HOOKS=str(self.seen), FC_SEEN=str(self.dir / 'seen' / job.id))
@@ -391,7 +465,7 @@ class Run:
                     now = busy()
                     if j.solo and (now or len(waiting) > sum(x.solo for x in waiting)) or any(x.solo for x in now):
                         continue
-                    if now and sum(x.weight for x in now) + j.weight > CORES - 2 or now and free_gb() < 1.5:
+                    if now and sum(x.weight for x in now) + j.weight > CORES - 1 or now and free_gb() < 1.5:
                         continue
                     j.status, j.begun = 'run', time.time()
                     threading.Thread(target=self.work, args=(j,), daemon=True).start()
@@ -399,6 +473,7 @@ class Run:
                     break
                 self.wake.wait(1.0)
         self.finished = time.time()
+        self.dismiss()
         for j in self.jobs:
             if j.status == 'ok' and not j.kept:
                 self.usual[j.id], self.usual_cpu[j.id] = round(j.seconds, 1), round(j.cpu, 1)
@@ -443,6 +518,14 @@ def cpu_seconds(p):
     t = [ctypes.c_ulonglong() for _ in range(4)]
     ok = ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(p._handle)), *map(ctypes.byref, t))
     return (t[2].value + t[3].value) / 1e7 if ok else 0
+
+
+def memory_gb(p):
+    """What a running program has claimed for itself."""
+    class Counters(ctypes.Structure):
+        _fields_ = [('cb', ctypes.c_ulong), ('faults', ctypes.c_ulong)] + [(n, ctypes.c_size_t) for n in ('peak', 'set', 'a', 'b', 'c', 'd', 'private', 'e')]
+    c = Counters(); c.cb = ctypes.sizeof(c)
+    return c.private / 2**30 if ctypes.windll.kernel32.K32GetProcessMemoryInfo(ctypes.c_void_p(int(p._handle)), ctypes.byref(c), c.cb) else 0
 
 
 def text_of(path):
@@ -567,6 +650,9 @@ def build(run, mode):
         code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins)
         return code == 0, '' if code == 0 else tail(text)
 
+    # the whole path, because the program starts in the folder of the run
+    run.simulator = [t.pwsh, '-NoProfile', '-NonInteractive', '-File', HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Serve']
+
     def simulator(job):
         code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Ready')
         return code == 0, '' if code == 0 else tail(text)
@@ -619,7 +705,7 @@ def build(run, mode):
             Kept.files(at, folder)
             return old['plan'], ''
         code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
-                              '-Order', f'{item},{rate}', '-Out', folder, env={'FC_HELPERS': '1', **run.recorder(job), **env})  # the other steps want their cores as well
+                              '-Order', f'{item},{rate}', '-Out', folder, env={**run.recorder(job), **env})
         m = re.search(r'PLAN (\d+) sheets (\S+) cells (\d+) parts (\S+) MW (\S+) s', text)
         if code or not m:
             return None, '没有排出图' if 'PLAN none' in text else tail(text)
@@ -665,7 +751,7 @@ def build(run, mode):
             if old:
                 return True, old['note']
             code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
-                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'sheets' / o['id'], env={'FC_HELPERS': '1', **run.recorder(job), **o['env']})
+                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'sheets' / o['id'], env={**run.recorder(job), **o['env']})
             m = re.search(r'PLAN none \S+ s (.*)', text)
             if code or not m:
                 return False, tail(text) if code else '排出了图，应该说明放不下'
@@ -678,24 +764,34 @@ def build(run, mode):
         return work
 
     def speed(job):
-        """Seconds to the first sheet, with the computer to itself. A slower computer, or one that saves power, gets more time."""
+        """Seconds to the first sheet, with nothing else running. A slower computer, or one that saves power, gets more time."""
         files = depends(HERE / 'plan/plan.ps1')
         key = files and Kept.key('speed', plan.SPEED, [o for o in plan.QUICK_ORDERS + plan.LONG_ORDERS if o['id'] in plan.SPEED], files, digest([HERE / 'plan/Sheets.cs']), t.key)
         old, _ = run.reuse_ran(job, key)
         if old:
             return True, old['note']
-        notes, late, worst = [], False, 1
-        for name, most in plan.SPEED.items():
+
+        def measure(name, again=''):
             o = next(x for x in plan.QUICK_ORDERS + plan.LONG_ORDERS if x['id'] == name)
-            before, begun = lap(), len(text_of(run.dir / 'log' / (job.id + '.txt')))
-            code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins,
-                                  '-Order', f"{o['item']},{o['rate']}", '-Out', run.dir / 'speed' / name, env={**run.recorder(job), 'DOTNET_TieredCompilation': '1', **o['env']})
-            m = re.search(r'first_s (\S+)', text[begun:])
-            if code or not m:
-                return False, tail(text)
+            before = lap()
+            code, text = run.pwsh(job, HERE / 'plan/plan.ps1', '-Tree', tree, '-Managed', t.managed, '-Fixture', t.fixture, '-Bin', bins, '-Order', f"{o['item']},{o['rate']}",
+                                  '-Out', run.dir / 'speed' / name, env={**run.recorder(job), 'DOTNET_TieredCompilation': '1', **o['env']}, log=f'speed-{name}{again}')
+            m = re.search(r'first_s (\S+)', text)
             slow = max(1, (before + lap()) / 2 / .54)
-            took, worst = float(m[1]) / slow, max(worst, slow)
-            late |= took > most
+            return (None, slow, tail(text)) if code or not m else (float(m[1]) / slow, slow, '')
+
+        run.dismiss()
+        # Two at a time, the longest first. The computer has room for the helpers of both; one that takes too long gets it to itself.
+        notes, late, worst = [], False, 1
+        with ThreadPoolExecutor(2) as two:
+            found = dict(zip(plan.SPEED, two.map(measure, plan.SPEED)))
+        for name, most in plan.SPEED.items():
+            took, slow, why = found[name]
+            if took is not None and took > most and not run.stop:
+                took, slow, why = measure(name, '-alone')
+            if took is None:
+                return False, why
+            late, worst = late or took > most, max(worst, slow)
             notes.append(f'{name} {took:.1f}/{most} 秒')
         note = '，'.join(notes) + (f'（电脑慢 {worst:.1f} 倍，已折算）' if worst > 1.15 else '')
         key = None if late else run.ran(job, key)
@@ -731,7 +827,7 @@ def build(run, mode):
             if r:
                 save(folder / 'place.json', r)
             else:
-                code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Stand', '-Arg1', folder, env=env)
+                code, text = run.scene(job, 'Stand', folder, env=env)
                 r = load(folder / 'place.json', None)
                 if code or not r:
                     return False, tail(text)
@@ -756,8 +852,7 @@ def build(run, mode):
             if run.reuse(job, key):
                 Kept.files(key, to)
             else:
-                code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Plan',
-                                      '-Arg1', run.dir / 'sheets' / o['id'], '-Arg2', o['minutes'], '-Arg3', to, env=env)
+                code, text = run.scene(job, 'Plan', run.dir / 'sheets' / o['id'], o['minutes'], to, env=env)
             r = load(to / 'result.json', None)
             if not up:
                 o['result'] = r
@@ -786,8 +881,7 @@ def build(run, mode):
             if run.reuse(job, key):
                 Kept.files(key, to)
             else:
-                code, text = run.pwsh(job, HERE / 'sim/sim.ps1', '-Managed', t.managed, '-Engine', engine, '-Data', t.data, '-Bin', bins, '-Call', 'Shop',
-                                      '-Arg1', run.dir / 'sheets' / o['id'], '-Arg2', o['minutes'], '-Arg3', to, env=env)
+                code, text = run.scene(job, 'Shop', run.dir / 'sheets' / o['id'], o['minutes'], to, env=env)
             r = load(to / 'result.json', None)
             if code or not r:
                 return False, tail(text)
@@ -811,7 +905,7 @@ def build(run, mode):
         fixed = name in plan.ALWAYS
         add(name, '检查', plan.TITLES.get(name, name), check(script, args, not fixed), ['plugin'] if name == 'UpdateFile' else ['source'], after=[] if fixed else ['methods'])
     for name, script, args in plan.LONG if full else []:
-        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], 2 if name == 'Parallel' or args[-1] in plan.SHOP_PARTS else 1, after=['methods'])
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], plan.THREADS.get(name, 1), after=['methods'])
     for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if full else []):
         o = run.orders[o['id']] = dict(o)
         title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '') + (f" · {o['note']}" if o['note'] else '')
