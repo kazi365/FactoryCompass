@@ -58,8 +58,10 @@ def record():
         key = gate.state(at)
         check(key and not gate.passed('quick', at, file), 'nothing has passed yet')
         refused(lambda: gate.require('full', at, file), 'packs without a run')
+        gate.record(key, 'medium', {'ok': True}, at, file)
+        check(gate.passed('quick', at, file) and not gate.passed('full', at, file), 'a medium run covers the quick one and no full one')
         gate.record(key, 'full', {'ok': True}, at, file)
-        check(gate.passed('quick', at, file) and gate.passed('full', at, file) and not gate.passed('release', at, file), 'a full run covers the quick one and no release')
+        check(gate.passed('medium', at, file) and gate.passed('quick', at, file) and gate.passed('full', at, file) and not gate.passed('release', at, file), 'a full run covers the quick one and no release')
         put('README.md', 'b'); put('test/README.md', 'b')
         check(gate.passed('full', at, file), 'open changes in a document')
         commit('two')
@@ -99,6 +101,8 @@ def steps():
     check(len(names) == len(set(names)), 'two steps of one name')
     every = names + [kind + o['id'] for o in plan.QUICK_ORDERS + plan.SHOPS for kind in ('plan-', 'place-', 'sim-')]
     check(plan.ALWAYS <= set(names) and all(any(x.startswith(k) for x in every) for k in plan.QUICK_KNOWN), 'a name that is no step')
+    ids = [n for n, _, _ in plan.LONG] + [o['id'] for o in plan.LONG_ORDERS + plan.REFUSED + plan.SHOPS] + [x[0] for x in plan.SWEEPS]
+    check(len(ids) == len(set(ids)) and plan.MEDIUM <= set(ids), 'a name in the medium run that is no step of the full one')
     code = (HERE.parent / 'checks/DualTargetTests.cs').read_text('utf-8-sig')
     listed = {a[-1] for _, s, a in plan.QUICK + plan.LONG if s == 'DualTargetChecks'}
     check('verify-core' in plan.ALWAYS, 'the program that verify.ps1 starts is not seen by the recorder, so it runs every time')

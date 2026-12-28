@@ -3,6 +3,7 @@
 
   python test/flow/flow.py                 open the page and start runs from there
   python test/flow/flow.py quick           compile, the short checks and six orders simulated
+  python test/flow/flow.py medium          a quarter of the full run, while the layout or the shops are being worked on
   python test/flow/flow.py full            every check and the large orders as well
   python test/flow/flow.py quick --ref origin/main     test a commit instead of the working tree
   python test/flow/flow.py full --only white-1000,Ui   only these jobs and what they need
@@ -575,8 +576,9 @@ class Tools:
 
 
 def build(run, mode):
-    """Fill run.jobs for the mode: quick, full or release, which is a full run that takes nothing from an earlier one."""
-    full = mode != 'quick'
+    """Fill run.jobs for the mode: quick, medium, full or release, which is a full run that takes nothing from an earlier one."""
+    full = mode in ('full', 'release')
+    wanted = lambda name: full or mode == 'medium' and name in plan.MEDIUM
     t, tree, engine, bins, stubs = run.t, WORK / 'tree', WORK / 'engine', WORK / 'bin', WORK / 'stubs'
     add = lambda *a, **k: run.jobs.append(Job(*a, **k))
 
@@ -915,9 +917,11 @@ def build(run, mode):
     for name, script, args in plan.QUICK:
         fixed = name in plan.ALWAYS
         add(name, '检查', plan.TITLES.get(name, name), check(script, args, not fixed), ['plugin'] if name == 'UpdateFile' else ['source'], after=[] if fixed else ['methods'])
-    for name, script, args in plan.LONG if full else []:
+    for name, script, args in plan.LONG:
+        if not wanted(name):
+            continue
         add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], plan.THREADS.get(name, 1), after=['methods'])
-    for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if full else []):
+    for o in plan.QUICK_ORDERS + [x for x in plan.LONG_ORDERS if wanted(x['id'])]:
         o = run.orders[o['id']] = dict(o)
         title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '') + (f" · {o['note']}" if o['note'] else '')
         add('plan-' + o['id'], '出图', title, sheets(o), ['planner'], order=o['id'])
@@ -925,19 +929,21 @@ def build(run, mode):
         add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
         if o.get('both'):
             add('sim-' + o['id'] + '-up', '模拟', title + '，倒着建', simulate(o, True), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
-    for o in plan.REFUSED if full and not run.ref else []:
+    for o in [x for x in plan.REFUSED if wanted(x['id'])] if not run.ref else []:
         add('refuse-' + o['id'], '出图', o['title'], refuse(o), ['planner'])
-    for o in [x for x in plan.SHOPS if full or x.get('quick')] if not run.ref else []:
+    for o in [x for x in plan.SHOPS if x.get('quick') or wanted(x['id'])] if not run.ref else []:
         o = dict(o)
         add('plan-' + o['id'], '出图', o['title'], sheets(o), ['planner'])
         add('place-' + o['id'], '落点', o['title'], stand(o), ['plan-' + o['id'], 'simulator'])
         add('sim-' + o['id'], '模拟', o['title'], fill(o), ['place-' + o['id']])
+    for name, title, item, rates, env in plan.SWEEPS:
+        if not wanted(name):
+            continue
+        sizes = {}
+        for rate in rates:
+            add(f'rate-{name}-{rate}', '出图', f'{plan.ITEMS.get(item, item)} {rate}/分，只比大小', one_rate(item, rate, env, sizes), ['planner'])
+        add('sweep-' + name, '检查', title + ' 有没有突变', sweep(sizes), [f'rate-{name}-{rate}' for rate in rates])
     if full:
-        for name, title, item, rates, env in plan.SWEEPS:
-            sizes = {}
-            for rate in rates:
-                add(f'rate-{name}-{rate}', '出图', f'{plan.ITEMS.get(item, item)} {rate}/分，只比大小', one_rate(item, rate, env, sizes), ['planner'])
-            add('sweep-' + name, '检查', title + ' 有没有突变', sweep(sizes), [f'rate-{name}-{rate}' for rate in rates])
         if not run.ref:
             add('speed', '检查', plan.TITLES['speed'], speed, ['planner'], solo=True)
         for name, script, args in plan.ALONE:
@@ -1221,7 +1227,7 @@ def follow(run):
 
 def main():
     a = argparse.ArgumentParser(description='FactoryCompass 离线测试', formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    a.add_argument('mode', nargs='?', choices=['serve', 'quick', 'full', 'release', 'gate', 'baseline'], default='serve')
+    a.add_argument('mode', nargs='?', choices=['serve', 'quick', 'medium', 'full', 'release', 'gate', 'baseline'], default='serve')
     a.add_argument('--ref', default='', help='测试某个提交或分支，而不是当前文件')
     a.add_argument('--only', default='', help='只跑这些步骤或订单，用逗号分开')
     a.add_argument('--fresh', action='store_true', help='全部重新跑，不沿用上次通过的结果')
@@ -1252,7 +1258,7 @@ def main():
             say(f'网页已经开着：{url}')
             return None if o.no_open else webbrowser.open(url)
     if o.mode == 'serve':
-        say(f"{paint('FactoryCompass 测试台', '1;36')}\n网页：{paint(url, 36)}\n在网页上点「快速测试」或「完整测试」。关掉这个窗口，网页也会停。")
+        say(f"{paint('FactoryCompass 测试台', '1;36')}\n网页：{paint(url, 36)}\n在网页上点「快速测试」「中等测试」或「完整测试」。关掉这个窗口，网页也会停。")
         if not o.no_open:
             webbrowser.open(url)
         seen = None

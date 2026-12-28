@@ -6,7 +6,7 @@ const many = v => v >= 1e4 ? num(v / 1e4, 1) + ' 万' : num(v);
 const dur = s => (s = Math.round(s)) < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + s % 60 + ' 秒' : '');
 const put = (el, html) => { if (el.dataset.now !== html) { el.innerHTML = html; el.dataset.now = html } };
 
-const MODE = {quick: '快速测试', full: '完整测试', release: '发版测试'};
+const MODE = {quick: '快速测试', medium: '中等测试', full: '完整测试', release: '发版测试'};
 const WORD = {wait: '排队', run: '进行中', ok: '通过', bad: '没过', known: '已知问题', skip: '跳过', stopped: '已停止'};
 const STAGES = ['准备', '编译', '检查', '出图', '落点', '模拟'];
 const RING = 351.9;  // length of the circle
@@ -55,7 +55,7 @@ function drawHead() {
   put($('now'), now.map(j => `<div><div class="t"><span>${esc(j.group)} · ${esc(j.title)}</span><span class="faint">${dur(j.seconds)}</span></div>
     <div class="track"><i style="width:${Math.min(95, j.seconds / (j.usual || 20) * 100)}%"></i></div></div>`).join(''));
 
-  $('quick').disabled = $('full').disabled = !s.finished;
+  $('quick').disabled = $('medium').disabled = $('full').disabled = !s.finished;
   $('stop').hidden = !!s.finished;
   document.title = (!s.finished ? Math.round(s.progress * 100) + '% ' : bad ? '✕ ' : s.stopped ? '' : '✓ ') + 'FactoryCompass 测试台';
 }
@@ -131,7 +131,7 @@ async function tick() {
     if (mark !== shown) { shown = mark; await drawRuns() }
     $('off').hidden = true;
   } catch (e) {
-    $('off').hidden = false; $('quick').disabled = $('full').disabled = true;
+    $('off').hidden = false; $('quick').disabled = $('medium').disabled = $('full').disabled = true;
   }
   busy = false;
 }
@@ -139,6 +139,7 @@ async function tick() {
 function start() {
   if (SAVED) { state = SAVED.state; rows = SAVED.live; maps = SAVED.maps; $('controls').hidden = true; return draw() }
   $('quick').onclick = () => post('/run', {mode: 'quick', ref: $('ref').value});
+  $('medium').onclick = () => post('/run', {mode: 'medium', ref: $('ref').value});
   $('full').onclick = () => post('/run', {mode: 'full', ref: $('ref').value});
   $('stop').onclick = () => post('/stop');
   tick();

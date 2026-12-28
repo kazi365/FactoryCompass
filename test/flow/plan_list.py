@@ -252,6 +252,21 @@ SWEEPS = [
 # a laptop that was saving power, which is twice as slow as when it is not.
 SPEED = {'white-1000': 25, 'purple-1000-closed': 22, 'purple-1000-z1': 18, 'white-60': 10, 'yellow-120': 5}
 
+# What the medium run does beside the quick one: about a quarter of the full run, chosen so that every kind of sheet, latitude, supply and
+# technology comes up once and the dear shops do not. It takes the place of no full run. New steps are not in it unless they are named here.
+MEDIUM = {
+    'verify-upgrade', 'verify-chain', 'verify-network', 'SorterCapacity-InGame', 'EarlySupply', 'EarlySupply-sheets', 'EarlySupply-levels', 'ModuleSupply',
+    'StarterShop', 'Optimization-plans', 'Optimization-pool', 'Optimization-scale', 'Parallel', 'Inlet', 'Inlet-tower', 'ProcessMerge-partial', 'ProcessMerge-low',
+    'Latitude-0', 'Latitude-2', 'Latitude-3', 'SharedFeed', 'Topology', 'Steel', 'ShopPort', 'Matrix', 'ShopEquipment', 'StarterMatrix', 'StarterSet-late',
+    *(f'ShopCombination-{i}' for i in (9, 10, 11, 14, 15, 20, 21, 22)),  # the cheap ones, 32 of the 92 shops
+    # orders: open lines, sprayed, by belt, high up, with interstellar towers, closed ones, what the panel starts with and the first goals
+    'white-60', 'white-1000', 'yellow-1000', 'chip-60', 'purple-500-mid', 'purple-1000-z1', 'purple-1000-z2', 'yellow-1000-spray-z1', 'plane-filter-240-spray',
+    'warper-600-spray-z2', 'purple-1000-belt', 'warper-180-star', 'warper-180-game', 'purple-60-closed-star', 'yellow-1000-closed-belt', 'green-60-closed',
+    'white-60-closed', 'green-60-closed-z1', 'green-60-closed-early', 'miner-6-closed', 'yellow-120-start', 'purple-120-start', 'purple-60-start-mid',
+    'green-120-start', 'start-blue', 'start-red', 'start-yellow', 'start-purple', 'start-green',
+    'green-z3', 'shop-5', 'closed',  # refused, a shop and a sweep
+}
+
 # A step of a quick run that takes more seconds of processor time than this is marked yellow. Whoever adds a slow one has to split it, move it
 # to the full run or put it here with a reason, by its name or by how the name begins.
 QUICK_MOST = 30

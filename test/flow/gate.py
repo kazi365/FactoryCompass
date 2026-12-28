@@ -9,8 +9,8 @@ REPO = Path(__file__).resolve().parent.parent.parent
 FILE = REPO / 'build' / 'flow' / 'gates.json'
 CODE = ('src', 'test', 'public', 'build.ps1')
 # a longer run proves what a shorter one does
-COVERS = {'quick': ('release', 'full', 'quick'), 'full': ('release', 'full'), 'release': ('release',)}
-NAMES = {'quick': '快速测试', 'full': '完整测试', 'release': '发版测试'}
+COVERS = {'quick': ('release', 'full', 'medium', 'quick'), 'medium': ('release', 'full', 'medium'), 'full': ('release', 'full'), 'release': ('release',)}
+NAMES = {'quick': '快速测试', 'medium': '中等测试', 'full': '完整测试', 'release': '发版测试'}
 
 
 def git(root, *args):
