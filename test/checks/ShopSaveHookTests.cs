@@ -46,6 +46,11 @@ namespace FactoryCompass {
         WeakReference siteSession;
         bool siteReadFailed;
         bool rejectLoad;
+        string card,restored,turned;
+        partial void ReadFollowTick(){card=null;}
+        partial void SaveFollow(string name){card=name;}
+        partial void RotateFollow(bool success){if(success)turned=card;}
+        partial void RestoreFollow(string name){restored=name;}
         int warnings,checks;
         void SiteWarning(string msg){warnings++;Console.WriteLine(msg);}
         void SiteInfo(string msg){Console.WriteLine(msg);}
@@ -67,6 +72,7 @@ namespace FactoryCompass {
             Check(!GameSave.SaveCurrentGame("failure")&&ShopArchive.Saved=="B","failed save ignored");
             Check(GameSave.AutoSave()&&ShopArchive.Saved=="tmp"&&ShopArchive.Rotated=="tmp","outer autosave follows inner save");
             Check(GameSave.SaveCurrentGame("readonly")&&warnings==1,"plugin IO failure preserves true");
+            Check(restored=="A"&&turned=="tmp"&&card=="readonly","construction snapshots follow successful game slots");
             rejectLoad=true;
             Check(GameSave.LoadCurrentGame("C")&&warnings==2,"postfix load failure preserves true");
             ShopArchive.RejectStage=true;

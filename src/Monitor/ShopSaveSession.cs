@@ -4,6 +4,10 @@ using System.IO;
 namespace FactoryCompass {
     public sealed partial class Assistant {
         static Assistant siteOwner;
+        partial void ReadFollowTick();
+        partial void SaveFollow(string name);
+        partial void RotateFollow(bool success);
+        partial void RestoreFollow(string name);
         WeakReference loadedGame;
         string loadedSlot,stagedAuto;
         long registryCreated;
@@ -28,6 +32,7 @@ namespace FactoryCompass {
                 if(!__result||ReferenceEquals(owner,null))return;
                 owner.StopWatchingBuild();
                 owner.stagedAuto=null;
+                owner.ReadFollowTick();
                 owner.loadedGame=new WeakReference(GameMain.data);
                 owner.loadedSlot=SlotName(__0);
                 owner.TraceSlot("loaded saveName="+owner.loadedSlot);
@@ -47,6 +52,7 @@ namespace FactoryCompass {
                 string stage=owner.stagedAuto;owner.stagedAuto=null;
                 // The game has already shifted all four slots, even if our
                 // sidecar write failed. Do not leave yesterday's 0 in place.
+                owner.RotateFollow(__result);
                 if(!__result)return;
                 ShopArchive.Rotate(SiteRoot,owner.registryCreated,owner.registrySeed,stage);
                 if(stage!=null)owner.TraceSlot("autosave committed saveName="+GameSave.AutoSave0);
@@ -68,6 +74,7 @@ namespace FactoryCompass {
                 string path=ShopArchive.Slot(SiteRoot,registryCreated,registrySeed,name,PlanSpec.Hash);
                 string source=ShopArchive.Source(SiteRoot,registryCreated,registrySeed,name,PlanSpec.Hash);
                 OpenSiteSession(source);
+                RestoreFollow(name);
                 if(!siteReadFailed)TraceSlot("restored saveName="+name+" source="+
                     (!File.Exists(source)?"empty":source==path?"exact":"fallback")+" sites="+shops.Count);
             }catch(Exception ex){
@@ -85,6 +92,7 @@ namespace FactoryCompass {
             // An empty snapshot is meaningful. It prevents fallback from undoing
             // the last deliberate removal. Never merge an older slot into it.
             string path=ShopArchive.Slot(SiteRoot,registryCreated,registrySeed,name,PlanSpec.Hash);
+            SaveFollow(name);
             ShopArchive.Save(path,shops.Values);
             if(auto)stagedAuto=path;
             TraceSlot("saved saveName="+name+" sites="+shops.Count);

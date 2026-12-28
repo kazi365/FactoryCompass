@@ -141,15 +141,20 @@ namespace FactoryCompass {
             if(GameMain.localPlanet!=w.Watch.Factory.planet)w.Watch.State.Away=w.Watch.State.Sites>0;
             followStep=all?0:(followStep+1)%SiteWatch.Steps;
             if(followStep>0)return;
+            ScanBudget.Step(ref w.Watch.SupplyScan,ScanBudget.Deadline());
             w.Watch.Measure(GameMain.gameTick);
             w.Steps=SiteSteps.Of(w.Watch.State);TagSite();
         }
         void FollowTick(){
+            ResumeFollow();
             TakeHandPlaced();
             var w=follow;
             if(w==null)return;
             if(!World.Playing||!Here(w.Session)||w.Watch.Parts.Count==0||w.End>0&&Time.unscaledTime>w.End){EndFollow();return;}
             try{
+                if(w.Watch.SupplyScan!=null&&ScanBudget.Step(ref w.Watch.SupplyScan,ScanBudget.Deadline())){
+                    w.Steps=SiteSteps.Of(w.Watch.State);TagSite();
+                }
                 if(Time.unscaledTime>=nextFollow){
                     nextFollow=Time.unscaledTime+FollowPace;ReadFollow(false);
                     if(w.End<0&&SiteSteps.Finished(w.Steps))w.End=Time.unscaledTime+FollowStay;

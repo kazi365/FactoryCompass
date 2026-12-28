@@ -51,6 +51,11 @@ namespace FactoryCompass {
             Times=1;Total=plan.Values.Sum();
             if(own==null)foreach(var m in Match())previous.Add(m.Entity);
         }
+        internal IDictionary<int,int> Recipes {get{return plan;}}
+        // After loading, start a fresh observation window on the same machines.
+        internal Acceptance(PlanetFactory f,HashSet<int> parts,Dictionary<int,int> recipes){
+            world=f;own=parts;plan=recipes;Times=1;Total=plan.Values.Sum();
+        }
         bool Other(int entity){return !nearby&&(own!=null?!own.Contains(entity):previous.Contains(entity));}
         public void Nearby(Vector3 pos){
             center=pos;nearby=true;tick=-1;bound.Clear();SetTimes(least);Reset();
@@ -87,24 +92,41 @@ namespace FactoryCompass {
             }
             return m;
         }
+        // A component index alone is not an identity. Check its backlink too
+        // so a recycled slot cannot contribute to a restored line.
+        IEnumerable<KeyValuePair<int,int>> Components(int cursor,Func<EntityData,int> component){
+            if(own==null||nearby){
+                for(int i=1;i<cursor;i++)yield return new KeyValuePair<int,int>(i,0);
+                yield break;
+            }
+            foreach(int id in own){
+                if(id<=0||id>=world.entityCursor)continue;
+                var entity=world.entityPool[id];if(entity.id!=id)continue;
+                int index=component(entity);
+                if(index>0&&index<cursor)yield return new KeyValuePair<int,int>(index,id);
+            }
+        }
         IEnumerable<Meter> Match(){
             var sys=world.factorySystem;if(sys==null)yield break;
-            for(int i=1;i<sys.assemblerCursor;i++){
-                var a=sys.assemblerPool[i];if(a.id!=i||a.recipeId==0)continue;
+            foreach(var slot in Components(sys.assemblerCursor,x=>x.assemblerId)){
+                int i=slot.Key;
+                var a=sys.assemblerPool[i];if(slot.Value!=0&&slot.Value!=a.entityId||a.id!=i||a.recipeId==0)continue;
                 if(Other(a.entityId))continue;
                 var m=ReadMachine(a.entityId,a.recipeId,a.cycleCount,a.extraCycleCount,a.replicating,a.served,
                     DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,a.recipeType));
                 if(m!=null)yield return m;
             }
-            for(int i=1;i<sys.labCursor;i++){
-                var a=sys.labPool[i];if(a.id!=i||a.recipeId==0||a.researchMode)continue;
+            foreach(var slot in Components(sys.labCursor,x=>x.labId)){
+                int i=slot.Key;
+                var a=sys.labPool[i];if(slot.Value!=0&&slot.Value!=a.entityId||a.id!=i||a.recipeId==0||a.researchMode)continue;
                 if(Other(a.entityId))continue;
                 var m=ReadMachine(a.entityId,a.recipeId,a.cycleCount,a.extraCycleCount,a.replicating,a.served,
                     DiagnosticClosedLoop.BlockedProduct(a.recipeExecuteData,a.produced,a.time,ERecipeType.Research,a.speedOverride));
                 if(m!=null)yield return m;
             }
-            if(sys.fractionatorPool!=null&&plan.ContainsKey(Key(GameIds.Fractionator,115)))for(int i=1;i<sys.fractionatorCursor;i++){
-                var fr=sys.fractionatorPool[i];if(fr.id!=i||fr.entityId<=0||fr.entityId>=world.entityCursor)continue;
+            if(sys.fractionatorPool!=null&&plan.ContainsKey(Key(GameIds.Fractionator,115)))foreach(var slot in Components(sys.fractionatorCursor,x=>x.fractionatorId)){
+                int i=slot.Key;
+                var fr=sys.fractionatorPool[i];if(slot.Value!=0&&slot.Value!=fr.entityId||fr.id!=i||fr.entityId<=0||fr.entityId>=world.entityCursor)continue;
                 if(Other(fr.entityId))continue;
                 var e=world.entityPool[fr.entityId];if(e.id!=fr.entityId)continue;
                 var power=FactoryScan.Power(world,fr.pcId);

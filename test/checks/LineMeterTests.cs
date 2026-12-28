@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Runtime.Serialization;
 
 namespace FactoryCompass {
@@ -73,6 +74,12 @@ namespace FactoryCompass {
                 sys.assemblerPool[i]=new AssemblerComponent{id=i,entityId=i,pcId=1,recipeId=i<=4?5:i<=11?97:98,
                    recipeType=ERecipeType.Assemble,served=new[]{8,8,8},produced=new[]{0},replicating=true};
             }
+            // A slot reused during a load no longer owns the old component.
+            for(int i=1;i<15;i++)f.entityPool[i].assemblerId=i;
+            var own=new Acceptance(f,new ChainSheets{Pages=new[]{bp}},new HashSet<int>(Enumerable.Range(1,15)));
+            own.Sample(0);Check(!own.Complete&&own.Count==14,"do not read components without a reverse entity link");
+            f.entityPool[15].assemblerId=15;
+            own.Sample(60);Check(own.Complete,"component linked after load");
             // A regular turbine consumes two motors and two coils. Count each
             // shared input at the machines that used it, once per ordinary cycle.
             a.Sample(0);

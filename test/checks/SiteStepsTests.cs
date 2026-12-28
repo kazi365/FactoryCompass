@@ -309,7 +309,9 @@ namespace FactoryCompass {
                 }
                 F.prebuildPool[id]=new PrebuildData();Watch.Built(e,id);return e;
             }
-            internal void Look(){for(int i=0;i<SiteWatch.Steps;i++)Watch.Read(i,Me,id=>Me.package.GetItemCount(id));}
+            internal void Look(){for(int i=0;i<SiteWatch.Steps;i++)Watch.Read(i,Me,id=>Me.package.GetItemCount(id));
+                if(Watch.SupplyScan!=null){while(Watch.SupplyScan.MoveNext()){}Watch.SupplyScan.Dispose();Watch.SupplyScan=null;}
+            }
             internal string Steps(){Look();return Show(SiteSteps.Of(Watch.State));}
             internal string Gates(){return string.Join(" ",Watch.Gates.OrderBy(g=>g.Item).ThenBy(g=>g.Slot).Select(g=>g.Item+"/"+g.Slot+"/"+g.Rate).ToArray());}
         }
@@ -373,11 +375,19 @@ namespace FactoryCompass {
             Check(l.Watch.Load(l.Me,5001)==4&&l.Me.package.GetItemCount(5001)==0,"the bag is emptied");
             var s1=l.F.transport.stationPool[1];var s2=l.F.transport.stationPool[2];
             Check(s1.idleDroneCount>0&&s2.idleDroneCount>0&&s1.idleDroneCount+s2.idleDroneCount==4,"both towers get some");
-            l.Give(5001,1000);l.Look();l.Watch.Load(l.Me,5001);
+            l.Give(5001,1000);l.Look();
+            int original=s1.entityId;s1.entityId=s2.entityId;
+            int before=s1.idleDroneCount;
+            Check(l.Watch.Station(original)==null,"reused component is not our tower");
+            l.Watch.Load(l.Me,5001);
+            Check(s1.idleDroneCount==before,"stale button gave drones to a different tower");
+            s1.entityId=original;l.Look();l.Watch.Load(l.Me,5001);
             Check(s1.idleDroneCount==big.Drones&&s2.idleDroneCount==small.Drones&&l.Me.package.GetItemCount(5001)==1000-all+4,"no more than needed");
             // Another tower of the planet offers ore, coal arrives by itself.
             l.F.transport.stationCursor=4;var far=l.F.transport.stationPool[3]=Raw<StationComponent>();far.id=3;far.storage=new StationStore[4];
             far.storage[0].itemId=1001;far.storage[0].localLogic=ELogisticStorage.Supply;
+            l.Watch.Read(2,l.Me,id=>0);
+            Check(!l.Watch.Gates.Single(g=>g.Item==1001).Fed,"defer the supplier scan until there is a frame budget");
             Same(l.Steps(),"+施工 | +供电 | +运输机 | !接料 还有 1 处 [1006] >Go","ore on offer");
             s1.storage[1].count=5;
             Same(l.Steps(),"+施工 | +供电 | +运输机 | +接料","coal has come");
@@ -430,6 +440,9 @@ namespace FactoryCompass {
             Check(!l.Watch.State.Stalled,"still rising");
             meter.Starved=5;meter.WaitingFor[1001]=5;l.Watch.Measure(1000+2*SiteWatch.Patience);
             Same(l.Steps(),"+施工 | +供电 | !产量 70 / 100 每分，缺 [1001] >Look","stuck for too long");
+            meter.Seconds=0;l.Watch.RestoreReading();l.Watch.Measure(1000+2*SiteWatch.Patience);
+            Same(l.Steps(),"+施工 | +供电 | !产量 70 / 100 每分，缺 [1001] >Look","retain last measurement during reload");
+            meter.Seconds=60;
             meter.Rates[1101]=97;meter.Rates[1201]=9.8;l.Watch.Measure(1001+2*SiteWatch.Patience);
             Check(SiteSteps.Finished(SiteSteps.Of(l.Watch.State)),"both products at their rate");
             meter.Rates[1101]=10;l.Watch.Measure(1002+2*SiteWatch.Patience);

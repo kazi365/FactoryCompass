@@ -8,7 +8,7 @@ namespace FactoryCompass {
     // output. Where goods come in and what the towers carry is read once, off
     // the fresh sites. After that only their state is read, so that a sheet of
     // tens of thousands of parts costs next to nothing.
-    internal sealed class SiteWatch {
+    internal sealed partial class SiteWatch {
         // A part that is looked at again. Its number changes when it is built.
         internal sealed class Spot {
             internal int Id;
@@ -296,13 +296,15 @@ namespace FactoryCompass {
         }
         internal StationComponent Station(int entity){
             if(entity<=0||entity>=Factory.entityCursor||Factory.entityPool[entity].id!=entity)return null;
+            if(!Parts.Contains(entity))return null;
             int id=Factory.entityPool[entity].stationId;var pool=Factory.transport.stationPool;
-            return id>0&&id<pool.Length&&pool[id]!=null&&pool[id].id==id?pool[id]:null;
+            return id>0&&id<pool.Length&&pool[id]!=null&&pool[id].id==id&&pool[id].entityId==entity?pool[id]:null;
         }
         internal DispenserComponent Box(int entity){
             if(entity<=0||entity>=Factory.entityCursor||Factory.entityPool[entity].id!=entity)return null;
+            if(!Parts.Contains(entity))return null;
             int id=Factory.entityPool[entity].dispenserId;var pool=Factory.transport.dispenserPool;
-            return id>0&&id<pool.Length&&pool[id]!=null&&pool[id].id==id?pool[id]:null;
+            return id>0&&id<pool.Length&&pool[id]!=null&&pool[id].id==id&&pool[id].entityId==entity?pool[id]:null;
         }
         void ReadCargo(StorageComponent bag){
             State.Carriers.Clear();State.Bag.Clear();
@@ -342,37 +344,49 @@ namespace FactoryCompass {
             shown.Add(last=next.Key);
             return next.ToList();
         }
+        internal IEnumerator<int> SupplyScan;
         void ReadGates(){
-            HashSet<int> near=null,far=null;
+            bool missing=false;
             State.Inlets.Clear();
             foreach(var g in Gates){
                 // Once goods have come, a pause is no longer a missing connection.
-                if(!g.Fed)g.Fed=g.Slot==-1?Supplied(g.At.Id)||Loaded(g):g.Slot==-2?BoxFed(g):TowerFed(g,ref near,ref far);
+                if(!g.Fed)g.Fed=g.Slot==-1?Supplied(g.At.Id)||Loaded(g):g.Slot==-2?BoxFed(g):TowerFed(g);
+                if(g.Slot>=0&&!g.Fed)missing=true;
                 State.Inlets.Add(new SiteInlet{Part=g.At.Id,Item=g.Item,Slot=g.Slot,Rate=g.Rate,Fed=g.Fed});
             }
+            if(missing&&SupplyScan==null)SupplyScan=CheckOffers().GetEnumerator();
         }
         bool BoxFed(Gate g){
             var d=Box(g.At.Id);
             return d!=null&&(d.filter!=g.Item||d.pairCount>0||d.storage!=null&&d.storage.GetItemCount(g.Item)>0);
         }
-        bool TowerFed(Gate g,ref HashSet<int> near,ref HashSet<int> far){
+        bool TowerFed(Gate g){
             var s=Station(g.At.Id);
             if(s!=null){
                 if(g.Slot>=s.storage.Length||s.storage[g.Slot].itemId!=g.Item)return true;
                 var bin=s.storage[g.Slot];
                 if(bin.count>0||bin.localOrder>0||bin.remoteOrder>0)return true;
             }
-            if(near==null){
-                near=new HashSet<int>();far=new HashSet<int>();
-                Offers(Factory.transport.stationPool,Factory.transport.stationCursor,false,near);
-                var gt=GameMain.data==null?null:GameMain.data.galacticTransport;
-                if(gt!=null&&gt.stationPool!=null)Offers(gt.stationPool,gt.stationCursor,true,far);
-            }
-            var t=Towers.First(x=>x.At==g.At);
-            return t.Near[g.Slot]==LocalIn&&near.Contains(g.Item)||t.Far[g.Slot]==LocalIn&&far.Contains(g.Item);
+            return false;
         }
-        void Offers(StationComponent[] pool,int cursor,bool remote,HashSet<int> into){
+        // Iterate sparse pools on the main thread, within the frame budget.
+        // Gates can disappear while the scan is suspended.
+        IEnumerable<int> CheckOffers(){
+            var near=new HashSet<int>();var far=new HashSet<int>();
+            foreach(int step in Offers(Factory.transport.stationPool,Factory.transport.stationCursor,false,near))yield return step;
+            var gt=GameMain.data==null?null:GameMain.data.galacticTransport;
+            if(gt!=null&&gt.stationPool!=null)
+                foreach(int step in Offers(gt.stationPool,gt.stationCursor,true,far))yield return step;
+            foreach(var g in Gates){
+                if(g.Fed||g.Slot<0)continue;
+                var t=Towers.First(x=>x.At==g.At);
+                g.Fed=t.Near[g.Slot]==LocalIn&&near.Contains(g.Item)||t.Far[g.Slot]==LocalIn&&far.Contains(g.Item);
+            }
+            ReadGates();
+        }
+        IEnumerable<int> Offers(StationComponent[] pool,int cursor,bool remote,HashSet<int> into){
             for(int i=1;i<cursor;i++){
+                yield return 0;
                 var s=pool[i];
                 if(s==null||s.storage==null||(remote?s.gid!=i||s.planetId==Factory.planetId:s.id!=i))continue;
                 foreach(var bin in s.storage)
@@ -398,12 +412,18 @@ namespace FactoryCompass {
         // The same sheet several times over makes several times as much.
         internal void Repeat(int copies){
             if(copies==repeats)return;
-            repeats=copies;State.Met=false;gained=-1;
+            repeats=copies;restored=false;State.Met=false;gained=-1;
             if(Meter!=null)Meter.Repeat(copies,copies);
         }
+        bool restored;
+        internal void RestoreReading(){restored=State.Measured;}
         internal void Measure(long now){
             if(Meter==null)return;
             Meter.Sample(now);
+            // Keep the previous complete minute visible while accumulating
+            // a new one. Missing machines invalidate the reading immediately.
+            if(restored&&Meter.Complete&&Meter.Seconds<60)return;
+            restored=false;
             State.Measured=Meter.Complete&&Meter.Seconds>=60;
             State.Waiting=0;State.Stalled=false;
             if(!State.Measured){gained=-1;return;}
