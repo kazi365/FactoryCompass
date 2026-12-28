@@ -103,15 +103,7 @@ namespace FactoryCompass {
             return new SiteBody{At=pos,Right=rot*Vector3.right,Forward=rot*Vector3.forward,X=size.x,Z=size.y};
         }
         void Add(Vector3 pos,Quaternion rot,Vector2 size){Bodies.Add(Body(pos,rot,size));}
-        // PlanetRawData.QueryModifiedHeight reads these fields and nothing
-        // else. Foundations change the two copied ones, the rest never moves.
-        internal void Terrain(PlanetRawData data,float dryAbove){
-            dry=dryAbove;
-            Heights=new PlanetRawData(0){precision=data.precision,vertices=data.vertices,indexMap=data.indexMap,
-                indexMapPrecision=data.indexMapPrecision,indexMapDataLength=data.indexMapDataLength,
-                indexMapFaceStride=data.indexMapFaceStride,indexMapCornerStride=data.indexMapCornerStride,
-                heightData=(ushort[])data.heightData.Clone(),modData=data.modData==null?null:(byte[])data.modData.Clone()};
-        }
+        internal void Terrain(PlanetRawData data,float dryAbove){dry=dryAbove;Heights=TerrainCopy.Of(data);}
         // Null once nobody waits for it any more.
         internal SiteSearch Map(Func<bool> stop){
             if(stop())return null;

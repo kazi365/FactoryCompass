@@ -24,7 +24,7 @@ namespace FactoryCompass {
         Text foot;
         Action<int> flip;
         enum Page { Home, Choose, LayoutMap, Equipment, Bill, Feed, SuiteBill, Goals, EditTarget, Ports, Stages, Monitor, Enlarge, Salvage,
-            Calc, Products, Library, Details, Facilities, Power, Upgrade, Locate, Structure, Site }
+            Calc, Products, Library, Details, Facilities, Power, Upgrade, Locate, Structure, Site, Mine }
         enum MonitorTab { Diagnostics, Supply, Acceptance, Tech }
         enum PlanTab { Preview, Logistics }
         enum LogisticsDetail { None, Ports, More }
@@ -300,6 +300,7 @@ namespace FactoryCompass {
             else if(page==Page.Enlarge)LargeView();
             else if(page==Page.Structure)StructurePage();
             else if(page==Page.Site)SiteView();
+            else if(page==Page.Mine)MineView();
             else if(page==Page.Salvage)SalvageView();
             else if(page==Page.Monitor)MonitorCenter();
             else if(page==Page.Locate)LocationView();

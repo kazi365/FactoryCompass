@@ -32,7 +32,9 @@ namespace FactoryCompass {
             internal Vector3 From {get{return Chosen.HasValue?Chosen.Value.Center:GameMain.mainPlayer.position;}}
             internal List<SiteOption> Options;
             internal int Next,Option,WaitUntil,OpenedAt;
-            internal bool Open,Wet,Fill,Far;
+            internal bool Open,Wet,Fill,Far,NeedsGround;
+            // Parts the game did not accept, with the way they face.
+            internal readonly List<KeyValuePair<Vector3,Vector3>> Refused=new List<KeyValuePair<Vector3,Vector3>>();
             // Degrees from the equator, when the player chose where to build.
             internal double[] Area;
             internal BuiltPlan Result;
@@ -208,7 +210,10 @@ namespace FactoryCompass {
             var build=GameMain.mainPlayer.controller.actionBuild;
             var tool=build.blueprintPasteTool;
             var plan=run.Plans[run.Next];
-            if(run.Map==null){
+            // Machines on a field have no other place to go.
+            bool fixedPlace=run.Order.Field>=0;
+            if(fixedPlace&&run.Options==null)run.Options=new List<SiteOption>{run.Chosen.Value};
+            if(run.Map==null&&!fixedPlace){
                 if(run.Ground==null){
                     run.Ground=GroundOf(run.Planet,run.From,run.Plans.Max(p=>Math.Max(p.dragBoxSize_x,p.dragBoxSize_y)),run.Far);
                     run.Added=new List<SiteBody>();
@@ -227,7 +232,7 @@ namespace FactoryCompass {
                 run.Option=0;
             }
             if(run.Option>=run.Options.Count){
-                if(run.Next==0&&run.Chosen.HasValue){HandOver(run,"这一处放不下");return;}
+                if(run.Next==0&&run.Chosen.HasValue){HandOver(run,fixedPlace&&run.NeedsGround?"要先铺地基":"这一处放不下");return;}
                 // The next copy of a sheet may stand anywhere it fits.
                 if(run.Repeats&&run.Next>0&&run.Area==null)run.Area=new double[]{0,90};
                 // Nothing close by. Look over the rest of the planet once.
@@ -251,7 +256,8 @@ namespace FactoryCompass {
             float started=Time.realtimeSinceStartup;
             while(run.Option<run.Options.Count){
                 var site=run.Options[run.Option++];
-                var verdict=TrySite(run.Planet,build,tool,site);
+                var verdict=TrySite(run.Planet,build,tool,site,fixedPlace?run.Refused:null);
+                run.NeedsGround=verdict==Verdict.NeedsGround;
                 if(verdict==Verdict.Fits){Construct(run,build,tool,site,false);return;}
                 if(run.Wet&&verdict==Verdict.NeedsGround){
                     if(run.Fill){Construct(run,build,tool,site,true);return;}
@@ -262,7 +268,7 @@ namespace FactoryCompass {
             }
         }
         enum Verdict {No,Fits,NeedsGround}
-        static Verdict TrySite(PlanetData planet,PlayerAction_Build build,BuildTool_BlueprintPaste tool,SiteOption site){
+        static Verdict TrySite(PlanetData planet,PlayerAction_Build build,BuildTool_BlueprintPaste tool,SiteOption site,List<KeyValuePair<Vector3,Vector3>> refused=null){
             var pos=planet.aux.Snap(site.Pos.normalized*planet.realRadius,true);
             tool.ClearErrorMessage(true);
             tool.cursorValid=tool.castGround=tool.castTerrain=true;
@@ -276,6 +282,11 @@ namespace FactoryCompass {
             try{
                 Physics.SyncTransforms();
                 if(tool.CheckBuildConditions())return tool.bpCursor>0?Verdict.Fits:Verdict.No;
+                if(refused!=null)for(int i=0;i<tool.bpCursor;i++){
+                    var p=tool.bpPool[i];
+                    if(p!=null&&p.condition!=EBuildCondition.Ok&&p.condition!=EBuildCondition.NotEnoughItem)
+                        refused.Add(new KeyValuePair<Vector3,Vector3>(p.lpos,p.lrot*Vector3.forward));
+                }
                 return OnlyGround(tool)?Verdict.NeedsGround:Verdict.No;
             }finally{
                 tool.DeactiveColliders(build.model);
@@ -364,13 +375,10 @@ namespace FactoryCompass {
             if(page==Page.Stages){Top("ports");Go(Page.Ports);}
         }
         static string Whereabouts(Vector3 at){
-            var here=GameMain.mainPlayer.position;var up=here.normalized;
-            var east=Vector3.Cross(Vector3.up,up).normalized;var north=Vector3.Cross(up,east);
-            var way=at-here;
+            var here=GameMain.mainPlayer.position;
             float distance=Vector3.Angle(here,at)*Mathf.Deg2Rad*GameMain.localPlanet.realRadius;
             if(distance<8)return "就在你脚下";
-            int turn=(int)Math.Round(Math.Atan2(Vector3.Dot(way,east),Vector3.Dot(way,north))/(Math.PI/4));
-            return new[]{"北","东北","东","东南","南","西南","西","西北"}[(turn+8)%8]+"边 "+Math.Round(distance)+" 米";
+            return GlobeFrame.Compass(here,at)+"边 "+Math.Round(distance)+" 米";
         }
         // Zero once any new node links to an existing one. The game links two
         // nodes within the longer of their two reaches.
@@ -397,6 +405,9 @@ namespace FactoryCompass {
             if(run.Open&&build.blueprintMode==EBlueprintMode.Paste)build.Close();
             var shelves=run.Shelves;var owner=run.Owner;int number=run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1;
             string size="图纸 "+plan.dragBoxSize_x+" × "+plan.dragBoxSize_y+" 格"+(Vast(plan)?"，要连成一片的空地。可以换颗空星球，或在规划页改成分张":"");
+            if(run.Order.Field>=0){
+                WarnBar(reason,run.NeedsGround?"采矿机或电线杆脚下有水":run.Refused.Count==0?"规划以后那里可能有变化，回去会重新看一遍":"回去会避开游戏不接受的位置，重新排一遍","回矿区规划",()=>ReopenMine(run.Order,run.Refused),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
+            }
             if(run.Next==0&&run.Chosen.HasValue){
                 WarnBar(reason,"游戏不接受这里和旁边 "+SiteQuery.Nearby+" 米以内的位置","换一处",()=>PickAgain(run),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
             }
@@ -543,9 +554,11 @@ namespace FactoryCompass {
             foreach(var step in ground.Read(planet.factory,ModelBody,BodyModel))yield return step;
             var data=planet.data;
             if(data==null)yield break;
+            ground.Terrain(data,DryAbove(planet));
+        }
+        static float DryAbove(PlanetData planet){
             float dry=planet.realRadius-.3f;
-            if(planet.waterItemId!=0)dry=Math.Max(dry,planet.realRadius+planet.waterHeight-.2f);
-            ground.Terrain(data,dry);
+            return planet.waterItemId==0?dry:Math.Max(dry,planet.realRadius+planet.waterHeight-.2f);
         }
     }
 }

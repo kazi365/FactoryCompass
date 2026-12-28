@@ -1,0 +1,306 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace FactoryCompass {
+    // A box that stands at any angle.
+    internal struct MineBox {
+        internal Vector3 At,X,Y,Z,Half;
+        internal float Round {get{return Half.magnitude;}}
+        static float Along(Vector3 n,MineBox b){
+            return b.Half.x*Math.Abs(Vector3.Dot(b.X,n))+b.Half.y*Math.Abs(Vector3.Dot(b.Y,n))+b.Half.z*Math.Abs(Vector3.Dot(b.Z,n));
+        }
+        Vector3 Axis(int i){return i==0?X:i==1?Y:Z;}
+        // The planner asks this a hundred thousand times for one field, so
+        // nothing is allocated here and no length is worked out. A slanted
+        // line between two edges is shorter than one, the gap counts in full.
+        static bool Apart(Vector3 n,MineBox a,MineBox b,Vector3 way,float gap){
+            return n.sqrMagnitude>1e-6f&&Math.Abs(Vector3.Dot(way,n))>Along(n,a)+Along(n,b)+gap;
+        }
+        // True when less than `gap` metres are left between the two.
+        internal static bool Meet(MineBox a,MineBox b,float gap){
+            var way=b.At-a.At;
+            float reach=a.Round+b.Round+gap;
+            if(way.sqrMagnitude>reach*reach)return false;
+            for(int i=0;i<3;i++)if(Apart(a.Axis(i),a,b,way,gap)||Apart(b.Axis(i),a,b,way,gap))return false;
+            for(int i=0;i<3;i++)for(int k=0;k<3;k++)if(Apart(Vector3.Cross(a.Axis(i),b.Axis(k)),a,b,way,gap))return false;
+            return true;
+        }
+        internal bool Near(Vector3 point,float reach){
+            var d=point-At;
+            float x=Math.Max(0,Math.Abs(Vector3.Dot(d,X))-Half.x),y=Math.Max(0,Math.Abs(Vector3.Dot(d,Y))-Half.y),z=Math.Max(0,Math.Abs(Vector3.Dot(d,Z))-Half.z);
+            return x*x+y*y+z*z<reach*reach;
+        }
+    }
+    // Where a building stands and which way it faces, on Maths.SphericalRotation.
+    internal struct MineSpot {
+        internal Vector3 At,Up,Right,Forward;
+        internal float Yaw;
+        internal static MineSpot Of(Vector3 way,float height,float yaw){
+            var up=way.normalized;
+            var east=Vector3.Cross(up,Vector3.up).normalized;
+            var north=Vector3.Cross(east,up).normalized;
+            double turn=yaw*Math.PI/180;
+            float c=(float)Math.Cos(turn),s=(float)Math.Sin(turn);
+            return new MineSpot{At=up*height,Up=up,Right=east*c-north*s,Forward=north*c+east*s,Yaw=yaw};
+        }
+        internal Vector3 Place(Vector3 local){return At+Right*local.x+Up*local.y+Forward*local.z;}
+        Vector3 Turn(Vector3 local){return Right*local.x+Up*local.y+Forward*local.z;}
+        internal MineBox Box(MineBox local){
+            return new MineBox{At=Place(local.At),X=Turn(local.X),Y=Turn(local.Y),Z=Turn(local.Z),Half=local.Half};
+        }
+    }
+    // What the planner needs to know about a kind of building, read from the
+    // game on the main thread.
+    internal sealed class MineModel {
+        internal int Item,Model,Period;
+        internal bool Large,Oil,Station,Stellar,Ejector,Pole;
+        internal float Link,Cover,Tall,Wide,LandOffset;
+        internal long Work;
+        internal MineBox[] Boxes=new MineBox[0];
+        // A vein is a ball: how high above its place, and how wide.
+        internal float BallUp,Ball;
+        internal Vector3[] Land=new Vector3[0];
+        internal static MineModel Of(int item,int model,PrefabDesc d){
+            if(d==null)return null;
+            var shapes=d.buildColliders!=null&&d.buildColliders.Length>0?d.buildColliders:new[]{d.buildCollider};
+            var ball=(d.colliders??new ColliderData[0]).FirstOrDefault(c=>c.shape==EColliderShape.Sphere);
+            return new MineModel{Item=item,Model=model,Period=d.minerPeriod,Large=d.isVeinCollector,Oil=d.oilMiner,
+                Station=d.isStation&&!d.isVeinCollector,Stellar=d.isStellarStation,Ejector=d.isEjector,
+                Pole=d.isPowerNode,Link=d.powerConnectDistance,Cover=d.powerCoverRadius,Tall=d.cullingHeight,Work=d.workEnergyPerTick,
+                Wide=Mathf.Sqrt(d.buildCollider.ext.x*d.buildCollider.ext.x+d.buildCollider.ext.z*d.buildCollider.ext.z),
+                LandOffset=d.landOffset,BallUp=ball.pos.y,Ball=ball.radius,Land=d.landPoints??new Vector3[0],
+                Boxes=shapes.Where(c=>c.ext.sqrMagnitude>.001f).Select(c=>new MineBox{At=c.pos,X=c.q*Vector3.right,Y=c.q*Vector3.up,Z=c.q*Vector3.forward,
+                    // The arm of a sorter is as long as the player made it.
+                    Half=d.isInserter?new Vector3(c.ext.x,c.ext.y,c.ext.z+1.5f):c.ext}).ToArray()};
+        }
+    }
+    internal struct MineVein {
+        internal int Id,Group,Amount;
+        internal EVeinType Type;
+        internal Vector3 At;
+        internal float BallUp,Ball;
+        // How many miners work on it already.
+        internal int Miners;
+        internal bool Taken {get{return Miners>0;}}
+    }
+    internal struct MineTower {
+        internal Vector3 At;
+        internal bool Far;
+    }
+    internal struct MineNode {
+        internal Vector3 At;
+        internal float Link,Cover;
+        // Part of a grid that something feeds.
+        internal bool Live;
+    }
+
+    // Everything around one field that a miner or a pole has to respect.
+    // BuildTool_BlueprintPaste.CheckBuildConditions is the source of all the
+    // distances here, unless another method is named.
+    internal sealed class MineGround {
+        // Metres kept on top of what the game asks for: a plan passes through
+        // rounded offsets on its way into the paste tool.
+        internal const float Spare=.06f;
+        // How far a line of poles may run to the grid.
+        internal const float Longest=240;
+        const float Around=70;
+        internal readonly int Segments;
+        internal readonly float Radius;
+        internal readonly Vector3 Middle;
+        internal readonly List<MineVein> Veins=new List<MineVein>();
+        internal readonly List<MineNode> Nodes=new List<MineNode>();
+        internal readonly List<MineBox> Walls=new List<MineBox>();
+        // Where the game has turned down a part, and which way that faced.
+        internal readonly List<KeyValuePair<Vector3,Vector3>> Refused=new List<KeyValuePair<Vector3,Vector3>>();
+        internal readonly List<MineTower> Towers=new List<MineTower>();
+        internal readonly List<Vector3> Ejectors=new List<Vector3>();
+        // Where the player landed, while the capsule still lies there.
+        internal Vector3? Capsule;
+        internal PlanetRawData Heights;
+        float dry,range=Around;
+        internal float Height {get{return Radius+.2f;}}
+        internal float Range {get{return range;}}
+        internal MineGround(int segments,float radius,Vector3 middle){Segments=segments;Radius=radius;Middle=middle.normalized*radius;}
+
+        // Main thread, in steps. What is built meanwhile is left to the
+        // game's own check.
+        internal IEnumerable<int> Read(PlanetFactory f,Func<int,MineModel> model){
+            int n=0;
+            var power=f.powerSystem;
+            for(int i=1;power!=null&&i<power.netCursor;i++){
+                var net=power.netPool[i];
+                if(net==null||net.id!=i)continue;
+                bool live=net.generators.Count+net.exchangers.Count+net.accumulators.Count>0;
+                for(int k=0;k<net.nodes.Count;k++){
+                    if((n++&63)==0)yield return 0;
+                    if(k>=net.nodes.Count)break;
+                    var node=net.nodes[k];
+                    Nodes.Add(new MineNode{At=new Vector3(node.x,node.y,node.z),Link=Mathf.Sqrt(node.connDistance2),Cover=Mathf.Sqrt(node.coverRadius2),Live=live});
+                }
+            }
+            float nearest=Gap();
+            if(nearest<Longest)range=Math.Max(Around,nearest+30);
+            float far=(range+16)*(range+16);
+            for(int i=1;f.entityPool!=null&&i<Math.Min(f.entityCursor,f.entityPool.Length);i++){
+                if((n++&63)==0)yield return 0;
+                var e=f.entityPool[i];
+                if(e.id==i&&(e.pos-Middle).sqrMagnitude<far)Add(model(e.modelIndex),e.pos,e.rot);
+            }
+            for(int i=1;f.prebuildPool!=null&&i<Math.Min(f.prebuildCursor,f.prebuildPool.Length);i++){
+                if((n++&63)==0)yield return 0;
+                var p=f.prebuildPool[i];
+                if(p.id!=i||(p.pos-Middle).sqrMagnitude>=far)continue;
+                var m=model(p.modelIndex);
+                Add(m,p.pos,p.rot);
+                // It is not in a grid before it is finished.
+                if(m!=null&&m.Pole)Nodes.Add(new MineNode{At=p.pos,Link=m.Link,Cover=m.Cover});
+            }
+            for(int i=1;f.veinPool!=null&&i<Math.Min(f.veinCursor,f.veinPool.Length);i++){
+                if((n++&63)==0)yield return 0;
+                var v=f.veinPool[i];
+                if(v.id!=i||(v.pos-Middle).sqrMagnitude>=far)continue;
+                var m=model(v.modelIndex);
+                Veins.Add(new MineVein{Id=i,Group=v.groupIndex,Type=v.type,Amount=v.amount,At=v.pos,Miners=v.minerCount,
+                    BallUp=m==null?0:m.BallUp,Ball=m==null?0:m.Ball});
+            }
+            for(int i=1;f.enemyPool!=null&&i<Math.Min(f.enemyCursor,f.enemyPool.Length);i++){
+                if((n++&63)==0)yield return 0;
+                var e=f.enemyPool[i];Vector3 pos=e.pos;
+                if(e.id!=i||e.dynamic||e.isSpace||(pos-Middle).sqrMagnitude>=far)continue;
+                // PlanetFactory.AddEnemyDataWithComponents: a link between two
+                // buildings is as long as the way from one to the other.
+                float length=e.dfGConnectorId>0?f.enemySystem.connectors.buffer[e.dfGConnectorId].length:0;
+                Solid(e.modelIndex,pos,e.rot,length);
+            }
+            for(int i=1;f.ruinPool!=null&&i<Math.Min(f.ruinCursor,f.ruinPool.Length);i++){
+                if((n++&63)==0)yield return 0;
+                var r=f.ruinPool[i];
+                if(r.id==i&&(r.pos-Middle).sqrMagnitude<far)Solid(r.modelIndex,r.pos,r.rot,0);
+            }
+        }
+        // Of what the Dark Fog builds and leaves only the boxes made for
+        // building count: ColliderPool puts those on layer 17.
+        void Solid(int model,Vector3 pos,Quaternion rot,float length){
+            var proto=LDB.models.Select(model);
+            if(proto==null||proto.prefabDesc==null||proto.prefabDesc.colliders==null)return;
+            var spot=new MineSpot{At=pos,Up=rot*Vector3.up,Right=rot*Vector3.right,Forward=rot*Vector3.forward};
+            foreach(var c in proto.prefabDesc.colliders){
+                if(!c.isForBuild)continue;
+                var at=c.pos;var half=c.ext;
+                if(length>0){at.z=length/2;half.z=(length-1)/2;}
+                if(c.shape!=EColliderShape.Box)half+=Vector3.one*c.radius;
+                Walls.Add(spot.Box(new MineBox{At=at,X=c.q*Vector3.right,Y=c.q*Vector3.up,Z=c.q*Vector3.forward,Half=half}));
+            }
+        }
+        internal float Gap(){
+            float best=float.PositiveInfinity;
+            foreach(var node in Nodes)if(node.Live)best=Math.Min(best,(node.At-Middle).magnitude);
+            return best;
+        }
+        internal void Add(MineModel m,Vector3 pos,Quaternion rot){
+            if(m==null)return;
+            var spot=new MineSpot{At=pos,Up=rot*Vector3.up,Right=rot*Vector3.right,Forward=rot*Vector3.forward};
+            foreach(var box in m.Boxes)Walls.Add(spot.Box(box));
+            if(m.Station)Towers.Add(new MineTower{At=pos,Far=m.Stellar});
+            if(m.Ejector)Ejectors.Add(pos);
+        }
+        internal void Terrain(PlanetRawData data,float dryAbove){dry=dryAbove;Heights=TerrainCopy.Of(data);}
+
+        // From here on a worker owns everything.
+        readonly Dictionary<long,List<int>> cells=new Dictionary<long,List<int>>();
+        const float Side=8;
+        static long Key(int x,int y,int z){return ((x+512L)*1048576+y+512)*1048576+z+512;}
+        static int Cell(float v){return (int)Math.Floor(v/Side);}
+        internal void Index(){
+            cells.Clear();
+            for(int i=0;i<Walls.Count;i++){
+                var b=Walls[i];float r=b.Round;
+                for(int x=Cell(b.At.x-r);x<=Cell(b.At.x+r);x++)for(int y=Cell(b.At.y-r);y<=Cell(b.At.y+r);y++)for(int z=Cell(b.At.z-r);z<=Cell(b.At.z+r);z++){
+                    List<int> list;long key=Key(x,y,z);
+                    if(!cells.TryGetValue(key,out list))cells[key]=list=new List<int>();
+                    list.Add(i);
+                }
+            }
+        }
+        bool Walled(MineBox b){
+            if(cells.Count==0)return false;
+            float r=b.Round+Spare;List<int> list;
+            for(int x=Cell(b.At.x-r);x<=Cell(b.At.x+r);x++)for(int y=Cell(b.At.y-r);y<=Cell(b.At.y+r);y++)for(int z=Cell(b.At.z-r);z<=Cell(b.At.z+r);z++)
+                if(cells.TryGetValue(Key(x,y,z),out list))foreach(int i in list)if(MineBox.Meet(b,Walls[i],Spare))return true;
+            return false;
+        }
+        internal bool Dry(MineSpot spot,MineModel m){
+            if(Heights==null)return true;
+            foreach(var point in m.Land)
+                if(Heights.QueryModifiedHeight(spot.Place(new Vector3(point.x,0,point.z)))<dry-m.LandOffset+Spare)return false;
+            return true;
+        }
+        internal bool Free(MineSpot spot,MineModel m){
+            // An extractor has only one place, but may face another way.
+            foreach(var r in Refused)if((r.Key-spot.At).sqrMagnitude<4&&(!m.Oil||Vector3.Dot(r.Value,spot.Forward)>.99f))return false;
+            if(Capsule.HasValue&&(spot.At-Capsule.Value).magnitude-m.Wide<3.7f+Spare)return false;
+            if(m.Large)foreach(var t in Towers)if((t.At-spot.At).magnitude<(t.Far?29:25)+Spare)return false;
+            if(m.Tall+.2f>4.9f&&Ejectors.Count>0){
+                var from=m.Large?spot.At-spot.Forward*10:spot.At;
+                float reach=(m.Large?14.6f:7.2f+m.Wide)+Spare;
+                foreach(var e in Ejectors)if((e-from).magnitude<reach)return false;
+            }
+            foreach(var b in m.Boxes){
+                var box=spot.Box(b);
+                // ColliderPool puts veins on layer 11. A large miner keeps its
+                // legs off them, the arm hangs above. An oil extractor stands
+                // on its well, so the game does not look.
+                if(!m.Oil)foreach(var v in Veins)
+                    if(v.Ball>0&&(v.At-box.At).sqrMagnitude<144&&box.Near(v.At+v.At.normalized*v.BallUp,v.Ball+Spare))return false;
+                if(Walled(box))return false;
+            }
+            return Dry(spot,m);
+        }
+
+        internal enum Reach {Out,In,Edge}
+        // Close to the line the game may count differently, because the spot
+        // it works with is rounded.
+        static Reach Past(float value,float limit){
+            return value>limit+.03f?Reach.Out:value<limit-.03f?Reach.In:Reach.Edge;
+        }
+        internal static Reach Covers(MineSpot spot,Vector3 vein){
+            var d=vein-(spot.At-spot.Forward*10);
+            var a=Past(d.magnitude,10);var b=Past(Math.Abs(Vector3.Dot(d,spot.Forward)),7.75f);var c=Past(Math.Abs(Vector3.Dot(d,spot.Right)),6.25f);
+            return a==Reach.Out||b==Reach.Out||c==Reach.Out?Reach.Out:a==Reach.In&&b==Reach.In&&c==Reach.In?Reach.In:Reach.Edge;
+        }
+    }
+
+    // The way from places on the planet into the paste tool and back. One cell
+    // of plan is enough: BlueprintUtils.RefreshBuildPreview lets a part stand
+    // at any broken offset from it, also in another band of latitude.
+    internal sealed class MineFrame {
+        readonly float lat,lng,stepLat,stepLng,height;
+        internal readonly Vector3 Anchor;
+        internal MineFrame(Vector3 near,int segments,float radius){
+            height=radius+.2f;
+            stepLat=BlueprintUtils.GetLatitudeRadPerGrid(segments);
+            float a=0,b=0;
+            BlueprintUtils.GetLongitudeLatitudeRad(near.normalized,ref b,ref a);
+            // The middle of five rows, where no rounding changes the band.
+            int band=(int)Math.Floor(a/stepLat/5);
+            lat=(band*5+2)*stepLat;
+            stepLng=BlueprintUtils.GetLongitudeRadPerGrid(lat,segments);
+            lng=(float)Math.Round(b/stepLng)*stepLng;
+            Anchor=BlueprintUtils.GetDir(lng,lat);
+        }
+        internal Vector2 Offset(Vector3 at){
+            float a=0,b=0;
+            BlueprintUtils.GetLongitudeLatitudeRad(at.normalized,ref b,ref a);
+            double turn=b-lng;
+            turn-=Math.Round(turn/(2*Math.PI))*2*Math.PI;
+            return new Vector2((float)(turn/stepLng),(a-lat)/stepLat);
+        }
+        // Where the game will really put it.
+        internal MineSpot Spot(Vector2 offset,float yaw){
+            return MineSpot.Of(BlueprintUtils.GetDir(lng+offset.x*stepLng,lat+offset.y*stepLat),height,yaw);
+        }
+        internal MineSpot Settle(Vector3 at,float yaw){return Spot(Offset(at),yaw);}
+    }
+}

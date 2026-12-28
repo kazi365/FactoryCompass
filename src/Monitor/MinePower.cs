@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace FactoryCompass {
+    // Poles for the machines of one plan: every machine covered, all poles in
+    // one grid, and a line to the grid that is there already.
+    internal sealed class MinePower {
+        const float Loose=.3f;
+        const int Steps=6000,Longest=40;
+        // The way left counts for more than the poles so far. Without that every
+        // spot of a wide oval is tried before the line passes an obstacle.
+        const double Hurry=1.5;
+        readonly MineGround ground;
+        readonly MineModel pole;
+        readonly MineBox[] standing;
+        readonly List<MineSpot> placed=new List<MineSpot>();
+        // Grid nodes near enough to matter, those of a fed grid first.
+        readonly MineNode[] fed,every;
+        MinePower(MineGround ground,MineModel pole,IEnumerable<MineBox> standing){
+            this.ground=ground;this.pole=pole;this.standing=standing.ToArray();
+            float far=ground.Range+30;
+            every=ground.Nodes.Where(n=>(n.At-ground.Middle).magnitude<far).ToArray();
+            fed=every.Where(n=>n.Live).OrderBy(n=>(n.At-ground.Middle).sqrMagnitude).Take(300).ToArray();
+        }
+        internal static void Join(MineGround ground,MinePlan plan,MineModel machine,MineModel pole,Func<bool> stop){
+            var spots=plan.Miners.Select(m=>m.Spot).ToArray();
+            float near=ground.Gap();
+            plan.Gap=near;
+            if(pole==null){
+                plan.Powered=spots.All(s=>ground.Nodes.Any(n=>n.Live&&Inside(n,s)));
+                if(plan.Powered)plan.Gap=0;
+                return;
+            }
+            new MinePower(ground,pole,spots.SelectMany(s=>machine.Boxes.Select(s.Box))).Run(plan,spots,stop);
+        }
+        // PowerSystem.OnNodeAdded measures from the place on the ground to the
+        // place of the machine, both on the same height.
+        static bool Inside(MineNode node,MineSpot machine){return (node.At-machine.At).magnitude<=node.Cover-Loose;}
+        void Run(MinePlan plan,MineSpot[] machines,Func<bool> stop){
+            var open=machines.Where(m=>!fed.Any(n=>Inside(n,m))).ToList();
+            if(open.Count==0){plan.Powered=true;plan.Gap=0;return;}
+            var spots=Around(open);
+            var chosen=new List<MineSpot>();
+            while(open.Count>0&&!stop()){
+                MineSpot best=default(MineSpot);int most=0;float away=0;
+                foreach(var s in spots){
+                    int count=open.Count(m=>(m.At-s.At).magnitude<=pole.Cover-Loose);
+                    if(count<most||count==0||!Spaced(s.At,chosen))continue;
+                    float far=Away(s.At,chosen);
+                    if(count==most&&far>=away)continue;
+                    best=s;most=count;away=far;
+                }
+                // Too crowded for a pole: the player has to help with the rest.
+                if(most==0)break;
+                chosen.Add(best);
+                open.RemoveAll(m=>(m.At-best.At).magnitude<=pole.Cover-Loose);
+            }
+            bool covered=open.Count==0;
+            // One pole after the other joins what is connected already.
+            var goals=new List<MineNode>(fed);bool grid=false,whole=true;
+            var left=chosen.OrderBy(s=>Away(s.At,new List<MineSpot>())).ToList();
+            var joined=new List<MineSpot>();
+            if(left.Count>0){
+                var way=goals.Count==0?null:Route(left[0].At,goals,chosen,stop);
+                grid=way!=null;
+                if(grid)joined.AddRange(way);
+                joined.Add(left[0]);left.RemoveAt(0);
+            }
+            while(left.Count>0&&!stop()){
+                var next=left.OrderBy(s=>joined.Min(j=>(j.At-s.At).sqrMagnitude)).First();
+                left.Remove(next);
+                var ends=joined.Select(j=>new MineNode{At=j.At,Link=pole.Link}).ToList();
+                if(grid)ends.AddRange(fed);
+                var way=Route(next.At,ends,chosen.Concat(joined).ToList(),stop);
+                if(way==null)whole=false;else joined.AddRange(way);
+                joined.Add(next);
+            }
+            placed.AddRange(joined);
+            plan.Poles.AddRange(placed);
+            plan.Powered=covered&&whole&&grid;
+            plan.Gap=grid?0:fed.Length==0||joined.Count==0?ground.Gap():fed.Min(n=>joined.Min(j=>(j.At-n.At).magnitude-Math.Max(n.Link,pole.Link)));
+        }
+        // How far a spot is from the grid and from the poles chosen so far.
+        float Away(Vector3 at,List<MineSpot> chosen){
+            float a=fed.Length==0?0:fed.Min(n=>(n.At-at).magnitude),b=chosen.Count==0?0:chosen.Min(c=>(c.At-at).magnitude);
+            return a+b;
+        }
+        List<MineSpot> Around(List<MineSpot> machines){
+            var list=new List<MineSpot>();
+            int reach=(int)pole.Cover;
+            foreach(var m in machines){
+                var flat=MineSpot.Of(m.At,ground.Height,0);
+                for(int x=-reach;x<=reach;x++)for(int y=-reach;y<=reach;y++){
+                    if(x*x+y*y>pole.Cover*pole.Cover)continue;
+                    var s=MineSpot.Of(flat.Place(new Vector3(x,0,y)),ground.Height,0);
+                    if(Stands(s))list.Add(s);
+                }
+            }
+            return list;
+        }
+        bool Stands(MineSpot s){
+            foreach(var b in pole.Boxes){
+                var box=s.Box(b);
+                foreach(var w in standing)if(MineBox.Meet(box,w,MineGround.Spare))return false;
+            }
+            return Spaced(s.At,placed)&&ground.Free(s,pole);
+        }
+        // CheckBuildConditions keeps 3.5 m between two nodes of any kind.
+        bool Spaced(Vector3 at,List<MineSpot> own){
+            foreach(var n in every)if((n.At-at).sqrMagnitude<3.6f*3.6f)return false;
+            foreach(var o in own)if((o.At-at).sqrMagnitude<3.6f*3.6f)return false;
+            return true;
+        }
+        sealed class Stop {
+            internal MineSpot Spot;
+            internal Stop Before;
+            internal int Count;
+            internal float Rest;
+        }
+        // Few poles between a spot and any of the goals, round what stands in
+        // the way. Null when there is no way.
+        List<MineSpot> Route(Vector3 from,List<MineNode> goals,List<MineSpot> own,Func<bool> stop){
+            Func<Vector3,float> rest=at=>goals.Min(g=>(g.At-at).magnitude-Math.Max(g.Link,pole.Link))+Loose;
+            var open=new SortedDictionary<double,Stop>();var seen=new HashSet<long>();
+            Action<Stop> add=s=>{
+                double key=s.Count+Hurry*Math.Max(0,s.Rest)/(pole.Link-Loose)+s.Rest*1e-4;
+                while(open.ContainsKey(key))key+=1e-9;
+                open.Add(key,s);
+            };
+            var first=new Stop{Spot=MineSpot.Of(from,ground.Height,0),Rest=rest(from)};
+            if(first.Rest<=0)return new List<MineSpot>();
+            add(first);
+            for(int k=0;k<Steps&&open.Count>0&&!stop();k++){
+                var key=open.Keys.First();var now=open[key];open.Remove(key);
+                if(now.Rest<=0){
+                    var way=new List<MineSpot>();
+                    for(var s=now;s.Before!=null;s=s.Before)way.Add(s.Spot);
+                    return way;
+                }
+                if(now.Count>=Longest)continue;
+                foreach(float part in new[]{1f,.85f,.7f,.5f,.3f})for(int turn=0;turn<360;turn+=15){
+                    float length=(pole.Link-Loose)*part;
+                    double a=turn*Math.PI/180;
+                    var s=MineSpot.Of(now.Spot.Place(new Vector3((float)Math.Sin(a)*length,0,(float)Math.Cos(a)*length)),ground.Height,0);
+                    long cell=((Mathf.RoundToInt(s.At.x/2)+512L)*1048576+Mathf.RoundToInt(s.At.y/2)+512)*1048576+Mathf.RoundToInt(s.At.z/2)+512;
+                    if((s.At-ground.Middle).magnitude>ground.Range||seen.Contains(cell))continue;
+                    if((s.At-now.Spot.At).magnitude>pole.Link-.1f||!Spaced(s.At,own)||!Stands(s))continue;
+                    seen.Add(cell);
+                    add(new Stop{Spot=s,Before=now,Count=now.Count+1,Rest=rest(s.At)});
+                }
+            }
+            return null;
+        }
+    }
+}

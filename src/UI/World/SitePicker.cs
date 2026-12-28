@@ -24,6 +24,8 @@ namespace FactoryCompass {
             internal bool Told,Guided;
             // Every sheet stands already and is built once more.
             internal bool Again;
+            // The vein group of a mining plan, which fits in one place only.
+            internal int Field=-1;
             // Places the game has turned down, by planet.
             internal readonly List<KeyValuePair<int,Vector3>> Refused=new List<KeyValuePair<int,Vector3>>();
             internal int Parts {get{return Plans.Max(p=>p.buildings.Length);}}

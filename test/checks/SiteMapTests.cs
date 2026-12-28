@@ -26,6 +26,15 @@ namespace FactoryCompass {
         static Footprint Size(int w,int h){return new Footprint(w,h,1.4f,1.4f,1.4f,1.4f);}
 
         // What is drawn at a point is what a click on that point finds.
+        // The words for a direction against the degrees the game shows.
+        static void Directions(){
+            var names=new[]{"北","东北","东","东南","南","西南","西","西北"};
+            foreach(float lat in new[]{-1f,-.4f,0f,.4f,1f})foreach(float lng in new[]{-2.9f,-1f,0f,1f,2.9f})for(int i=0;i<8;i++){
+                double a=i*Math.PI/4;
+                var from=BlueprintUtils.GetDir(lng,lat)*200;var to=BlueprintUtils.GetDir(lng+(float)(Math.Sin(a)*.02/Math.Cos(lat)),lat+(float)(Math.Cos(a)*.02))*200;
+                A(GlobeFrame.Compass(from,to)==names[i],"the way "+names[i]+" is called "+GlobeFrame.Compass(from,to));
+            }
+        }
         static void Globe(){
             var random=new System.Random(7);
             int seen=0,behind=0;
@@ -282,7 +291,7 @@ namespace FactoryCompass {
 
         public static string Run(){
             checks=0;
-            Globe();Offers();Poles();Grid();Ring();Replays();Clicks();
+            Directions();Globe();Offers();Poles();Grid();Ring();Replays();Clicks();
             string time=Ground();
             return "PASS "+checks+" assertions on the site map, "+time;
         }
