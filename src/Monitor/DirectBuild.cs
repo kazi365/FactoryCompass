@@ -364,13 +364,10 @@ namespace FactoryCompass {
             if(page==Page.Stages){Top("ports");Go(Page.Ports);}
         }
         static string Whereabouts(Vector3 at){
-            var here=GameMain.mainPlayer.position;var up=here.normalized;
-            var east=Vector3.Cross(Vector3.up,up).normalized;var north=Vector3.Cross(up,east);
-            var way=at-here;
+            var here=GameMain.mainPlayer.position;
             float distance=Vector3.Angle(here,at)*Mathf.Deg2Rad*GameMain.localPlanet.realRadius;
             if(distance<8)return "就在你脚下";
-            int turn=(int)Math.Round(Math.Atan2(Vector3.Dot(way,east),Vector3.Dot(way,north))/(Math.PI/4));
-            return new[]{"北","东北","东","东南","南","西南","西","西北"}[(turn+8)%8]+"边 "+Math.Round(distance)+" 米";
+            return GlobeFrame.Compass(here,at)+"边 "+Math.Round(distance)+" 米";
         }
         // Zero once any new node links to an existing one. The game links two
         // nodes within the longer of their two reaches.

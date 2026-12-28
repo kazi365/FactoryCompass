@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace FactoryCompass {
@@ -10,6 +11,15 @@ namespace FactoryCompass {
         internal static Vector3 Normal(float lon,float lat){
             float ring=Mathf.Cos(lat);
             return new Vector3(ring*Mathf.Sin(lon),Mathf.Sin(lat),-ring*Mathf.Cos(lon));
+        }
+        // One of eight directions, the way Maths.GetLatitudeLongitude counts:
+        // east is where the longitude grows.
+        internal static string Compass(Vector3 from,Vector3 to){
+            var up=from.normalized;
+            var east=Vector3.Cross(up,Vector3.up).normalized;var north=Vector3.Cross(east,up);
+            var way=to-from;
+            int turn=(int)Math.Round(Math.Atan2(Vector3.Dot(way,east),Vector3.Dot(way,north))/(Math.PI/4));
+            return new[]{"北","东北","东","东南","南","西南","西","西北"}[(turn+8)%8];
         }
         internal static GlobeFrame Look(float lon,float lat,float zoom,float radius,Vector2 middle){
             var frame=new GlobeFrame{Axis=Normal(lon,lat),Right=new Vector3(Mathf.Cos(lon),0,Mathf.Sin(lon)),
