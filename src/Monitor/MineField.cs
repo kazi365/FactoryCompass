@@ -174,8 +174,8 @@ namespace FactoryCompass {
                 if((n++&63)==0)yield return 0;
                 var v=f.veinPool[i];
                 if(v.id!=i||(v.pos-Middle).sqrMagnitude>=far)continue;
-                var m=model(v.modelIndex);
-                Veins.Add(new MineVein{Id=i,Group=v.groupIndex,Type=v.type,Amount=v.amount,At=v.pos,Miners=v.minerCount,
+                var m=model(v.modelIndex);int planned;worked.TryGetValue(i,out planned);
+                Veins.Add(new MineVein{Id=i,Group=v.groupIndex,Type=v.type,Amount=v.amount,At=v.pos,Miners=v.minerCount+planned,
                     BallUp=m==null?0:m.BallUp,Ball=m==null?0:m.Ball});
             }
             for(int i=1;f.enemyPool!=null&&i<Math.Min(f.enemyCursor,f.enemyPool.Length);i++){
@@ -228,6 +228,22 @@ namespace FactoryCompass {
             if(m.Station)Towers.Add(new MineTower{At=pos,Far=m.Stellar});
             if(m.Ejector)Ejectors.Add(pos);
         }
+        // A plan for another field that is built first. To this one it stands
+        // already, and where that field is joined to the grid this one may join
+        // it. Before Read, which looks further when a grid is near.
+        internal void Reserve(MinePlan plan,MineModel machine,MineModel pole){
+            foreach(var m in plan.Miners){
+                foreach(var b in machine.Boxes)Walls.Add(m.Spot.Box(b));
+                foreach(int id in m.Veins){int n;worked.TryGetValue(id,out n);worked[id]=n+1;}
+            }
+            foreach(var p in plan.Poles){
+                foreach(var b in pole.Boxes)Walls.Add(p.Box(b));
+                Nodes.Add(new MineNode{At=p.At,Link=pole.Link,Cover=pole.Cover,Live=plan.Powered});
+            }
+            var belts=MineSearch.Along(plan).ToArray();
+            Walls.AddRange(belts);Runs.AddRange(belts);
+        }
+        readonly Dictionary<int,int> worked=new Dictionary<int,int>();
         internal void Terrain(PlanetRawData data,float dryAbove){dry=dryAbove;Heights=TerrainCopy.Of(data);}
 
         // From here on a worker owns everything.

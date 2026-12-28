@@ -33,6 +33,11 @@ namespace FactoryCompass {
             internal List<SiteOption> Options;
             internal int Next,Option,WaitUntil,OpenedAt;
             internal bool Open,Wet,Fill,Far,NeedsGround;
+            // Fields that wait for foundations until the others stand, and what
+            // those take. The player is asked once for all of them.
+            internal readonly List<int> Later=new List<int>();
+            internal int Blocks,Sand;
+            internal bool Laying;
             // Parts the game did not accept, with the way they face.
             internal readonly List<KeyValuePair<Vector3,Vector3>> Refused=new List<KeyValuePair<Vector3,Vector3>>();
             // Degrees from the equator, when the player chose where to build.
@@ -211,8 +216,11 @@ namespace FactoryCompass {
             var tool=build.blueprintPasteTool;
             var plan=run.Plans[run.Next];
             // Machines on a field have no other place to go.
-            bool fixedPlace=run.Order.Field>=0;
-            if(fixedPlace&&run.Options==null)run.Options=new List<SiteOption>{run.Chosen.Value};
+            bool fixedPlace=run.Order.Places.Count>0;
+            if(fixedPlace&&run.Options==null){
+                run.Options=new List<SiteOption>{run.Order.Places[run.Next]};
+                if(run.Order.Batch){run.Option=0;run.NeedsGround=false;run.Fill=run.Laying;}
+            }
             if(run.Map==null&&!fixedPlace){
                 if(run.Ground==null){
                     run.Ground=GroundOf(run.Planet,run.From,run.Plans.Max(p=>Math.Max(p.dragBoxSize_x,p.dragBoxSize_y)),run.Far);
@@ -232,6 +240,7 @@ namespace FactoryCompass {
                 run.Option=0;
             }
             if(run.Option>=run.Options.Count){
+                if(run.Order.Batch){SkipField(run,build,run.NeedsGround?"要先铺地基":"有东西挡着，或者离得太近");return;}
                 if(run.Next==0&&run.Chosen.HasValue){HandOver(run,fixedPlace&&run.NeedsGround?"要先铺地基":"这一处放不下");return;}
                 // The next copy of a sheet may stand anywhere it fits.
                 if(run.Repeats&&run.Next>0&&run.Area==null)run.Area=new double[]{0,90};
@@ -248,7 +257,11 @@ namespace FactoryCompass {
                 return;
             }
             // Escape or the right button leaves the mode: the player said no.
-            if(build.blueprintMode!=EBlueprintMode.Paste){building=null;CloseBar();return;}
+            if(build.blueprintMode!=EBlueprintMode.Paste){
+                building=null;
+                if(run.Order.Batch&&run.Result.Pages>0){FailRest(run,"建到一半退出了");ReportFields(run);}else CloseBar();
+                return;
+            }
             if(!tool.active){
                 if(Time.frameCount-run.OpenedAt>90)throw new InvalidOperationException("Paste mode did not start");
                 return;
@@ -261,6 +274,7 @@ namespace FactoryCompass {
                 if(verdict==Verdict.Fits){Construct(run,build,tool,site,false);return;}
                 if((run.Wet||run.Order.Foundations)&&verdict==Verdict.NeedsGround){
                     if(run.Fill){Construct(run,build,tool,site,true);return;}
+                    if(run.Order.Batch){LeaveField(run,build,tool);return;}
                     AskFoundation(run,build,tool,site);return;
                 }
                 // A large plan takes a while to check. Keep the game moving.
@@ -336,6 +350,7 @@ namespace FactoryCompass {
                 }
             }finally{f.onPrebuildChange-=note;reform.buryVeins=bury;}
             if(parts.Count==0){
+                if(run.Order.Batch){SkipField(run,build,fill?laid?"地基铺好了，机器没放下，要重新排":"地基或沙土不够":"游戏没有接受这个位置");return;}
                 build.Close();building=null;
                 // The foundations are paid for and may have lifted the ore: a
                 // new plan starts from the ground as it is now.
@@ -356,6 +371,8 @@ namespace FactoryCompass {
             }
             result.PowerGap=Math.Min(result.PowerGap,PowerGap(f,nodes));
             if(result.Pages++==0)result.Center=site.Center;
+            // What stands needs its tick no more. All others keep theirs.
+            if(run.Order.Fields.Count>0)mineTicks.Remove(run.Order.Fields[run.Next]);
             if(run.Owner!=null&&run.Owner==job&&run.Next<run.Numbers.Count){
                 int number=run.Numbers[run.Next];
                 if(run.Order.Again){run.Order.Again=false;marked.Clear();}
@@ -366,6 +383,7 @@ namespace FactoryCompass {
             run.Open=run.Wet=run.Fill=false;run.Options=null;
             run.WaitUntil=Time.frameCount+2;
             if(++run.Next<run.Plans.Count)return;
+            if(run.Order.Batch){FinishFields(run);return;}
             building=null;built=result;
             ReportBuild(result);
         }
@@ -417,8 +435,9 @@ namespace FactoryCompass {
             var build=GameMain.mainPlayer.controller.actionBuild;
             if(run.Open&&build.blueprintMode==EBlueprintMode.Paste)build.Close();
             var shelves=run.Shelves;var owner=run.Owner;int number=run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1;
+            if(run.Order.Batch){FailRest(run,reason);ReportFields(run);return;}
             string size="图纸 "+plan.dragBoxSize_x+" × "+plan.dragBoxSize_y+" 格"+(Vast(plan)?"，要连成一片的空地。可以换颗空星球，或在规划页改成分张":"");
-            if(run.Order.Field>=0){
+            if(run.Order.Places.Count>0){
                 WarnBar(reason,run.NeedsGround?"采矿机或电线杆脚下有水":run.Refused.Count==0?"规划以后那里可能有变化，回去会重新看一遍":"回去会避开游戏不接受的位置，重新排一遍","回矿区规划",()=>ReopenMine(run.Order,run.Refused),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
             }
             if(run.Next==0&&run.Chosen.HasValue){
@@ -432,6 +451,63 @@ namespace FactoryCompass {
                     "自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order),"撤销",UndoBuild);return;
             }
             WarnBar(reason,size+"，前面 "+run.Next+" 张已开工","自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order),"撤销前面的",UndoBuild);
+        }
+        // The next field of several, whatever became of this one.
+        void NextField(BuildRun run,PlayerAction_Build build){
+            if(build.blueprintMode==EBlueprintMode.Paste)build.Close();
+            run.Open=run.Wet=run.Fill=false;run.Options=null;run.WaitUntil=Time.frameCount+2;
+            if(++run.Next>=run.Plans.Count)FinishFields(run);
+        }
+        void SkipField(BuildRun run,PlayerAction_Build build,string reason){
+            run.Order.Failed.Add(new KeyValuePair<int,string>(run.Order.Fields[run.Next],reason));
+            NextField(run,build);
+        }
+        void LeaveField(BuildRun run,PlayerAction_Build build,BuildTool_BlueprintPaste tool){
+            build.controller.cmd.stage=1;
+            tool.RefreshPasteSettings();
+            run.Blocks+=tool.estReformCount;run.Sand+=tool.estNeedSandCount;
+            run.Later.Add(run.Next);
+            NextField(run,build);
+        }
+        static void FailRest(BuildRun run,string reason){
+            for(int i=run.Next;i<run.Plans.Count;i++)run.Order.Failed.Add(new KeyValuePair<int,string>(run.Order.Fields[i],reason));
+            FailLater(run);
+        }
+        static void FailLater(BuildRun run){
+            foreach(int i in run.Later)run.Order.Failed.Add(new KeyValuePair<int,string>(run.Order.Fields[i],"要先铺地基"));
+            run.Later.Clear();
+        }
+        void FinishFields(BuildRun run){
+            building=null;
+            if(run.Result.Pages>0)built=run.Result;
+            if(run.Later.Count==0){ReportFields(run);return;}
+            int done=run.Result.Pages;
+            string cost="地基 "+run.Blocks+" 块"+(run.Sand>0?"，沙土 "+run.Sand:"");
+            WarnBar(done>0?"已开工 "+done+" 片，另外 "+run.Later.Count+" 片要铺地基":"这 "+run.Later.Count+" 片矿要铺地基",cost,"铺好并建造",()=>LayFields(run),
+                "不铺了",()=>{FailLater(run);ReportFields(run);});
+        }
+        // What was left for later, now with foundations. It joins the same
+        // record, so one press takes everything down again.
+        void LayFields(BuildRun run){
+            if(!World.Playing||!Here(run.Session)||GameMain.localPlanet!=run.Planet||building!=null||undoing!=null){WarnBar("还不能建造","星球已变化，或者上一次还没有结束");return;}
+            var first=run.Order;
+            var order=new SiteOrder{Name=first.Name,Session=first.Session,Planet=first.Planet,Batch=true,Foundations=true};
+            foreach(int i in run.Later){order.Plans.Add(first.Plans[i]);order.Fields.Add(first.Fields[i]);order.Places.Add(first.Places[i]);}
+            order.Failed.AddRange(first.Failed);
+            var next=new BuildRun{Name=run.Name,Order=order,Planet=run.Planet,Session=run.Session,WaitUntil=Time.frameCount+2,
+                Chosen=order.Places[0],Laying=true,Result=run.Result};
+            next.Plans.AddRange(order.Plans);next.Refused.AddRange(run.Refused);
+            CloseBar();building=next;
+        }
+        void ReportFields(BuildRun run){
+            var failed=run.Order.Failed;var r=run.Result;
+            Action again=()=>ReopenMine(run.Order,run.Refused);
+            string why=failed.Count==0?"":string.Join("、",failed.Select(p=>p.Value).Distinct().Take(2).ToArray());
+            if(r.Pages==0){WarnBar(failed.Count==1?"这片矿没有建成":"这 "+failed.Count+" 片矿都没有建成",why,"回矿区规划",again);return;}
+            built=r;MarkPoint(r.Center,r.Name,0,true);
+            string title="已开工 "+r.Pages+" 片矿"+(failed.Count>0?"，"+failed.Count+" 片没建":"");
+            if(failed.Count>0)WarnBar(title,why,"回矿区规划",again,"撤销",UndoBuild);
+            else ShowBar(title,r.Lacking>0?"背包还缺 "+r.Lacking+" 件，补上就接着建":"建好以后，把矿石接到要用的地方","撤销",UndoBuild);
         }
         static string NoRoomIn(double[] area){
             return area[1]>=90?"整颗星球都没有合适的空地":"南北纬 "+area[0]+"–"+area[1]+"° 内没有合适的空地";

@@ -39,7 +39,7 @@ namespace FactoryCompass {
         static Color RowTone(int index){return index%2==0?Panel:C(0x132337,.98f);}
         bool MallGoals {get{return page==Page.Goals&&!lineUi.FactoryMode;}}
         // The planner's own size, and the wide panel around it.
-        bool Roomy {get{return MallGoals||page==Page.Calc||page==Page.Structure;}}
+        bool Roomy {get{return MallGoals||page==Page.Calc||page==Page.Structure||page==Page.Mine;}}
         bool Broad {get{return Roomy||page==Page.Enlarge;}}
         readonly Dictionary<string,float> offsets=new Dictionary<string,float>();
         void Top(string key){offsets.Remove(key);}
@@ -51,7 +51,7 @@ namespace FactoryCompass {
             Center(back,trail.Count>0&&trail.Peek()==Page.Home?"首页":"返回",26,0,46,33,13,Ice);
         }
         void Header(string title,string detail=""){
-            int width=MallGoals?WorkWidth:Broad?BenchW:W;
+            int width=Roomy?WorkWidth:Broad?BenchW:W;
             BackKey();
             Tile(body,24,56,width-48,1,LineC);
             if(page==Page.Monitor||page==Page.Locate){

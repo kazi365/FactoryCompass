@@ -7,8 +7,9 @@ public static class MineGameTests {
     static MineModel Model(int item){var p=LDB.items.Select(item);return MineModel.Of(item,p.ModelIndex,p.prefabDesc);}
     static MineModel ByModel(int model){var m=LDB.models.Select(model);return m==null?null:MineModel.Of(0,model,m.prefabDesc);}
     static float Dry(PlanetData p){float dry=p.realRadius-.3f;return p.waterItemId!=0?Math.Max(dry,p.realRadius+p.waterHeight-.2f):dry;}
-    static MineGround Read(PlanetFactory f,int group){
+    static MineGround Read(PlanetFactory f,int group,params (MinePlan Plan,MineModel Machine)[] before){
         var g=new MineGround(200,f.planet.realRadius,f.veinGroups[group].pos);
+        foreach(var b in before)g.Reserve(b.Plan,b.Machine,Model(2201));
         foreach(var _ in g.Read(f,ByModel)){}
         if(f.planet.id==GameMain.galaxy.birthPlanetId&&GameMain.history.SpaceCapsuleExist())g.Capsule=f.planet.birthPoint;
         g.Terrain(f.planet.data,Dry(f.planet));g.Index();return g;
@@ -375,6 +376,47 @@ public static class MineGameTests {
     static MinePlan Line(PlanetFactory f,int g,MineWish wish,out MineSearch search){
         var ground=Read(f,g);var miner=Model(2301);var pole=Model(2201);search=new MineSearch(ground,miner,g,f.veinGroups[g].type,wish);var plans=search.Run(()=>false);if(plans.Count==0)return null;
         var plan=search.Plan(plans[search.Enough-1],wish.Tech,1,false);MinePower.Join(ground,plan,miner,pole,()=>false);search.Draw(plan,pole,"mine",GameConfig.gameVersion.ToFullString());return plan;
+    }
+    // Ticked fields are planned one after the other, each round those before it,
+    // from the same state of the planet. Then all are built in that order.
+    public static void Batch(string seeds){
+        Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();
+        int fields=0,machines=0,alone=0,led=0,shared=0;
+        foreach(var seed in seeds.Split(','))foreach(int kind in new[]{2316,2301}){
+            var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));var p=c.D.galaxy.PlanetById(c.D.galaxy.birthPlanetId);c.D.history.blueprintLimit=1048576;
+            var f=c.Factory(p);f.landed=true;var w=new Sim(c,f);var paste=new Paste(w);Bodies(f);foreach(int id in new[]{2316,2301,2201,2203})c.D.history.UnlockRecipe(LDB.items.Select(id).maincraft.ID);
+            var ore=Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].count>0&&f.veinGroups[i].type!=EVeinType.Oil).ToArray();
+            // The fields with the closest neighbours, and those neighbours.
+            var pairs=ore.SelectMany(a=>ore.Where(b=>b>a).Select(b=>(a,b,far:(f.veinGroups[a].pos-f.veinGroups[b].pos).magnitude*200))).OrderBy(x=>x.far).Take(3).ToArray();
+            var ticked=pairs.SelectMany(x=>new[]{x.a,x.b}).Distinct().ToArray();
+            var near=f.veinGroups[ticked[0]].pos*200;var power=Enumerable.Range(0,24).Select(i=>Beside(near,Math.Sin(i*Math.PI/12)*60,Math.Cos(i*Math.PI/12)*60)).First(a=>p.data.QueryModifiedHeight(a)>Dry(p)+.2f);
+            w.Build(f,2203,power);
+            var machine=Model(kind);var wish=Wish(-1,3,1);var plans=new List<(int Group,MinePlan Plan,List<MinePose> Poses)>();
+            (MinePlan,List<MinePose>) One(int g,MineGround ground){
+                var search=new MineSearch(ground,machine,g,f.veinGroups[g].type,wish);var all=search.Run(()=>false);if(all.Count==0)return (null,null);
+                var poses=all[search.Enough-1];var plan=search.Plan(poses,1,1,false);MinePower.Join(ground,plan,machine,Model(2201),()=>false);search.Draw(plan,Model(2201),"mine",GameConfig.gameVersion.ToFullString());return (plan,poses);
+            }
+            foreach(int g in ticked){
+                var (plan,poses)=One(g,Read(f,g,plans.Select(q=>(q.Plan,machine)).ToArray()));
+                if(plan==null)continue;
+                plans.Add((g,plan,poses));machines+=plan.Miners.Count;fields++;
+                // The same field as if the others were not there, to see that they matter.
+                var (own,_)=One(g,Read(f,g));
+                var boxes=plans.Take(plans.Count-1).SelectMany(q=>q.Plan.Miners.SelectMany(m=>machine.Boxes.Select(m.Spot.Box)).Concat(MineSearch.Along(q.Plan)).Concat(q.Plan.Poles.SelectMany(s=>Model(2201).Boxes.Select(s.Box)))).ToArray();
+                bool Hits(MinePlan q)=>q.Miners.SelectMany(m=>machine.Boxes.Select(m.Spot.Box)).Concat(MineSearch.Along(q)).Concat(q.Poles.SelectMany(s=>Model(2201).Boxes.Select(s.Box))).Any(b=>boxes.Any(o=>MineBox.Meet(b,o,0)));
+                Need(!Hits(plan),$"{seed}: field {g} stands in one that was ticked before");if(Hits(own))alone++;
+                if(own.Poles.Count>plan.Poles.Count)led++;
+                var veins=new HashSet<int>(plans.Take(plans.Count-1).SelectMany(q=>q.Poses.SelectMany(m=>m.Veins)));if(plan.Miners.SelectMany(m=>m.Veins).Any(veins.Contains))shared++;
+            }
+            Need(plans.Count>2,$"{seed}: only {plans.Count} plans");
+            var built=new List<int>();
+            foreach(var q in plans){Check(w,paste,f,q.Plan,q.Poses,$"{seed}: ticked field {q.Group}");built.AddRange(Raise(w));}
+            foreach(var q in plans)Need(q.Plan.Powered,$"{seed}: field {q.Group} is not joined to the grid, {q.Plan.Gap} m");
+            var nets=built.Where(e=>f.entityPool[e].beltId==0).Select(e=>{var x=f.entityPool[e];return x.powerNodeId>0?f.powerSystem.nodePool[x.powerNodeId].networkId:f.powerSystem.consumerPool[x.powerConId].networkId;}).Distinct().ToArray();
+            Need(nets.Length==1&&nets[0]>0,$"{seed}: the fields are in networks {string.Join(",",nets)}");
+        }
+        Need(alone+led>0,"no field takes notice of another, the check shows nothing");
+        Console.WriteLine($"RESULT {fields} ticked fields, {machines} machines built one after the other, {alone} would have stood in each other, {led} save poles, {shared} share a vein");
     }
     // The numbers behind the plan, where real fields seldom ask for them: ground
     // that rises, veins high and low, boxes at any place, two ores in one field.
