@@ -49,7 +49,7 @@ public static partial class ChainTests {
             Add(tech);
         }
     }
-    public static void OddTechChecks(string fixture,string[] techs){
+    public static void OddTechChecks(string fixture,string[] techs,int[] picked){
         SetRules();
         Stock basic;var recipes=Vanilla(fixture,out basic);
         var table=techs.Select(l=>new TechRow(l)).ToDictionary(t=>t.Id);
@@ -62,7 +62,8 @@ public static partial class ChainTests {
             new{Item=1205,Rate=30.0,Parts=900,Early=new[]{2305,2107}},              // the last assembler, and couriers without towers
             new{Item=1303,Rate=60.0,Parts=900,Early=new[]{2013,2313}},              // the last sorter and the coater
         };
-        foreach(var c in cases){
+        A(picked.All(i=>i>=0&&i<cases.Length),"no such case");
+        foreach(var c in picked.Length==0?cases:picked.Select(i=>cases[i])){
             var save=new OddSave(recipes,table);
             save.Reach(c.Item);
             foreach(int id in c.Early)save.Building(id);

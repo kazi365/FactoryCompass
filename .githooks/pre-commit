@@ -1,0 +1,3 @@
+#!/bin/sh
+# Looks through the files of this commit. Turn it on with: git config core.hooksPath .githooks
+exec python "$(git rev-parse --show-toplevel)/test/tools/guard.py"

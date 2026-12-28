@@ -95,54 +95,55 @@ public static partial class ChainTests {
     }
 
     static string Size(ShopPlan q){return q.Layout.Parts+" parts "+q.Layout.Docks+" towers full after "+q.Layout.Trial.Seconds+" s";}
+    static readonly int[] EarlyShop={2001,2011,2101,2201,2203,2302},LogisticsShop={2003,2014,2103,2104,2105},
+        WideShop={2003,2014,2102,2103,2104,2105,2106,2201,2202,2205,2211,2212,2301,2302,2305,2306,2307,2308,2309,2310,2311,2312,2313},
+        AutoModes={4,5,0},NoItems={};
+    static ShopPlan BuildShop(Planner planner,Stock basis,int[] ids,int[] modes,int limit,int[] buy,int[] make){
+        var s=basis.Fresh();s.InGame=s.IntegratedMall=s.Single=s.Factory=true;s.Bag=i=>99999;s.Limit=limit;s.Mode=1;
+        s.PreferShopTech=s.Bidirectional=true;s.StackInput=s.StackOutput=4;
+        s.Unlocked=i=>i<2316||i>2319;s.Limits=ids.ToDictionary(i=>i,s.Stack);
+        return ShopPlanner.Build(planner,s,Basket(ids),new[]{1.0,.5,.25},modes,modes.Length>1,i=>i,new HashSet<int>(buy),new HashSet<int>(make),
+            new Dictionary<int,LocalFeed>(),()=>false);
+    }
     // A choice about one common material must not change the rest of the shop.
-    static void ChosenSources(Planner planner,Stock basis){
-        var logistics=new[]{2003,2014,2103,2104,2105};
-        var wide=new[]{2003,2014,2102,2103,2104,2105,2106,2201,2202,2205,2211,2212,2301,2302,2305,2306,2307,2308,2309,2310,2311,2312,2313};
-        Func<int[],int[],int,int[],int[],ShopPlan> build=(ids,modes,limit,buy,make)=>{
-            var s=basis.Fresh();s.InGame=s.IntegratedMall=s.Single=s.Factory=true;s.Bag=i=>99999;s.Limit=limit;s.Mode=1;
-            s.PreferShopTech=s.Bidirectional=true;s.StackInput=s.StackOutput=4;
-            s.Unlocked=i=>i<2316||i>2319;s.Limits=ids.ToDictionary(i=>i,s.Stack);
-            return ShopPlanner.Build(planner,s,Basket(ids),new[]{1.0,.5,.25},modes,modes.Length>1,i=>i,new HashSet<int>(buy),new HashSet<int>(make),
-                new Dictionary<int,LocalFeed>(),()=>false);
-        };
-        var none=new int[0];var auto=new[]{4,5,0};
-        foreach(var ids in new[]{logistics,wide}){
-            var plain=build(ids,auto,0,none,none);
-            // The large shop takes half a minute each time. Iron goes into
-            // nearly all of it, strange matter was the one that failed.
-            foreach(int item in ids==wide?new[]{1101,1127}:new[]{1101,1104,1201,1127}){
-                var bought=build(ids,auto,0,new[]{item},none);var made=build(ids,auto,0,none,new[]{item});
-                Console.WriteLine("Choice "+ids.Length+" for "+item+": plain "+Size(plain)+", bought "+Size(bought)+", made "+Size(made));
-                // By the forecast. It said 141 against 63 minutes for bought iron,
-                // and the game's own code needed 68 against 58.
-                foreach(var q in new[]{bought,made}){
-                    CheckBus(q,true);
-                    A(q.Layout.Shelf.Count==ids.Length&&q.Layout.Trial.Fulfilment>=.999999,"shelves with a choice for "+item);
-                    A(q.Layout.Parts<=3*plain.Layout.Parts&&q.Layout.Trial.Seconds<=2.5*plain.Layout.Trial.Seconds+600,"a choice for "+item+" blew the shop up: "+q.Layout.Parts+" parts "+q.Layout.Trial.Seconds+" s");
-                }
-                A(!bought.Chain.Steps.Any(n=>n.Id==item),"bought "+item+" is made");
-                A(made.Chain.Steps.Any(n=>n.Id==item)==made.Chain.Nodes.ContainsKey(item),"chosen step "+item);
+    static void ShopChoices(Planner planner,Stock basis,int[] ids,params int[] items){
+        var plain=BuildShop(planner,basis,ids,AutoModes,0,NoItems,NoItems);
+        foreach(int item in items){
+            var bought=BuildShop(planner,basis,ids,AutoModes,0,new[]{item},NoItems);var made=BuildShop(planner,basis,ids,AutoModes,0,NoItems,new[]{item});
+            Console.WriteLine("Choice "+ids.Length+" for "+item+": plain "+Size(plain)+", bought "+Size(bought)+", made "+Size(made));
+            // By the forecast. It said 141 against 63 minutes for bought iron,
+            // and the game's own code needed 68 against 58.
+            foreach(var q in new[]{bought,made}){
+                CheckBus(q,true);
+                A(q.Layout.Shelf.Count==ids.Length&&q.Layout.Trial.Fulfilment>=.999999,"shelves with a choice for "+item);
+                A(q.Layout.Parts<=3*plain.Layout.Parts&&q.Layout.Trial.Seconds<=2.5*plain.Layout.Trial.Seconds+600,"a choice for "+item+" blew the shop up: "+q.Layout.Parts+" parts "+q.Layout.Trial.Seconds+" s");
             }
+            A(!bought.Chain.Steps.Any(n=>n.Id==item),"bought "+item+" is made");
+            A(made.Chain.Steps.Any(n=>n.Id==item)==made.Chain.Nodes.ContainsKey(item),"chosen step "+item);
         }
-        // Only raw materials come in, whatever carries them, and nothing is
-        // bought to save time.
-        var early=new[]{2001,2011,2101,2201,2203,2302};
-        foreach(var ids in new[]{early,logistics,wide})foreach(int mode in new[]{0,1,4,5}){
-            var own=build(ids,new[]{mode},0,none,none);
+    }
+    // Only raw materials come in, whatever carries them, and nothing is
+    // bought to save time.
+    static void RawShops(Planner planner,Stock basis,int[] ids,params int[] modes){
+        foreach(int mode in modes){
+            var own=BuildShop(planner,basis,ids,new[]{mode},0,NoItems,NoItems);
             CheckBus(own,true);
             var trial=own.Layout.Trial;
             Console.WriteLine("Raw "+ids.Length+" mode "+mode+": "+own.Layout.Layouts.Pages[0].dragBoxSize_x+"x"+own.Layout.Layouts.Pages[0].dragBoxSize_y+" "+own.Layout.Parts+" parts, first pieces after "+trial.First.Values.Max()+" s, full after "+trial.Seconds+" s");
             A(own.Layout.InSections&&own.Hastened.Length==0&&own.Layout.Layouts.Strips[0].Feeds.All(id=>ShopPlanner.Raw(id)||id==GameIds.Hydrogen||id==GameIds.Deuterium||id==2207),"parts from outside, mode "+mode);
             A(trial.First.Count==ids.Length&&trial.Fulfilment>=.999999&&trial.FatalBlocked==0,"shelves of the raw shop, mode "+mode);
         }
-        // A blueprint that may not be that large buys parts, and says so.
-        var small=build(logistics,new[]{0},1500,none,none);
+    }
+    // A blueprint that may not be that large buys parts, and says so.
+    static void SmallShop(Planner planner,Stock basis){
+        var small=BuildShop(planner,basis,LogisticsShop,new[]{0},1500,NoItems,NoItems);
         A(small.Layout.Parts<=1500&&small.OrePreviewParts>1500&&small.External.Any(ShopPlanner.Component),"shop above the blueprint limit");
-        // One feed more than the stations hold is no reason to make a dozen steps more.
+    }
+    // One feed more than the stations hold is no reason to make a dozen steps more.
+    static void ManyFeeds(Planner planner,Stock basis){
         var many=new[]{2003,2014,2020,2030,2103,2105,2106,2201,2209,2304,2306,2310,2311,2313,2315};
         foreach(int mode in new[]{4,5}){
-            var full=build(many,new[]{mode},0,none,none);
+            var full=BuildShop(planner,basis,many,new[]{mode},0,NoItems,NoItems);
             CheckBus(full,true);
             Console.WriteLine("Stations "+mode+": "+full.Layout.Parts+" parts, full after "+full.Layout.Trial.Seconds+" s, "+full.Chain.Steps.Count()+" steps");
             A(full.Layout.Trial.Fulfilment>=.999999&&full.Layout.Trial.Seconds<=3600,"slow tower shop "+mode+" "+full.Layout.Trial.Seconds);
@@ -178,13 +179,29 @@ public static partial class ChainTests {
         DualShop(ws,planner,basis,component,false);
     }
 
-    public static void DualTargets(string fixture){
+    // The shops take minutes, so each part can run in a process of its own.
+    // Strange matter was the choice that failed, and iron goes into nearly all.
+    static readonly KeyValuePair<string,Action<Planner,Stock>>[] DualParts={
+        DualPart("belts",(p,s)=>DualPair(p,s,GameIds.BeltII,GameIds.BeltI)),
+        DualPart("sorters",(p,s)=>DualPair(p,s,GameIds.SorterII,GameIds.SorterI)),
+        DualPart("choice-5-metal",(p,s)=>ShopChoices(p,s,LogisticsShop,1101,1104)),
+        DualPart("choice-5-parts",(p,s)=>ShopChoices(p,s,LogisticsShop,1201,1127)),
+        DualPart("choice-23-iron",(p,s)=>ShopChoices(p,s,WideShop,1101)),
+        DualPart("choice-23-strange",(p,s)=>ShopChoices(p,s,WideShop,1127)),
+        DualPart("raw-small",(p,s)=>{RawShops(p,s,EarlyShop,0,1,4,5);RawShops(p,s,LogisticsShop,0,1,4,5);SmallShop(p,s);}),
+        DualPart("raw-23-belt",(p,s)=>RawShops(p,s,WideShop,0,1)),
+        DualPart("raw-23-tower",(p,s)=>RawShops(p,s,WideShop,4,5)),
+        DualPart("many-feeds",(p,s)=>ManyFeeds(p,s)),
+    };
+    static KeyValuePair<string,Action<Planner,Stock>> DualPart(string name,Action<Planner,Stock> run){return new KeyValuePair<string,Action<Planner,Stock>>(name,run);}
+
+    public static void DualTargets(string fixture,string part){
         System.Threading.Thread.CurrentThread.CurrentCulture=CultureInfo.InvariantCulture;
         Stock stock;var planner=Vanilla(fixture,out stock);
         stock.Limit=45000;stock.InGame=true;
-        DualPair(planner,stock,GameIds.BeltII,GameIds.BeltI);
-        DualPair(planner,stock,GameIds.SorterII,GameIds.SorterI);
-        ChosenSources(planner,stock);
-        Console.WriteLine("Dual-target notices and callbacks passed. 6 line simulations at 21600 s, 8 shops to full shelves.");
+        var parts=DualParts.Where(x=>part==""||x.Key==part).ToArray();
+        A(parts.Length>0,"no such part: "+part);
+        foreach(var x in parts)x.Value(planner,stock);
+        Console.WriteLine("Dual target passed: "+string.Join(", ",parts.Select(x=>x.Key).ToArray()));
     }
 }

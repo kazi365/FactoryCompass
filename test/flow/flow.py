@@ -7,6 +7,8 @@
   python test/flow/flow.py quick --ref origin/main     test a commit instead of the working tree
   python test/flow/flow.py full --only white-1000,Ui   only these jobs and what they need
   python test/flow/flow.py full --fresh    run everything again, also what has not changed since it passed
+  python test/flow/flow.py release         before a release: the version numbers, everything again, and what is left to check in the game
+  python test/flow/flow.py gate            what has passed for the code as it is now
 
 Needs the game's own files, which must never be put into this repository. See README.md beside this file.
 """
@@ -14,6 +16,7 @@ import argparse, ctypes, gzip, hashlib, io, json, os, re, shutil, struct, subpro
 from pathlib import Path
 from types import SimpleNamespace
 
+import gate
 import plan_list as plan
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +44,7 @@ def fast_cores():
 
 
 CORES = fast_cores()
+PARTS = ('flow.py', 'plan_list.py', 'gate.py')
 
 
 def find_game(given):
@@ -230,18 +234,20 @@ class Job:
         self.needs, self.after, self.weight, self.alone, self.order = list(needs), list(after), weight, alone, order
         self.status, self.note, self.begun, self.seconds = 'wait', '', None, None
         self.solo = solo
+        self.slow, self.cpu = '', 0  # why it took too long, when it did, and the seconds of processor time
         self.kept = False  # the result of an earlier run, nothing in it has changed
 
     def view(self, now, usual):
         spent = self.seconds if self.seconds is not None else (now - self.begun if self.begun else 0)
         return {'id': self.id, 'group': self.group, 'title': self.title, 'status': self.status, 'note': self.note,
-                'seconds': round(spent, 1), 'usual': usual.get(self.id), 'order': self.order, 'kept': self.kept}
+                'seconds': round(spent, 1), 'usual': usual.get(self.id), 'order': self.order, 'kept': self.kept, 'slow': self.slow}
 
 
 class Run:
     """The jobs of one run. Starts what is ready as long as cores and memory are free."""
     def __init__(self, tools, mode, ref='', only=(), fresh=False, first=False):
-        self.t, self.mode, self.ref, self.fresh, self.first = tools, mode, ref, fresh, first
+        self.t, self.mode, self.ref, self.fresh, self.first = tools, mode, ref, fresh or mode == 'release', first
+        self.whole, self.proves = not only and not ref, None  # the mark of the code when the run stands for all of it
         self.worry = set(load(WORK / 'failed.json', []))  # failed last time, so they go first
         self.marks, self.seen = None, None  # a mark for every method of the planner, and the recorder that lists those a step ran
         self.units = None  # the planner files of this version; without them nothing is taken from an earlier run
@@ -252,7 +258,7 @@ class Run:
         self.started, self.finished, self.version = time.time(), None, ''
         self.stop, self.lock, self.wake = False, threading.Lock(), threading.Condition()
         self.procs, self.orders, self.results = set(), {}, {}
-        self.usual = load(WORK / 'usual.json', {})
+        self.usual, self.usual_cpu = load(WORK / 'usual.json', {}), load(WORK / 'usual-cpu.json', {})
         self.jobs = []
         build(self, mode)
         if only:
@@ -280,6 +286,7 @@ class Run:
                 self.procs.add(p)
             try:
                 p.wait(limit)
+                job.cpu += cpu_seconds(p)
             except subprocess.TimeoutExpired:
                 kill(p)
                 f.write(f'\nstopped after {limit} s\n'.encode())
@@ -331,7 +338,27 @@ class Run:
             job.seconds = time.time() - job.begun
             job.status = 'stopped' if self.stop and not ok else 'ok' if ok else 'skip' if ok is None else 'bad'
             job.note = note
+            job.slow = self.too_long(job)
             self.wake.notify_all()
+
+    def too_long(self, job):
+        """Says when a step takes much longer than it did, or too long for a run that people wait for. In processor time: by the clock every
+        step gets slower when the others keep the computer busy."""
+        if job.status != 'ok' or job.kept or job.group in ('准备', '编译'):
+            return ''
+        before = self.usual_cpu.get(job.id)
+        if before and job.cpu > max(before * 1.5, before + 10):
+            return f'算了 {job.cpu:.0f} 秒，上次 {before:.0f} 秒'
+        most = next((n for name, n in plan.QUICK_KNOWN.items() if job.id.startswith(name)), plan.QUICK_MOST)
+        return f'算了 {job.cpu:.0f} 秒，快速测试里每步最多 {most} 秒' if self.mode == 'quick' and job.cpu > most else ''
+
+    def note_gate(self):
+        """Keep what a whole run proved, unless the code or this program changed under it."""
+        bad = any(j.status == 'bad' for j in self.jobs)  # counts also when the run stopped there
+        if self.proves and (bad or not self.stop) and self.proves == gate.state() and loaded == digest(HERE / n for n in PARTS):
+            gate.record(self.proves, self.mode, {'ok': self.ok, 'seconds': round(self.finished - self.started), 'steps': len(self.jobs), 'kept': sum(j.kept for j in self.jobs),
+                                                 'bad': [j.id for j in self.jobs if j.status != 'ok'], 'known': [o['id'] for o in self.orders.values() if o.get('known')],
+                                                 'slow': [j.id for j in self.jobs if j.slow]})
 
     def go(self):
         busy = lambda: [j for j in self.jobs if j.status == 'run']
@@ -374,11 +401,12 @@ class Run:
         self.finished = time.time()
         for j in self.jobs:
             if j.status == 'ok' and not j.kept:
-                self.usual[j.id] = round(j.seconds, 1)
-        save(WORK / 'usual.json', self.usual)
+                self.usual[j.id], self.usual_cpu[j.id] = round(j.seconds, 1), round(j.cpu, 1)
+        save(WORK / 'usual.json', self.usual); save(WORK / 'usual-cpu.json', self.usual_cpu)
         over = {j.id for j in self.jobs if j.status in ('ok', 'bad')}
         save(WORK / 'failed.json', sorted(self.worry - over | {j.id for j in self.jobs if j.status == 'bad'}))
         save(self.dir / 'summary.json', self.view())
+        self.note_gate()
 
     def cancel(self):
         self.stop = True
@@ -408,6 +436,13 @@ class Run:
 
 def kill(p):
     subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True, creationflags=QUIET)
+
+
+def cpu_seconds(p):
+    """Processor time of a program that has ended, without those it started."""
+    t = [ctypes.c_ulonglong() for _ in range(4)]
+    ok = ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(p._handle)), *map(ctypes.byref, t))
+    return (t[2].value + t[3].value) / 1e7 if ok else 0
 
 
 def text_of(path):
@@ -446,11 +481,13 @@ class Tools:
 
 
 def build(run, mode):
-    """Fill run.jobs for the mode: quick or full."""
+    """Fill run.jobs for the mode: quick, full or release, which is a full run that takes nothing from an earlier one."""
+    full = mode != 'quick'
     t, tree, engine, bins, stubs = run.t, WORK / 'tree', WORK / 'engine', WORK / 'bin', WORK / 'stubs'
     add = lambda *a, **k: run.jobs.append(Job(*a, **k))
 
     def sources(job):
+        run.proves = gate.state() if run.whole else None
         ok, run.version = sync_tree(run.ref)
         where = next((d for d in (tree / 'test/checks', tree / 'test') if (d / 'ResolveSources.ps1').is_file()), None)
         if where:
@@ -545,15 +582,31 @@ def build(run, mode):
             where = tree / f'test/checks/{script}.ps1'
             if not where.is_file():
                 where = tree / f'test/{script}.ps1'  # up to 0.4.4 they lay there
+            given = list(args)
+            for name in ('-Part', '-Cases') if run.ref and where.is_file() else ():
+                # a version from before these checks were split does everything in one step
+                if name in given and f'${name[1:]}' not in where.read_text('utf-8-sig'):
+                    i = given.index(name)
+                    del given[i:i + 2]
+                    first = next(j.id for j in run.jobs if getattr(j.work, 'script', None) == script and name in j.work.given)
+                    if first != job.id:
+                        return True, f'这个版本没有拆开，都在 {first} 里'
             files = depends(where) if keep and where.is_file() else None
-            key = files and Kept.key('check', script, args, files, t.key)
+            key = files and Kept.key('check', script, given, files, t.key)
             old, _ = run.reuse_ran(job, key)
             if old:
                 return True, old['note']
-            code, text = run.pwsh(job, where, *[a.format(**at) for a in args], env=run.recorder(job) if keep else None)
+            code, text = run.pwsh(job, where, *[a.format(**at) for a in given], env=run.recorder(job) if keep else None)
             key = run.ran(job, key) if code == 0 and keep else None
             if key:
                 Kept.put(key, {'note': last(text)})
+            return code == 0, last(text) if code == 0 else tail(text)
+        work.script, work.given = script, args
+        return work
+
+    def program(*args):
+        def work(job):
+            code, text = run.command(job, [sys.executable, '-B', '-X', 'utf8', *args])
             return code == 0, last(text) if code == 0 else tail(text)
         return work
 
@@ -751,11 +804,15 @@ def build(run, mode):
     add('planner', '编译', '出图程序', planner, ['source'], after=['methods'])
     add('simulator', '编译', '模拟程序', simulator, ['engine'])
     add('verdict', '检查', '产量判定', verdict, ['simulator'])
-    for name, script, args in plan.QUICK:  # short, and some of them read the pages, so they always run
-        add(name, '检查', plan.TITLES.get(name, name), check(script, args), ['plugin'] if name == 'UpdateFile' else ['source'])
-    for name, script, args in plan.LONG if mode == 'full' else []:
-        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], 2 if name == 'Parallel' else 1, after=['methods'])
-    for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if mode == 'full' else []):
+    if not run.ref:
+        add('guard', '检查', plan.TITLES['guard'], program(REPO / 'test/tools/guard.py', '--all'))
+        add('selftest', '检查', plan.TITLES['selftest'], program(HERE / 'selftest.py'))
+    for name, script, args in plan.QUICK:
+        fixed = name in plan.ALWAYS
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args, not fixed), ['plugin'] if name == 'UpdateFile' else ['source'], after=[] if fixed else ['methods'])
+    for name, script, args in plan.LONG if full else []:
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], 2 if name == 'Parallel' or args[-1] in plan.SHOP_PARTS else 1, after=['methods'])
+    for o in plan.QUICK_ORDERS + (plan.LONG_ORDERS if full else []):
         o = run.orders[o['id']] = dict(o)
         title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '') + (f" · {o['note']}" if o['note'] else '')
         add('plan-' + o['id'], '出图', title, sheets(o), ['planner'], order=o['id'])
@@ -763,14 +820,14 @@ def build(run, mode):
         add('sim-' + o['id'], '模拟', title, simulate(o), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
         if o.get('both'):
             add('sim-' + o['id'] + '-up', '模拟', title + '，倒着建', simulate(o, True), ['plan-' + o['id'], 'simulator'], order=o['id'], after=['place-' + o['id']])
-    for o in plan.REFUSED if mode == 'full' and not run.ref else []:
+    for o in plan.REFUSED if full and not run.ref else []:
         add('refuse-' + o['id'], '出图', o['title'], refuse(o), ['planner'])
-    for o in plan.SHOPS if not run.ref else []:
+    for o in [x for x in plan.SHOPS if full or x.get('quick')] if not run.ref else []:
         o = dict(o)
         add('plan-' + o['id'], '出图', o['title'], sheets(o), ['planner'])
         add('place-' + o['id'], '落点', o['title'], stand(o), ['plan-' + o['id'], 'simulator'])
         add('sim-' + o['id'], '模拟', o['title'], fill(o), ['place-' + o['id']])
-    if mode == 'full':
+    if full:
         for name, title, item, rates, env in plan.SWEEPS:
             sizes = {}
             for rate in rates:
@@ -808,6 +865,9 @@ def lap():
     return time.perf_counter() - began
 
 
+loaded = digest(HERE / n for n in PARTS)  # what this program was started from; the page may stay open for days
+
+
 def last(text):
     lines = [x.strip() for x in text.splitlines() if x.strip()]
     return lines[-1][:160] if lines else ''
@@ -834,8 +894,13 @@ class Site:
             write_report(run)
             drop_old()
             Kept.tidy()
-        threading.Thread(target=work, daemon=True).start()
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
         return run
+
+    def close(self):
+        """Wait until the report and the record of the run are written."""
+        self.thread.join()
 
     def last_state(self):
         if self.run:
@@ -940,7 +1005,7 @@ def serve(site, port):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
                 if self.path == '/run':
-                    run = site.start('full' if body.get('mode') == 'full' else 'quick', str(body.get('ref') or ''), [str(x) for x in body.get('only') or ()], bool(body.get('fresh')), bool(body.get('first')))
+                    run = site.start(body['mode'] if body.get('mode') in gate.NAMES else 'quick', str(body.get('ref') or ''), [str(x) for x in body.get('only') or ()], bool(body.get('fresh')), bool(body.get('first')))
                     return self.send({'run': run.id})
                 if self.path == '/stop':
                     if site.run and not site.run.finished:
@@ -980,7 +1045,13 @@ class Shared:
             sys.exit(json.loads(e.read())['error'])
         self.mode, self.ref = mode, ref
         self.finished
+        if self.ask('/state')['mode'] != mode:
+            self.ask('/stop', {})
+            sys.exit('开着的网页是旧版的测试台，先关掉它再试')
         return self
+
+    def close(self):
+        time.sleep(3)  # the other program writes them
 
     @property
     def finished(self):
@@ -988,7 +1059,7 @@ class Shared:
             s = self.ask('/state')
         except OSError:
             sys.exit('网页已经关掉，这次测试也停了')
-        self.jobs, self.started, self.stop = [SimpleNamespace(**j) for j in s['jobs']], s['started'], s['stopped']
+        self.jobs, self.started, self.stop = [SimpleNamespace(**{'slow': '', **j}) for j in s['jobs']], s['started'], s['stopped']
         return s['finished']
 
 
@@ -1011,7 +1082,7 @@ def say(text=''):
 
 def follow(run):
     """Print each step as it ends. Returns what did not pass."""
-    say(f"\n{paint('完整测试' if run.mode == 'full' else '快速测试', 1)}  {run.ref or '当前文件'}，共 {len(run.jobs)} 步")
+    say(f"\n{paint(gate.NAMES[run.mode], 1)}  {run.ref or '当前文件'}，共 {len(run.jobs)} 步")
     told = set()
     while True:
         end = run.finished
@@ -1021,6 +1092,8 @@ def follow(run):
                 known = j.status == 'ok' and '已知问题' in j.note
                 sign, code = SIGN['known' if known else j.status]
                 note = j.note.splitlines()[0] if j.note and (j.order or j.status != 'ok') else ''
+                if j.slow:
+                    note = paint('慢：' + j.slow, 33) + ('，' + note if note else '')
                 if j.kept:
                     note = '没变，沿用上次的' + ('：' + note if note else '')
                 say(f"{time.time() - run.started:4.0f} 秒  {paint(sign, code)} {j.group}  {wide(j.title, 28)} {paint(f'{j.seconds or 0:4.0f} 秒', 90)}  {note}")
@@ -1034,13 +1107,16 @@ def follow(run):
     kept = sum(j.kept for j in run.jobs)
     if kept:
         head += f'，其中 {kept} 项没变，沿用上次通过的结果'
+    slow = [j for j in run.jobs if j.slow]
+    if slow:
+        say(f"\n{paint(f'{len(slow)} 项变慢或超时', 33)}：" + '、'.join(f'{j.title}（{j.id}）{j.slow}' for j in slow))
     say(f"\n{head}，用时 {run.finished - run.started:.0f} 秒。报告：{(WORK / 'report.html').as_posix()}")
     return [j for j in run.jobs if j.status != 'ok']
 
 
 def main():
     a = argparse.ArgumentParser(description='FactoryCompass 离线测试', formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    a.add_argument('mode', nargs='?', choices=['serve', 'quick', 'full', 'baseline'], default='serve')
+    a.add_argument('mode', nargs='?', choices=['serve', 'quick', 'full', 'release', 'gate', 'baseline'], default='serve')
     a.add_argument('--ref', default='', help='测试某个提交或分支，而不是当前文件')
     a.add_argument('--only', default='', help='只跑这些步骤或订单，用逗号分开')
     a.add_argument('--fresh', action='store_true', help='全部重新跑，不沿用上次通过的结果')
@@ -1053,6 +1129,10 @@ def main():
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     if o.mode == 'baseline':
         return keep_baseline()
+    if o.mode == 'gate':
+        return show_gate()
+    if o.mode == 'release':
+        ready_for_release(o)
     site = Site(Tools(o.game))
     if sys.stdout.isatty():
         os.system('')  # switches the colours of an old Windows console on
@@ -1078,15 +1158,46 @@ def main():
             time.sleep(1)
     say(f'网页：{url}')
     left = follow(site.start(o.mode, o.ref, [x for x in o.only.split(',') if x], o.fresh, o.first))
+    if o.mode == 'release':
+        still_to_do()
     while o.keep:
         time.sleep(3600)
-    time.sleep(.5)
+    site.close()
     sys.exit(1 if left else 0)
+
+
+def ready_for_release(o):
+    """What can be seen at once should not come up after twenty minutes."""
+    if o.ref or o.only:
+        sys.exit('发版测试要测全部当前代码，不能带 --ref 或 --only')
+    own, wrong = gate.versions()
+    left = gate.loose()
+    if left:
+        wrong.append(f'{len(left)} 个代码文件没有提交：' + '、'.join(left[:5]))
+    if wrong:
+        sys.exit(f'还不能测 {own} 的发版：\n' + '\n'.join('· ' + x for x in wrong))
+    say(f'{own}：版本号和更新说明一致')
+
+
+def still_to_do():
+    open_ = gate.in_game()
+    say('\n实机清单全部通过' if not open_ else f'\n实机还有 {len(open_)} 项没通过：\n' + '\n'.join(f'· {what}（{result or "没测"}）' for what, result in open_))
+    say('存档钩子检查要在装了 BepInEx 的电脑上单独跑：test/checks/ShopSaveHookChecks.ps1')
+
+
+def show_gate():
+    left = gate.loose()
+    if left:
+        say(f'有 {len(left)} 个代码文件没有提交，提交以后的测试才算数：' + '、'.join(left[:8]))
+    for mode, name in gate.NAMES.items():
+        r = gate.passed(mode)
+        say(f'{SIGN["ok"][0] if r else SIGN["skip"][0]} {name}  ' + (f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['at']))} 在 {r['commit']} 上通过，{r['steps']} 步，沿用 {r['kept']} 项，{r['seconds']} 秒" if r else '当前代码没有通过的记录'))
+    still_to_do()
 
 
 def keep_baseline():
     """Keep the orders of the newest version as the ones later runs are compared with. Where an order ran twice, the last one counts."""
-    done = [s for s in (load(p, None) for p in sorted((WORK / 'runs').glob('*/summary.json'))) if s and s['mode'] == 'full' and not s['stopped']]
+    done = [s for s in (load(p, None) for p in sorted((WORK / 'runs').glob('*/summary.json'))) if s and s['mode'] in gate.COVERS['full'] and not s['stopped']]
     if not done:
         sys.exit('还没有跑完的完整测试')
     s, old = done[-1], load(HERE / 'baseline.json', {})

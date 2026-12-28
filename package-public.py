@@ -58,6 +58,16 @@ def pwsh(script, *args, capture=False):
                             cwd=ROOT, check=True, stdout=subprocess.PIPE if capture else None)
     return result.stdout or b""
 
+def tested():
+    """Nothing is packed that has not passed the whole test for a release."""
+    import sys
+    sys.path.insert(0, str(ROOT / "test" / "flow"))
+    import gate
+    own, wrong = gate.versions(ROOT)
+    require(not wrong, "; ".join(wrong))
+    run = gate.require("release", ROOT)
+    print("Release test passed on", run["commit"])
+
 def build(game):
     args = ["-GameRoot", game] if game else []
     pwsh("build.ps1", "-Public", *args)
@@ -257,7 +267,9 @@ def main():
     parser.add_argument("--game-root",help="DSPGAME.exe directory")
     parser.add_argument("--check-only",action="store_true",help="Recheck the existing release without recompiling")
     args=parser.parse_args()
-    if not args.check_only: build(args.game_root)
+    if not args.check_only:
+        tested()
+        build(args.game_root)
     packages,loader=payloads()
     if not args.check_only:
         # Keep the old release intact until all three new archives pass validation.

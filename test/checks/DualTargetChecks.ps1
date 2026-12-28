@@ -2,7 +2,9 @@
 # Run in its own pwsh process so the fixture assembly cannot shadow another test host.
 param(
     [Parameter(Mandatory)][string]$GameRoot,
-    [Parameter(Mandatory)][string]$Fixture
+    [Parameter(Mandatory)][string]$Fixture,
+    # One of the parts named in DualTargetTests.cs. All of them, one after the other, without it.
+    [string]$Part=''
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'ResolveSources.ps1')
@@ -21,7 +23,7 @@ try {
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /define:FC020,FC030,FC_CRAFT /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ /warn:4 /warnaserror+ @refs "/out:$file" @units @tests
     if($LASTEXITCODE){throw 'Dual-target fixture compilation failed'}
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
-    [ChainTests]::DualTargets((Resolve-Path -LiteralPath $Fixture).Path)
+    [ChainTests]::DualTargets((Resolve-Path -LiteralPath $Fixture).Path,$Part)
 } finally {
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
 }

@@ -10,6 +10,7 @@ QUICK = [
     ('ShopWorkbench', 'ShopWorkbenchChecks', []),
     ('ProductionWorkspace', 'ProductionWorkspaceChecks', []),
     ('Catalog', 'CatalogChecks', []),
+    ('verify-core', 'verify', G + ['-Only', 'none']),
     ('verify-mall', 'verify', G + ['-Only', 'MallTests.Run']),
     ('verify-bus', 'verify', G + ['-Only', 'BusTests.Run']),
     ('verify-courier', 'verify', G + ['-Only', 'ChainTests.CourierTests']),
@@ -23,18 +24,29 @@ QUICK = [
     ('UpdateFile', 'UpdateFileChecks', []),
     ('BlueprintUpgrade', 'BlueprintUpgradeChecks', F),
     ('PowerPlant', 'PowerPlantChecks', F),
-    ('DualTarget', 'DualTargetChecks', F),
+    ('DualTarget-belts', 'DualTargetChecks', F + ['-Part', 'belts']),
+    ('DualTarget-sorters', 'DualTargetChecks', F + ['-Part', 'sorters']),
     ('SpecialSupply', 'SpecialSupplyChecks', F),
     ('Geometry', 'GeometryChecks', F),
     ('SheetFlow', 'SheetFlowChecks', F),
     ('CoatedRows', 'CoatedRowsChecks', F),
     ('StarterSet', 'StarterSetChecks', F + ['-Levels', '0,1,2']),
-    ('OddTech', 'StarterSetChecks', F + ['-Odd']),
+    ('OddTech', 'StarterSetChecks', F + ['-Odd', '-Cases', '0,3,4']),
+    ('OddTech-yellow-30', 'StarterSetChecks', F + ['-Odd', '-Cases', '1']),
+    ('OddTech-yellow-60', 'StarterSetChecks', F + ['-Odd', '-Cases', '2']),
     ('Optimization-search', 'OptimizationChecks', F + ['-Only', 'ChainTests.SearchOptionChecks']),
     ('Optimization-facility', 'OptimizationChecks', F + ['-Only', 'ChainTests.FacilityChecks']),
 ]
 
+# These read source files as text or test the finished plugin, and what they read is not listed anywhere. verify.ps1 starts two programs of
+# the old .NET first, which the recorder cannot look into. So all of these run every time.
+ALWAYS = {'verify-core', 'Ui', 'ShopWorkbench', 'ProductionWorkspace', 'Catalog', 'UpdateFile'}
+
+# Shops of up to 23 buildings, planned about forty times. After a change to the shops or to the way sheets are laid out, run the full test.
+SHOP_PARTS = ['choice-5-metal', 'choice-5-parts', 'choice-23-iron', 'choice-23-strange', 'raw-small', 'raw-23-belt', 'raw-23-tower', 'many-feeds']
+
 LONG = [
+    *[('DualTarget-' + p, 'DualTargetChecks', F + ['-Part', p]) for p in SHOP_PARTS],
     ('verify-upgrade', 'verify', G + ['-Only', 'ChainTests.UpgradeTests']),
     ('verify-chain', 'verify', G + ['-Only', 'ChainTests.Run']),
     ('verify-network', 'verify', G + ['-Only', 'ChainTests.NetworkTests']),
@@ -198,9 +210,10 @@ REFUSED = [
     {'id': 'green-z3', 'title': '绿糖 60/分 · 65–76° · 放不下，说明原因', 'item': 6005, 'rate': 60, 'env': {**LATE, **CLOSED, 'FC_ZONE': '3'}, 'says': '南北纬 65–76° 放不下'},
 ]
 
+# `quick`: also in the quick run. The others take minutes to plan.
 # Shops that run in the game until one stack of every building is on its shelf. Not slower than the forecast shown to the player.
 SHOPS = [
-    {'id': 'shop-ore', 'title': '超市 16 种建筑 · 只送矿石，两种走配送箱', 'item': 2001, 'rate': 1, 'minutes': 150, 'env': {
+    {'id': 'shop-ore', 'quick': True, 'title': '超市 16 种建筑 · 只送矿石，两种走配送箱', 'item': 2001, 'rate': 1, 'minutes': 150, 'env': {
         **LATE, 'FC_DOCK': '0', 'FC_SHOP': '2001+2011+2012+2101+2201+2202+2203+2204+2205+2301+2302+2303+2308+2309+2313+2901',
         'FC_SHOP_FROM': '1', 'FC_IN': '1002:2+1003:2'}},
     # what a player picked on 2026-12-26: nearly everything of the late game, brought in by interstellar towers
@@ -208,7 +221,7 @@ SHOPS = [
         **LATE, 'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902', 'FC_DOCK': '2', 'FC_SHOP_FROM': '2',
         'FC_SHOP': '2003+2014+2102+2103+2104+2105+2106+2201+2202+2205+2211+2212+2301+2302+2305+2306+2307+2308+2309+2310+2311+2312+2313'}},
     # The stages of a game, from the first hour to every building, each with the sorters a player may insist on.
-    {'id': 'shop-9', 'title': '超市 9 种建筑 · 开局', 'item': 2001, 'rate': 1, 'minutes': 40, 'env': {
+    {'id': 'shop-9', 'quick': True, 'title': '超市 9 种建筑 · 开局', 'item': 2001, 'rate': 1, 'minutes': 40, 'env': {
         'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902+2012+2020+2030+2106+2202+2204+2205+2306+2307+2308+2309+2313+2002+2003+2013+2102+2103+2107+2206+2208+2213+2304+2311+2314+2014+2040+2104+2105+2209+2210+2212+2310+2305+2312+2315+2211',
         'FC_DOCK': '0', 'FC_SHOP_FROM': '0', 'FC_SHOP': '2001+2011+2101+2201+2203+2301+2302+2303+2901'}},
     # Dear goods with seven rows of refineries. In one drawing the hydrogen of five rows had nowhere to go: 76 minutes instead of 13.
@@ -234,12 +247,24 @@ SWEEPS = [
 # a laptop that was saving power, which is twice as slow as when it is not.
 SPEED = {'yellow-120': 5, 'white-60': 10, 'purple-1000-z1': 18, 'white-1000': 25, 'purple-1000-closed': 22}
 
+# A step of a quick run that takes more seconds of processor time than this is marked yellow. Whoever adds a slow one has to split it, move it
+# to the full run or put it here with a reason, by its name or by how the name begins.
+QUICK_MOST = 30
+QUICK_KNOWN = {
+    'place-': 60, 'sim-': 60,  # reading the game's data takes about 25 of them, however small the sheet is
+}
+
 # how the page calls them
 TITLES = {
     'speed': '出图耗时', 'source': '取代码', 'engine': '模拟引擎', 'plugin': '整个插件', 'planner': '出图程序', 'simulator': '模拟程序',
-    'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
+    'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-core': '产量计算和方案编码', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
     'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'OddTech': '跳着点科技，非默认偏好', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
-    'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget': '双产物',
+    'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget-belts': '双产物，传送带', 'DualTarget-sorters': '双产物，分拣器',
+    'DualTarget-choice-5-metal': '超市 5 种，铁铜自选来源', 'DualTarget-choice-5-parts': '超市 5 种，零件自选来源', 'DualTarget-choice-23-iron': '超市 23 种，铁自选来源',
+    'DualTarget-choice-23-strange': '超市 23 种，奇异物质自选来源', 'DualTarget-raw-small': '小超市只进原料', 'DualTarget-raw-23-belt': '超市 23 种只进原料，传送带',
+    'DualTarget-raw-23-tower': '超市 23 种只进原料，物流塔', 'DualTarget-many-feeds': '超市原料比塔位多一种', 'guard': '不该提交的文件', 'selftest': '测试台自己',
+    'OddTech-yellow-30': '跳着点科技，黄糖 30', 'OddTech-yellow-60': '跳着点科技，黄糖 60',
+   
     'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
     'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'Optimization-pool': '缓存规则', 'Optimization-cold': '缓存与重新搜索一致', 'EarlySupply': '前期供料', 'EarlySupply-sheets': '前期大图', 'EarlySupply-levels': '手选等级', 'ModuleSupply': '物流塔供料',
     'StarterShop': '前期超市', 'Parallel': '并行出图', 'PlanShelf': '已出的图', 'Inlet': '指定入口', 'Inlet-tower': '指定物流塔的大图', 'Inlet-mixed': '混接的大图', 'Inlet-tower-z1': '指定物流塔的高纬大图', 'Inlet-mixed-z1': '混接的高纬大图', **{f'ShopCombination-{i}': f'超市组合 {i + 1}/7' for i in range(7)}, 'SharedFeed': '共用进料', 'Topology': '连线',

@@ -6,6 +6,7 @@ const many = v => v >= 1e4 ? num(v / 1e4, 1) + ' 万' : num(v);
 const dur = s => (s = Math.round(s)) < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + s % 60 + ' 秒' : '');
 const put = (el, html) => { if (el.dataset.now !== html) { el.innerHTML = html; el.dataset.now = html } };
 
+const MODE = {quick: '快速测试', full: '完整测试', release: '发版测试'};
 const WORD = {wait: '排队', run: '进行中', ok: '通过', bad: '没过', known: '已知问题', skip: '跳过', stopped: '已停止'};
 const STAGES = ['准备', '编译', '检查', '出图', '落点', '模拟'];
 const RING = 351.9;  // length of the circle
@@ -25,12 +26,12 @@ function statusOf(o) {
 function drawHead() {
   const s = state, n = {};
   for (const j of s.jobs) n[j.status] = (n[j.status] || 0) + 1;
-  const bad = n.bad || 0, known = s.orders.filter(o => statusOf(o) === 'known').length, left = (n.wait || 0) + (n.run || 0), kept = s.jobs.filter(j => j.kept).length;
+  const bad = n.bad || 0, known = s.orders.filter(o => statusOf(o) === 'known').length, left = (n.wait || 0) + (n.run || 0), kept = s.jobs.filter(j => j.kept).length, slow = s.jobs.filter(j => j.slow).length;
   const end = !s.finished ? '' : s.stopped ? 'stopped' : bad ? 'bad' : 'ok';
   const share = s.stopped ? ((n.ok || 0) + bad) / s.jobs.length : s.progress;
 
   $('version').textContent = (s.version || '').split('，')[0]; $('version').hidden = !s.version;
-  $('mode').textContent = s.mode === 'full' ? '完整测试' : '快速测试'; $('mode').hidden = false;
+  $('mode').textContent = MODE[s.mode]; $('mode').hidden = false;
   $('hero').dataset.end = end;
   $('arc').style.strokeDashoffset = RING * (1 - Math.max(.01, share));
   $('share').textContent = end === 'ok' ? '✓' : end === 'bad' ? '✕' : Math.floor(share * 100) + '%';
@@ -39,7 +40,7 @@ function drawHead() {
   const rest = !s.finished && s.progress > .08 ? s.seconds * (1 - s.progress) / s.progress : 0;
   put($('facts'), [
     `通过 <b>${(n.ok || 0) - known}</b>`, bad && `没过 <b>${bad}</b>`, left && `剩余 <b>${left}</b>`, n.skip && `跳过 <b>${n.skip}</b>`,
-    kept && `沿用 <b>${kept}</b>`, `用时 <b>${dur(s.seconds)}</b>`, rest && `大约还要 <b>${rest > 90 ? Math.round(rest / 60) + ' 分钟' : Math.ceil(rest / 10) * 10 + ' 秒'}</b>`, `${when(s.started)} 开始`,
+    kept && `沿用 <b>${kept}</b>`, slow && `变慢 <b class="known">${slow}</b>`, `用时 <b>${dur(s.seconds)}</b>`, rest && `大约还要 <b>${rest > 90 ? Math.round(rest / 60) + ' 分钟' : Math.ceil(rest / 10) * 10 + ' 秒'}</b>`, `${when(s.started)} 开始`,
   ].filter(Boolean).map(x => `<span>${x}</span>`).join(''));
 
   put($('stages'), STAGES.map(g => {
@@ -69,8 +70,8 @@ function drawChecks() {
   $('checkPart').hidden = !list.length;
   $('checkNote').textContent = done < list.length ? `${done} / ${list.length}` : bad.length ? `${bad.length} 项没过` : `${list.length} 项都通过，点开看日志`;
   // the order stays the same while they run, so that nothing jumps about; what failed comes first
-  put($('checks'), [...bad, ...list.filter(j => j.status !== 'bad')].map(j => `<button class="check ${j.status}" data-job="${esc(j.id)}" title="${esc(j.id)}">
-    <span class="dot ${j.status}"></span><span class="n">${esc(j.title)}</span><span class="s">${j.kept ? '没变' : ended(j) ? num(j.seconds) + ' 秒' : ''}</span></button>`).join(''));
+  put($('checks'), [...bad, ...list.filter(j => j.status !== 'bad')].map(j => `<button class="check ${j.status}" data-job="${esc(j.id)}" title="${esc(j.slow || j.id)}">
+    <span class="dot ${j.status}"></span><span class="n">${esc(j.title)}</span><span class="s${j.slow ? ' known' : ''}">${j.kept ? '没变' : ended(j) ? num(j.seconds) + ' 秒' : ''}</span></button>`).join(''));
   put($('troubles'), state.jobs.filter(j => j.status === 'bad').map(j => `<div class="trouble"><div class="t"><span class="bad">✕</span>${esc(j.group)} · ${esc(j.title)}<span class="grow"></span>
     <button class="small" data-job="${esc(j.id)}">看日志</button></div><pre>${esc(j.note)}</pre></div>`).join(''));
 }
@@ -81,7 +82,7 @@ async function drawRuns() {
   put($('runs'), '<tr><th>时间</th><th>版本</th><th>内容</th><th>结果</th><th>用时</th><th></th></tr>' + list.map(r => {
     const st = r.stopped ? 'stopped' : r.bad ? 'bad' : r.known ? 'known' : 'ok';
     const word = st === 'bad' ? `${r.bad} 项没过` : st === 'known' ? `没有新问题，已知 ${r.known} 个` : WORD[st];
-    return `<tr><td>${when(r.started)}</td><td>${esc(r.version)}</td><td class="quiet">${r.mode === 'full' ? '完整' : '快速'}，${r.jobs} 项</td>
+    return `<tr><td>${when(r.started)}</td><td>${esc(r.version)}</td><td class="quiet">${MODE[r.mode].slice(0, 2)}，${r.jobs} 项</td>
       <td class="${st === 'known' ? 'ok' : st}">${word}</td><td class="quiet">${dur(r.seconds)}</td><td>${r.report ? `<a href="/report?run=${esc(r.run)}" target="_blank">看报告</a>` : ''}</td></tr>`;
   }).join(''));
 }

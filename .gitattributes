@@ -3,3 +3,5 @@
 /public/notices/*.txt text eol=lf
 # cmd.exe needs Windows line ends whatever the local git settings are.
 *.cmd text eol=crlf
+# sh reads the hook, and does not take Windows line ends.
+/.githooks/* text eol=lf

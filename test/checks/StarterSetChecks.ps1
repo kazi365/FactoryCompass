@@ -7,7 +7,9 @@ param(
     # The exported technology table, beside the game's files unless given.
     [string]$Techs='',
     # Instead: saves that skipped technologies, planned with other preferences.
-    [switch]$Odd
+    [switch]$Odd,
+    # Which of those saves, counted from 0. All of them without it.
+    [string]$Cases=''
 )
 $ErrorActionPreference='Stop'
 if(!$Techs){$Techs='GameData','GameData-v3'|ForEach-Object {Join-Path $GameRoot "$_\Techs.json"}|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1}
@@ -33,7 +35,7 @@ try {
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /define:FC020,FC030 /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ /warn:4 /warnaserror+ @refs "/out:$file" @units @tests
     if($LASTEXITCODE){throw 'Starter set fixture compilation failed'}
     $null=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
-    if($Odd){[ChainTests]::OddTechChecks((Resolve-Path -LiteralPath $Fixture).Path,$table);return}
+    if($Odd){[ChainTests]::OddTechChecks((Resolve-Path -LiteralPath $Fixture).Path,$table,[int[]]@($Cases -split ',' -ne ''));return}
     [ChainTests]::StarterSetChecks((Resolve-Path -LiteralPath $Fixture).Path,[int[]]($Levels -split ','),$table)
 } finally {
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
