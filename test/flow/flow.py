@@ -45,6 +45,17 @@ def fast_cores():
 
 
 CORES = fast_cores()
+
+
+def begin(args, **how):
+    """Start a program that may use every core. Windows takes one without a window for background work and keeps it on the economical cores: half
+    of the steps then waited for eight busy ones while the six fast ones had little to do. The low priority still lets everything else go first."""
+    p = subprocess.Popen([str(a) for a in args], creationflags=QUIET, **how)
+    state = struct.pack('<3I', 1, 1, 0)  # version, the limit on speed, off
+    ctypes.windll.kernel32.SetProcessInformation(ctypes.c_void_p(int(p._handle)), 4, state, len(state))  # 4: power throttling
+    return p
+
+
 PARTS = ('flow.py', 'plan_list.py', 'gate.py')
 
 
@@ -234,8 +245,8 @@ class Simulator:
     def __init__(self, run, args):
         self.run, self.dead = run, False
         with open(run.dir / 'log' / 'simulators.txt', 'ab') as f:
-            self.p = subprocess.Popen([str(a) for a in args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=f, cwd=run.dir,
-                                      env={**os.environ, 'DOTNET_gcConcurrent': '0', 'NO_COLOR': '1'}, creationflags=QUIET)
+            self.p = begin(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=f, cwd=run.dir,
+                           env={**os.environ, 'DOTNET_gcConcurrent': '0', 'NO_COLOR': '1'})
         with run.lock:
             run.procs.add(self.p)
         self.ready = self.answer(120) == 'READY'
@@ -329,8 +340,8 @@ class Run:
         """Run one program, keep its output in the log of the job. Returns (exit code, text)."""
         log = self.dir / 'log' / ((log or job.id) + '.txt')
         with open(log, 'ab') as f:
-            p = subprocess.Popen([str(a) for a in args], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                 cwd=self.dir, env={**os.environ, 'DOTNET_gcConcurrent': '0', 'NO_COLOR': '1', **(env or {})}, creationflags=QUIET)
+            p = begin(args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                      cwd=self.dir, env={**os.environ, 'DOTNET_gcConcurrent': '0', 'NO_COLOR': '1', **(env or {})})
             with self.lock:
                 self.procs.add(p)
             try:
