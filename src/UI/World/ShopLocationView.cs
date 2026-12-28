@@ -58,6 +58,9 @@ namespace FactoryCompass {
                 indexing=null;indexNext=indexDue=Time.unscaledTime+60;SiteError(ex);
             }
         }
+        string ShopRowsSignature(){
+            return shopRow+"|"+indexSummary+"|"+string.Join(",",shopList.Select(e=>e.Key.ToString()).ToArray());
+        }
         void OrderShops(){
             if(!ShopsKnown||shopVersion==indexVersion)return;
             bool first=shopVersion<0;shopVersion=indexVersion;
@@ -68,7 +71,10 @@ namespace FactoryCompass {
             if(first){
                 // Asked for certain goods, or only one to choose from.
                 bool direct=shopList.Length==1||shopList.Length>0&&shopList[0].Stocked.Any(s=>locatorShelves.Contains(s.Item));
-                ChooseShop(direct?0:-1);return;
+                ChooseShop(direct?0:-1);
+                // The initial list is already on screen at the next index pass.
+                shopLook=ShopRowsSignature();
+                return;
             }
             if(selectedShop!=null){
                 var old=selectedShop;
@@ -77,7 +83,7 @@ namespace FactoryCompass {
                 else{selectedShop=shopList[found];shopRow=found;}
             }
             shopRow=Math.Max(0,Math.Min(shopRow,shopList.Length-1));
-            string look=shopRow+"|"+indexSummary+"|"+string.Join(",",shopList.Select(e=>e.Key.ToString()).ToArray());
+            string look=ShopRowsSignature();
             if(look==shopLook)return;
             shopLook=look;Dirty();
         }

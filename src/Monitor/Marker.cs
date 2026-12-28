@@ -2,6 +2,14 @@ using System;
 using UnityEngine;
 
 namespace FactoryCompass {
+    // Unity dispatches IMGUI even if the handler would immediately return.
+    // Keep it off the always-active plugin and use explicit rectangles only.
+    public sealed class PinLabel : MonoBehaviour {
+        internal Assistant Owner;
+        void OnGUI(){
+            if(Owner!=null&&Owner.isActiveAndEnabled)Owner.DrawPin();
+        }
+    }
     // A target on this planet. The game's navigation only accepts planets,
     // drops and enemies, so reuse its line and ring visuals. They belong to a
     // shared pool and are never saved.
@@ -20,6 +28,7 @@ namespace FactoryCompass {
         LineGizmo pinGuide,pinBeam;
         CircleGizmo pinRing;
         GUIStyle pinStyle;
+        PinLabel pinUI;
         readonly Rect[] pinBars=new Rect[9];
         // Where the text at the target was drawn last. Labels keep off it.
         Rect pinLabel;
@@ -50,6 +59,11 @@ namespace FactoryCompass {
         void MarkerTick(){
             if(pinPlanet==null)return;
             if(!PinValid()){pinPlanet=null;CloseMarker();return;}
+            if(pinUI==null&&!visible){
+                pinUI=gameObject.AddComponent<PinLabel>();
+                pinUI.useGUILayout=false;pinUI.Owner=this;
+            }
+            if(pinUI!=null&&pinUI.enabled==visible)pinUI.enabled=!visible;
             bool near=Vector3.Distance(GameMain.mainPlayer.position,pin)<(pinNear?ArriveRange+5:ArriveRange);
             // Leave time to pick the machine out of its neighbours.
             if(near&&!pinNear&&!pinStays)pinEnd=Mathf.Min(pinEnd,Time.unscaledTime+20);
@@ -88,7 +102,7 @@ namespace FactoryCompass {
             if(!Mine(pinGuide))pinGuide=PinLine(from,to,.8f,.8f,true);
             pinGuide.startPoint=from;pinGuide.endPoint=to;
         }
-        void OnGUI(){
+        internal void DrawPin(){
             if(pinPlanet==null||visible||!ready||Event.current.type!=EventType.Repaint||VFInput.inFullscreenGUI||!PinValid()||WindowOpen())return;
             var cam=GameCamera.main;if(cam==null)return;
             float scale=Mathf.Max(.8f,Screen.height/1080f);
@@ -248,6 +262,8 @@ namespace FactoryCompass {
             GUI.matrix=matrix;
         }
         void CloseMarker(){
+            // Losing the 3D gizmo alone should leave the screen label usable.
+            if(pinPlanet==null&&pinUI!=null)pinUI.enabled=false;
             if(Mine(pinGuide))pinGuide.Close();
             if(Mine(pinBeam))pinBeam.Close();
             if(Mine(pinRing))pinRing.Close();

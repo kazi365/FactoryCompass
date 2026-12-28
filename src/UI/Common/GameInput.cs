@@ -38,16 +38,18 @@ namespace FactoryCompass {
         }
 
         // What the keys of UIGame._OnUpdate and UIBuildMenu open, one bit each.
+        static int WindowFlag(ManualBehaviour window,int bit){
+            return window!=null&&window.active?1<<bit:0;
+        }
         static int GameWindows(){
             var ui=World.Playing&&UIRoot.instance!=null?UIRoot.instance.uiGame:null;
             if(ui==null)return 0;
-            var windows=new ManualBehaviour[]{ui.inventoryWindow,ui.mechaWindow,ui.replicator,ui.statWindow,ui.controlPanelWindow,
-                ui.blueprintBrowser,ui.techTree,ui.dashboard,ui.starmap,ui.dysonEditor,ui.globemap,ui.zScreen,
-                ui.communicatorWindow,ui.doodadWindow};
-            int open=0;
-            for(int i=0;i<windows.Length;i++)if(windows[i]!=null&&windows[i].active)open|=1<<i;
-            if(ui.buildMenu!=null&&ui.buildMenu.currentCategory>0)open|=1<<windows.Length;
-            return open;
+            return WindowFlag(ui.inventoryWindow,0)|WindowFlag(ui.mechaWindow,1)|WindowFlag(ui.replicator,2)|
+                WindowFlag(ui.statWindow,3)|WindowFlag(ui.controlPanelWindow,4)|WindowFlag(ui.blueprintBrowser,5)|
+                WindowFlag(ui.techTree,6)|WindowFlag(ui.dashboard,7)|WindowFlag(ui.starmap,8)|
+                WindowFlag(ui.dysonEditor,9)|WindowFlag(ui.globemap,10)|WindowFlag(ui.zScreen,11)|
+                WindowFlag(ui.communicatorWindow,12)|WindowFlag(ui.doodadWindow,13)|
+                (ui.buildMenu!=null&&ui.buildMenu.currentCategory>0?1<<14:0);
         }
         static bool CanOpenAssistant(){
             if(!World.Playing||!VFInput.inFullscreenGUI)return true;

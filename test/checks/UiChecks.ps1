@@ -120,6 +120,12 @@ foreach ($undo in 'UndoBuild','StepUndo') {
 if (!$minePage.Contains('"撤销上次部署"') -or !$minePage.Contains('UndoBuild();') -or !$minePage.Contains('Here(last.Session)') -or !$minePage.Contains('last.Factory==GameMain.localPlanet.factory')) { $issues.Add('Keep a session- and planet-bound undo for a mine after the 45-second notice closes') }
 if ($minePage.Contains('VeinName(row.Type)+"矿区"')) { $issues.Add('Avoid repeating the ore suffix in a construction card') }
 if ($text.Contains('pool[i].powerPoint') -or $text.Contains('At=node.powerPoint')) { $issues.Add('Compare power grid links at the ground, not at the tops of the pylons') }
+$gameInput = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq GameInput).FullName)
+$marker = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq Marker).FullName)
+$shopPage = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq ShopLocationView).FullName)
+if ($gameInput.Contains('new ManualBehaviour[')) { $issues.Add('Do not allocate a window table on every input frame') }
+if (!$marker.Contains('AddComponent<PinLabel>()') -or !$marker.Contains('useGUILayout=false') -or !$marker.Contains('enabled=!visible')) { $issues.Add('Register marker GUI only for an active pin with the panel closed') }
+if (!$shopPage.Contains('shopLook=ShopRowsSignature();') -or !$shopPage.Contains('string look=ShopRowsSignature();')) { $issues.Add('Remember the shop view on first draw to skip an unchanged refresh') }
 $chrome = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq View).FullName)
 if (([regex]::Matches($chrome,'\.fillCenter=false;')).Count -lt 2 -or !$chrome.Contains('AddComponent<PanelShade>()') -or !$chrome.Contains('shade.raycastTarget=true')) { $issues.Add('Skip the covered area in the backdrop, outline and shadow while blocking clicks outside the panel') }
 if (!$minePage.Contains('ToggleKind(') -or !$minePage.Contains('MineItems()') -or $minePage.Contains('rows.Length,57') -or $minePage.Contains('slot,102,0')) { $issues.Add('Use collapsible ore headings with one line per field') }

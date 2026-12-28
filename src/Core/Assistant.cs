@@ -147,6 +147,7 @@ namespace FactoryCompass {
         }
         void OnDestroy() {
             RemoveSiteHooks();RemoveInputHooks();
+            if(pinUI!=null){pinUI.enabled=false;Destroy(pinUI);}
             CloseMarker();CloseBar();CloseTags();
             StopWatchingBuild();
             FlushPendingUpdate();
