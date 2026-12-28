@@ -257,8 +257,22 @@ namespace FactoryCompass {
             return t.Failure!=null?"这片矿没有算成，原因写在日志里。":t.Why!=""?t.Why:
                 t.Row.Type==EVeinType.Oil?"油井在水里或被挡住，要先铺地基或清理旁边的建筑。":"没有放得下的位置，可以先铺地基，或拆掉旁边的建筑。";
         }
+        // Drones can still be building when the short-lived notice closes.
+        // Use the same tracked parts, never reconstruct them by proximity.
+        bool CanUndoMine(BuiltPlan last){
+            return last!=null&&last==built&&last.Mine&&last.Parts.Count>0&&mine!=null&&!mine.Go&&barLeft==null&&
+                MineOpens()&&Here(last.Session)&&last.Factory==GameMain.localPlanet.factory;
+        }
         void MineView(){
             Section("矿区规划");
+            var last=built;
+            if(CanUndoMine(last)){
+                Right(frame,last.Pages>1?last.Pages+" 片矿区":last.Name,WorkWidth-460,10,270,38,14,Mute);
+                ButtonAt(frame,"撤销上次部署",WorkWidth-174,12,150,34,()=>{
+                    if(!CanUndoMine(last)){Dirty();return;}
+                    CloseMine();Hide();UndoBuild();
+                },5,14);
+            }
             const int list=344,side=312;
             int high=CalcH-66-20,middle=WorkWidth-48-list-side-28;
             if(mine==null){

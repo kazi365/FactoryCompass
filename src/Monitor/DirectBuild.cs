@@ -51,6 +51,7 @@ namespace FactoryCompass {
             internal WeakReference Session;
             internal Vector3 Center;
             internal int Pages,Lacking;
+            internal bool Mine;
             internal float PowerGap;
             internal Job Owner;
             internal readonly List<int> Numbers=new List<int>();
@@ -141,7 +142,7 @@ namespace FactoryCompass {
                 // The place counts for more than the latitudes set before.
                 if(run.Area!=null)run.Area=new double[]{0,90};
             }
-            run.Result=new BuiltPlan{Name=run.Name,Owner=run.Owner,Factory=run.Planet.factory,Session=run.Session,PowerGap=float.MaxValue};
+            run.Result=new BuiltPlan{Name=run.Name,Owner=run.Owner,Mine=order.Fields.Count>0,Factory=run.Planet.factory,Session=run.Session,PowerGap=float.MaxValue};
             CloseBar();Hide();
             var large=run.Plans.OrderByDescending(p=>p.buildings.Length).First();
             if(large.buildings.Length>LayoutLimits.PageParts)
