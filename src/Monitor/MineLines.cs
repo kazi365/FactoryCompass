@@ -530,7 +530,7 @@ namespace FactoryCompass {
                 var pairs=from i in Enumerable.Range(0,lanes.Length)
                           from j in Enumerable.Range(i+1,lanes.Length-i-1)
                           where lanes[i].Made+lanes[j].Made<=capacity+.0001
-                          orderby packed[i]!=packed[j],j-i,end(lanes[j]).x-end(lanes[i]).x
+                          orderby packed[i]!=packed[j],j-i,Math.Max(end(lanes[i]).y,end(lanes[j]).y),end(lanes[j]).x-end(lanes[i]).x
                           select new {A=lanes[i],B=lanes[j],Bridge=j>i+1};
                 bool joined=false;
                 foreach(var pair in pairs){
@@ -546,12 +546,19 @@ namespace FactoryCompass {
             var b=Flat(frame,plan.Knots[arm.Outlet].At);
             float width=Math.Abs(a.x-b.x);
             if(width<.77f)return false;
-            float z=Math.Max(a.y,b.y)+2*Hop;
+            // Parallel junctions may share a row. Only the obstacles in
+            // the interval between these two stems can force a longer run.
+            float low=Math.Min(a.x,b.x),high=Math.Max(a.x,b.x);
+            float z=Math.Max(a.y,b.y)+Hop;
             foreach(var m in plan.Miners)foreach(var box in miner.Boxes){
                 var obstacle=m.Spot.Box(box);
-                z=Math.Max(z,Flat(frame,obstacle.At).y+obstacle.Round+.5f);
+                var pos=Flat(frame,obstacle.At);float span=obstacle.Round+.5f;
+                if(pos.x+span>=low&&pos.x-span<=high)z=Math.Max(z,pos.y+span);
             }
-            foreach(var knot in plan.Knots)z=Math.Max(z,Flat(frame,knot.At).y+Hop);
+            foreach(var knot in plan.Knots){
+                var pos=Flat(frame,knot.At);
+                if(pos.x>=low-Lane&&pos.x<=high+Lane)z=Math.Max(z,pos.y+Hop);
+            }
             // Cross unrelated ground outlets one level above. Both legs
             // climb before the junction and the combined belt descends.
             if(bridge)z+=3*Hop;

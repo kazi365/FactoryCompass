@@ -332,6 +332,18 @@ public static class MineGameTests {
     static void Outlets(){
         var ground=new MineGround(200,200,new Vector3(0,0,-200));
         var search=new MineSearch(ground,Model(2301),1,EVeinType.Iron,Wish(0,2,1));
+        // Two branches can be joined at the same distance. An unrelated
+        // junction must not push the other merges behind an existing bus.
+        var tight=new MineGround(200,200,new Vector3(0,0,-200));
+        tight.Walls.Add(new MineBox{At=new Vector3(0,20,-199.2f),X=Vector3.right,Y=Vector3.up,Z=Vector3.forward,Half=new Vector3(24,.65f,2)});
+        tight.Index();
+        var packed=new MinePlan();
+        for(int lane=0;lane<8;lane++){
+            packed.Lanes.Add(new MineLane{Machines=1,Outlet=lane,Made=210,Rate=210});
+            packed.Knots.Add(new MineKnot{Spot=MineSpot.Of(new Vector3(lane*3-10,0,-200),200.2f,0)});
+        }
+        new MineSearch(tight,Model(2301),1,EVeinType.Iron,Wish(0,3,1)).Combine(packed);
+        Need(packed.Lanes.Count==1&&packed.Lanes[0].Machines==8,$"short merge before a bus left {packed.Lanes.Count} exits");
         var plan=new MinePlan();
         foreach(int load in new[]{300,180,420,540}){
             var at=new Vector3(plan.Knots.Count*3,0,-200);
