@@ -3,6 +3,9 @@
 # name, script, arguments. {out} is a folder of the run, {game} and {fixture} are the game files.
 G = ['-GameRoot', '{game}']
 F = G + ['-Fixture', '{fixture}']
+# Real planets, built by the game's own code: these scripts use the simulator and the data it reads, so they wait until it is compiled.
+M = G + ['-Fixture', '{data}', '-Build', '{build}']
+ON_ENGINE = {'MineGameChecks'}
 
 # short ones, for the quick run
 QUICK = [
@@ -19,6 +22,8 @@ QUICK = [
     ('DiagnosticClosedLoop', 'DiagnosticClosedLoopChecks', G),
     ('LineMeter', 'LineMeterChecks', G),
     ('SiteSteps', 'SiteStepsChecks', G),
+    ('MineGame-work', 'MineGameChecks', M + ['-Part', 'Work', '-Seeds', '12']),
+    ('MineGame-11', 'MineGameChecks', M + ['-Seeds', '11', '-Fields', '10']),
     ('ResourceSurvey', 'ResourceSurveyChecks', G),
     ('ShopRouteLevel', 'ShopRouteLevelChecks', G),
     ('UpdateFile', 'UpdateFileChecks', []),
@@ -51,6 +56,9 @@ SHOP_SPLIT = 23
 THREADS = {'Parallel': 4, 'speed': 1}
 
 LONG = [
+    ('MineGame-13', 'MineGameChecks', M + ['-Seeds', '13', '-Fields', '10']),
+    ('MineGame-wire-1', 'MineGameChecks', M + ['-Part', 'Wire', '-Seeds', '11,12']),
+    ('MineGame-wire-2', 'MineGameChecks', M + ['-Part', 'Wire', '-Seeds', '13,14']),
     *[('DualTarget-' + p, 'DualTargetChecks', F + ['-Part', p]) for p in SHOP_PARTS],
     ('verify-upgrade', 'verify', G + ['-Only', 'ChainTests.UpgradeTests']),
     ('verify-chain', 'verify', G + ['-Only', 'ChainTests.Run']),
@@ -278,6 +286,7 @@ QUICK_KNOWN = {
 TITLES = {
     'speed': '出图耗时', 'source': '取代码', 'engine': '模拟引擎', 'plugin': '整个插件', 'planner': '出图程序', 'simulator': '模拟程序',
     'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-core': '产量计算和方案编码', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
+    'MineGame-work': '矿区：旁边有塔、接电、开采', 'MineGame-11': '矿区：真实星球 1', 'MineGame-13': '矿区：真实星球 2', 'MineGame-wire-1': '矿区：远处接电 1', 'MineGame-wire-2': '矿区：远处接电 2',
     'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'OddTech': '跳着点科技，非默认偏好', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
     'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget-belts': '双产物，传送带', 'DualTarget-sorters': '双产物，分拣器',
     'DualTarget-choice-5-metal': '超市 5 种，铁铜自选来源', 'DualTarget-choice-5-parts': '超市 5 种，零件自选来源', 'DualTarget-choice-23-iron': '超市 23 种，铁自选来源',

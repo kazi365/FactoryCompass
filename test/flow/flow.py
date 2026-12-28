@@ -677,10 +677,12 @@ def build(run, mode):
 
     def check(script, args, keep=False):
         def work(job):
-            at = {'out': str(run.dir / 'out'), 'game': str(t.game), 'fixture': str(t.fixture)}
+            at = {'out': str(run.dir / 'out'), 'game': str(t.game), 'fixture': str(t.fixture), 'data': str(t.data), 'build': str(WORK)}
             where = tree / f'test/checks/{script}.ps1'
             if not where.is_file():
                 where = tree / f'test/{script}.ps1'  # up to 0.4.4 they lay there
+            if run.ref and not where.is_file():
+                return True, '这个版本还没有这项检查'
             given = list(args)
             for name in ('-Part', '-Cases') if run.ref and where.is_file() else ():
                 # a version from before these checks were split does everything in one step
@@ -691,7 +693,7 @@ def build(run, mode):
                     if first != job.id:
                         return True, f'这个版本没有拆开，都在 {first} 里'
             files = depends(where) if keep and where.is_file() else None
-            key = files and Kept.key('check', script, given, files, t.key)
+            key = files and Kept.key('check', script, given, files, t.key, *([simulator_key()] if script in plan.ON_ENGINE else []))
             old, _ = run.reuse_ran(job, key)
             if old:
                 return True, old['note']
@@ -914,13 +916,14 @@ def build(run, mode):
     if not run.ref:
         add('guard', '检查', plan.TITLES['guard'], program(REPO / 'test/tools/guard.py', '--all'))
         add('selftest', '检查', plan.TITLES['selftest'], program(HERE / 'selftest.py'))
+    ground = lambda script: ['source', 'simulator'] if script in plan.ON_ENGINE else ['source']
     for name, script, args in plan.QUICK:
         fixed = name in plan.ALWAYS
-        add(name, '检查', plan.TITLES.get(name, name), check(script, args, not fixed), ['plugin'] if name == 'UpdateFile' else ['source'], after=[] if fixed else ['methods'])
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args, not fixed), ['plugin'] if name == 'UpdateFile' else ground(script), after=[] if fixed else ['methods'])
     for name, script, args in plan.LONG:
         if not wanted(name):
             continue
-        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ['source'], plan.THREADS.get(name, 1), after=['methods'])
+        add(name, '检查', plan.TITLES.get(name, name), check(script, args, True), ground(script), plan.THREADS.get(name, 1), after=['methods'])
     for o in plan.QUICK_ORDERS + [x for x in plan.LONG_ORDERS if wanted(x['id'])]:
         o = run.orders[o['id']] = dict(o)
         title = o['title'] = f"{plan.ITEMS.get(o['item'], o['item'])} {o['rate']}/分" + (f" · {plan.ZONES[o['zone']]}" if o['zone'] else '') + (f" · {o['note']}" if o['note'] else '')
