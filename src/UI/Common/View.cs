@@ -5,6 +5,32 @@ using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
 namespace FactoryCompass {
+    // Block input across the whole canvas, but shade only the visible margins.
+    public sealed class PanelShade : MaskableGraphic {
+        internal RectTransform Window;
+        void Strip(VertexHelper mesh,float left,float bottom,float right,float top) {
+            if(left>=right||bottom>=top)return;
+            int i=mesh.currentVertCount;
+            mesh.AddVert(new Vector2(left,bottom),color,Vector2.zero);
+            mesh.AddVert(new Vector2(left,top),color,Vector2.zero);
+            mesh.AddVert(new Vector2(right,top),color,Vector2.zero);
+            mesh.AddVert(new Vector2(right,bottom),color,Vector2.zero);
+            mesh.AddTriangle(i,i+1,i+2);mesh.AddTriangle(i+2,i+3,i);
+        }
+        protected override void OnPopulateMesh(VertexHelper mesh) {
+            mesh.Clear();
+            if(Window==null)return;
+            var r=rectTransform.rect;
+            // Leave the rounded corners backed even at fractional canvas scales.
+            float x=Mathf.Clamp(Window.rect.width*.5f-13,0,r.width*.5f);
+            float y=Mathf.Clamp(Window.rect.height*.5f-13,0,r.height*.5f);
+            float left=r.center.x-x,right=r.center.x+x,top=r.center.y+y,bottom=r.center.y-y;
+            Strip(mesh,r.xMin,r.yMin,r.xMax,bottom);
+            Strip(mesh,r.xMin,top,r.xMax,r.yMax);
+            Strip(mesh,r.xMin,bottom,left,top);
+            Strip(mesh,right,bottom,r.xMax,top);
+        }
+    }
     public sealed partial class Assistant {
         // The column of a page with little on it, see Slim.
         const int W=904,H=588,ToastW=720;
@@ -19,6 +45,7 @@ namespace FactoryCompass {
         // middle of it for pages with little on them.
         RectTransform root,window,frame,body,fields,toast;
         Canvas canvas;
+        PanelShade shade;
         Font font;
         bool createdFont;
         int resX,resY;
@@ -254,8 +281,10 @@ namespace FactoryCompass {
             root.gameObject.AddComponent<GraphicRaycaster>();
             var mask=Box(root,"Backdrop",0,0,0,0);
             mask.anchorMin=Vector2.zero; mask.anchorMax=Vector2.one; mask.offsetMin=mask.offsetMax=Vector2.zero;
-            Fill(mask,C(0x020a19,.65f),true);
+            shade=mask.gameObject.AddComponent<PanelShade>();
+            shade.color=C(0x020a19,.65f);shade.raycastTarget=true;
             window=Box(root,"Industrial Assistant",0,0,W,H);
+            shade.Window=window;
             window.anchorMin=window.anchorMax=window.pivot=new Vector2(.5f,.5f);
             fields=Box(window,"Fields",0,NavH,W,H);
             worldFilter=SearchBox(24,72,412,36,"搜物品或星球",delegate(string text){Top("worlds");Dirty();});
@@ -321,13 +350,16 @@ namespace FactoryCompass {
             dirty=false;flip=null;
             if(frame!=null) { frame.gameObject.SetActive(false);Destroy(frame.gameObject); }
             int w=WorkWidth,h=CalcH;
-            window.sizeDelta=new Vector2(w,h+NavH);
+            if(window.sizeDelta.x!=w||window.sizeDelta.y!=h+NavH) {
+                window.sizeDelta=new Vector2(w,h+NavH);
+                shade.SetVerticesDirty();
+            }
             Resize();
             NoteArea();
             frame=body=Box(window,"Panel",0,NavH,w,h);
-            Round(body,-8,4-NavH,w+16,h+NavH+12,C(0x010712,.5f),16);
-            Round(body,-1,-1-NavH,w+2,h+NavH+2,C(0x35597a,.9f),13);
-            Round(body,0,-NavH,w,h+NavH,Side,12,true);
+            Round(body,-8,4-NavH,w+16,h+NavH+12,C(0x010712,.5f),16).GetComponent<Image>().fillCenter=false;
+            Round(body,-1,-1-NavH,w+2,h+NavH+2,C(0x35597a,.9f),13).GetComponent<Image>().fillCenter=false;
+            Round(body,0,-NavH,w,h+NavH,C(0x0f1c2c),12,true);
             NavBar(w);
             float column=Slim?(w-W)/2:0;
             if(Slim)body=Box(frame,"Column",column,0,W,h);

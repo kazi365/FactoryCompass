@@ -120,6 +120,8 @@ foreach ($undo in 'UndoBuild','StepUndo') {
 if (!$minePage.Contains('"撤销上次部署"') -or !$minePage.Contains('UndoBuild();') -or !$minePage.Contains('Here(last.Session)') -or !$minePage.Contains('last.Factory==GameMain.localPlanet.factory')) { $issues.Add('Keep a session- and planet-bound undo for a mine after the 45-second notice closes') }
 if ($minePage.Contains('VeinName(row.Type)+"矿区"')) { $issues.Add('Avoid repeating the ore suffix in a construction card') }
 if ($text.Contains('pool[i].powerPoint') -or $text.Contains('At=node.powerPoint')) { $issues.Add('Compare power grid links at the ground, not at the tops of the pylons') }
+$chrome = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq View).FullName)
+if (([regex]::Matches($chrome,'\.fillCenter=false;')).Count -lt 2 -or !$chrome.Contains('AddComponent<PanelShade>()') -or !$chrome.Contains('shade.raycastTarget=true')) { $issues.Add('Skip the covered area in the backdrop, outline and shadow while blocking clicks outside the panel') }
 if (!$minePage.Contains('ToggleKind(') -or !$minePage.Contains('MineItems()') -or $minePage.Contains('rows.Length,57') -or $minePage.Contains('slot,102,0')) { $issues.Add('Use collapsible ore headings with one line per field') }
 if (!$text.Contains('bool wrong=!Goal(out value);')) { $issues.Add('Empty production must use the same warning as incomplete expressions') }
 if (!$text.Contains('FailedFields(')) { $issues.Add('Identify the unbuilt fields after a batch is cancelled') }
