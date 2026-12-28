@@ -113,6 +113,10 @@ foreach ($entry in 'else if(page==Page.Mine)MineView();','MineTick(deadline);','
 $minePage = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq MineView).FullName)
 if ($minePage.Contains('TurnMine(') -or $minePage.Contains('"建在这里"') -or !$minePage.Contains('"一键部署"')) { $issues.Add('A single field should deploy the best layout directly') }
 if (!$minePage.Contains('GroupBy(r=>r.Type)')) { $issues.Add('Group the field list by ore') }
+$build = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq DirectBuild).FullName)
+foreach ($undo in 'UndoBuild','StepUndo') {
+    if ($build -notmatch ("void " + $undo + "\(\)\{[^}]*!OnGround\(LocalId\)")) { $issues.Add("Check that the planet is loaded before dismantling in $undo") }
+}
 if (!$minePage.Contains('"撤销上次部署"') -or !$minePage.Contains('UndoBuild();') -or !$minePage.Contains('Here(last.Session)') -or !$minePage.Contains('last.Factory==GameMain.localPlanet.factory')) { $issues.Add('Keep a session- and planet-bound undo for a mine after the 45-second notice closes') }
 if ($minePage.Contains('VeinName(row.Type)+"矿区"')) { $issues.Add('Avoid repeating the ore suffix in a construction card') }
 if ($text.Contains('pool[i].powerPoint') -or $text.Contains('At=node.powerPoint')) { $issues.Add('Compare power grid links at the ground, not at the tops of the pylons') }

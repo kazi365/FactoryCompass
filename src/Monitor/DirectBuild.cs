@@ -596,7 +596,7 @@ namespace FactoryCompass {
         void UndoBuild(){
             var r=built;built=null;
             if(r==null)return;
-            if(!World.Playing||!Here(r.Session)||GameMain.localPlanet==null||GameMain.localPlanet.factory!=r.Factory){
+            if(!OnGround(LocalId)||!Here(r.Session)||GameMain.localPlanet.factory!=r.Factory){
                 WarnBar("撤销不了","星球或存档已变化");return;
             }
             undoing=r;undone=0;pinPlanet=null;CloseMarker();
@@ -611,7 +611,9 @@ namespace FactoryCompass {
         // Taking down a whole factory in one frame would freeze the game.
         void StepUndo(){
             var r=undoing;
-            if(!World.Playing||!Here(r.Session)||GameMain.localPlanet==null||GameMain.localPlanet.factory!=r.Factory){undoing=null;CloseBar();return;}
+            // PlayerAction_Build.SetFactoryReferences can lose the factory
+            // between frames, even before the old planet reference changes.
+            if(!OnGround(LocalId)||!Here(r.Session)||GameMain.localPlanet.factory!=r.Factory){undoing=null;CloseBar();return;}
             var build=GameMain.mainPlayer.controller.actionBuild;
             float started=Time.realtimeSinceStartup;
             while(r.Parts.Count>0&&Time.realtimeSinceStartup-started<.012f){
