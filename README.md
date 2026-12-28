@@ -5,7 +5,7 @@
 
 ## 下载和安装
 
-[国内下载页](https://42.193.243.223/factorycompass/) · [GitHub Release 及校验值](https://github.com/kazi365/FactoryCompass/releases/tag/v0.5.0) · [实机记录](docs/InGame.md) · [提交问题](https://github.com/kazi365/FactoryCompass/issues)
+[国内下载页](https://42.193.243.223/factorycompass/) · [0.5.0 安装包校验值](https://42.193.243.223/factorycompass/SHA256SUMS_0.5.0.txt) · [实机记录](docs/InGame.md) · [提交问题](https://github.com/kazi365/FactoryCompass/issues)
 
 适用 Windows x64、BepInEx 5、原版配方。游戏实测版本为 0.10.35.29659。**只选一个包，先退出游戏再安装。**
 
