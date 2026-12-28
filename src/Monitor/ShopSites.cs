@@ -170,6 +170,10 @@ namespace FactoryCompass {
         internal static long Deadline(){
             return System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency/500;
         }
+        // A fifth of a millisecond for work nobody is waiting for.
+        internal static long Quiet(long limit){
+            return Math.Min(limit,System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency/5000);
+        }
         internal static bool Step(ref IEnumerator<int> job,long limit){
             if(job==null)return true;
             while(System.Diagnostics.Stopwatch.GetTimestamp()<limit){

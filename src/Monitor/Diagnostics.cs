@@ -12,6 +12,14 @@ namespace FactoryCompass {
         public string Note,Tip;
         // Every product of the recipe. A co-product can be the scarce one.
         public int[] Outputs;
+        // Samples in a row, not capped like Hits.
+        internal int Seen;
+        // Worth listing as new. Once it is, it stays until it ends.
+        internal bool Shown;
+        internal bool Listed(bool early){return Hits>=3||early&&Shown;}
+        internal Observation Counted(int count){
+            var o=(Observation)MemberwiseClone();o.Count=count;return o;
+        }
     }
     internal sealed class FactoryScan {
         readonly Dictionary<Tuple<int,int,string>,Observation> history=new Dictionary<Tuple<int,int,string>,Observation>();
@@ -46,7 +54,16 @@ namespace FactoryCompass {
             var compatible=needs[mask];
             return compatible!=null&&compatible.Length==1?compatible[0]:0;
         }
-        public List<Observation> Rows=new List<Observation>();
+        // Grouped on demand. Nobody looks at most background samples.
+        List<Observation> rows,found;
+        public List<Observation> Rows {get{return rows??(rows=Listing(false));}}
+        // With what is new and not confirmed yet.
+        internal List<Observation> Found {get{return found??(found=Listing(true));}}
+        // A state is new after one sample. A wait needs a few, or machines that
+        // pause would come and go. Just after landing two are enough.
+        bool New(Fault kind,int seen){
+            return kind!=Fault.Other&&(!Flow(kind)||seen>=(Settled?4:2));
+        }
         public int Samples,Workshops,Labs,Stations,Boxes,Paths;
         public bool Partial;
         public PlanetFactory Factory;
@@ -56,7 +73,8 @@ namespace FactoryCompass {
         // before and after the gap still holds, a repaired one drops out.
         internal const int MemoryTicks=36000;
         internal int Seconds {get{return (int)(watched/60);}}
-        internal bool Settled {get{return watched>=LastingTicks;}}
+        // Not before a wait can be confirmed as well.
+        internal bool Settled {get{return watched>=LastingTicks&&Samples>=LastingSamples;}}
         internal bool Recent(PlanetFactory f,long now){return f!=null&&f==Factory&&tick>=0&&now>=tick&&now-tick<=MemoryTicks;}
         public static bool HasDeficit(PlanetFactory f,int entity){
             if(entity<=0||entity>=f.entityCursor||f.entityPool[entity].id!=entity)return false;
@@ -77,24 +95,37 @@ namespace FactoryCompass {
         // Machines pause between batches and a drone trip leaves a gap, so a
         // flow signal must last this long. Power and logistics are states.
         internal const int LastingTicks=600;
-        static bool Flow(Fault kind){return kind==Fault.Input||kind==Fault.Matrix||kind==Fault.Blocked;}
+        // Fewer samples would confirm machines that merely happened to pause
+        // at each of them, so sparse reading in the background takes longer.
+        internal const int LastingSamples=8;
+        const int ViewedTicks=60,QuietTicks=150;
+        // A fixed interval can keep step with a production cycle and meet the
+        // same short pause every time. These steps, 60 to 100 and 150 to
+        // 300 ticks, were tried against cycles of 30 to 600 ticks that pause for
+        // three tenths of the time.
+        int Interval(bool viewed){
+            return viewed||!Settled?ViewedTicks+Samples*8%41:QuietTicks+Samples*21%151;
+        }
+        internal static bool Flow(Fault kind){return kind==Fault.Input||kind==Fault.Matrix||kind==Fault.Blocked;}
         void Flag(int k,int entity,int item,int product,string msg,string fix,int value=0,Fault kind=Fault.Other,int related=0,int[] outputs=null){
             if(entity<=0||entity>=Factory.entityCursor||Factory.entityPool[entity].id!=entity)return;
             // One lab can lack several matrices, and a station can lack both
             // drones and vessels. Count each facility once per symptom.
             var key=Tuple.Create(entity,item,msg);
             Observation prior;
-            int count=1;
+            int count=1,seen=1;
+            bool shown=false;
             long since=tick;
             if(history.TryGetValue(key,out prior)&&prior.Product==product&&prior.Related==related){
-                count=prior.Hits+(prior.Sample==Samples?0:1);since=prior.Since;
+                int more=prior.Sample==Samples?0:1;
+                count=prior.Hits+more;seen=prior.Seen+more;since=prior.Since;shown=prior.Shown;
             }
             // Three hits mean confirmed everywhere else in this feature.
-            if(Flow(kind)&&tick-since<LastingTicks)count=Math.Min(count,2);
+            if(Flow(kind)&&(tick-since<LastingTicks||seen<LastingSamples))count=Math.Min(count,2);
             double lost;rates.TryGetValue(entity,out lost);
             if(kind==Fault.Unpowered)lost*=Math.Max(0,1-value/100.0);
             history[key]=new Observation{Entity=entity,Group=k,Item=item,Product=product,Note=msg,Lost=lost,
-                Tip=fix,Hits=count,Value=value,Sample=Samples,Kind=kind,Related=related,Since=since,Outputs=outputs};
+                Tip=fix,Hits=count,Seen=seen,Shown=shown||New(kind,seen),Value=value,Sample=Samples,Kind=kind,Related=related,Since=since,Outputs=outputs};
         }
         bool Brownout(int entity,int pc,int product){
             double power=Power(Factory,pc);
@@ -122,7 +153,10 @@ namespace FactoryCompass {
         public void Read(PlanetFactory f,long now){
             foreach(var step in Sample(f,now)){}
         }
-        internal bool Due(PlanetFactory f,long now){return f!=Factory||tick<0||now<tick||now-tick>=60;}
+        // Unwatched, the planet is read less often once it has settled.
+        internal bool Due(PlanetFactory f,long now,bool viewed=true){
+            return f!=Factory||tick<0||now<tick||now-tick>=Interval(viewed);
+        }
         // Build into a fresh scan so renderers never see half a planet.
         internal IEnumerable<int> Sample(PlanetFactory f,long now,FactoryScan previous=null,Action<int,int> register=null){
             if(f==null||f.factorySystem==null)yield break;
@@ -135,9 +169,10 @@ namespace FactoryCompass {
                 }
             }
             if(!Recent(f,now)){Factory=f;history.Clear();Samples=0;pathCursor=1;tick=-1;watched=0;}
-            if(tick>=0&&now-tick<60)yield break;
+            if(tick>=0&&now-tick<ViewedTicks)yield break;
             // Time spent away from the page was not observed.
             if(tick>=0)watched+=Math.Min(now-tick,300);
+            rows=found=null;
             tick=now;Samples++;Workshops=Labs=Stations=Boxes=Paths=0;Partial=false;
             var sys=f.factorySystem;
             foreach(var step in DiagnosticClosedLoop.ReadGrid(f.powerSystem,d=>PowerIssue=d))yield return step;
@@ -313,8 +348,10 @@ namespace FactoryCompass {
                 if(r.Item>0?r.Sample!=Samples:id>=f.entityCursor||f.entityPool[id].id!=id||f.entityPool[id].beltId<=0||t==null)
                     history.Remove(entry.Key);
             }
-            Rows=history.Values.Where(o=>o.Hits>=3)
-                .GroupBy(o=>new{o.Group,o.Note,o.Item,o.Product}).Select(g=>{var o=g.OrderByDescending(v=>v.Hits).ThenBy(v=>v.Entity).First();o.Count=g.Count();return o;})
+        }
+        List<Observation> Listing(bool early){
+            return history.Values.Where(o=>o.Listed(early))
+                .GroupBy(o=>new{o.Group,o.Note,o.Item,o.Product,Sure=o.Hits>=3}).Select(g=>g.OrderByDescending(v=>v.Hits).ThenBy(v=>v.Entity).First().Counted(g.Count()))
                 .OrderBy(o=>o.Group).ThenByDescending(o=>o.Count).ThenBy(o=>o.Entity).ThenBy(o=>o.Item).ThenBy(o=>o.Kind).ToList();
         }
     }

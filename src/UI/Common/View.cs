@@ -101,6 +101,7 @@ namespace FactoryCompass {
         bool ViewingMonitor(MonitorTab tab){return page==Page.Monitor && diagnosticsUi.Tab==tab;}
         void ShowMonitor(MonitorTab tab){
             diagnosticsUi.Tab=tab;
+            RankScan();
             Go(Page.Monitor);
         }
         void SwitchMonitor(int index){

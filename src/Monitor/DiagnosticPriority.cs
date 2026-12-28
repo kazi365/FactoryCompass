@@ -56,6 +56,8 @@ namespace FactoryCompass {
         // Some of them still run, the output is used on this planet and no
         // consumer waits for it. The idle ones are surplus, nothing is lost.
         internal bool Spare;
+        // Seen just now and not confirmed yet. It may be a normal pause.
+        internal bool Fresh;
         readonly Dictionary<int,double> losses=new Dictionary<int,double>();
         internal int Affected {get{return losses.Count;}}
         internal double Lost {get;private set;}
@@ -92,20 +94,31 @@ namespace FactoryCompass {
             }
         }
 
+        // Confirmed cards are ranked as if nothing else had been seen. A card
+        // that needs an unconfirmed machine follows them, marked as new.
+        internal static List<FocusIssue> WithNew(IEnumerable<Observation> samples,IDictionary<int,int> producers,
+            bool grid,bool gridNow,Func<int,bool> inGrid,HashSet<int> used=null,HashSet<int> exports=null){
+            var sure=Rank(samples,producers,grid,inGrid,used,exports);
+            var added=Rank(samples,producers,grid||gridNow,inGrid,used,exports,true)
+                .Where(i=>!i.Spare&&!sure.Any(i.Same)).ToList();
+            foreach(var issue in added)issue.Fresh=true;
+            sure.AddRange(added);return sure;
+        }
+
         // Only group an upstream symptom when ALL local producers of the
         // missing material have one common, sustained missing ingredient.
         // This is a lead to check, not proof of belt connectivity.
         internal static List<FocusIssue> Rank(IEnumerable<Observation> samples,
-            IDictionary<int,int> producers,bool grid,Func<int,bool> inGrid,HashSet<int> used=null,HashSet<int> exports=null){
+            IDictionary<int,int> producers,bool grid,Func<int,bool> inGrid,HashSet<int> used=null,HashSet<int> exports=null,bool early=false){
             var all=samples.ToList();
             var waiting=new HashSet<int>(all.Where(o=>o.Kind==Fault.Input||o.Kind==Fault.Matrix).Select(o=>o.Item));
             var blocked=new HashSet<int>();
-            foreach(var g in all.Where(o=>o.Kind==Fault.Blocked&&o.Hits>=3).GroupBy(o=>o.Item)){
+            foreach(var g in all.Where(o=>o.Kind==Fault.Blocked&&o.Listed(early)).GroupBy(o=>o.Item)){
                 int count;
                 if(!waiting.Contains(g.Key)&&producers.TryGetValue(g.Key,out count)&&count>0&&
                     g.Select(o=>o.Entity).Distinct().Count()==count)blocked.Add(g.Key);
             }
-            var rows=all.Where(o=>o.Hits>=3&&o.Kind!=Fault.Other&&(o.Kind!=Fault.Blocked||blocked.Contains(o.Item)))
+            var rows=all.Where(o=>o.Listed(early)&&o.Kind!=Fault.Other&&(o.Kind!=Fault.Blocked||blocked.Contains(o.Item)))
                 .OrderBy(o=>o.Entity).ThenBy(o=>o.Item).ToList();
             var upstream=new Dictionary<int,int>();
             foreach(var set in rows.Where(o=>o.Kind==Fault.Input).GroupBy(o=>o.Product)){

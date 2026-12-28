@@ -20,22 +20,24 @@ namespace FactoryCompass {
         }
         void ResetDiagnosticSample(){
             if(diagnosticSample!=null)diagnosticSample.Dispose();
-            diagnosticSample=null;samplingFactory=null;
+            diagnosticSample=null;samplingFactory=null;rankedScan=null;
             diagnosticsUi.Scan=new FactoryScan();diagnosticsUi.DiagnosticBalance=null;
             focus.Clear();surplus.Clear();rankedCount=0;SelectIssue(null,true);
         }
+        // What was found while the panel was closed is on the page at once.
         void OpenScan(){
-            scanDetails=false;ResetDiagnosticSample();
+            scanDetails=false;SelectIssue(null,true);rankedScan=null;
             diagnosticsUi.DiagnosticTab=0;Top("scan");
             ReadScan();ShowMonitor(MonitorTab.Diagnostics);
         }
-        void ReadScan(){
-            diagnosticsUi.ScanTime=Time.unscaledTime+1.35f;
+        void Resample(){ResetDiagnosticSample();OpenScan();}
+        void ReadScan(bool viewed=true){
+            if(viewed)diagnosticsUi.ScanTime=Time.unscaledTime+.1f;
             var f=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
             if(diagnosticsUi.Scan==null||samplingFactory!=f||diagnosticsUi.Scan.Factory!=null&&diagnosticsUi.Scan.Factory!=f){
-                ResetDiagnosticSample();samplingFactory=f;Dirty();
+                ResetDiagnosticSample();samplingFactory=f;if(viewed)Dirty();
             }
-            if(f==null||diagnosticSample!=null||!diagnosticsUi.Scan.Due(f,GameMain.gameTick))return;
+            if(f==null||diagnosticSample!=null||!diagnosticsUi.Scan.Due(f,GameMain.gameTick,viewed))return;
             diagnosticSample=CollectDiagnostics(f,GameMain.gameTick).GetEnumerator();
         }
         IEnumerable<int> CollectDiagnostics(PlanetFactory f,long tick){
@@ -53,7 +55,30 @@ namespace FactoryCompass {
             if(next.Samples==0)yield break;
             yield return 0;
             diagnosticsUi.Scan=next;diagnosticsUi.DiagnosticBalance=balance;
-            UpdateFocus(next);Dirty();
+        }
+        // The ranking and the scan it came from must change together, the page
+        // reads both.
+        FactoryScan rankedScan;
+        void RankScan(){
+            var scan=diagnosticsUi.Scan;
+            if(scan==null||scan==rankedScan||scan.Factory==null)return;
+            rankedScan=scan;UpdateFocus(scan);
+            // The acceptance page draws itself every three seconds.
+            if(ViewingMonitor(MonitorTab.Diagnostics))Dirty();
+        }
+        // Nobody asked for this reading, so a failure must neither close the
+        // panel nor come back every frame.
+        float quietAfter;
+        void ReadQuietly(long deadline){
+            if(Time.unscaledTime<quietAfter)return;
+            try{
+                ReadScan(false);
+                ScanBudget.Step(ref diagnosticSample,ScanBudget.Quiet(deadline));
+            }catch(Exception ex){
+                quietAfter=Time.unscaledTime+60;
+                ResetDiagnosticSample();
+                Logger.LogWarning("Background diagnosis paused for a minute: "+ex);
+            }
         }
         void DiagnosticTick(long deadline){
             if(worldRead!=null){
@@ -66,16 +91,21 @@ namespace FactoryCompass {
                 resumeScan=false;
             }
             bool priority=ViewingMonitor(MonitorTab.Diagnostics);
-            if(!visible||!World.Playing||!priority&&!ViewingMonitor(MonitorTab.Acceptance)){
-                if(samplingFactory!=null&&(!visible||!World.Playing||!trail.Contains(Page.Monitor)&&page!=Page.Monitor))
+            var f=World.Playing&&GameMain.localPlanet!=null?GameMain.localPlanet.factory:null;
+            if(f==null){
+                // Do not hold on to a planet or a save that was left.
+                if(diagnosticsUi.Scan==null||samplingFactory!=null){
                     ResetDiagnosticSample();
+                    if(visible&&page==Page.Monitor)Dirty();
+                }
                 return;
             }
-            var f=GameMain.localPlanet==null?null:GameMain.localPlanet.factory;
+            if(!visible||!priority&&!ViewingMonitor(MonitorTab.Acceptance)){ReadQuietly(deadline);return;}
             if(samplingFactory!=f||diagnosticsUi.Scan==null)ReadScan();
             if(diagnosticCamera.Dragging)return;
             if(priority&&inventoryRead!=null)ScanBudget.Step(ref inventoryRead,deadline);
             ScanBudget.Step(ref diagnosticSample,deadline);
+            RankScan();
             if(priority&&diagnosticCamera.Tick(deadline))Dirty();
         }
         double Shortage(int id){
@@ -104,7 +134,7 @@ namespace FactoryCompass {
             if(scan==null||scan.Factory==null)return null;
             // Same order as the priority page, or the two pages contradict.
             // Surplus machines rank last and are not a cause.
-            var top=focus.FirstOrDefault();
+            var top=focus.FirstOrDefault(i=>!i.Fresh);
             if(top==null||top.Spare)return null;
             return top.Kind==Fault.Grid?scan.PowerIssue:
                 WithDeficit(top.Kind,top.Entities.FirstOrDefault(),Subject(top),top.Entities.Count);
@@ -177,7 +207,7 @@ namespace FactoryCompass {
                 return;
             }
             if(!scanDetails){PriorityView();return;}
-            var found=diagnosticsUi.Scan.Rows;
+            var found=diagnosticsUi.Scan.Found;
             Options(body,24,72,856,36,new[]{"全部","供电","等料","积货","物流"}.Select((name,g)=>{
                     int n=found.Count(q=>g==0||q.Group==g);
                     return n>0?name+"  "+n:name;
@@ -192,7 +222,7 @@ namespace FactoryCompass {
                 string item=r.Item==0?"传送带":World.Name(r.Item);
                 string detail=r.Group==1&&r.Note=="供电不足"?"供电只有 "+r.Value+"%":r.Note+(r.Item==0?" "+r.Value+"%":"");
                 if(r.Group==2)detail=r.Kind==Fault.Matrix?"研究站缺矩阵":World.Name(r.Product)+"在等它";
-                detail=r.Count+(r.Item==0?" 处":" 台")+"  ·  "+detail;
+                detail=r.Count+(r.Item==0?" 处":" 台")+"  ·  "+(r.Hits<3?"刚发现  ·  ":"")+detail;
                 Title(row,item,50,3,214,23,15);
                 Label(row,detail,272,3,344,23,13,IsSurplus(r)?Mute:r.Group<=2?Gold:Blue);
                 string dist="";

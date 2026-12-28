@@ -63,15 +63,14 @@ namespace FactoryCompass {
                 LocationTick();BuildTick();BarTick();
                 PollLine();
                 if(historyPending&&lineUi.LikeHistory&&visible&&page==Page.Calc&&Time.frameCount%2==0)ReadHistory();
-                if(!visible) { if(!resumeScan&&diagnosticsUi.Scan!=null)diagnosticsUi.Scan=null;return; }
-                if(page!=Page.Monitor&&diagnosticsUi.Scan!=null&& !trail.Contains(Page.Monitor))diagnosticsUi.Scan=null;
+                if(!visible)return;
                 if(playingAtOpen!=World.Playing || UIRoot.instance==null || LeftForGame()) { Hide(); return; }
                 if(page==Page.Stages&&hasJob&&(!Here(job.Session)||Location()!=job.World)){StartHome();Dirty();Alert("星球已变化，请点继续建造重新核对。");return;}
                 if(Input.GetKeyDown(KeyCode.Escape)) { VFInput.UseEscape(); Back(); return; }
                 if(resX!=Screen.width || resY!=Screen.height) Resize();
                 if(notice!="" && Time.unscaledTime>noticeEnd) { notice=""; Footer(); }
                 LiveTick();AssistTick();PowerTick();ReachTick();
-                if(ViewingMonitor(MonitorTab.Diagnostics)&&!diagnosticCamera.Dragging&&Time.unscaledTime>=diagnosticsUi.ScanTime)ReadScan();
+                if((ViewingMonitor(MonitorTab.Diagnostics)||ViewingMonitor(MonitorTab.Acceptance))&&!diagnosticCamera.Dragging&&Time.unscaledTime>=diagnosticsUi.ScanTime)ReadScan();
                 if(dirty) Redraw();
                 if(Time.unscaledTime-openAt>0.35f && EventSystem.current!=null && (EventSystem.current.currentSelectedGameObject==null||EventSystem.current.currentSelectedGameObject.GetComponent<InputField>()==null) &&
                    (Input.GetKeyDown(KeyCode.PageDown) || Input.GetKeyDown(KeyCode.PageUp))) {

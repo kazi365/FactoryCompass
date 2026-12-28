@@ -91,7 +91,7 @@ namespace FactoryCompass {
             Dirty();
         }
         void UpdateFocus(FactoryScan scan){
-            var ranked=DiagnosticPriority.Rank(scan.Observations,scan.ProducerCounts,scan.GridSamples>=3,
+            var ranked=DiagnosticPriority.WithNew(scan.Observations,scan.ProducerCounts,scan.GridSamples>=3,scan.PowerIssue!=null,
                 id=>FactoryScan.HasDeficit(scan.Factory,id),scan.Used,scan.Exports);
             rankedCount=ranked.Count;focus.Clear();focus.AddRange(ranked.Take(3));
             surplus=ranked.Where(f=>f.Spare).ToList();
@@ -99,13 +99,13 @@ namespace FactoryCompass {
             SelectIssue(current??focus.FirstOrDefault(),true);
         }
         static string WatchTime(FactoryScan scan){
-            return scan.Settled?"已观察 "+scan.Seconds+" 秒":"正在观察  "+scan.Seconds+" / "+FactoryScan.LastingTicks/60+" 秒";
+            return scan.Settled?"已观察 "+(scan.Seconds<120?scan.Seconds+" 秒":scan.Seconds/60+" 分钟"):"正在观察  "+Math.Min(scan.Seconds,FactoryScan.LastingTicks/60)+" / "+FactoryScan.LastingTicks/60+" 秒";
         }
         // Keep resampling away from the second click of a fast double click
         // on the page switch, in either direction.
         void DiagnosticActions(string caption,bool details){
             ButtonAt(body,caption,23,516,147,45,()=>{scanDetails=details;if(details)Top("scan");Dirty();},0,15);
-            ButtonAt(body,"重新采样",180,516,121,45,OpenScan,0,14);
+            ButtonAt(body,"重新采样",180,516,121,45,Resample,0,14);
         }
         // Asks for as much as the details page says is missing.
         void PlanIssue(FocusIssue issue,int need){
@@ -119,8 +119,8 @@ namespace FactoryCompass {
             if(focus.Count==0){
                 var empty=Round(body,24,72,856,424,Ink,9);
                 MapIcon(Round(empty,392,118,72,72,Panel,12),GameIds.TeslaTower,16,16,40);
-                Center(empty,scan.Settled?"没有要处理的问题":WatchTime(scan)+"…",30,208,796,40,21,scan.Settled?Teal:Ice,true);
-                Center(empty,scan.Settled?"供电、供料、出料和配送都检查过了":"供电和物流问题几秒内提示，等料和堵料要持续 10 秒才提示",23,248,810,32,13,Mute);
+                Center(empty,scan.Settled?"没有持续的问题":WatchTime(scan)+"…",30,208,796,40,21,scan.Settled?Teal:Ice,true);
+                Center(empty,scan.Settled?"供电、供料、出料和配送都检查过了":"刚发现的问题会先列出来，持续 10 秒才算确认",23,248,810,32,13,Mute);
                 return;
             }
             Title(body,"优先处理",24,70,155,32,18);
@@ -132,7 +132,7 @@ namespace FactoryCompass {
                 int icon=issue.Kind==Fault.GeneratorFuel?issue.Product:issue.Item>0?issue.Item:GameIds.TeslaTower;
                 MapIcon(row,icon,14,22,34);
                 // A card without a measured loss closes up instead of leaving a gap.
-                string impact=IssueImpact(issue);
+                string impact=issue.Fresh?"刚发现，正在确认":IssueImpact(issue);
                 int top=impact==""?15:4;
                 Title(row,IssueTitle(issue),62,top,340,26,18);
                 if(impact!="")Label(row,impact,62,29,340,22,13,issue.Spare?Mute:Gold);

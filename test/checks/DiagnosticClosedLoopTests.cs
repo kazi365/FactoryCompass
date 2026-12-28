@@ -182,8 +182,15 @@ namespace FactoryCompass {
             LabComponent.matrixIds=new[]{6001,6002};LabComponent.matrixPoints=new[]{1,2};
             sys.labCursor=3;sys.labPool=new LabComponent[3];
             for(int i=1;i<=2;i++)sys.labPool[i]=new LabComponent{id=i,entityId=i+2,pcId=1,researchMode=true,techId=1,matrixServed=new[]{1,0}};
-            var scan=new FactoryScan();scan.Read(f,0);scan.Read(f,60);
+            var scan=new FactoryScan();scan.Read(f,0);
+            Check(!scan.Rows.Any()&&scan.Found.Count==3&&scan.Found.All(x=>x.Group==4&&x.Hits<3),"list what is a state after one sample, marked as new");
+            scan.Read(f,60);
             Check(!scan.Rows.Any(),"transient samples suppressed");
+            Check(scan.Found.Any(x=>x.Kind==Fault.Matrix&&x.Count==2)&&scan.Found.Any(x=>x.Kind==Fault.Blocked)&&scan.Found.All(x=>x.Hits<3),
+                "waiting and blocked machines are listed as new after two samples in a row");
+            var early=DiagnosticPriority.WithNew(scan.Observations,scan.ProducerCounts,false,false,id=>false);
+            Check(early.Count>0&&early.All(x=>x.Fresh)&&!DiagnosticPriority.Rank(scan.Observations,scan.ProducerCounts,false,id=>false).Any(),
+                "new findings are ranked only when asked for, and carry the mark");
             scan.Read(f,120);scan.Read(f,120);
             Check(scan.Rows.Count(x=>x.Group==4)==3&&scan.Samples==3,"independent tower symptoms, paused ticks");
             Check(!scan.Settled&&!scan.Rows.Any(x=>x.Kind==Fault.Matrix||x.Kind==Fault.Blocked),
@@ -195,7 +202,9 @@ namespace FactoryCompass {
             Check(scan.Used.SetEquals(new[]{GameIds.IronIngot,6001,6002}),"recipe inputs and researched matrices are in use");
             Check(scan.Rows.Count(x=>x.Kind==Fault.Matrix&&x.Count==2&&x.Item==6002)==1,"two labs missing red matrix");
             Check(scan.Rows.Single(x=>x.Kind==Fault.Blocked).Item==GameIds.Hydrogen,"blocked co-product, not first output");
-            Check(!scan.Due(f,600)&&scan.Due(f,660),"paused frames do not schedule a new diagnostic sample");
+            Check(!scan.Due(f,600)&&scan.Due(f,690),"paused frames do not schedule a new diagnostic sample");
+            Check(scan.Found.Count==scan.Rows.Count&&scan.Found.All(x=>x.Hits>=3),"what was new is confirmed after ten seconds");
+            Background(f,sys);Cycles(f,sys);
             var next=new FactoryScan();
             sys.assemblerPool[1].speed=2;
             int work=0;
@@ -240,6 +249,76 @@ namespace FactoryCompass {
             a.Sample(9000);Check(a.Seconds==0&&!a.Rates.Any(),"stale window discarded");
             Check(sys.assemblerPool[1].cycleCount==60&&sys.labPool[1].matrixServed[1]==0&&tr.stationPool[1].storage[0].count==0,"read-only sampling");
         }
+        // With the panel closed the planet is read less often. A machine that
+        // happens to pause at every one of a few samples is not a fault.
+        static void Background(PlanetFactory f,FactorySystem sys){
+            var quiet=new FactoryScan();
+            // Polled every frame, as the plugin does.
+            for(int t=0;t<=660;t++)if(quiet.Due(f,t,false))quiet.Read(f,t);
+            quiet.Read(f,720);
+            Check(quiet.Settled&&quiet.Rows.Any(x=>x.Kind==Fault.Blocked),"ten seconds on the planet are enough before the page opens");
+            Check(!quiet.Due(f,869,false)&&quiet.Due(f,1020,false)&&quiet.Due(f,820),"every three to five seconds in the background, about every second on the page");
+            sys.assemblerPool[1].replicating=true;quiet.Read(f,960);
+            Check(!quiet.Rows.Any(x=>x.Kind==Fault.Blocked),"a machine that runs again drops out");
+            sys.assemblerPool[1].replicating=false;
+            int first=1200,seen=0;
+            for(int t=first;t<first+240*7;t+=240){quiet.Read(f,t);seen++;}
+            Check(seen==7&&!quiet.Rows.Any(x=>x.Kind==Fault.Blocked),"seven sparse samples do not confirm a wait");
+            Check(quiet.Settled&&quiet.Found.Any(x=>x.Kind==Fault.Blocked&&x.Hits<3),"but the page already lists it as new");
+            quiet.Read(f,first+240*7);
+            Check(quiet.Rows.Any(x=>x.Kind==Fault.Blocked)&&quiet.Settled,"eight do");
+            // The machine stops while the first ten seconds are still running.
+            for(int stop=60;stop<=840;stop+=20){
+            var late=new FactoryScan();sys.assemblerPool[1].replicating=true;
+            bool shown=false;int settled=0;
+            for(int t=0;t<2100;t++){
+                if(t==stop)sys.assemblerPool[1].replicating=false;
+                if(!late.Due(f,t))continue;
+                late.Read(f,t);
+                bool listed=late.Found.Any(x=>x.Kind==Fault.Blocked);
+                Check(listed||!shown,"a stopped machine does not vanish from the list while it is being confirmed");
+                shown|=listed;if(late.Settled)settled++;
+            }
+            Check(shown&&settled>1&&late.Rows.Any(x=>x.Kind==Fault.Blocked),"and is confirmed in the end");
+            }
+            // Reading a very large planet takes long, so samples are sparse.
+            var slow=new FactoryScan();
+            for(int t=0;t<840;t+=120)slow.Read(f,t);
+            Check(!slow.Settled&&slow.Found.Any(x=>x.Kind==Fault.Blocked),"too few samples are no all-clear");
+            slow.Read(f,840);
+            Check(slow.Settled&&slow.Rows.Any(x=>x.Kind==Fault.Blocked),"settled and confirmed at the same time");
+            // Missing power is a state. It is new after one sample at any time.
+            var idle=new FactoryScan();
+            for(int t=0;t<=900;t+=60)idle.Read(f,t);
+            var net=f.powerSystem.netPool[1];net.consumerRatio=.5;idle.Read(f,960);
+            Check(idle.Settled&&idle.Found.Any(x=>x.Kind==Fault.Unpowered&&x.Hits<3)&&!idle.Rows.Any(x=>x.Kind==Fault.Unpowered),"a power failure is listed at once");
+            net.consumerRatio=1;
+        }
+        // Machines that pause once per cycle for three tenths of it. Reading at
+        // a fixed interval meets some of them at the same point every time.
+        static void Cycles(PlanetFactory f,FactorySystem sys){
+            var old=sys.assemblerPool;int count=sys.assemblerCursor;var entities=f.entityPool;int cursor=f.entityCursor;
+            int[] cycles={40,60,74,80,81,90,120,150,180,240,300,360,480};
+            int n=cycles.Length*10+1;
+            sys.assemblerPool=new AssemblerComponent[n];sys.assemblerCursor=n;
+            f.entityPool=new EntityData[n+4];f.entityCursor=n+4;
+            for(int i=1;i<n+4;i++){f.entityPool[i]=entities[Math.Min(i,4)];f.entityPool[i].id=i;}
+            for(int i=1;i<n;i++){sys.assemblerPool[i]=old[1];sys.assemblerPool[i].id=i;sys.assemblerPool[i].entityId=i;}
+            foreach(bool viewed in new[]{false,true}){
+                var scan=new FactoryScan();int samples=0;
+                for(int t=0;t<18000;t++){
+                    if(!scan.Due(f,t,viewed))continue;
+                    for(int i=1;i<n;i++){
+                        int cycle=cycles[(i-1)/10],phase=(t+(i-1)%10*cycle/10)%cycle;
+                        sys.assemblerPool[i].replicating=phase*10>=cycle*3;
+                    }
+                    scan.Read(f,t);samples++;
+                    Check(!scan.Rows.Any(x=>x.Kind==Fault.Blocked),"a pause in every cycle is not a fault, tick "+t+(viewed?" on the page":" in the background"));
+                }
+                Check(samples>50,"enough samples");
+            }
+            sys.assemblerPool=old;sys.assemblerCursor=count;f.entityPool=entities;f.entityCursor=cursor;
+        }
         static void Priority(){
             var generator=new PowerGeneratorComponent{fuelMask=1};
             int[][] needs={null,new[]{12},new[]{15,16}};
@@ -271,6 +350,28 @@ namespace FactoryCompass {
             Check(grid.Single(i=>i.Kind==Fault.Grid).Entities.SequenceEqual(new[]{8})&&!grid.Any(i=>i.Kind==Fault.Unpowered),"one card per grid issue");
         }
         // Eight of ten machines run. The last two on the belt wait for item 2.
+        // What is new must neither complete a confirmed card nor replace it.
+        static void News(){
+            Func<int,Fault,int,int,int,Observation> see=(id,kind,item,product,seen)=>new Observation{
+                Entity=id,Kind=kind,Group=2,Item=item,Product=product,Seen=seen,Hits=seen>=8?3:2,Shown=true};
+            var makers=new Dictionary<int,int>{{5,2},{7,3},{8,3}};
+            Func<Observation[],List<FocusIssue>> rank=rows=>DiagnosticPriority.WithNew(rows,makers,false,false,id=>false);
+            var one=rank(new[]{see(1,Fault.Blocked,5,5,20),see(2,Fault.Blocked,5,5,4)});
+            Check(one.Count==1&&one[0].Fresh,"the last producer to stop has just stopped, so the block is new");
+            Check(!rank(new[]{see(1,Fault.Blocked,5,5,20),see(2,Fault.Blocked,5,5,9)}).Single().Fresh,"both for long enough");
+            // Three machines wait for item 7. All makers of 7 now wait for 6.
+            var chain=new List<Observation>();
+            for(int id=1;id<=3;id++){chain.Add(see(id,Fault.Input,7,8,20));chain.Add(see(id+3,Fault.Input,6,7,4));}
+            var both=rank(chain.ToArray());
+            Check(both.Count==2&&!both[0].Fresh&&both[0].Item==7&&both[1].Fresh&&both[1].Item==6,"a confirmed card stays, the new lead comes after it");
+            foreach(var row in chain){row.Seen=20;row.Hits=3;}
+            var root=rank(chain.ToArray()).Single();
+            Check(root.Item==6&&!root.Fresh&&root.Downstream==7,"once confirmed the lead takes over");
+            var count=rank(new[]{see(1,Fault.Input,7,8,20),see(2,Fault.Input,7,8,4)}).Single();
+            Check(count.Entities.Count==1&&!count.Fresh,"a confirmed card counts confirmed machines only");
+            var grid=DiagnosticPriority.WithNew(new Observation[0],makers,false,true,id=>false).Single();
+            Check(grid.Kind==Fault.Grid&&grid.Fresh,"a grid that has just run short");
+        }
         static void Surplus(){
             var rows=new List<Observation>{
                 new Observation{Kind=Fault.Input,Group=2,Hits=3,Entity=9,Product=5,Item=2,Lost=60,Outputs=new[]{5,6}},
@@ -449,7 +550,7 @@ namespace FactoryCompass {
         }
         public static void Run(){
             checks=0;Power();Shortage();Logistics();ScanAndLine();
-            Priority();Surplus();Flights();Locations();Clustering();Impact();MarkerPlacement();
+            Priority();News();Surplus();Flights();Locations();Clustering();Impact();MarkerPlacement();
             Console.WriteLine("Diagnostic closed loop OK, {0} assertions",checks);
         }
     }

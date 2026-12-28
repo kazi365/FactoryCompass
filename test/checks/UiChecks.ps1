@@ -83,10 +83,16 @@ foreach ($entry in 'DashboardCard(0,"生产规划"','DashboardCard(1,"工厂诊�
 }
 # A second click on the page switch must never hit the resample button.
 foreach ($entry in 'DiagnosticActions("查看全部  ›",true)','DiagnosticActions("返回重点",false)',
-        'ButtonAt(body,caption,23,516,147,45','ButtonAt(body,"重新采样",180,516,121,45',
+        'ButtonAt(body,caption,23,516,147,45','ButtonAt(body,"重新采样",180,516,121,45,Resample',
         'ui.inventoryWindow!=null&&ui.inventoryWindow.active') {
     if (!$text.Contains($entry)) { $issues.Add("Missing diagnosis or marker guard $entry") }
 }
+# The planet is also read while the panel is closed. Closing it, or going to
+# another page, must not throw the findings away.
+foreach ($entry in 'ReadScan(false)','ScanBudget.Quiet(deadline)','void Resample()') {
+    if (!$text.Contains($entry)) { $issues.Add("Diagnosis only starts once the page is open: $entry") }
+}
+if ($text.Contains('diagnosticsUi.Scan=null')) { $issues.Add('The findings are dropped with the page') }
 # Guard the redraw path, including the globe. Selection and sampling own
 # the cached arrays. Neither scrolling nor changing a marker re-reads pools.
 $views = 'PriorityView','LocationView','LocationRows','ShopLocationView','Globe','GalaxyPage'

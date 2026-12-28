@@ -6,7 +6,7 @@
 
 | 改动 | 文件 | 离线证据 |
 | --- | --- | --- |
-| 等料和堵料持续 10 秒才提示，供电和物流仍为三次采样 | `Diagnostics.cs` | `DiagnosticClosedLoopTests.cs` 的 `ScanAndLine` |
+| 等料和堵料持续 10 秒并连续 8 次采样才确认，之前标「刚发现」，供电和物流仍为三次采样 | `Diagnostics.cs` | `DiagnosticClosedLoopTests.cs` 的 `ScanAndLine` |
 | 部分设备等料且下游不缺时排到最后，不估少产量 | `DiagnosticPriority.cs`、`DiagnosticSummary.cs` | `Surplus`，含联产、配送空槽、未满的供应塔位、缺燃料发电机、断电设备、没有可见下游，以及单次采样里的短暂停顿 |
 | 「查看全部」的首要原因取重点页第一项 | `DiagnosticView.cs` | 两页读同一份排序结果 |
 | 定位后保留结果，F8 回到诊断，10 分钟内有效 | `Assistant.cs`、`DiagnosticView.cs`、`Diagnostics.cs` | `ScanAndLine` 核对保留仍在的问题、去掉已修好的、不计入离开的时间 |
