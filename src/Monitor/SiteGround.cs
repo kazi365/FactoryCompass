@@ -19,6 +19,8 @@ namespace FactoryCompass {
         internal Vector3 At;
         internal float Reach;
         internal byte Kind;
+        // PowerSystem.OnNodeAdded projects both endpoints onto this sphere.
+        internal static Vector3 Base(Vector3 pos,float radius){return pos.normalized*(radius+.2f);}
         internal static byte KindOf(bool wind,bool geothermal){return (byte)(geothermal?2:wind?1:0);}
     }
     // A node of the plan, at its offset in cells.
@@ -89,14 +91,14 @@ namespace FactoryCompass {
             for(int i=1;power!=null&&power.nodePool!=null&&i<Math.Min(power.nodeCursor,power.nodePool.Length);i++){
                 if((n++&63)==0)yield return 0;
                 var node=power.nodePool[i];
-                if(node.id!=i)continue;
+                if(node.id!=i||node.entityId<=0||node.entityId>=f.entityPool.Length)continue;
+                var e=f.entityPool[node.entityId];
+                if(e.id!=node.entityId)continue;
                 byte kind=0;
-                if(node.entityId>0&&node.entityId<f.entityPool.Length){
-                    int gen=f.entityPool[node.entityId].powerGenId;
-                    if(gen>0&&gen<power.genPool.Length&&power.genPool[gen].id==gen)
-                        kind=PowerSpot.KindOf(power.genPool[gen].wind,power.genPool[gen].geothermal);
-                }
-                Nodes.Add(new PowerSpot{At=node.powerPoint,Reach=node.connectDistance,Kind=kind});
+                int gen=e.powerGenId;
+                if(gen>0&&gen<power.genPool.Length&&power.genPool[gen].id==gen)
+                    kind=PowerSpot.KindOf(power.genPool[gen].wind,power.genPool[gen].geothermal);
+                Nodes.Add(new PowerSpot{At=PowerSpot.Base(e.pos,radius),Reach=node.connectDistance,Kind=kind});
             }
         }
         internal static SiteBody Body(Vector3 pos,Quaternion rot,Vector2 size){

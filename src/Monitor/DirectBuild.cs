@@ -366,12 +366,12 @@ namespace FactoryCompass {
                 result.Parts.Add(-id);
                 if(p.itemRequired>0)result.Lacking++;
                 var d=BodyModel(p.modelIndex);
-                if(d!=null&&d.isPowerNode)nodes.Add(new KeyValuePair<Vector3,float>(p.pos,d.powerConnectDistance));
+                if(d!=null&&d.isPowerNode)nodes.Add(new KeyValuePair<Vector3,float>(PowerSpot.Base(p.pos,f.planet.realRadius),d.powerConnectDistance));
                 if(run.Next+1<run.Plans.Count)run.Added.Add(SiteGround.Body(p.pos,p.rot,ModelBody(p.modelIndex)));
             }
             result.PowerGap=Math.Min(result.PowerGap,PowerGap(f,nodes));
             if(run.Order.Batch){
-                if(result.Grid==null)result.Grid=GridNodes(f);
+                if(result.Grid==null)result.Grid=GridNodes(f).ToList();
                 result.Fields.Add(nodes);
             }
             if(result.Pages++==0)result.Center=site.Center;
@@ -420,11 +420,9 @@ namespace FactoryCompass {
         static float PowerGap(PlanetFactory f,List<KeyValuePair<Vector3,float>> nodes){
             if(nodes.Count==0||f.powerSystem==null)return float.MaxValue;
             float best=1000;
-            var pool=f.powerSystem.nodePool;
-            for(int i=1;i<f.powerSystem.nodeCursor;i++){
-                if(pool[i].id!=i)continue;
+            foreach(var pole in GridNodes(f)){
                 foreach(var n in nodes){
-                    float gap=(pool[i].powerPoint-n.Key).magnitude-Math.Max(pool[i].connectDistance,n.Value);
+                    float gap=(pole.Key-n.Key).magnitude-Math.Max(pole.Value,n.Value);
                     if(gap<best)best=gap;
                 }
                 if(best<=0)return 0;
@@ -432,11 +430,14 @@ namespace FactoryCompass {
             return best;
         }
 
-        static List<KeyValuePair<Vector3,float>> GridNodes(PlanetFactory f){
-            var nodes=new List<KeyValuePair<Vector3,float>>();
+        static IEnumerable<KeyValuePair<Vector3,float>> GridNodes(PlanetFactory f){
             var pool=f.powerSystem.nodePool;
-            for(int i=1;i<f.powerSystem.nodeCursor;i++)if(pool[i].id==i)nodes.Add(new KeyValuePair<Vector3,float>(pool[i].powerPoint,pool[i].connectDistance));
-            return nodes;
+            for(int i=1;i<f.powerSystem.nodeCursor;i++){
+                int id=pool[i].entityId;
+                if(pool[i].id!=i||id<=0||id>=f.entityPool.Length||f.entityPool[id].id!=id)continue;
+                var pos=PowerSpot.Base(f.entityPool[id].pos,f.planet.realRadius);
+                yield return new KeyValuePair<Vector3,float>(pos,pool[i].connectDistance);
+            }
         }
 
         // The last resort is the game's normal paste mode.

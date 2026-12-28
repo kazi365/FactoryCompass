@@ -150,6 +150,11 @@ namespace FactoryCompass {
             mine.Loose=null;mine.Chosen=mineAt=group;
             Dirty();
         }
+        static string FieldName(EVeinType type){
+            if(type==EVeinType.Oil)return "原油井";
+            string name=VeinName(type);
+            return name.EndsWith("矿",StringComparison.Ordinal)?name+"区":name+"矿区";
+        }
         IEnumerable<int> ReadField(MineWork work,MineRow row,PlanetData planet,MineTask[] before){
             var history=GameMain.history;
             var ground=new MineGround(planet.aux.mainGrid.segment,planet.realRadius,row.At);
@@ -162,7 +167,7 @@ namespace FactoryCompass {
             int belt=MineBelt();
             work.Task=new MineTask{Row=row,Limit=World.Limit,Wish=new MineWish{Side=mineSide,FeedSpeeds=MineBelts().Select(id=>MineItem(id).Speed).ToArray(),
                 Belt=belt>0?MineItem(belt):null,Tech=history.miningSpeedScale},Ground=ground,Machine=MineItem(MinerFor(row.Type)),Pole=World.Item(GameIds.TeslaTower)?MineItem(GameIds.TeslaTower):null,
-                Name=VeinName(row.Type)+"矿区",Version=GameConfig.gameVersion.ToFullString(),Speed=history.miningSpeedScale,Cost=history.miningCostRate,
+                Name=FieldName(row.Type),Version=GameConfig.gameVersion.ToFullString(),Speed=history.miningSpeedScale,Cost=history.miningCostRate,
                 Endless=GameMain.data.gameDesc.isInfiniteResource};
         }
         void MineTick(long deadline){
