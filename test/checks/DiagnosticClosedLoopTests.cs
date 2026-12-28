@@ -55,6 +55,15 @@ namespace FactoryCompass {
             if(injectSiteErrors)throw new InvalidOperationException("injected event failure");
             return reference!=null&&reference.Target==GameMain.data;
         }
+        // Windows can keep a deleted file for a moment while a virus scanner has
+        // it open. A leftover folder must not hide the result of the check.
+        static void DropFolder(string folder){
+            for(int i=0;i<20&&System.IO.Directory.Exists(folder);i++){
+                try{System.IO.Directory.Delete(folder,true);return;}
+                catch(System.IO.IOException){System.Threading.Thread.Sleep(100);}
+                catch(UnauthorizedAccessException){System.Threading.Thread.Sleep(100);}
+            }
+        }
         internal void PlacementChecks(PlanetFactory f,Action<bool,string> check){
             GameMain.localPlanet=f.planet;f.planet.factory=f;
             GameMain.mainPlayer.blueprint=(BlueprintData)FormatterServices.GetUninitializedObject(typeof(BlueprintData));
@@ -99,8 +108,7 @@ namespace FactoryCompass {
             }finally{
                 StopWatchingBuild();
                 siteOwner=null;
-                foreach(var file in System.IO.Directory.GetFiles(SiteRoot))System.IO.File.Delete(file);
-                System.IO.Directory.Delete(SiteRoot);
+                DropFolder(SiteRoot);
                 GameMain.localPlanet=null;
             }
         }

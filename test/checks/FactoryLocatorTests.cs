@@ -189,10 +189,7 @@ namespace FactoryCompass {
             }finally{
                 StopWatchingBuild();
                 SiteRoot=parent;
-                if(Directory.Exists(folder)){
-                    foreach(string path in Directory.GetFiles(folder))File.Delete(path);
-                    Directory.Delete(folder);
-                }
+                DropFolder(folder);
             }
         }
         static ShopCard Contents(ShopSite site,PlanetFactory f){
