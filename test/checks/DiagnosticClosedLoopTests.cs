@@ -369,6 +369,9 @@ namespace FactoryCompass {
             Check(root.Item==6&&!root.Fresh&&root.Downstream==7,"once confirmed the lead takes over");
             var count=rank(new[]{see(1,Fault.Input,7,8,20),see(2,Fault.Input,7,8,4)}).Single();
             Check(count.Entities.Count==1&&!count.Fresh,"a confirmed card counts confirmed machines only");
+            // Item 8 is used here, nobody waits for it and one maker still runs.
+            var extra=DiagnosticPriority.WithNew(new[]{see(1,Fault.Input,7,8,4)},makers,false,false,id=>false,new HashSet<int>{8}).Single();
+            Check(extra.Fresh&&extra.Spare,"a surplus machine is known as surplus from the start");
             var grid=DiagnosticPriority.WithNew(new Observation[0],makers,false,true,id=>false).Single();
             Check(grid.Kind==Fault.Grid&&grid.Fresh,"a grid that has just run short");
         }

@@ -100,7 +100,7 @@ namespace FactoryCompass {
             bool grid,bool gridNow,Func<int,bool> inGrid,HashSet<int> used=null,HashSet<int> exports=null){
             var sure=Rank(samples,producers,grid,inGrid,used,exports);
             var added=Rank(samples,producers,grid||gridNow,inGrid,used,exports,true)
-                .Where(i=>!i.Spare&&!sure.Any(i.Same)).ToList();
+                .Where(i=>!sure.Any(i.Same)).ToList();
             foreach(var issue in added)issue.Fresh=true;
             sure.AddRange(added);return sure;
         }

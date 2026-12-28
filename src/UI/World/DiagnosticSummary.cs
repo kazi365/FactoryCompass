@@ -93,8 +93,10 @@ namespace FactoryCompass {
         void UpdateFocus(FactoryScan scan){
             var ranked=DiagnosticPriority.WithNew(scan.Observations,scan.ProducerCounts,scan.GridSamples>=3,scan.PowerIssue!=null,
                 id=>FactoryScan.HasDeficit(scan.Factory,id),scan.Used,scan.Exports);
-            rankedCount=ranked.Count;focus.Clear();focus.AddRange(ranked.Take(3));
             surplus=ranked.Where(f=>f.Spare).ToList();
+            // Surplus machines that have just begun to wait are not worth a card.
+            ranked.RemoveAll(f=>f.Fresh&&f.Spare);
+            rankedCount=ranked.Count;focus.Clear();focus.AddRange(ranked.Take(3));
             var current=focus.FirstOrDefault(f=>f.Same(selectedIssue));
             SelectIssue(current??focus.FirstOrDefault(),true);
         }
