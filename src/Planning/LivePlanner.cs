@@ -336,7 +336,7 @@ namespace FactoryCompass {
                 SaveSeries();
             }finally{job=old;}
         }
-        void UseLive(bool plan,bool build=false,bool byHand=false){
+        void UseLive(bool plan,bool build=false,bool byHand=false,bool choose=false){
             if(!HasLayout||!lineUi.Displayed.Complete)return;
             var spec=PreviewSpec();var model=lineUi.PreviewModel;
             CancelGoalSearch();
@@ -363,7 +363,7 @@ namespace FactoryCompass {
                 // A plan with a caveat stops at the building page to show it.
                 // A by-product is named in the bar once the work has begun.
                 if(byHand)PreviewPage(sheets.Layouts.Pages[stagePage]);
-                else if(sheets.CanStart)BuildJob();
+                else if(sheets.CanStart)BuildJob(choose);
             }
         }
         void SetFamily(int type,int index){

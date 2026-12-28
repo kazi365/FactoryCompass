@@ -46,6 +46,8 @@ namespace FactoryCompass {
         readonly List<int> handParts=new List<int>();
         BlueprintData handPlan;
         Job handOwner,pendingOwner;
+        // Set when the sheet came from the page for choosing a place.
+        SiteOrder handOrder;
         int handNumber=-1,pendingNumber=-1,handFrame;
 
         void InitFollow(){
@@ -128,6 +130,7 @@ namespace FactoryCompass {
             // Otherwise the next press would build this copy once more.
             if(handOwner!=null&&handOwner==job&&job.Copies>1&&handNumber>=0){
                 int page=handNumber%job.Pages.Layouts.Pages.Count;
+                if(handOrder!=null&&handOrder.Again){handOrder.Again=false;marked.Clear();}
                 for(int n=Math.Max(1,parts.Length/handPlan.buildings.Length);n>0;n--){marked.Add(handNumber);handNumber=NextNumber(page);}
                 SetPage(page);
             }

@@ -54,7 +54,7 @@ namespace FactoryCompass {
                 if(Input.GetKeyDown(toggle.Value) && (visible || !VFInput.inputing)) {
                     if(visible) Hide(); else if(CanOpenAssistant()) {
                         if(ScanKept()&&ViewingMonitor(MonitorTab.Diagnostics))Show();
-                        else { bool resume=hasJob&&page==Page.Stages;StartHome();Show();if(resume)ResumeJob(); }
+                        else { bool resume=hasJob&&page==Page.Stages;StartHome();Show();if(SiteWaits)ContinueSite();else if(resume)ResumeJob(); }
                     }
                     return;
                 }

@@ -187,7 +187,10 @@ namespace FactoryCompass {
     int StorageDepth(){return 2;}int StackFor(int id){return 100;}
     void EditShelf(RectTransform a,int id){}
     string PasteBlock(Entry e){return "";}
-    void SaveShop(){}bool TryBeginJob(bool show=true){return false;}void BuildJob(){}const string HandTip="";
+    void SaveShop(){}bool TryBeginJob(bool show=true){return false;}void BuildJob(bool choose=false){}const string HandTip="";string SiteBlock(int parts){return "";}
+    RectTransform BuildButtons(float x,float y,string text,Action build,Action choose,int size=16){
+      ButtonAt(body,"选位置",x,y,72,42,choose,0,14);return ButtonAt(body,text,x+80,y,110,42,build,2,size);
+    }
     void PreviewPage(Blueprint bp){}void OpenLarge(Blueprint bp){}
     void PaintPlan(Transform host,Blueprint bp,int x,int y,int w,int h,bool b){Box(host,"map",x,y,w,h);}
     // With and without the strip that names the shops already standing.

@@ -382,7 +382,8 @@ namespace FactoryCompass {
             }
             string mainText=HasLayout&&!done?"计算中…":!World.Playing?"建造预览":times<2?"建造":
                 stand>=sheetsAll?"再建一套":stand>0?"建剩下的 "+(sheetsAll-stand)+" 张":"建造 "+sheetsAll+" 张";
-            var main=ButtonAt(body,mainText,901,617,190,42,done?(Action)(()=>UseLive(false,true)):null,done?2:4,15);
+            bool choose=done&&World.Playing&&desk.Return==null&&SiteBlock(pick.LargestPage)=="";
+            var main=BuildButtons(901,617,mainText,done?(Action)(()=>UseLive(false,true)):null,choose?(Action)(()=>UseLive(false,true,false,true)):null,15);
             if(times>1&&World.Playing)HintOn(main,"依次找空地全部建好。这颗星球放不下的，到别的星球打开同一份规划再点一次，会接着建");
         }
         // A very large order takes a minute or more. Show that it still runs.

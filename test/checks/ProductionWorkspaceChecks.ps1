@@ -19,7 +19,7 @@ $extract=@{
     Entry=Get-WorkspaceCode 'UI\Planning\ProductionTabs' 'void OpenProduction()' 'void ShopNavigation('
     Starter=Get-WorkspaceCode 'UI\Planning\StarterView' 'void UseStarter(' '#end'
     ShopBar=Get-WorkspaceCode 'UI\Planning\ProductionTabs' 'void ShopNavigation(' '#end'
-    Site=Get-WorkspaceCode 'Monitor\DirectBuild' 'void BuildJob()' '// A plan of several latitude bands'
+    Site=Get-WorkspaceCode 'Monitor\DirectBuild' 'void BuildJob(bool choose=false)' '// A plan of several latitude bands'
     FeedMenu=Get-WorkspaceCode 'UI\Planning\ProductionControls' 'static string FeedName(' 'const int AccessWidth='
     Presets=Get-WorkspaceCode 'Mall\ShopRoute' 'static readonly string[] ShopLabels' 'IEnumerable<int> ShopModes('
     MenuEntry=Get-WorkspaceCode 'UI\Common\HoverCards' 'sealed class MenuEntry' 'bool CloseFlyout('

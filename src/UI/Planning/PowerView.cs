@@ -167,8 +167,9 @@ namespace FactoryCompass {
             },World.Playing?0:2,14);
             if(!World.Playing){Right(body,OnlyInGame,402,522,276,42,13,Mute);return;}
             HintOn(ButtonAt(body,"自己选位置",586,522,96,42,fits?(Action)(()=>PreviewPage(bp)):null,fits?0:4,14),HandTip);
-            ButtonAt(body,fits?"建造":"超出蓝图上限 "+World.Limit,690,522,190,42,
-                fits?(Action)(()=>BuildHere("发电阵列",p.Sheets.SelectMany(s=>Enumerable.Repeat(s.Data,s.Copies)))):null,fits?2:4,fits?15:13);
+            BuildButtons(690,522,fits?"建造":"超出蓝图上限 "+World.Limit,
+                fits?(Action)(()=>BuildHere("发电阵列",p.Sheets.SelectMany(s=>Enumerable.Repeat(s.Data,s.Copies)))):null,
+                fits?(Action)(()=>PickSite("发电阵列",p.Sheets.SelectMany(s=>Enumerable.Repeat(s.Data,s.Copies)))):null,fits?15:13);
         }
     }
 }

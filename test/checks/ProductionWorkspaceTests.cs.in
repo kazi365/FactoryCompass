@@ -157,6 +157,10 @@ namespace FactoryCompass {
         void BuildHere(string name,IEnumerable<string> pages,int[] shelves,BuildSet owner,IEnumerable<int> numbers){
             placed=string.Join(",",pages.ToArray())+" "+string.Join(",",numbers.Select(n=>n.ToString()).ToArray());
         }
+        string chosen="";
+        void PickSite(string name,IEnumerable<string> pages,int[] shelves,BuildSet owner,IEnumerable<int> numbers){
+            chosen=string.Join(",",pages.ToArray())+" "+string.Join(",",numbers.Select(n=>n.ToString()).ToArray());
+        }
         /*ShopBar*/
         /*Site*/
         /*Gear*/
@@ -184,9 +188,12 @@ namespace FactoryCompass {
             hasJob=false;placed="";BuildJob();BuildOnePage();Check(placed=="","nothing to build");
             hasJob=true;marked.Clear();BuildJob();Check(placed=="first,second,third 0,1,2","the whole set at once");
             marked.Add(1);BuildJob();Check(placed=="first,third 0,2","only the pages that are left");
+            placed="";BuildJob(true);Check(chosen=="first,third 0,2"&&placed=="","choosing a place takes the same pages and builds nothing yet");
             stagePage=1;BuildOnePage();Check(placed=="second 1","a single page on request");
             marked.UnionWith(new[]{0,2});BuildJob();
             Check(placed=="first,second,third 0,1,2"&&marked.Count==0&&stagePage==0,"a finished set starts over");
+            marked.UnionWith(new[]{0,1,2});placed=chosen="";BuildJob(true);
+            Check(chosen=="first,second,third 0,1,2"&&marked.Count==3&&placed=="","looking for a place keeps the marks of a finished set");marked.Clear();
             job.Copies=2;BuildJob();Check(placed=="first,second,third,first,second,third 0,1,2,3,4,5","every copy at once");
             marked.UnionWith(new[]{0,1,2,4});BuildJob();Check(placed=="first,third 3,5","the copies that are left");
             stagePage=0;BuildOnePage();Check(placed=="first 3","the next copy of a page");

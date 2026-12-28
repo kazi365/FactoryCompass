@@ -18,8 +18,18 @@ namespace FactoryCompass {
             internal Job Owner;
             internal PlanetData Planet;
             internal WeakReference Session;
+            internal SiteOrder Order;
+            // The ground is read in steps, then the map belongs to the query.
+            internal SiteGround Ground;
+            internal IEnumerator<int> Reading;
             internal SiteSearch Map;
             internal SiteQuery Query;
+            // What this run has built since the ground was read.
+            internal List<SiteBody> Added=new List<SiteBody>();
+            // The place for the first sheet, when the player chose one. The
+            // others look for the nearest ground from there.
+            internal SiteOption? Chosen;
+            internal Vector3 From {get{return Chosen.HasValue?Chosen.Value.Center:GameMain.mainPlayer.position;}}
             internal List<SiteOption> Options;
             internal int Next,Option,WaitUntil,OpenedAt;
             internal bool Open,Wet,Fill,Far;
@@ -41,23 +51,41 @@ namespace FactoryCompass {
             internal readonly HashSet<int> Parts=new HashSet<int>();
         }
         // Measuring a sheet of tens of thousands of parts takes a third of a
-        // second. The game keeps drawing meanwhile.
+        // second, and a whole planet still longer. The game keeps drawing.
         sealed class SiteQuery {
-            readonly SiteSearch map;
+            // How far a refused place may move by itself.
+            internal const float Nearby=30;
+            readonly SiteGround ground;
+            readonly List<SiteBody> added;
             readonly Footprint size;
             readonly BlueprintData plan;
+            readonly double[] area;
+            readonly SiteOption? chosen;
             readonly bool dry;
             readonly int limit;
+            SiteSearch map;
             List<SiteOption> found;
             Exception failure;
             volatile bool ready;
             internal bool Ready {get{return ready;}}
-            internal SiteQuery(SiteSearch map,Footprint size,BlueprintData plan,bool dry,int limit){
-                this.map=map;this.size=size;this.plan=plan;this.dry=dry;this.limit=limit;
+            internal SiteSearch Map {get{return map;}}
+            internal SiteQuery(SiteSearch map,SiteGround ground,List<SiteBody> added,double[] area,SiteOption? chosen,Footprint size,BlueprintData plan,bool dry,int limit){
+                this.map=map;this.ground=ground;this.added=added;this.area=area;this.chosen=chosen;
+                this.size=size;this.plan=plan;this.dry=dry;this.limit=limit;
             }
             internal void Run(object state){
-                try{found=map.Find(size,1,dry,limit,plan);}
-                catch(Exception ex){failure=ex;}
+                try{
+                    if(map==null)map=ground.Map(()=>false);
+                    foreach(var body in added)body.Put(map);
+                    map.Low=area==null?0:area[0];map.High=area==null?90:area[1];
+                    if(!chosen.HasValue)found=map.Find(size,1,dry,limit,plan);
+                    else{
+                        var first=chosen.Value;
+                        found=new List<SiteOption>{first};
+                        found.AddRange(map.Find(size,1,dry,limit,plan,new SiteWish{From=first.Center,Within=Nearby,
+                            Accept=v=>v.Yaw!=first.Yaw||(v.Center-first.Center).sqrMagnitude>4}));
+                    }
+                }catch(Exception ex){failure=ex;}
                 ready=true;
             }
             internal List<SiteOption> Take(){
@@ -85,48 +113,66 @@ namespace FactoryCompass {
             if(plans.Count==0)return;
             string reason=PasteBlock(new Entry{Count=plans.Max(p=>p.buildings.Length)});
             if(reason!=""){Alert(reason);return;}
-            if(plans.Any(p=>p.buildings.Any(z=>!World.Item(z.itemId)||z.recipeId>0&&!World.Known(z.recipeId)))){
-                Alert("科技有变化，请返回并重新选型。");return;
-            }
-            StartRun(name,plans.Select(CheckCopy),shelves,owner,numbers,true);
+            var order=OrderOf(name,plans,shelves,owner,numbers,true);
+            if(order!=null)StartRun(order);
         }
-        void StartRun(string name,IEnumerable<BlueprintData> plans,int[] shelves,Job owner,IEnumerable<int> numbers,bool planned=false){
-            var run=new BuildRun{Name=name,Shelves=shelves,Owner=owner,Planet=GameMain.localPlanet,Session=SessionRef(),
-                WaitUntil=Time.frameCount+2};
-            run.Plans.AddRange(plans);
-            // A blueprint from the library was not drawn for the chosen range.
-            if(planned)run.Area=SiteArea();
-            if(numbers!=null)run.Numbers.AddRange(numbers);
-            run.Result=new BuiltPlan{Name=name,Owner=owner,Factory=run.Planet.factory,Session=run.Session,PowerGap=float.MaxValue};
+        static bool Unlocked(IEnumerable<BlueprintData> plans){
+            return !plans.Any(p=>p.buildings.Any(z=>!World.Item(z.itemId)||z.recipeId>0&&!World.Known(z.recipeId)));
+        }
+        SiteOrder OrderOf(string name,List<BlueprintData> plans,int[] shelves,Job owner,IEnumerable<int> numbers,bool planned){
+            // A blueprint from the library was not drawn for the chosen range,
+            // and the game itself says what is locked in it.
+            if(planned&&!Unlocked(plans)){Alert("科技有变化，请返回并重新选型。");return null;}
+            var order=new SiteOrder{Name=name,Shelves=shelves,Owner=owner,Session=SessionRef(),Area=planned?SiteArea():null,Planned=planned};
+            order.Plans.AddRange(planned?plans.Select(CheckCopy):plans);
+            if(numbers!=null)order.Numbers.AddRange(numbers);
+            return order;
+        }
+        void StartRun(SiteOrder order,SiteOption? chosen=null){
+            var run=new BuildRun{Name=order.Name,Shelves=order.Shelves,Owner=order.Owner,Order=order,Planet=GameMain.localPlanet,Session=SessionRef(),
+                WaitUntil=Time.frameCount+2,Area=order.Area};
+            run.Plans.AddRange(order.Plans);run.Numbers.AddRange(order.Numbers);
+            if(chosen.HasValue){
+                run.Chosen=chosen;run.Wet=chosen.Value.Wet>0;
+                // The place counts for more than the latitudes set before.
+                if(run.Area!=null)run.Area=new double[]{0,90};
+            }
+            run.Result=new BuiltPlan{Name=run.Name,Owner=run.Owner,Factory=run.Planet.factory,Session=run.Session,PowerGap=float.MaxValue};
             CloseBar();Hide();
             var large=run.Plans.OrderByDescending(p=>p.buildings.Length).First();
             if(large.buildings.Length>LayoutLimits.PageParts)
-                ShowBar("正在找空地","图纸有 "+large.buildings.Length+" 件，游戏检查时会卡几秒");
+                ShowBar(chosen.HasValue?"正在检查这个位置":"正在找空地","图纸有 "+large.buildings.Length+" 件，游戏检查时会卡几秒");
             building=run;
         }
         // Every page that is not marked as built yet.
-        void BuildJob(){
+        void BuildJob(bool choose=false){
             if(!hasJob)return;
             var pages=job.Pages.Layouts.Pages;
-            // A finished set can be built again, on new ground.
+            // A finished set can be built again, on new ground. Looking for a
+            // place builds nothing yet, so the marks stay until it begins.
             int total=pages.Count*job.Copies;
-            if(marked.Count>=total){marked.Clear();SetPage(0);}
-            var left=Enumerable.Range(0,total).Where(i=>!marked.Contains(i)).ToArray();
-            BuildHere(JobName(),left.Select(i=>pages[i%pages.Count]),ShelvesOf(job.Pages),job,left);
+            bool again=marked.Count>=total;
+            if(again&&!choose){marked.Clear();SetPage(0);}
+            var left=Enumerable.Range(0,total).Where(i=>again||!marked.Contains(i)).ToArray();
+            if(choose)PickSite(JobName(),left.Select(i=>pages[i%pages.Count]),ShelvesOf(job.Pages),job,left);
+            else BuildHere(JobName(),left.Select(i=>pages[i%pages.Count]),ShelvesOf(job.Pages),job,left);
         }
         void BuildOnePage(){
             if(hasJob)BuildHere(JobName(),new[]{job.Pages.Layouts.Pages[stagePage]},ShelvesOf(job.Pages),job,new[]{NextNumber(stagePage)});
         }
         // A plan of several latitude bands, or one with its own foundations,
         // was drawn for one place. Leave that place to the player.
-        void BuildEntry(Entry e){
-            string reason=PasteBlock(e);
+        void BuildEntry(Entry e,bool choose=false){
+            string reason=choose?SiteBlock(e.Count):PasteBlock(e);
             if(reason!=""){Alert(reason);return;}
             var data=e.Load();
             if(data.areas==null||data.areas.Length!=1||data.reformData!=null&&data.reformData.reformCount>0||data.buildings.Length==0){
-                Preview(e);return;
+                if(choose)Alert("这张图跨了几段纬度，或者自带地基，要用「自己选位置」来放。");
+                else Preview(e);
+                return;
             }
-            StartRun(e.Title,new[]{data},SavedShelves(e),null,null);
+            var order=OrderOf(e.Title,new List<BlueprintData>{data},SavedShelves(e),null,null,false);
+            if(choose)OpenSite(order);else StartRun(order);
         }
         string JobName(){return JobName(job);}
         static string JobName(Job plan){
@@ -163,24 +209,29 @@ namespace FactoryCompass {
             var tool=build.blueprintPasteTool;
             var plan=run.Plans[run.Next];
             if(run.Map==null){
-                run.Map=ReadGround(run.Planet,run.Plans.Max(p=>Math.Max(p.dragBoxSize_x,p.dragBoxSize_y)),run.Far);
-                if(run.Area!=null){run.Map.Low=run.Area[0];run.Map.High=run.Area[1];}
-                return;
+                if(run.Ground==null){
+                    run.Ground=GroundOf(run.Planet,run.From,run.Plans.Max(p=>Math.Max(p.dragBoxSize_x,p.dragBoxSize_y)),run.Far);
+                    run.Added=new List<SiteBody>();
+                    run.Reading=ReadGround(run.Ground,run.Planet).GetEnumerator();
+                }
+                if(!ScanBudget.Step(ref run.Reading,ScanBudget.Deadline()))return;
             }
             if(run.Options==null){
                 if(run.Query==null){
-                    run.Query=new SiteQuery(run.Map,Footprint.Of(plan,b=>ItemBody(b.itemId)),plan,!run.Wet,SiteTries(plan,run.Wet));
+                    run.Query=new SiteQuery(run.Map,run.Ground,run.Added,run.Area,run.Next==0?run.Chosen:null,Footprint.Of(plan,b=>ItemBody(b.itemId)),plan,!run.Wet,SiteTries(plan,run.Wet));
+                    run.Added=new List<SiteBody>();
                     ThreadPool.QueueUserWorkItem(run.Query.Run);
                 }
                 if(!run.Query.Ready)return;
-                run.Options=run.Query.Take();run.Query=null;
+                run.Options=run.Query.Take();run.Map=run.Query.Map;run.Query=null;
                 run.Option=0;
             }
             if(run.Option>=run.Options.Count){
+                if(run.Next==0&&run.Chosen.HasValue){HandOver(run,"这一处放不下");return;}
                 // The next copy of a sheet may stand anywhere it fits.
                 if(run.Repeats&&run.Next>0&&run.Area==null)run.Area=new double[]{0,90};
                 // Nothing close by. Look over the rest of the planet once.
-                if(run.Area!=null&&!run.Far){run.Far=true;run.Map=null;run.Options=null;return;}
+                if(run.Area!=null&&!run.Far){run.Far=true;run.Map=null;run.Ground=null;run.Options=null;return;}
                 if(!run.Wet){run.Wet=true;run.Options=null;return;}
                 HandOver(run,run.Area!=null?NoRoomIn(run.Area):NoRoom(plan));return;
             }
@@ -277,12 +328,13 @@ namespace FactoryCompass {
                 if(p.itemRequired>0)result.Lacking++;
                 var d=BodyModel(p.modelIndex);
                 if(d!=null&&d.isPowerNode)nodes.Add(new KeyValuePair<Vector3,float>(p.pos,d.powerConnectDistance));
-                if(run.Next+1<run.Plans.Count)Stand(run.Map,p.pos,p.rot,p.modelIndex);
+                if(run.Next+1<run.Plans.Count)run.Added.Add(SiteGround.Body(p.pos,p.rot,ModelBody(p.modelIndex)));
             }
             result.PowerGap=Math.Min(result.PowerGap,PowerGap(f,nodes));
             if(result.Pages++==0)result.Center=site.Center;
             if(run.Owner!=null&&run.Owner==job&&run.Next<run.Numbers.Count){
                 int number=run.Numbers[run.Next];
+                if(run.Order.Again){run.Order.Again=false;marked.Clear();}
                 result.Numbers.Add(number);marked.Add(number);SetPage(number%job.Pages.Layouts.Pages.Count);
             }
             build.Close();
@@ -345,14 +397,17 @@ namespace FactoryCompass {
             if(run.Open&&build.blueprintMode==EBlueprintMode.Paste)build.Close();
             var shelves=run.Shelves;var owner=run.Owner;int number=run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1;
             string size="图纸 "+plan.dragBoxSize_x+" × "+plan.dragBoxSize_y+" 格"+(Vast(plan)?"，要连成一片的空地。可以换颗空星球，或在规划页改成分张":"");
-            if(run.Next==0){WarnBar(reason,size,"自己选位置",()=>PasteByHand(plan,shelves,owner,number));return;}
+            if(run.Next==0&&run.Chosen.HasValue){
+                WarnBar(reason,"游戏不接受这里和旁边 "+SiteQuery.Nearby+" 米以内的位置","换一处",()=>PickAgain(run),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
+            }
+            if(run.Next==0){WarnBar(reason,size,"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;}
             built=run.Result;MarkPoint(built.Center,built.Name,0,true);
             if(run.Repeats){
                 // The count is kept for the whole save, see ProgressPath.
                 WarnBar("已开工 "+run.Next+" 张，还差 "+(run.Plans.Count-run.Next)+" 张",reason+"。到别的星球打开同一份规划，再点「建造」会接着建",
-                    "自己选位置",()=>PasteByHand(plan,shelves,owner,number),"撤销",UndoBuild);return;
+                    "自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order),"撤销",UndoBuild);return;
             }
-            WarnBar(reason,size+"，前面 "+run.Next+" 张已开工","自己选位置",()=>PasteByHand(plan,shelves,owner,number),"撤销前面的",UndoBuild);
+            WarnBar(reason,size+"，前面 "+run.Next+" 张已开工","自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order),"撤销前面的",UndoBuild);
         }
         static string NoRoomIn(double[] area){
             return area[1]>=90?"整颗星球都没有合适的空地":"南北纬 "+area[0]+"–"+area[1]+"° 内没有合适的空地";
@@ -381,14 +436,18 @@ namespace FactoryCompass {
             int blocks=tool.estReformCount,sand=tool.estNeedSandCount;
             build.Close();building=null;
             run.Open=false;run.Option--;
-            WarnBar("附近没有干地，要铺地基",Whereabouts(site.Center)+"  ·  地基 "+blocks+" 块"+(sand>0?"，沙土 "+sand:""),"铺好并建造",()=>{
+            bool chosen=run.Next==0&&run.Chosen.HasValue;
+            WarnBar(chosen?"这里要铺地基":"附近没有干地，要铺地基",Whereabouts(site.Center)+"  ·  地基 "+blocks+" 块"+(sand>0?"，沙土 "+sand:""),"铺好并建造",()=>{
                 run.Fill=true;run.WaitUntil=Time.frameCount+2;building=run;
-            },"自己选位置",()=>PasteByHand(run.Plans[run.Next],run.Shelves,run.Owner,run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1));
+            },chosen?"换一处":"自己选位置",()=>{
+                if(chosen)PickAgain(run);
+                else PasteByHand(run.Plans[run.Next],run.Shelves,run.Owner,run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1,run.Order);
+            });
         }
-        void PasteByHand(BlueprintData plan,int[] shelves,Job owner,int number){
+        void PasteByHand(BlueprintData plan,int[] shelves,Job owner,int number,SiteOrder order){
             string reason=PasteBlock(new Entry{Count=plan.buildings.Length});
             if(reason!=""){WarnBar("还不能建造",reason);return;}
-            pendingShelves=shelves;pendingOwner=owner;pendingNumber=number;pendingLayout=plan;pendingFrame=Time.frameCount+2;Hide();
+            handOrder=order;pendingShelves=shelves;pendingOwner=owner;pendingNumber=number;pendingLayout=plan;pendingFrame=Time.frameCount+2;Hide();
         }
 
         // Undo follows parts that drones have finished in the meantime, and
@@ -438,7 +497,7 @@ namespace FactoryCompass {
             ShowBar("已撤销  "+r.Name,"拆掉 "+undone+" 件，材料放回背包");
         }
 
-        // Obstacles and ground near the player, read once per build.
+        // Obstacles and ground, read once per build.
         static readonly Dictionary<int,Vector2> bodySizes=new Dictionary<int,Vector2>();
         static PrefabDesc BodyModel(int model){
             var m=LDB.models.Select(model);
@@ -476,44 +535,17 @@ namespace FactoryCompass {
             var proto=LDB.items.Select(item);
             return proto==null?new Vector2(1,1):ModelBody(proto.ModelIndex);
         }
-        static void Stand(SiteSearch map,Vector3 pos,Quaternion rot,int model){
-            var size=ModelBody(model);
-            map.Block(pos,rot*Vector3.right,rot*Vector3.forward,size.x,size.y,0);
+        // The way round the planet for a sheet that is as long.
+        static SiteGround GroundOf(PlanetData planet,Vector3 around,int cells,bool everywhere){
+            return new SiteGround(planet.aux.mainGrid.segment,planet.realRadius,around,SiteSearch.RangeFor(cells,planet.realRadius),everywhere);
         }
-        static SiteSearch ReadGround(PlanetData planet,int cells,bool everywhere=false){
-            var f=planet.factory;
-            var here=GameMain.mainPlayer.position.normalized*planet.realRadius;
-            float range=everywhere?planet.realRadius*3.2f:SiteSearch.RangeFor(cells,planet.realRadius);
-            var map=new SiteSearch(planet.aux.mainGrid.segment,planet.realRadius,here,range){Everywhere=everywhere};
-            float far=(range+16)*(range+16);
-            for(int i=1;i<f.entityCursor;i++){
-                var e=f.entityPool[i];
-                if(e.id==i&&(e.pos-here).sqrMagnitude<far)Stand(map,e.pos,e.rot,e.modelIndex);
-            }
-            for(int i=1;i<f.prebuildCursor;i++){
-                var p=f.prebuildPool[i];
-                if(p.id==i&&(p.pos-here).sqrMagnitude<far)Stand(map,p.pos,p.rot,p.modelIndex);
-            }
-            for(int i=1;i<f.veinCursor;i++){
-                var v=f.veinPool[i];
-                if(v.id==i&&(v.pos-here).sqrMagnitude<far)map.Block(v.pos,v.type==EVeinType.Oil?2.4f:1.2f,0);
-            }
-            for(int i=1;f.enemyPool!=null&&i<f.enemyCursor;i++){
-                var e=f.enemyPool[i];
-                Vector3 pos=e.pos;
-                if(e.id==i&&!e.dynamic&&!e.isSpace&&(pos-here).sqrMagnitude<far)map.Block(pos,4,2);
-            }
-            for(int i=1;f.ruinPool!=null&&i<f.ruinCursor;i++){
-                var r=f.ruinPool[i];
-                if(r.id==i&&(r.pos-here).sqrMagnitude<far)map.Block(r.pos,4,1);
-            }
+        static IEnumerable<int> ReadGround(SiteGround ground,PlanetData planet){
+            foreach(var step in ground.Read(planet.factory,ModelBody,BodyModel))yield return step;
             var data=planet.data;
-            if(data!=null){
-                float dry=planet.realRadius-.3f;
-                if(planet.waterItemId!=0)dry=Math.Max(dry,planet.realRadius+planet.waterHeight-.2f);
-                map.Ground(way=>data.QueryModifiedHeight(way)<dry);
-            }
-            return map;
+            if(data==null)yield break;
+            float dry=planet.realRadius-.3f;
+            if(planet.waterItemId!=0)dry=Math.Max(dry,planet.realRadius+planet.waterHeight-.2f);
+            ground.Terrain(data,dry);
         }
     }
 }

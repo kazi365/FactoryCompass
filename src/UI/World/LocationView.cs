@@ -47,6 +47,7 @@ namespace FactoryCompass {
             SiteTick(deadline);
             SupplyTick(deadline);
             MarkerTick();
+            PickerTick(deadline);
             if(travelTarget!=null){
                 var destination=travelTarget;
                 if(!Here(travelSession))StopTravel();

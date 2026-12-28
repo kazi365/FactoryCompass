@@ -45,7 +45,7 @@ $all = foreach ($file in $files) {
 $text = $all -join [Environment]::NewLine
 $members = [regex]::Match($text,'enum Page\s*\{([^}]+)\}').Groups[1].Value
 $pages = @(($members -split ',') | ForEach-Object { $_.Trim() })
-if ($pages.Count -ne 23) { $issues.Add("Unexpected page count $($pages.Count)") }
+if ($pages.Count -ne 24) { $issues.Add("Unexpected page count $($pages.Count)") }
 foreach ($page in $pages) {
     if ($page -eq 'Calc' -and $text.Contains('page=row.Inventory?Page.Goals:Page.Calc;')) { continue }
     if ($page -ne 'Home' -and $text -notmatch "\b(?:Go|OpenTask)\(Page\.$page\b") { $issues.Add("Missing entry $page") }
@@ -92,12 +92,20 @@ foreach ($entry in 'DiagnosticActions("查看全部  ›",true)','DiagnosticActi
 foreach ($entry in 'ReadScan(false)','ScanBudget.Quiet(deadline)','void Resample()') {
     if (!$text.Contains($entry)) { $issues.Add("Diagnosis only starts once the page is open: $entry") }
 }
+# Choosing a place on the globe. A whole planet is read in small steps and
+# searched on a worker, and nothing of it outlives the planet or the save.
+foreach ($entry in 'else if(page==Page.Site)SiteView();','"选位置"','"建在这里"','PickerTick(deadline);','ScanBudget.Step(ref board.Reading,deadline)',
+        'ScanBudget.Step(ref run.Reading,ScanBudget.Deadline())','ThreadPool.QueueUserWorkItem(board.Offer.Run)','if(!Here(board.Session)){CloseBoard();','if(OnGround(board.Planet)!=board.Local)',
+        'if(!Here(awaiting.Session)){awaiting=null;','ResourceSurveyLive.Visible(','if(Pick==null||e.dragging)return;') {
+    if (!$text.Contains($entry)) { $issues.Add("Missing part of choosing a place: $entry") }
+}
+if ($text -match 'SiteSearch ReadGround\(') { $issues.Add('The ground is read in one frame') }
 if ($text.Contains('diagnosticsUi.Scan=null')) { $issues.Add('The findings are dropped with the page') }
 # Guard the redraw path, including the globe. Selection and sampling own
 # the cached arrays. Neither scrolling nor changing a marker re-reads pools.
-$views = 'PriorityView','LocationView','LocationRows','ShopLocationView','ShopRowsView','ShopNotice','Globe','GalaxyPage'
+$views = 'PriorityView','LocationView','LocationRows','ShopLocationView','ShopRowsView','ShopNotice','Globe','GalaxyPage','SiteView','SitePicks','SiteVeins','SiteMap'
 $seen = @()
-foreach ($file in $files | Where-Object { $_.BaseName -in 'DiagnosticSummary','LocationView','ShopLocationView','SiteGlobe','PlanetReport' }) {
+foreach ($file in $files | Where-Object { $_.BaseName -in 'DiagnosticSummary','LocationView','ShopLocationView','SiteGlobe','PlanetReport','SitePicker' }) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName))
     foreach ($method in $tree.GetRoot().DescendantNodes()) {
         if ($method -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { continue }

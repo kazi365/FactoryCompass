@@ -141,9 +141,10 @@ namespace FactoryCompass {
             ButtonAt(body,"保存蓝图",x+331,617,104,42,SaveShop,0,14);
             ShopNavigation(x+443,617);
             bool canBuild=World.Playing&&block=="";
-            ButtonAt(body,"建造",x+547,617,190,42,canBuild?(Action)(()=>{
+            bool choose=SiteBlock(bp.buildings.Length)=="";
+            BuildButtons(x+547,617,"建造",canBuild?(Action)(()=>{
                 if(TryBeginJob())BuildJob();
-            }):null,canBuild?2:4,15);
+            }):null,choose?(Action)(()=>{if(TryBeginJob())BuildJob(true);}):null,15);
         }
     }
 }

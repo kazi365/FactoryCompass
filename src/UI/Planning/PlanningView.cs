@@ -349,7 +349,9 @@ namespace FactoryCompass {
             Label(body,block!=""?block:World.Playing?plan:"",left,544,(World.Playing?582:686)-left,20,12,block!=""?Gold:Ghost);
             bool ready=World.Playing&&block=="";
             if(World.Playing)HintOn(ButtonAt(body,"自己选位置",586,522,96,42,ready?(Action)delegate{PreviewPage(bp);}:null,ready?0:4,14),HandTip);
-            ButtonAt(body,total<2?"建造":rest<1?"再建一套":rest<total?"建完剩下的":job.Copies>1?"建造 "+total+" 张":"建造整套",690,522,190,42,ready?(Action)BuildJob:null,ready?2:4,16);
+            bool choose=World.Playing&&SiteBlock(mall?bp.buildings.Length:d.Pages.Max(p=>p.buildings.Length))=="";
+            BuildButtons(690,522,total<2?"建造":rest<1?"再建一套":rest<total?"建完剩下的":job.Copies>1?"建造 "+total+" 张":"建造整套",
+                ready?(Action)(()=>BuildJob()):null,choose?(Action)(()=>BuildJob(true)):null);
         }
         // The same first line on every page that can build. The shortfall is
         // the last thing in the way, so it opens the list of what is missing.
