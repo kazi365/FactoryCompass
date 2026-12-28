@@ -4,7 +4,7 @@
 G = ['-GameRoot', '{game}']
 F = G + ['-Fixture', '{fixture}']
 # Real planets, built by the game's own code: these scripts use the simulator and the data it reads, so they wait until it is compiled.
-M = G + ['-Fixture', '{data}', '-Build', '{build}']
+M = G + ['-Fixture', '{data}', '-Build', '{build}', '-Scene', '{scene}']
 ON_ENGINE = {'MineGameChecks'}
 
 # short ones, for the quick run
@@ -22,7 +22,6 @@ QUICK = [
     ('DiagnosticClosedLoop', 'DiagnosticClosedLoopChecks', G),
     ('LineMeter', 'LineMeterChecks', G),
     ('SiteSteps', 'SiteStepsChecks', G),
-    ('MineGame-work', 'MineGameChecks', M + ['-Part', 'Work', '-Seeds', '12']),
     ('MineGame-11', 'MineGameChecks', M + ['-Seeds', '11', '-Fields', '10']),
     ('ResourceSurvey', 'ResourceSurveyChecks', G),
     ('ShopRouteLevel', 'ShopRouteLevelChecks', G),
@@ -56,6 +55,7 @@ SHOP_SPLIT = 23
 THREADS = {'Parallel': 4, 'speed': 1}
 
 LONG = [
+    ('MineGame-work', 'MineGameChecks', M + ['-Part', 'Work', '-Seeds', '12']),
     ('MineGame-13', 'MineGameChecks', M + ['-Seeds', '13', '-Fields', '10']),
     ('MineGame-wire-1', 'MineGameChecks', M + ['-Part', 'Wire', '-Seeds', '11,12']),
     ('MineGame-wire-2', 'MineGameChecks', M + ['-Part', 'Wire', '-Seeds', '13,14']),

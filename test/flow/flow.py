@@ -677,7 +677,7 @@ def build(run, mode):
 
     def check(script, args, keep=False):
         def work(job):
-            at = {'out': str(run.dir / 'out'), 'game': str(t.game), 'fixture': str(t.fixture), 'data': str(t.data), 'build': str(WORK)}
+            at = {'out': str(run.dir / 'out'), 'game': str(t.game), 'fixture': str(t.fixture), 'data': str(t.data), 'build': str(WORK), 'scene': str(HERE / 'sim/sim.ps1')}
             where = tree / f'test/checks/{script}.ps1'
             if not where.is_file():
                 where = tree / f'test/{script}.ps1'  # up to 0.4.4 they lay there

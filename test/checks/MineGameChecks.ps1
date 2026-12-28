@@ -1,17 +1,18 @@
 #requires -Version 7.0
 # Mining fields of real planets, checked by the game's own paste tool. Needs
 # the engine that `flow.py` builds, so run a flow once before.
-param([Parameter(Mandatory)][string]$GameRoot,[string]$Fixture=$env:FC_FIXTURE,[string]$Build,[string]$Seeds='11,12,13,14',[int]$Fields=20,[ValidateSet('Fields','Work','Wire')][string]$Part='Fields')
+param([Parameter(Mandatory)][string]$GameRoot,[string]$Fixture=$env:FC_FIXTURE,[string]$Build,[string]$Scene,[string]$Seeds='11,12,13,14',[int]$Fields=20,[ValidateSet('Fields','Work','Wire')][string]$Part='Fields')
 $ErrorActionPreference='Stop'
 $PSStyle.OutputRendering='PlainText'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if(!$Build){$Build=Join-Path $root 'build\flow'}
+if(!$Scene){$Scene=Join-Path $root 'test\flow\sim\sim.ps1'} # the flow checks a copy of the code without itself
 $engine=Join-Path $Build 'engine';$bin=Join-Path $Build 'bin'
 if(!(Test-Path "$engine\run\FakeUnity.dll")){throw "No engine in $engine, run flow.py quick first"}
 $managed=Join-Path $GameRoot 'DSPGAME_Data\Managed'
 $env:SIM_DATA=$Fixture;$env:SIM_ENGINE=$engine;$env:SIM_GAME=Split-Path -Parent $managed
-$text=& "$root\test\flow\sim\sim.ps1" -Managed $managed -Engine $engine -Data $Fixture -Bin $bin -Call Ready
+$text=& $Scene -Managed $managed -Engine $engine -Data $Fixture -Bin $bin -Call Ready
 if($LASTEXITCODE){throw ($text -join "`n")}
 $sim=[AppDomain]::CurrentDomain.GetAssemblies()|Where-Object{!$_.IsDynamic -and $_.Location -like '*\sim-*.dll'}|Select-Object -Last 1
 $names='netstandard','System.Runtime','System.Collections','System.Linq','System.Console','System.Threading','System.Runtime.Extensions','mscorlib','System.Core','System.Diagnostics.Process'
