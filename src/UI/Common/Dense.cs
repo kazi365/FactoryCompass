@@ -58,7 +58,7 @@ namespace FactoryCompass {
                 // Pages with tabs keep the title short and the tabs in one place.
                 bool find=page==Page.Locate;
                 Title(body,find?"查找":"工厂监测",114,8,170,42,23);
-                if(find)TabStrip(body,331,8,223,49,new[]{"查找物品","定位超市"},locatingShops?1:0,SwitchLocator);
+                if(find)TabStrip(body,331,8,223,49,new[]{"查找物品","我的超市"},locatingShops?1:0,SwitchLocator);
                 else TabStrip(body,331,8,445,49,new[]{"工厂诊断","星球供需","施工验收","科技建议"},(int)diagnosticsUi.Tab,SwitchMonitor);
                 return;
             }

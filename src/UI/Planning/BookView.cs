@@ -179,9 +179,13 @@ namespace FactoryCompass {
                     Alert("已带入这张蓝图的满速产量，设备和配方沿用当前选择。");
                 }
             });
-            if(!can)return;
+            if(!can){
+                if(!World.Playing||SiteBlock(e.Count)!="")return;
+                HintOn(ButtonAt(body,"选位置",690,522,190,42,delegate{BuildEntry(e,true);},0,15),PickTip);
+                return;
+            }
             HintOn(ButtonAt(body,"自己选位置",586,522,96,42,delegate{Preview(e);},0,14),HandTip);
-            ButtonAt(body,"建造",690,522,190,42,delegate{BuildEntry(e);},2,16);
+            BuildButtons(690,522,"建造",delegate{BuildEntry(e);},delegate{BuildEntry(e,true);});
         }
     }
 }

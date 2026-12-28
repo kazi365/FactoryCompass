@@ -31,7 +31,7 @@ namespace FactoryCompass {
         void NavigateTo(FactoryPlace site){
             if(!World.Playing||page==Page.Locate&&!Here(searchSession)||!FactoryLocations.Current(site)){
                 if(page!=Page.Locate)OpenScan();
-                else if(locatingShops){shopVersion=-1;stockDue=0;}
+                else if(locatingShops)stockDue=indexDue=0;
                 else SearchLocations(locatorItem,locatorTab);
                 Alert("目标已变化，正在重新检查。");return;
             }
@@ -47,6 +47,7 @@ namespace FactoryCompass {
             SiteTick(deadline);
             SupplyTick(deadline);
             MarkerTick();
+            PickerTick(deadline);
             if(travelTarget!=null){
                 var destination=travelTarget;
                 if(!Here(travelSession))StopTravel();
@@ -58,12 +59,13 @@ namespace FactoryCompass {
                     GameMain.mainPlayer.navigation.indicatorAstroId!=destination.Planet)StopTravel();
             }
             DiagnosticTick(deadline);
+            ShopIndexTick(deadline);FetchTick(deadline);
             if(!visible||page!=Page.Locate){
                 if(locating!=null){locating.Dispose();locating=null;lastSearch=-120;}
                 if(shopRead!=null){shopRead.Dispose();shopRead=null;}
                 if(locationCamera.Planet!=0)locationCamera.Reset();
                 if(searchSession!=null&&!Here(searchSession)){
-                    searchSession=null;counters.Clear();shopList=new ShopSite[0];shopCard=buildingCard=null;
+                    searchSession=null;counters.Clear();shopList=new ShopEntry[0];selectedShop=null;shopOpen=false;shopCard=buildingCard=null;
                     groups[0]=groups[1]=new LocationGroup[0];
                 }
                 if(visible&&page==Page.Home&&Input.GetKeyDown(KeyCode.Slash)&&!quickFind.isFocused)OpenLocator("");
@@ -79,7 +81,7 @@ namespace FactoryCompass {
                     locating=CollectLocations(locatorItem).GetEnumerator();
                 ScanBudget.Step(ref locating,deadline);
             }
-            if(locationCamera.Tick(deadline))Dirty();
+            if(!flyout&&!Input.GetMouseButton(0)&&locationCamera.Tick(deadline))Dirty();
         }
         void OpenLocator(string query){
             locatingShops=false;locatorShelves=new int[0];locationQuery.text=query;
@@ -97,6 +99,7 @@ namespace FactoryCompass {
         }
         bool CloseLocationDetail(){
             if(locatingShops&&selectedShelf!=0){SelectShelf(0);return true;}
+            if(locatingShops&&shopOpen&&shopList.Length>1){ChooseShop(-1);return true;}
             if(!expanded)return false;
             expanded=false;Dirty();return true;
         }
@@ -120,6 +123,7 @@ namespace FactoryCompass {
                 yield return 0;
                 foreach(var step in FactoryLocations.Scan(data.factories[i],item,hits))yield return step;
             }
+            if(!ShopsKnown&&Time.unscaledTime>=indexNext)foreach(var step in ReadShops())yield return step;
             var next=new Dictionary<long,OutputHistory>();
             for(int i=0;i<hits.Count;i++){
                 if((i&31)==0)yield return 0;
@@ -185,7 +189,7 @@ namespace FactoryCompass {
                 return g.Units.Count+" 台设备  ·  "+g.Running+" 台在运行"+(made==""?"":"  ·  "+made);
             }
             if(g.Head.Kind==PlaceKind.Box||g.Head.Kind==PlaceKind.Tank)
-                return g.Units.Count+(g.Head.Kind==PlaceKind.Box?" 个箱子":" 个储液罐")+"  ·  "+g.Amount.ToString("N0")+" 件";
+                return (g.Head.Shop?"超市  ·  ":"")+g.Units.Count+(g.Head.Kind==PlaceKind.Box?" 个箱子":" 个储液罐")+"  ·  "+g.Amount.ToString("N0")+" 件";
             return PlaceLabel(g.Head);
         }
         void PickLocation(int index){
@@ -218,6 +222,11 @@ namespace FactoryCompass {
             if(group==null){
                 Center(body,locating!=null?"正在查找…":!World.Playing?"进入存档后再查找":locatorTab==0?
                     "没有找到有货的箱子、储液罐或物流塔":"没有找到正在生产它的设备",24,278,412,64,14,Mute);
+                var shop=locating==null&&locatorTab==0?ShopsWith(locatorItem,LocalId).FirstOrDefault():null;
+                if(shop!=null){
+                    Center(body,shop.Name+"在做，现在缺货",24,342,412,28,13,Gold);
+                    ButtonAt(body,"看这座超市",150,378,160,38,()=>LocateShelves(new[]{locatorItem}),2,14);
+                }
                 return;
             }
             int current=expanded?memberIndex:locatorIndex,count=expanded?group.Units.Count:list.Length;

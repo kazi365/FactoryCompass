@@ -45,13 +45,14 @@ namespace FactoryCompass {
                 if(id<=0||fs==null||fs.storagePool==null||id>=Math.Min(fs.storageCursor,fs.storagePool.Length))continue;
                 var b=fs.storagePool[id];
                 if(b==null||b.id!=id||b.entityId!=m.Entity||b.isPlayerInventory)continue;
-                int item=ShelfItem(b,m.Shelf);
-                ShelfStock shelf;
-                if(!byItem.TryGetValue(item,out shelf))continue;
-                int count=FactoryLocations.StockIn(b,item);
-                var box=FactoryPlace.At(f,m.Entity,item,PlaceKind.Box,count);
-                box.Component=id;box.Shop=box.AllowEmpty=true;
-                shelf.Amount+=count;shelf.Boxes.Add(box);
+                foreach(int item in m.Holds??new[]{ShelfItem(b,m.Shelf)}){
+                    ShelfStock shelf;
+                    if(!byItem.TryGetValue(item,out shelf)||m.Holds!=null&&!ShopFinder.Takes(b,item))continue;
+                    int count=FactoryLocations.StockIn(b,item);
+                    var box=FactoryPlace.At(f,m.Entity,item,PlaceKind.Box,count);
+                    box.Component=id;box.Shop=box.AllowEmpty=true;box.Fed=m.Holds!=null;
+                    shelf.Amount+=count;shelf.Boxes.Add(box);
+                }
             }
             if(Facilities.Count==0)yield break;
             Center=FactoryPlace.CenterOf(Facilities.ToArray(),"超市中心");

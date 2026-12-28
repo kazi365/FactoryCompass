@@ -349,7 +349,9 @@ namespace FactoryCompass {
             Label(body,block!=""?block:World.Playing?plan:"",left,544,(World.Playing?582:686)-left,20,12,block!=""?Gold:Ghost);
             bool ready=World.Playing&&block=="";
             if(World.Playing)HintOn(ButtonAt(body,"自己选位置",586,522,96,42,ready?(Action)delegate{PreviewPage(bp);}:null,ready?0:4,14),HandTip);
-            ButtonAt(body,total<2?"建造":rest<1?"再建一套":rest<total?"建完剩下的":job.Copies>1?"建造 "+total+" 张":"建造整套",690,522,190,42,ready?(Action)BuildJob:null,ready?2:4,16);
+            bool choose=World.Playing&&SiteBlock(mall?bp.buildings.Length:d.Pages.Max(p=>p.buildings.Length))=="";
+            BuildButtons(690,522,total<2?"建造":rest<1?"再建一套":rest<total?"建完剩下的":job.Copies>1?"建造 "+total+" 张":"建造整套",
+                ready?(Action)(()=>BuildJob()):null,choose?(Action)(()=>BuildJob(true)):null);
         }
         // The same first line on every page that can build. The shortfall is
         // the last thing in the way, so it opens the list of what is missing.
@@ -371,19 +373,22 @@ namespace FactoryCompass {
             if(lacking.Length==0){Alert("背包里已经够了，可以直接建造。");return;}
             CloseFlyout();ClearHint();
             int shown=Math.Min(lacking.Length,9);
-            float w=340,h=86+34*shown;
+            float w=400,h=86+34*shown;
             flyout=Box(window,"Missing",0,0,window.rect.width,window.rect.height);
             Fill(flyout,C(0,0),true);ActionOn(flyout,()=>CloseFlyout());
             var layer=Box(flyout,"List",0,0,w,h);
             PlaceNear(anchor,layer,false);
             var card=FloatCard(layer,w,h);
             Title(card,"还缺 "+lacking.Length+" 种设备",16,8,180,30,14);
-            Right(card,"背包 / 需要",190,8,134,30,12,Mute);
+            Right(card,"超市存货",w-226,8,86,30,12,Mute);
+            Right(card,"背包 / 需要",w-134,8,114,30,12,Mute);
             Rows(card,"missing",10,42,(int)w-20,34*shown,lacking.Length,34,(host,i)=>{
                 int id=lacking[i].Key,need=lacking[i].Value;
                 float width=host.sizeDelta.x;
                 var line=Round(host,0,0,width,31,C(0x203650,.5f),5);
-                Icon(line,id,7,4,23);Label(line,World.Name(id),37,0,width-150,31,13,Ice);
+                Icon(line,id,7,4,23);Label(line,World.Name(id),37,0,width-234,31,13,Ice);
+                long kept=ShopStock(id,LocalId);
+                if(kept>0)Right(line,kept.ToString("N0"),width-196,0,76,31,13,Teal,true);
                 Right(line,World.Have(id)+" / "+need,width-112,0,102,31,13,Gold,true);
                 ActionOn(line,delegate{CloseFlyout();FindItem(id);});
             });

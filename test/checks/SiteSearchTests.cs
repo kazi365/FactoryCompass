@@ -21,7 +21,7 @@ namespace FactoryCompass {
         }
         static bool Sideways(SiteOption v){return v.Yaw==90||v.Yaw==270;}
         // The game's own box for one option, as centre and size in cells.
-        static BPGratBox Replay(SiteOption v,int w,int h,string name){
+        internal static BPGratBox Replay(SiteOption v,int w,int h,string name){
             var bp=Plan(w,h);
             var dots=new Vector3[4];
             dots[0]=BlueprintUtils.RecalculateCursorPos(v.Pos,v.Yaw,bp,0,200);
@@ -87,7 +87,7 @@ namespace FactoryCompass {
             return n;
         }
         // Distance from a point to the plan's rectangle, in metres.
-        static double Gap(SiteOption v,int w,int h,Vector3 body){
+        internal static double Gap(SiteOption v,int w,int h,Vector3 body){
             double line=2*Math.PI/1000;
             int row=(int)Math.Round(Math.Asin(v.Pos.normalized.y)/line);
             double cell=2*Math.PI/(5*BlueprintUtils.GetLongitudeSegmentCount(row,200));

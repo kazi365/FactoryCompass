@@ -76,27 +76,110 @@ namespace FactoryCompass {
         }
         internal void Focus(FactoryPlace point){
             Planet=point.Planet;Entity=point.Entity;
-            var n=point.Position.normalized;
+            Turn(point.Position.normalized);
+        }
+        internal void Turn(Vector3 n){
             Longitude=Mathf.Atan2(n.x,-n.z);
             Latitude=Mathf.Asin(Mathf.Clamp(n.y,-1f,1f));
         }
     }
-    public sealed class SiteGlobe : MaskableGraphic,IBeginDragHandler,IDragHandler,IEndDragHandler,IScrollHandler {
+    internal struct VeinMark {
+        internal Vector3 Way;
+        internal EVeinType Type;
+        internal int Count;
+        internal long Amount;
+    }
+    // What a player needs to see for choosing a place. Filled by the scan of
+    // one planet, only drawn from here.
+    internal sealed class GlobeMarks {
+        internal const int Veins=0,Plant=1,Power=2,Free=3;
+        internal bool[] Show;
+        internal List<VeinMark> Ores=new List<VeinMark>();
+        // Two ends for each link of the grid.
+        internal List<Vector3> Links=new List<Vector3>();
+        internal Vector3[] Shops=new Vector3[0],Spots=new Vector3[0];
+        internal SiteTiles Tiles;
+        internal int Chosen=-1;
+        static readonly Color[] tones={new Color(.45f,.68f,.92f),new Color(.93f,.55f,.32f),new Color(.68f,.62f,.90f),new Color(.80f,.86f,.92f),
+            new Color(.77f,.70f,.58f),new Color(.56f,.58f,.66f),new Color(.62f,.42f,.86f),new Color(.52f,.88f,1f),new Color(.93f,.97f,1f),
+            new Color(.88f,.58f,1f),new Color(.45f,.90f,.52f),new Color(.34f,.78f,.66f),new Color(.72f,.90f,.38f),new Color(.95f,.45f,.76f)};
+        internal static Color Tone(EVeinType type){return tones[Mathf.Clamp((int)type-1,0,tones.Length-1)];}
+        internal static readonly Color Dry=new Color(.38f,.86f,.55f),Wet=new Color(.42f,.58f,.92f),Wire=new Color(1f,.86f,.42f),Shop=new Color(.98f,.62f,.85f);
+        // The mesh of one canvas element ends at 65000 corners.
+        const int Full=60000;
+        internal void Draw(SiteGlobe globe,VertexHelper mesh,GlobeView view){
+            Vector2 p,q;
+            float grow=Mathf.Min(view.Zoom,3);
+            if(Show[Free]&&Tiles!=null)Tiles.Each((way,dry)=>{
+                Vector2 at;
+                if(mesh.currentVertCount>Full||!globe.Project(way,out at))return;
+                float half=2.3f*grow;var tone=dry?Dry:Wet;tone.a=dry?.42f:.26f;
+                SiteGlobe.Stroke(mesh,at-Vector2.right*half,at+Vector2.right*half,2*half,tone);
+            });
+            if(Show[Plant])view.Draw(globe,mesh);
+            if(Show[Power]){
+                var tone=Wire;tone.a=.6f;
+                for(int i=0;i+1<Links.Count&&mesh.currentVertCount<Full;i+=2)
+                    if(globe.Project(Links[i],out p)&&globe.Project(Links[i+1],out q))SiteGlobe.Stroke(mesh,p,q,1.1f,tone);
+            }
+            if(Show[Veins])foreach(var ore in Ores){
+                if(mesh.currentVertCount>Full||!globe.Project(ore.Way,out p))continue;
+                float size=(3+Mathf.Min(2.5f,ore.Count*.12f))*Mathf.Min(1.6f,.8f+.2f*view.Zoom);
+                SiteGlobe.Disk(mesh,p,size+1.3f,new Color(.02f,.06f,.11f),new Color(.02f,.06f,.11f),4);
+                SiteGlobe.Disk(mesh,p,size,Tone(ore.Type),Tone(ore.Type),4);
+            }
+            if(Show[Plant])foreach(var shop in Shops)if(globe.Project(shop,out p)){
+                SiteGlobe.Disk(mesh,p,6.5f,new Color(.02f,.06f,.11f),new Color(.02f,.06f,.11f),12);
+                SiteGlobe.Disk(mesh,p,5,Shop,Shop,12);
+            }
+            for(int i=0;i<Spots.Length;i++)if(i!=Chosen)Spot(globe,mesh,i);
+            if(Chosen>=0&&Chosen<Spots.Length)Spot(globe,mesh,Chosen);
+        }
+        void Spot(SiteGlobe globe,VertexHelper mesh,int i){
+            Vector2 p;
+            if(!globe.Project(Spots[i],out p))return;
+            bool on=i==Chosen;
+            var fill=on?new Color(1f,.72f,.29f):new Color(.89f,1f,1f);
+            if(on)SiteGlobe.Disk(mesh,p,19,new Color(1f,.66f,.15f,.6f),Color.clear,24);
+            SiteGlobe.Disk(mesh,p,10.5f,new Color(.02f,.06f,.11f),new Color(.02f,.06f,.11f),20);
+            SiteGlobe.Disk(mesh,p,9,fill,fill,20);
+            Digit(mesh,p,i+1);
+        }
+        // Seven strokes, from the top bar clockwise, the middle one last.
+        static readonly int[] segments={0,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+        static void Digit(VertexHelper mesh,Vector2 at,int n){
+            if(n<1||n>9)return;
+            const float w=2.4f,h=4.6f;
+            var ends=new[]{new Vector2(-w,h),new Vector2(w,h),new Vector2(w,h),new Vector2(w,0),new Vector2(w,0),new Vector2(w,-h),new Vector2(w,-h),new Vector2(-w,-h),
+                new Vector2(-w,-h),new Vector2(-w,0),new Vector2(-w,0),new Vector2(-w,h),new Vector2(-w,0),new Vector2(w,0)};
+            if(n==1)at.x-=w;
+            for(int i=0;i<7;i++)if((segments[n]>>i&1)!=0)SiteGlobe.Stroke(mesh,at+ends[2*i],at+ends[2*i+1],1.7f,new Color(.03f,.07f,.12f));
+        }
+        internal static int Nearest(SiteGlobe globe,IEnumerable<Vector3> ways,Vector2 at,float reach){
+            int best=-1,i=0;Vector2 p;
+            foreach(var way in ways){
+                if(globe.Project(way,out p)&&(p-at).magnitude<=reach){reach=(p-at).magnitude;best=i;}
+                i++;
+            }
+            return best;
+        }
+    }
+    public sealed class SiteGlobe : MaskableGraphic,IBeginDragHandler,IDragHandler,IEndDragHandler,IScrollHandler,IPointerClickHandler {
         internal GlobeView View;
+        internal GlobeMarks Marks;
+        // The place on the ground, the numbered spot and the vein under the
+        // pointer. The last two are -1 where there is none.
+        internal Action<Vector3,int,int> Pick;
         internal Vector3 Target,Player;
         internal Vector3[] Others;
         // Rings of latitude to light up, north and south.
         internal LatitudeZone Zone;
         internal bool Whole;
-        Vector3 axis,horizontal,vertical;
+        GlobeFrame frame;
         float radius;
         Vector2 middle;
         static readonly Color Wire=new Color(.22f,.69f,.88f,.32f),Cyan=new Color(.20f,.92f,.95f,.92f),
             Amber=new Color(1f,.72f,.29f),Pearl=new Color(.89f,1f,1f);
-        static Vector3 Normal(float lon,float lat){
-            float ring=Mathf.Cos(lat);
-            return new Vector3(ring*Mathf.Sin(lon),Mathf.Sin(lat),-ring*Mathf.Cos(lon));
-        }
         public void OnBeginDrag(PointerEventData e){View.Dragging=true;}
         public void OnEndDrag(PointerEventData e){View.Dragging=false;}
         protected override void OnDisable(){
@@ -109,6 +192,19 @@ namespace FactoryCompass {
             View.Latitude=Mathf.Clamp(View.Latitude-e.delta.y/k,-Mathf.PI*.5f,Mathf.PI*.5f);
             SetVerticesDirty();
         }
+        // Letting go after turning the globe is no click.
+        public void OnPointerClick(PointerEventData e){
+            if(Pick==null||e.dragging)return;
+            Vector2 at;Vector3 way;
+            if(e.button!=PointerEventData.InputButton.Left||
+                !RectTransformUtility.ScreenPointToLocalPointInRectangle(rectTransform,e.position,e.pressEventCamera,out at))return;
+            int spot=Marks==null?-1:GlobeMarks.Nearest(this,Marks.Spots,at,12);
+            int vein=spot>=0||Marks==null||!Marks.Show[GlobeMarks.Veins]?-1:GlobeMarks.Nearest(this,Marks.Ores.Select(v=>v.Way),at,7);
+            if(spot>=0)way=Marks.Spots[spot];
+            else if(vein>=0)way=Marks.Ores[vein].Way;
+            else if(!frame.Unproject(at,out way))return;
+            Pick(way,spot,vein);
+        }
         public void OnScroll(PointerEventData e){Scale(e.scrollDelta.y>0?1.25f:.8f);}
         internal void Scale(float factor){View.Zoom=Mathf.Clamp(View.Zoom*factor,1,8);SetVerticesDirty();}
         internal static void Stroke(VertexHelper mesh,Vector2 from,Vector2 to,float width,Color tone){
@@ -119,7 +215,7 @@ namespace FactoryCompass {
             mesh.AddVert(to+edge,tone,Vector2.zero);mesh.AddVert(to-edge,tone,Vector2.zero);
             mesh.AddTriangle(n,n+1,n+2);mesh.AddTriangle(n,n+2,n+3);
         }
-        static void Disk(VertexHelper mesh,Vector2 center,float size,Color inner,Color outer,int steps){
+        internal static void Disk(VertexHelper mesh,Vector2 center,float size,Color inner,Color outer,int steps){
             int n=mesh.currentVertCount;
             mesh.AddVert(center,inner,Vector2.zero);
             for(int i=0;i<=steps;i++){
@@ -129,9 +225,7 @@ namespace FactoryCompass {
             }
         }
         internal bool Project(Vector3 n,out Vector2 point){
-            var offset=new Vector2(Vector3.Dot(horizontal,n),Vector3.Dot(vertical,n))*View.Zoom;
-            point=middle+offset*radius;
-            return Vector3.Dot(axis,n)>=0&&offset.sqrMagnitude<=1.0001f;
+            return frame.Project(n,out point);
         }
         void Arc(VertexHelper mesh,bool meridian,int deg){
             Vector2 last=Vector2.zero;
@@ -139,7 +233,7 @@ namespace FactoryCompass {
             int step=View.Zoom>3?1:3;
             for(int i=meridian?-90:-180;i<=(meridian?90:180);i+=step){
                 Vector2 next;
-                bool show=Project(Normal((meridian?deg:i)*Mathf.Deg2Rad,(meridian?i:deg)*Mathf.Deg2Rad),out next);
+                bool show=Project(GlobeFrame.Normal((meridian?deg:i)*Mathf.Deg2Rad,(meridian?i:deg)*Mathf.Deg2Rad),out next);
                 if(previous&&show)Stroke(mesh,last,next,deg==0?1.35f:.85f,deg==0?new Color(.25f,.74f,.96f,.55f):Wire);
                 last=next;previous=show;
             }
@@ -154,8 +248,8 @@ namespace FactoryCompass {
                 float k=-Mathf.Tan(lat)*Mathf.Tan(View.Latitude);
                 float half=k<=-1?Mathf.PI:k>=1?0:Mathf.Acos(k);
                 for(int j=0;j<=across;j++){
-                    var n=Normal(View.Longitude+half*(2f*j/across-1),lat);
-                    mesh.AddVert(middle+new Vector2(Vector3.Dot(horizontal,n),Vector3.Dot(vertical,n))*radius,tone,Vector2.zero);
+                    var n=GlobeFrame.Normal(View.Longitude+half*(2f*j/across-1),lat);
+                    mesh.AddVert(middle+new Vector2(Vector3.Dot(frame.Right,n),Vector3.Dot(frame.Up,n))*radius,tone,Vector2.zero);
                     if(i==0||j==0)continue;
                     int v=first+i*(across+1)+j;
                     mesh.AddTriangle(v,v-1,v-across-2);mesh.AddTriangle(v,v-across-2,v-across-1);
@@ -168,9 +262,7 @@ namespace FactoryCompass {
             var r=rectTransform.rect;
             middle=r.center;radius=Mathf.Min(r.width,r.height)*.5f-12;
             if(radius<=0)return;
-            axis=Normal(View.Longitude,View.Latitude);
-            horizontal=new Vector3(Mathf.Cos(View.Longitude),0,Mathf.Sin(View.Longitude));
-            vertical=Vector3.Cross(horizontal,axis);
+            frame=GlobeFrame.Look(View.Longitude,View.Latitude,View.Zoom,radius,middle);
             Disk(mesh,middle,radius+11,new Color(.1f,.73f,.9f,.42f),Color.clear,96);
             Disk(mesh,middle,radius+1.3f,Cyan,Cyan,96);
             Disk(mesh,middle,radius,new Color(.026f,.08f,.154f),new Color(.04f,.20f,.31f),96);
@@ -183,7 +275,8 @@ namespace FactoryCompass {
             int delta=View.Zoom>2?10:20;
             for(int k=-180;k<180;k+=delta)Arc(mesh,true,k);
             for(int k=-80;k<=80;k+=delta)Arc(mesh,false,k);
-            View.Draw(this,mesh);
+            if(Marks!=null)Marks.Draw(this,mesh,View);
+            else View.Draw(this,mesh);
             Vector2 p;
             if(Others!=null)foreach(var n in Others)if(Project(n,out p))Disk(mesh,p,2.5f,Cyan,Cyan,6);
             if(Player.sqrMagnitude>.5f&&Project(Player,out p)){

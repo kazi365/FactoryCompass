@@ -151,17 +151,35 @@ namespace FactoryCompass {
             try{TrackRemoved(f,id);RemoveMember(f,id);}catch(Exception ex){EventError(ex);}
         }
         void SiteKilled(PlanetFactory f,int next,int old){
-            try{TrackRemoved(f,old);RemoveMember(f,old);}catch(Exception ex){EventError(ex);}
+            try{TrackRemoved(f,old);RequeueMember(f,next,old);}catch(Exception ex){EventError(ex);}
         }
         void RemoveMember(PlanetFactory f,int id){
             if(f==null||f.planet==null||!Here(siteSession)||id==int.MinValue)return;
             DropSiteMember(id<0?queuedSites:builtSites,SiteKey(f.planet.id,Math.Abs(id)));
         }
+        // PlanetFactory.KillEntityFinally leaves a prebuild where something was
+        // destroyed. Once drones rebuild it, it is the same shelf as before.
+        void RequeueMember(PlanetFactory f,int next,int old){
+            SiteMember m=null;
+            if(next>0&&old!=0&&old!=int.MinValue&&f!=null&&f.planet!=null&&Here(siteSession))
+                (old<0?queuedSites:builtSites).TryGetValue(SiteKey(f.planet.id,Math.Abs(old)),out m);
+            RemoveMember(f,old);
+            if(m==null||f.prebuildPool==null||next>=Math.Min(f.prebuildCursor,f.prebuildPool.Length))return;
+            var p=f.prebuildPool[next];long key=SiteKey(f.planet.id,next);
+            DropSiteMember(queuedSites,key);
+            if(p.id!=next||p.protoId!=m.Proto||(p.pos-m.Position).sqrMagnitude>=.01f)return;
+            m.Entity=-next;m.Recipe=p.recipeId;queuedSites[key]=m;
+            if(m.Site==null)return;
+            m.Site.Members[-next]=m;shops[m.Site.Id]=m.Site;ChangedSites();
+        }
         void NoteSource(FactoryPlace hit){
             SiteMember m;
+            // Also shops this plugin did not place.
+            if(shopParts.TryGetValue(SiteKey(hit.Planet,hit.Entity),out m)&&ShopsKnown&&m.Proto==hit.Proto&&
+                (m.Position-hit.Position).sqrMagnitude<.01f)hit.Shop=true;
             if(!builtSites.TryGetValue(SiteKey(hit.Planet,hit.Entity),out m)||m.Proto!=hit.Proto||
                 m.Recipe>0&&m.Recipe!=hit.Recipe||(m.Position-hit.Position).sqrMagnitude>=.01f)return;
-            hit.Placed=true;hit.Shop=m.Site!=null;
+            hit.Placed=true;hit.Shop|=m.Site!=null;
         }
         void StopWatchingPaste(){
             if(watching!=null)watching.onPrebuildChange-=ObserveSite;

@@ -153,9 +153,11 @@ namespace FactoryCompass {
             if(block=="") {
                 ButtonAt(body,save,474,522,104,42,delegate{SavePage(bp);},0,14);
                 HintOn(ButtonAt(body,"自己选位置",586,522,96,42,delegate{PreviewPage(bp);},0,14),HandTip);
-                ButtonAt(body,"建造",690,522,190,42,delegate{BuildHere(World.Name(bp.icon0)+"产线",new[]{bp});},2,16);
+                BuildButtons(690,522,"建造",delegate{BuildHere(World.Name(bp.icon0)+"产线",new[]{bp});},delegate{PickSite(World.Name(bp.icon0)+"产线",new[]{bp});});
             } else {
-                if(World.Playing) Right(body,block,368,522,310,42,13,Gold);
+                bool choose=SiteBlock(bp.buildings.Length)=="";
+                if(World.Playing) Right(body,block,368,522,choose?210:310,42,13,Gold);
+                if(choose)HintOn(ButtonAt(body,"选位置",586,522,96,42,delegate{PickSite(World.Name(bp.icon0)+"产线",new[]{bp});},0,14),PickTip);
                 ButtonAt(body,save,690,522,190,42,delegate{SavePage(bp);},2,16);
             }
         }

@@ -59,7 +59,7 @@ namespace FactoryCompass {
             if(!stocks)return set.OrderByDescending(g=>g.Measured&&g.Seconds>=60)
                 .ThenByDescending(g=>g.Measured&&g.Seconds>=60?g.Rate:0).ThenByDescending(g=>g.Running)
                 .ThenBy(g=>g.Head.Planet!=local).ThenBy(g=>g.Head.Planet).ThenBy(g=>g.Head.Entity);
-            return set.OrderBy(g=>g.Head.Kind==PlaceKind.Demand).ThenBy(g=>g.Head.Planet!=local)
+            return set.OrderBy(g=>g.Head.Kind==PlaceKind.Demand).ThenBy(g=>g.Head.Planet!=local).ThenBy(g=>!g.Head.Shop)
                 .ThenBy(g=>g.Head.Kind).ThenBy(g=>g.Head.Planet==local?(g.Center.Position-player).sqrMagnitude:0)
                 .ThenByDescending(g=>g.Amount).ThenBy(g=>g.Head.Entity);
         }
@@ -87,7 +87,7 @@ namespace FactoryCompass {
                 if((i&15)==0)yield return 0;
                 var p=hits[i];parent[i]=i;
                 if(p.Kind!=PlaceKind.Producer&&p.Kind!=PlaceKind.Box&&p.Kind!=PlaceKind.Tank)continue;
-                var c=new Cell{Planet=p.Planet,Item=p.Item,Key=p.Kind==PlaceKind.Box?int.MinValue:p.Kind==PlaceKind.Tank?int.MinValue+1:
+                var c=new Cell{Planet=p.Planet,Item=p.Item,Key=p.Kind==PlaceKind.Box?p.Shop?int.MinValue+2:int.MinValue:p.Kind==PlaceKind.Tank?int.MinValue+1:
                     p.Recipe>0?p.Recipe:-p.Proto,X=(int)Math.Floor(p.Position.x/Reach),
                     Y=(int)Math.Floor(p.Position.y/Reach),Z=(int)Math.Floor(p.Position.z/Reach)};
                 List<int> neighbors;

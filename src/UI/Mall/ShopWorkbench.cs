@@ -38,7 +38,7 @@ namespace FactoryCompass {
 
         void ShopWorkbench(){
             Header("建筑超市");
-            HintOn(ButtonAt(body,"定位超市",262,13,84,33,()=>LocateShelves(mallUi.Basket.Keys.OrderBy(i=>i).ToArray()),0,13),"看已经建好的超市在哪里，还有多少存货");
+            HintOn(ButtonAt(body,"我的超市",262,13,84,33,()=>LocateShelves(mallUi.Basket.Keys.OrderBy(i=>i).ToArray()),0,13),"看已经建好的超市在哪里，还有多少存货");
             LatitudeSelector(body,354,13,176,33);
             HintOn(ButtonAt(body,"刷新",WorkWidth-199,13,74,33,RefreshProduction,0,13),"按现在的背包、科技和本星存货重新规划");
             ShopShelves();
@@ -99,6 +99,7 @@ namespace FactoryCompass {
             bool busy=shopSearch!=null;
             if(!ready){
                 var blank=Border(body,x,66,w,597,Ink,LineC,6);
+                ShopNotice(blank,16,16,w-34);
                 Center(blank,busy?"正在规划超市…":planIssue==""?"先在左边选要备货的建筑":planIssue,26,172,w-54,100,16,busy?Ice:Gold,true);
                 string research=busy||planIssue==""?"":ResearchFirst(0);
                 var lower=busy||research!=""?null:NextZone(planIssue);
@@ -116,7 +117,8 @@ namespace FactoryCompass {
             ButtonAt(details,"放大查看",w-104,8,88,29,()=>OpenLarge(bp),0,13);
             Tile(details,12,43,w-26,1,LineC);
             // The route column already lists every inlet with its amount.
-            PaintPlan(details,bp,9,48,w-20,374,false);
+            bool noted=ShopNotice(details,12,390,w-26);
+            PaintPlan(details,bp,9,48,w-20,noted?336:374,false);
 
             int limit=shopResult.Stock.Limit;
             var trial=sheets.Trial;
@@ -139,9 +141,10 @@ namespace FactoryCompass {
             ButtonAt(body,"保存蓝图",x+331,617,104,42,SaveShop,0,14);
             ShopNavigation(x+443,617);
             bool canBuild=World.Playing&&block=="";
-            ButtonAt(body,"建造",x+547,617,190,42,canBuild?(Action)(()=>{
+            bool choose=SiteBlock(bp.buildings.Length)=="";
+            BuildButtons(x+547,617,"建造",canBuild?(Action)(()=>{
                 if(TryBeginJob())BuildJob();
-            }):null,canBuild?2:4,15);
+            }):null,choose?(Action)(()=>{if(TryBeginJob())BuildJob(true);}):null,15);
         }
     }
 }
