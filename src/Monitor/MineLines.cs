@@ -31,6 +31,8 @@ namespace FactoryCompass {
         internal float X,Zero;
         // The first piece that can be used, and the one the ore leaves by.
         internal int Start,End;
+        // Goes its own way round things, X and Zero say nothing then.
+        internal bool Winding;
         internal MineSpot[] Spots;
         internal float[] Lifts;
     }
@@ -71,6 +73,8 @@ namespace FactoryCompass {
         readonly MineWish wish;
         // The side the belts leave on, and why there is no plan.
         internal int Side=-1;
+        // Which way the belts really run, in degrees from north.
+        internal float Yaw;
         internal string Why="";
         // Veins that one belt can take.
         int slots;
@@ -80,8 +84,15 @@ namespace FactoryCompass {
             internal Choice From;
             internal float X,Z,Fx,Fz,Low,High;
         }
+        static readonly int[] Leans={0,15,-15,30,-30,45};
         sealed class Field {
             internal int Side,Covered;
+            internal float Yaw;
+            // Straight to the chosen side, and how far the field reaches there.
+            // A slanted belt has to leave the field on that side as well.
+            internal Vector2 Out;
+            internal float Border;
+            internal bool Outside(Vector2 at){return Vector2.Dot(at,Out)>=Border;}
             internal MineSpot Frame;
             internal Stand[] Stands;
             internal List<MineTrack> Tracks;
@@ -99,13 +110,16 @@ namespace FactoryCompass {
             if(wish.Belt==null||wish.Belt.Speed<=0){Why="要先解锁传送带。";return plans;}
             double each=ResourceSurvey.PerMinute(miner.Period,10000,wish.Tech);
             slots=(int)Math.Floor(OreSource.OutletRate(wish.Belt.Speed,CargoPath.kCargoLength,1)/each+1e-6);
+            int sunk=targets.Count(ground.Sunk);
+            if(sunk>0){Why="有 "+sunk+" 个矿点在水面以下，机器够不着。先在上面铺地基把矿抬上来，再回来规划。";return plans;}
             var spots=Choices(stop,40,0);
             if(stop())return plans;
-            if(spots.Length==0){Why="没有放得下的位置，可以先铺地基，或拆掉旁边的建筑。";return plans;}
+            if(spots.Length==0){Why="没有放得下的位置，先拆掉旁边的建筑。";return plans;}
             Field best=null;
-            for(int side=0;side<4&&!stop();side++){
-                if(wish.Side>=0&&side!=wish.Side)continue;
-                var field=Across(side,spots);
+            // Slanted belts where straight ones leave something over.
+            foreach(int lean in Leans)for(int side=0;side<4&&!stop();side++){
+                if(wish.Side>=0&&side!=wish.Side||best!=null&&best.Covered==targets.Length)continue;
+                var field=Across(side,side*90+lean,spots);
                 while(field.Used.Count<MostLanes&&!stop()&&Widen(field)){}
                 if(field.Used.Count>0&&(best==null||Better(field,best)))best=field;
             }
@@ -113,7 +127,7 @@ namespace FactoryCompass {
                 Why=wish.Side<0?"传送带从哪一侧都出不去，先拆掉旁边的建筑或传送带。":"传送带从这一侧出不去，换一侧试试，或拆掉挡路的建筑和传送带。";
                 return plans;
             }
-            Side=best.Side;
+            Side=best.Side;Yaw=best.Yaw;
             // The usual spots are enough to choose the belts. For the machines
             // along them those in between count as well.
             Func<MineSpot,bool> close=s=>{
@@ -132,7 +146,11 @@ namespace FactoryCompass {
             // Belt after belt can come out better than all belts at once.
             if(best.Covered>covered||best.Covered==covered&&best.Picks.Count<plain.Count){plain=best.Picks;covered=best.Covered;}
             GreedyMachines=plain.Count;GreedyVeins=covered;
-            foreach(var row in Rows(all,plain,stop))plans.Add(row.Picks.Select(c=>c.Pose).ToList());
+            var rows=Rows(all,plain,stop).Select(r=>r.Picks.ToList()).ToList();
+            if(stop()||rows.Count==0)return plans;
+            // What the straight belts leave over gets machines of its own.
+            if(Sum(rows[Enough-1]).Count<targets.Length)rows=Mend(best,rows,spots,stop);
+            foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
             return plans;
         }
         static bool Better(Field a,Field b){
@@ -153,13 +171,15 @@ namespace FactoryCompass {
                 return s;
             }).ToArray();
         }
-        Field Across(int side,Choice[] spots){
-            var f=new Field{Side=side,Frame=MineSpot.Of(ground.Middle,ground.Height,side*90)};
+        Field Across(int side,float yaw,Choice[] spots){
+            var f=new Field{Side=side,Yaw=yaw,Frame=MineSpot.Of(ground.Middle,ground.Height,yaw)};
             f.Stands=Stands(f,spots);
             var ore=ground.Veins.Where(v=>v.Group==group).Select(v=>Flat(f.Frame,v.At)).ToArray();
             float low=ore.Min(p=>p.x)-6,high=ore.Max(p=>p.x)+6,from=ore.Min(p=>p.y)-10,edge=ore.Max(p=>p.y)+1.5f;
+            double turn=(side*90-yaw)*Math.PI/180;
+            f.Out=new Vector2((float)Math.Sin(turn),(float)Math.Cos(turn));f.Border=ore.Max(p=>Vector2.Dot(p,f.Out))+1.5f;
             f.Tracks=new List<MineTrack>();
-            for(float x=low;x<=high;x++){var t=Track(f,x,from,edge);if(t!=null)f.Tracks.Add(t);}
+            for(float x=low;x<=high;x++){var t=Track(f,x,from,Math.Max(edge,(f.Border-x*f.Out.x)/f.Out.y));if(t!=null)f.Tracks.Add(t);}
             return f;
         }
         // Null when the ore cannot get out along this line.
@@ -247,7 +267,7 @@ namespace FactoryCompass {
         int made;
         Choice With(Choice c,MineFeed feed){
             return new Choice{Id=1000000+made++,Reach=c.Reach,Boxes=c.Boxes,
-                Pose=new MinePose{Spot=c.Pose.Spot,Offset=c.Pose.Offset,Veins=c.Pose.Veins,Feed=feed}};
+                Pose=new MinePose{Spot=c.Pose.Spot,Offset=c.Pose.Offset,Veins=c.Pose.Veins,Wet=c.Pose.Wet,Feed=feed}};
         }
         // Machines at the beginning of a track, which is then their own belt.
         readonly Dictionary<MineTrack,List<Choice>> heads=new Dictionary<MineTrack,List<Choice>>();
@@ -264,8 +284,8 @@ namespace FactoryCompass {
                 if(!Reached(spot,ids))continue;
                 var reach=new Mask();
                 for(int k=0;k<targets.Length;k++)if(ids.Contains(targets[k].Id))reach.Set(k);
-                if(reach.None||!ground.Free(spot,miner))continue;
-                list.Add(With(new Choice{Reach=reach,Boxes=miner.Boxes.Select(spot.Box).ToArray(),Pose=new MinePose{Spot=spot,Offset=offset,Veins=ids.ToArray()}},
+                if(reach.None||!ground.Free(spot,miner,true))continue;
+                list.Add(With(new Choice{Reach=reach,Boxes=miner.Boxes.Select(spot.Box).ToArray(),Pose=new MinePose{Spot=spot,Offset=offset,Veins=ids.ToArray(),Wet=!ground.Dry(spot,miner)}},
                     new MineFeed{Track=t,Node=i,Head=true,Spots=new MineSpot[0],Lifts=new float[0],Hops=new MineBox[0]}));
             }
             return list;

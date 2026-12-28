@@ -9,6 +9,8 @@ namespace FactoryCompass {
         internal Vector2 Offset;
         // Veins the game will hand to this machine.
         internal int[] Veins;
+        // The player has to lay foundations under it first.
+        internal bool Wet;
         // The belt from its outlet, for a miner that needs one.
         internal MineFeed Feed;
     }
@@ -20,6 +22,8 @@ namespace FactoryCompass {
         internal readonly List<MineLane> Lanes=new List<MineLane>();
         // Veins of the field worked by this plan, and all it has free.
         internal int Covered,Free;
+        // Machines and poles that need foundations first.
+        internal int Wet,WetPoles;
         // Items a minute with full power, and what the ground holds for it.
         internal double Rate,Reserve;
         // Items a minute the belts have no room for, and metres of belt.
@@ -147,8 +151,8 @@ namespace FactoryCompass {
                         List<MinePose> list;
                         if(!kept.TryGetValue(reach,out list))kept[reach]=list=new List<MinePose>();
                         if(apart>0&&list.Any(p=>(p.Spot.At-spot.At).sqrMagnitude<apart*apart))continue;
-                        if(list.Count>=most||!ground.Free(spot,miner))continue;
-                        list.Add(new MinePose{Spot=spot,Offset=offset,Veins=ids.ToArray()});
+                        if(list.Count>=most||!ground.Free(spot,miner,miner.Ported))continue;
+                        list.Add(new MinePose{Spot=spot,Offset=offset,Veins=ids.ToArray(),Wet=miner.Ported&&!ground.Dry(spot,miner)});
                     }
                 }
             }
@@ -262,7 +266,7 @@ namespace FactoryCompass {
         // MinerComponent.InternalUpdate: every vein in reach adds its share to
         // the speed, and an item costs `cost` of the vein it comes from.
         internal MinePlan Plan(List<MinePose> poses,double tech,double cost,bool endless){
-            var plan=new MinePlan{Free=targets.Length};
+            var plan=new MinePlan{Free=targets.Length,Wet=poses.Count(p=>p.Wet)};
             plan.Miners.AddRange(poses);
             var veins=ground.Veins.ToDictionary(v=>v.Id);
             var reached=new HashSet<int>(poses.SelectMany(p=>p.Veins));

@@ -16,6 +16,8 @@ namespace FactoryCompass {
         }
         internal readonly List<Dot> Veins=new List<Dot>();
         internal readonly List<Vector2[]> Machines=new List<Vector2[]>(),Walls=new List<Vector2[]>();
+        // Outlines that need foundations first.
+        internal readonly HashSet<Vector2[]> Wet=new HashSet<Vector2[]>();
         internal readonly List<Vector2> Poles=new List<Vector2>();
         internal readonly List<Vector2> Links=new List<Vector2>();
         // Pieces of belt from one end to the other, and for each outlet its
@@ -32,7 +34,7 @@ namespace FactoryCompass {
             var mined=new HashSet<int>(plan.Miners.SelectMany(m=>m.Veins));
             foreach(var v in ground.Veins)
                 if((v.At-ground.Middle).sqrMagnitude<3600)s.Veins.Add(new Dot{At=see(v.At),Own=v.Group==group,Mined=mined.Contains(v.Id),Taken=v.Taken});
-            foreach(var m in plan.Miners)foreach(var b in machine.Boxes)s.Machines.Add(outline(m.Spot.Box(b)));
+            foreach(var m in plan.Miners)foreach(var b in machine.Boxes){var line=outline(m.Spot.Box(b));s.Machines.Add(line);if(m.Wet)s.Wet.Add(line);}
             foreach(var k in plan.Knots)if(k.Next>=0){s.Belts.Add(see(k.Spot.At));s.Belts.Add(see(plan.Knots[k.Next].Spot.At));}
             foreach(var l in plan.Lanes){var end=plan.Knots[l.Outlet].Spot;s.Outlets.Add(see(end.At));s.Outlets.Add(see(end.At+end.Forward)-see(end.At));}
             foreach(var w in ground.Walls)if((w.At-ground.Middle).sqrMagnitude<3600)s.Walls.Add(outline(w));
@@ -72,7 +74,7 @@ namespace FactoryCompass {
                 var c=m.Select(on).ToArray();
                 if(!c.All(inside))continue;
                 Quad(mesh,c,Machine);
-                for(int i=0;i<4;i++)SiteGlobe.Stroke(mesh,c[i],c[(i+1)%4],1.4f,Edge);
+                for(int i=0;i<4;i++)SiteGlobe.Stroke(mesh,c[i],c[(i+1)%4],1.4f,Sketch.Wet.Contains(m)?Pole:Edge);
             }
             for(int i=0;i+1<Sketch.Belts.Count;i+=2){
                 Vector2 a=on(Sketch.Belts[i]),b=on(Sketch.Belts[i+1]);

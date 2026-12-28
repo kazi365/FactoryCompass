@@ -256,13 +256,17 @@ namespace FactoryCompass {
                 if(cells.TryGetValue(Key(x,y,z),out list))foreach(int i in list)if(MineBox.Meet(b,boxes[i],Spare))return true;
             return false;
         }
+        // PlanetAlgorithm7 puts ore on the bottom of its sea. Foundations next
+        // to it lift it (DetermineReforms), so nothing planned before holds.
+        internal bool Sunk(MineVein v){return Heights!=null&&v.At.magnitude<Math.Min(dry,Radius)-Spare;}
         internal bool Dry(MineSpot spot,MineModel m){
             if(Heights==null)return true;
             foreach(var point in m.Land)
                 if(Heights.QueryModifiedHeight(spot.Place(new Vector3(point.x,0,point.z)))<dry-m.LandOffset+Spare)return false;
             return true;
         }
-        internal bool Free(MineSpot spot,MineModel m){
+        // With `fill` the player lays foundations where there is no ground.
+        internal bool Free(MineSpot spot,MineModel m,bool fill=false){
             // An extractor has only one place, but may face another way.
             foreach(var r in Refused)if((r.Key-spot.At).sqrMagnitude<4&&(!m.Oil||Vector3.Dot(r.Value,spot.Forward)>.99f))return false;
             if(Capsule.HasValue&&(spot.At-Capsule.Value).magnitude-m.Wide<3.7f+Spare)return false;
@@ -281,7 +285,7 @@ namespace FactoryCompass {
                     if(v.Ball>0&&(v.At-box.At).sqrMagnitude<144&&box.Near(v.At+v.At.normalized*v.BallUp,v.Ball+Spare))return false;
                 if(Walled(box)||m.Ported&&OnBelt(box))return false;
             }
-            return Dry(spot,m);
+            return fill||Dry(spot,m);
         }
 
         internal enum Reach {Out,In,Edge}

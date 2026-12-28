@@ -182,7 +182,7 @@ namespace FactoryCompass {
             string reason=PasteBlock(new Entry{Count=plan.Sheet.buildings.Length});
             if(reason!=""){Alert(reason);return;}
             var order=OrderOf(mine.Task.Name,new List<BlueprintData>{plan.Sheet},null,null,null,false);
-            order.Field=mine.Chosen;order.Planet=mine.Planet;
+            order.Field=mine.Chosen;order.Planet=mine.Planet;order.Foundations=plan.Knots.Count>0;
             CloseMine();
             StartRun(order,new SiteOption{Pos=plan.Pos,Center=plan.Center});
         }
@@ -268,7 +268,7 @@ namespace FactoryCompass {
             Label(panel,MineGrid(plan),16,398,508,20,13,plan.Powered?Mute:Gold);
             string tip=small?MineBeltTip(plan):oil?"萃取站要接传送带，把原油运走":mine.Plan>=mine.Task.Enough?"比够用的多，几台共用矿点：产量高，也采得更快":
                 "采矿机自己就是物流站，行星塔需求这种矿就会来取";
-            Label(panel,tip,16,418,508,20,13,small&&plan.Blocked>=1?Gold:Mute);
+            Label(panel,tip,16,418,508,20,13,small&&(plan.Blocked>=1||plan.Wet+plan.WetPoles>0)?Gold:Mute);
             string reason=PasteBlock(new Entry{Count=plan.Sheet.buildings.Length});
             ButtonAt(panel,reason==""?"建在这里":reason,12,444,516,42,reason==""?(Action)BuildMine:null,reason==""?2:4,16);
         }
@@ -297,7 +297,9 @@ namespace FactoryCompass {
             Right(length,Math.Ceiling(plan.Length)+" 米",66,0,92,46,15,Ice,true);
         }
         string MineBeltTip(MinePlan plan){
-            if(plan.Blocked>=1)return "传送带运不完，每分钟还有 "+Math.Round(plan.Blocked).ToString("N0")+" 个堵在采矿机里";
+            string wet=plan.Wet+plan.WetPoles==0?"":(plan.Wet>0?plan.Wet+" 台采矿机":"")+(plan.Wet>0&&plan.WetPoles>0?"、":"")+(plan.WetPoles>0?plan.WetPoles+" 根电线杆":"")+"要铺地基";
+            if(plan.Blocked>=1)return "传送带每分钟运不完 "+Math.Round(plan.Blocked).ToString("N0")+" 个"+(wet==""?"，堵在采矿机里":"  ·  "+wet);
+            if(wet!="")return wet+(plan.Wet>0?"，图上是黄边的采矿机":"")+"。建之前会先报要多少地基";
             return mine.Plan>=mine.Task.Enough?"比够用的多，几台共用矿点：产量高，也采得更快":
                 "矿石从"+MineSides[mine.Task.Side]+"侧的带子尽头出来，接着往下铺就行";
         }

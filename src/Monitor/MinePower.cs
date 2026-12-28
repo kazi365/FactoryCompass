@@ -12,11 +12,13 @@ namespace FactoryCompass {
         // The way left counts for more than the poles so far. Without that every
         // spot of a wide oval is tried before the line passes an obstacle.
         const double Hurry=1.5;
+        // Metres of way that foundations under a pole are worth.
+        const float Dive=5;
         readonly MineGround ground;
         readonly MineModel pole;
         readonly MineBox[] standing;
-        // Off the player's belts between their pieces too. Large miners keep
-        // the poles they have always had.
+        // Off the player's belts between their pieces too, and on foundations
+        // where it has to be. Large miners keep the poles they have always had.
         readonly bool aside;
         readonly List<MineSpot> placed=new List<MineSpot>();
         // Grid nodes near enough to matter, those of a fed grid first.
@@ -51,7 +53,7 @@ namespace FactoryCompass {
                 foreach(var s in spots){
                     int count=open.Count(m=>(m.At-s.At).magnitude<=pole.Cover-Loose);
                     if(count<most||count==0||!Spaced(s.At,chosen))continue;
-                    float far=Away(s.At,chosen);
+                    float far=Away(s.At,chosen)+(aside&&!ground.Dry(s,pole)?Dive:0);
                     if(count==most&&far>=away)continue;
                     best=s;most=count;away=far;
                 }
@@ -82,6 +84,7 @@ namespace FactoryCompass {
             }
             placed.AddRange(joined);
             plan.Poles.AddRange(placed);
+            if(aside)plan.WetPoles=placed.Count(s=>!ground.Dry(s,pole));
             plan.Powered=covered&&whole&&grid;
             plan.Gap=grid?0:fed.Length==0||joined.Count==0?ground.Gap():fed.Min(n=>joined.Min(j=>(j.At-n.At).magnitude-Math.Max(n.Link,pole.Link)));
         }
@@ -109,7 +112,7 @@ namespace FactoryCompass {
                 if(aside&&ground.OnBelt(box))return false;
                 foreach(var w in standing)if(MineBox.Meet(box,w,MineGround.Spare))return false;
             }
-            return Spaced(s.At,placed)&&ground.Free(s,pole);
+            return Spaced(s.At,placed)&&ground.Free(s,pole,aside);
         }
         // CheckBuildConditions keeps 3.5 m between two nodes of any kind.
         bool Spaced(Vector3 at,List<MineSpot> own){

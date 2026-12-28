@@ -256,10 +256,10 @@ namespace FactoryCompass {
             float started=Time.realtimeSinceStartup;
             while(run.Option<run.Options.Count){
                 var site=run.Options[run.Option++];
-                var verdict=TrySite(run.Planet,build,tool,site,fixedPlace?run.Refused:null);
+                var verdict=TrySite(run.Planet,build,tool,site,fixedPlace?run.Refused:null,run.Order.Foundations);
                 run.NeedsGround=verdict==Verdict.NeedsGround;
                 if(verdict==Verdict.Fits){Construct(run,build,tool,site,false);return;}
-                if(run.Wet&&verdict==Verdict.NeedsGround){
+                if((run.Wet||run.Order.Foundations)&&verdict==Verdict.NeedsGround){
                     if(run.Fill){Construct(run,build,tool,site,true);return;}
                     AskFoundation(run,build,tool,site);return;
                 }
@@ -268,7 +268,7 @@ namespace FactoryCompass {
             }
         }
         enum Verdict {No,Fits,NeedsGround}
-        static Verdict TrySite(PlanetData planet,PlayerAction_Build build,BuildTool_BlueprintPaste tool,SiteOption site,List<KeyValuePair<Vector3,Vector3>> refused=null){
+        static Verdict TrySite(PlanetData planet,PlayerAction_Build build,BuildTool_BlueprintPaste tool,SiteOption site,List<KeyValuePair<Vector3,Vector3>> refused=null,bool foundations=false){
             var pos=planet.aux.Snap(site.Pos.normalized*planet.realRadius,true);
             tool.ClearErrorMessage(true);
             tool.cursorValid=tool.castGround=tool.castTerrain=true;
@@ -286,7 +286,9 @@ namespace FactoryCompass {
                     var p=tool.bpPool[i];
                     // Most parts joined to a refused one only say so.
                     if(p!=null&&p.condition!=EBuildCondition.Ok&&p.condition!=EBuildCondition.NotEnoughItem&&
-                        p.condition!=EBuildCondition.NeedConn&&p.condition!=EBuildCondition.ConnWithErrorBuilding)
+                        p.condition!=EBuildCondition.NeedConn&&p.condition!=EBuildCondition.ConnWithErrorBuilding&&
+                        // Foundations help here, another place is not needed.
+                        (!foundations||p.condition!=EBuildCondition.NeedGround))
                         refused.Add(new KeyValuePair<Vector3,Vector3>(p.lpos,p.lrot*Vector3.forward));
                 }
                 return OnlyGround(tool)?Verdict.NeedsGround:Verdict.No;
@@ -313,6 +315,11 @@ namespace FactoryCompass {
             var f=run.Planet.factory;
             var parts=new List<int>();
             Action<int,int> note=(id,change)=>{if(change==1&&id>0)parts.Add(id);};
+            // The switch of the foundation tool counts here too, and would bury
+            // the ore that these machines are for.
+            var reform=build.reformTool;bool bury=reform.buryVeins;
+            if(run.Order.Foundations)reform.buryVeins=false;
+            bool laid=false;
             f.onPrebuildChange+=note;
             try{
                 if(fill){
@@ -321,14 +328,18 @@ namespace FactoryCompass {
                     build.controller.cmd.stage=1;
                     tool.RefreshPasteSettings();
                     tool.MoveToNextStage();
-                    if(parts.Count==0&&((int)tool.result&3)==0)tool.MoveToNextStage();
+                    laid=((int)tool.result&3)==0;
+                    if(parts.Count==0&&laid)tool.MoveToNextStage();
                 }else{
                     tool.CreatePrebuilds();
                     tool.ResetStates();
                 }
-            }finally{f.onPrebuildChange-=note;}
+            }finally{f.onPrebuildChange-=note;reform.buryVeins=bury;}
             if(parts.Count==0){
                 build.Close();building=null;
+                // The foundations are paid for and may have lifted the ore: a
+                // new plan starts from the ground as it is now.
+                if(run.Order.Foundations&&laid){WarnBar("地基铺好了，机器没放下","地面和矿点变了，回去会按现在的样子重新排","回矿区规划",()=>ReopenMine(run.Order,new List<KeyValuePair<Vector3,Vector3>>()));return;}
                 WarnBar("没有建成",fill?"地基或沙土不够，补齐后再试":"游戏没有接受这个位置");
                 return;
             }
@@ -449,11 +460,12 @@ namespace FactoryCompass {
             int blocks=tool.estReformCount,sand=tool.estNeedSandCount;
             build.Close();building=null;
             run.Open=false;run.Option--;
-            bool chosen=run.Next==0&&run.Chosen.HasValue;
+            bool chosen=run.Next==0&&run.Chosen.HasValue,field=run.Order.Foundations;
             WarnBar(chosen?"这里要铺地基":"附近没有干地，要铺地基",Whereabouts(site.Center)+"  ·  地基 "+blocks+" 块"+(sand>0?"，沙土 "+sand:""),"铺好并建造",()=>{
                 run.Fill=true;run.WaitUntil=Time.frameCount+2;building=run;
-            },chosen?"换一处":"自己选位置",()=>{
-                if(chosen)PickAgain(run);
+            },field?"回矿区规划":chosen?"换一处":"自己选位置",()=>{
+                if(field)ReopenMine(run.Order,run.Refused);
+                else if(chosen)PickAgain(run);
                 else PasteByHand(run.Plans[run.Next],run.Shelves,run.Owner,run.Next<run.Numbers.Count?run.Numbers[run.Next]:-1,run.Order);
             });
         }
