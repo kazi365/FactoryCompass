@@ -284,7 +284,9 @@ namespace FactoryCompass {
                 if(tool.CheckBuildConditions())return tool.bpCursor>0?Verdict.Fits:Verdict.No;
                 if(refused!=null)for(int i=0;i<tool.bpCursor;i++){
                     var p=tool.bpPool[i];
-                    if(p!=null&&p.condition!=EBuildCondition.Ok&&p.condition!=EBuildCondition.NotEnoughItem)
+                    // Most parts joined to a refused one only say so.
+                    if(p!=null&&p.condition!=EBuildCondition.Ok&&p.condition!=EBuildCondition.NotEnoughItem&&
+                        p.condition!=EBuildCondition.NeedConn&&p.condition!=EBuildCondition.ConnWithErrorBuilding)
                         refused.Add(new KeyValuePair<Vector3,Vector3>(p.lpos,p.lrot*Vector3.forward));
                 }
                 return OnlyGround(tool)?Verdict.NeedsGround:Verdict.No;

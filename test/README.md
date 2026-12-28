@@ -19,7 +19,7 @@ pwsh -NoProfile -File test\checks\LatitudeChecks.ps1 -GameRoot $game -Fixture $f
 
 `$game` 是含有 `DSPGAME_Data` 的目录。`$fixture` 是原版配方快照，由 `tools\ExportVanilla.cs` 导出，方法见 [Benchmark](../docs/Benchmark.md)。
 
-`MineGameChecks.ps1` 要先跑过一次 flow（它用编译好的模拟引擎），`-Fixture` 给导出的 `GameData` 目录，不是配方快照。`-Part Work` 查旁边有建筑、接电和开采，`-Part Wire` 查远处接电，`-Seeds 11,12 -Fields 10` 换星球和片数。
+`MineGameChecks.ps1` 要先跑过一次 flow（它用编译好的模拟引擎），`-Fixture` 给导出的 `GameData` 目录，不是配方快照。`-Part Work` 查旁边有建筑、接电和开采，`-Part Wire` 查远处接电，`-Part Lines` 查普通采矿机和传送带的排法，`-Part Haul` 在带子出口数矿石（`-Speed` 是采矿速度倍数），`-Part Near` 查旁边有建筑、整排传送带和围墙，`-Part Rules` 查坡地、混矿和挡路的矿点，`-Seeds 11,12 -Fields 10` 换星球和片数。
 
 `ShopSaveHookChecks.ps1` 要用 BepInEx 自带的 `0Harmony.dll`，flow 不跑它，发版前在装了 BepInEx 的电脑上单独跑。
 

@@ -9,15 +9,21 @@ namespace FactoryCompass {
         internal Vector2 Offset;
         // Veins the game will hand to this machine.
         internal int[] Veins;
+        // The belt from its outlet, for a miner that needs one.
+        internal MineFeed Feed;
     }
     // One number of machines on a field, ready to be built.
     internal sealed class MinePlan {
         internal readonly List<MinePose> Miners=new List<MinePose>();
         internal readonly List<MineSpot> Poles=new List<MineSpot>();
+        internal readonly List<MineKnot> Knots=new List<MineKnot>();
+        internal readonly List<MineLane> Lanes=new List<MineLane>();
         // Veins of the field worked by this plan, and all it has free.
         internal int Covered,Free;
         // Items a minute with full power, and what the ground holds for it.
         internal double Rate,Reserve;
+        // Items a minute the belts have no room for, and metres of belt.
+        internal double Blocked,Length;
         // Watts with every machine running.
         internal double Work;
         // Metres from the last pole to the grid: zero when joined, infinite
@@ -30,9 +36,9 @@ namespace FactoryCompass {
     }
 
     // Where the machines of one field stand. Runs on a worker.
-    internal sealed class MineSearch {
+    internal sealed partial class MineSearch {
         internal const int Most=12;
-        const int Kept=6,Width=40,Tries=60,Extra=3;
+        const int Kept=6,Width=40,WideAlong=120,Tries=60,Extra=3;
         const float Turn=15;
         // Set of veins, by their place in the list of the field.
         struct Mask : IEquatable<Mask> {
@@ -58,6 +64,8 @@ namespace FactoryCompass {
             internal MinePose Pose;
             internal Mask Reach;
             internal MineBox[] Boxes;
+            internal MineFeed Feed {get{return Pose.Feed;}}
+            internal int Load {get{return Pose.Veins.Length;}}
         }
         sealed class Row {
             internal Choice[] Picks;
@@ -78,8 +86,8 @@ namespace FactoryCompass {
         // Machines and veins of the plain way: always the best next place.
         internal int GreedyMachines,GreedyVeins;
 
-        internal MineSearch(MineGround ground,MineModel miner,int group,EVeinType type){
-            this.ground=ground;this.miner=miner;this.group=group;this.type=type;Oil=miner.Oil;
+        internal MineSearch(MineGround ground,MineModel miner,int group,EVeinType type,MineWish wish=null){
+            this.wish=wish??new MineWish();this.ground=ground;this.miner=miner;this.group=group;this.type=type;Oil=miner.Oil;
             targets=ground.Veins.Where(v=>v.Group==group&&v.Type==type&&!v.Taken&&v.Amount>0).Take(Mask.Size).ToArray();
             near=ground.Veins.Where(v=>v.Type!=EVeinType.Oil).ToArray();
             Frame=new MineFrame(ground.Middle,ground.Segments,ground.Radius);
@@ -89,13 +97,14 @@ namespace FactoryCompass {
         internal List<List<MinePose>> Run(Func<bool> stop){
             var plans=new List<List<MinePose>>();
             if(targets.Length==0)return plans;
+            if(miner.Ported)return AlongBelts(stop);
             if(Oil){
                 var wells=Wells(stop);
                 for(int n=1;n<=wells.Count;n++)plans.Add(wells.Take(n).ToList());
                 Enough=plans.Count;
                 return plans;
             }
-            var all=Choices(stop);
+            var all=Choices(stop,Kept,3);
             if(all.Length==0||stop())return plans;
             var plain=Greedy(all);
             GreedyMachines=plain.Count;GreedyVeins=plain.Aggregate(new Mask(),(m,c)=>m.Or(c.Reach)).Count;
@@ -104,9 +113,11 @@ namespace FactoryCompass {
         }
 
         // Every spot worth a look: a metre apart, in steps of 15 degrees. Of
-        // the spots that work the same veins a few are kept, because the
-        // machines must not stand in each other.
-        Choice[] Choices(Func<bool> stop){
+        // the spots that work the same veins only `most` are kept, `apart`
+        // metres from each other, because the machines must not stand in each
+        // other. The spots can be moved and turned off the usual ones.
+        Choice[] Choices(Func<bool> stop,int most,float apart,float right=0,float up=0,float turned=0,Func<MineSpot,bool> wanted=null){
+            float ahead=MineGround.Ahead(miner),round=MineGround.Rough(miner);
             var kept=new Dictionary<Mask,List<MinePose>>();
             var frame=MineSpot.Of(ground.Middle,ground.Height,0);
             float west=float.MaxValue,east=float.MinValue,south=float.MaxValue,north=float.MinValue;
@@ -115,26 +126,30 @@ namespace FactoryCompass {
                 float x=Vector3.Dot(d,frame.Right),y=Vector3.Dot(d,frame.Forward);
                 west=Math.Min(west,x);east=Math.Max(east,x);south=Math.Min(south,y);north=Math.Max(north,y);
             }
-            for(float x=west-9;x<=east+9;x++){
+            for(float x=west-9+right;x<=east+9;x++){
                 if(stop())break;
-                for(float y=south-9;y<=north+9;y++)for(float yaw=0;yaw<360;yaw+=Turn){
-                    // The middle of the reach is what matters, the machine
-                    // stands ten metres in front of it.
-                    var middle=MineSpot.Of(frame.Place(new Vector3(x,0,y)),ground.Height,yaw);
-                    int rough=0;
-                    foreach(var v in targets)if((v.At-middle.At).sqrMagnitude<121)rough++;
+                for(float y=south-9+up;y<=north+9;y++){
+                    var place=frame.Place(new Vector3(x,0,y));
+                    var there=place.normalized*ground.Height;int rough=0;
+                    foreach(var v in targets)if((v.At-there).sqrMagnitude<round*round)rough++;
                     if(rough==0)continue;
-                    var offset=Frame.Offset(middle.At+middle.Forward*10);
-                    var spot=Frame.Spot(offset,yaw);
-                    var reach=new Mask();var ids=new List<int>();
-                    if(!Reached(spot,ids)||ids.Count==0)continue;
-                    for(int i=0;i<targets.Length;i++)if(ids.Contains(targets[i].Id))reach.Set(i);
-                    if(reach.None)continue;
-                    List<MinePose> list;
-                    if(!kept.TryGetValue(reach,out list))kept[reach]=list=new List<MinePose>();
-                    if(list.Any(p=>(p.Spot.At-spot.At).sqrMagnitude<9))continue;
-                    if(list.Count>=Kept||!ground.Free(spot,miner))continue;
-                    list.Add(new MinePose{Spot=spot,Offset=offset,Veins=ids.ToArray()});
+                    for(float yaw=turned;yaw<360;yaw+=Turn){
+                        // The middle of the reach is what matters, the machine
+                        // stands in front of it.
+                        var middle=MineSpot.Of(place,ground.Height,yaw);
+                        var offset=Frame.Offset(middle.At+middle.Forward*ahead);
+                        var spot=Frame.Spot(offset,yaw);
+                        if(wanted!=null&&!wanted(spot))continue;
+                        var reach=new Mask();var ids=new List<int>();
+                        if(!Reached(spot,ids)||ids.Count==0)continue;
+                        for(int i=0;i<targets.Length;i++)if(ids.Contains(targets[i].Id))reach.Set(i);
+                        if(reach.None)continue;
+                        List<MinePose> list;
+                        if(!kept.TryGetValue(reach,out list))kept[reach]=list=new List<MinePose>();
+                        if(apart>0&&list.Any(p=>(p.Spot.At-spot.At).sqrMagnitude<apart*apart))continue;
+                        if(list.Count>=most||!ground.Free(spot,miner))continue;
+                        list.Add(new MinePose{Spot=spot,Offset=offset,Veins=ids.ToArray()});
+                    }
                 }
             }
             int id=0;
@@ -144,9 +159,10 @@ namespace FactoryCompass {
         // False when the game would see two kinds of ore, or might count a
         // vein differently.
         bool Reached(MineSpot spot,List<int> ids){
+            float far=MineGround.Far(miner);
             foreach(var v in near){
-                if((v.At-spot.At).sqrMagnitude>420)continue;
-                var side=MineGround.Covers(spot,v.At);
+                if((v.At-spot.At).sqrMagnitude>far*far)continue;
+                var side=MineGround.Covers(miner,spot,v.At);
                 if(side==MineGround.Reach.Out)continue;
                 if(side==MineGround.Reach.Edge||v.Type!=type)return false;
                 ids.Add(v.Id);
@@ -155,13 +171,14 @@ namespace FactoryCompass {
         }
         readonly Dictionary<long,bool> together=new Dictionary<long,bool>();
         bool Fits(Choice a,Choice b){
-            if(a==b)return false;
+            if(a==b||a.Feed!=null&&!Shares(a,b))return false;
             if((a.Pose.Spot.At-b.Pose.Spot.At).sqrMagnitude>45*45)return true;
             long key=a.Id<b.Id?a.Id*4294967296L+b.Id:b.Id*4294967296L+a.Id;
             bool fits;
             if(!together.TryGetValue(key,out fits)){
                 fits=true;
                 foreach(var x in a.Boxes)foreach(var y in b.Boxes)if(fits&&MineBox.Meet(x,y,MineGround.Spare))fits=false;
+                if(fits&&a.Feed!=null)fits=Beside(a,b);
                 together[key]=fits;
             }
             return fits;
@@ -172,7 +189,7 @@ namespace FactoryCompass {
                 Choice best=null;int gain=0;
                 foreach(var c in all){
                     int more=c.Reach.Less(reach).Count;
-                    if(more>gain&&picked.All(p=>Fits(p,c))){gain=more;best=c;}
+                    if(more>gain&&picked.All(p=>Fits(p,c))&&Room(picked,c)){gain=more;best=c;}
                 }
                 if(best==null)break;
                 picked.Add(best);reach=reach.Or(best.Reach);
@@ -186,6 +203,9 @@ namespace FactoryCompass {
             var rows=new List<Row>{new Row{Picks=new Choice[0]}};
             var follow=new Row{Picks=new Choice[0]};
             int end=plain.Count;bool whole=false;
+            // Along belts the first machines decide where there is room for the
+            // later ones, so more of the beginnings are kept.
+            int wide=miner.Ported?WideAlong:Width;
             var order=new long[all.Length];
             for(int n=0;n<end&&!stop();n++){
                 var next=new List<Row>();
@@ -199,17 +219,19 @@ namespace FactoryCompass {
                     Array.Sort(order,0,open);
                     for(int k=0;k<open&&taken<Tries;k++){
                         var c=all[(int)(order[k]&0xffffffffL)];
-                        if(!row.Picks.All(p=>Fits(p,c)))continue;
+                        if(!row.Picks.All(p=>Fits(p,c))||!Room(row.Picks,c))continue;
                         next.Add(Join(row,c));taken++;
                     }
                 }
                 if(n<plain.Count){follow=Join(follow,plain[n]);next.Add(follow);}
                 if(next.Count==0)break;
                 rows=next.OrderByDescending(r=>r.Reach.Count).ThenByDescending(r=>r.Total)
-                    .GroupBy(r=>r.Reach).SelectMany(g=>g.Take(3)).Take(whole?8:Width).ToList();
+                    .GroupBy(r=>r.Reach).SelectMany(g=>g.Take(3)).Take(whole?8:wide).ToList();
                 // From here on another machine only shares veins.
                 bool more=best.Count==0||rows[0].Reach.Count>best[best.Count-1].Reach.Count;
-                if(more)Enough=n+1;
+                // Along belts the plain way stops where a machine finds no room
+                // on them. One more than that is for the player to add.
+                if(more&&(!whole||!miner.Ported))Enough=n+1;
                 best.Add(rows[0]);
                 if(whole)continue;
                 if(rows[0].Reach.Count==targets.Length||n+1==plain.Count){whole=true;end=Math.Min(Most,Enough+Extra);}
@@ -253,6 +275,7 @@ namespace FactoryCompass {
                 return (double)veins[i].Amount*own/(own+veins[i].Miners);
             })/cost;
             plan.Work=poses.Count*(double)miner.Work*60;
+            if(miner.Ported)Lay(plan,each);
             return plan;
         }
         // One cell of plan with everything at its offset from there.
@@ -262,6 +285,7 @@ namespace FactoryCompass {
                 // The first 2048 numbers belong to its station. Left at zero the
                 // game keeps its own settings and adds the veins behind them.
                 miner.Large?new int[2048]:new int[0]));
+            AddBelts(plan,parts);
             foreach(var p in plan.Poles)parts.Add(Part(parts.Count,pole,Frame.Offset(p.At),0,new int[0]));
             plan.Sheet=new BlueprintData{time=DateTime.Now,gameVersion=version,shortDesc=name,desc="",author="",externalFields="",customVersion="",
                 layout=EIconLayout.OneIcon,icon0=miner.Item,dragBoxSize_x=1,dragBoxSize_y=1,primaryAreaIdx=0,

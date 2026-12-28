@@ -23,6 +23,7 @@ QUICK = [
     ('LineMeter', 'LineMeterChecks', G),
     ('SiteSteps', 'SiteStepsChecks', G),
     ('MineGame-11', 'MineGameChecks', M + ['-Seeds', '11', '-Fields', '10']),
+    ('MineGame-lines', 'MineGameChecks', M + ['-Part', 'Lines', '-Seeds', '11', '-Fields', '7']),
     ('ResourceSurvey', 'ResourceSurveyChecks', G),
     ('ShopRouteLevel', 'ShopRouteLevelChecks', G),
     ('UpdateFile', 'UpdateFileChecks', []),
@@ -56,6 +57,12 @@ THREADS = {'Parallel': 4, 'speed': 1}
 
 LONG = [
     ('MineGame-work', 'MineGameChecks', M + ['-Part', 'Work', '-Seeds', '12']),
+    ('MineGame-rules', 'MineGameChecks', M + ['-Part', 'Rules', '-Seeds', '11']),
+    ('MineGame-near', 'MineGameChecks', M + ['-Part', 'Near', '-Seeds', '11']),
+    ('MineGame-haul', 'MineGameChecks', M + ['-Part', 'Haul', '-Seeds', '11']),
+    ('MineGame-haul-mid', 'MineGameChecks', M + ['-Part', 'Haul', '-Seeds', '12', '-Speed', '1.4']),
+    ('MineGame-haul-late', 'MineGameChecks', M + ['-Part', 'Haul', '-Seeds', '11', '-Speed', '2.6']),
+    *[(f'MineGame-lines-{i}', 'MineGameChecks', M + ['-Part', 'Lines', '-Seeds', str(i), '-Fields', '20' if i == 11 else '24']) for i in (11, 12, 13, 14)],
     ('MineGame-13', 'MineGameChecks', M + ['-Seeds', '13', '-Fields', '10']),
     ('MineGame-wire-1', 'MineGameChecks', M + ['-Part', 'Wire', '-Seeds', '11,12']),
     ('MineGame-wire-2', 'MineGameChecks', M + ['-Part', 'Wire', '-Seeds', '13,14']),
@@ -280,6 +287,7 @@ MEDIUM = {
 QUICK_MOST = 30
 QUICK_KNOWN = {
     'place-': 60, 'sim-': 60,  # reading the game's data takes about 25 of them, however small the sheet is
+    'MineGame-lines': 45,  # building the checks and a real planet takes about 20 of them, the seven fields about 7
 }
 
 # how the page calls them
@@ -287,6 +295,8 @@ TITLES = {
     'speed': '出图耗时', 'source': '取代码', 'engine': '模拟引擎', 'plugin': '整个插件', 'planner': '出图程序', 'simulator': '模拟程序',
     'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-core': '产量计算和方案编码', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
     'MineGame-work': '矿区：旁边有塔、接电、开采', 'MineGame-11': '矿区：真实星球 1', 'MineGame-13': '矿区：真实星球 2', 'MineGame-wire-1': '矿区：远处接电 1', 'MineGame-wire-2': '矿区：远处接电 2',
+    'MineGame-lines': '普通采矿机：真实星球', 'MineGame-rules': '普通采矿机：范围和让开的规则', 'MineGame-near': '普通采矿机：让开已有的建筑', 'MineGame-haul': '普通采矿机：矿石送到出口', 'MineGame-haul-mid': '普通采矿机：送到出口，中期科技', 'MineGame-haul-late': '普通采矿机：送到出口，带子运不完',
+    **{f'MineGame-lines-{i}': f'普通采矿机：真实星球 {i - 10}' for i in (11, 12, 13, 14)},
     'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'OddTech': '跳着点科技，非默认偏好', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
     'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget-belts': '双产物，传送带', 'DualTarget-sorters': '双产物，分拣器',
     'DualTarget-choice-5-metal': '超市 5 种，铁铜自选来源', 'DualTarget-choice-5-parts': '超市 5 种，零件自选来源', 'DualTarget-choice-23-iron': '超市 23 种，铁自选来源',

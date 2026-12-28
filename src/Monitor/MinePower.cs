@@ -15,11 +15,14 @@ namespace FactoryCompass {
         readonly MineGround ground;
         readonly MineModel pole;
         readonly MineBox[] standing;
+        // Off the player's belts between their pieces too. Large miners keep
+        // the poles they have always had.
+        readonly bool aside;
         readonly List<MineSpot> placed=new List<MineSpot>();
         // Grid nodes near enough to matter, those of a fed grid first.
         readonly MineNode[] fed,every;
-        MinePower(MineGround ground,MineModel pole,IEnumerable<MineBox> standing){
-            this.ground=ground;this.pole=pole;this.standing=standing.ToArray();
+        MinePower(MineGround ground,MineModel pole,IEnumerable<MineBox> standing,bool aside){
+            this.ground=ground;this.pole=pole;this.standing=standing.ToArray();this.aside=aside;
             float far=ground.Range+30;
             every=ground.Nodes.Where(n=>(n.At-ground.Middle).magnitude<far).ToArray();
             fed=every.Where(n=>n.Live).OrderBy(n=>(n.At-ground.Middle).sqrMagnitude).Take(300).ToArray();
@@ -33,7 +36,7 @@ namespace FactoryCompass {
                 if(plan.Powered)plan.Gap=0;
                 return;
             }
-            new MinePower(ground,pole,spots.SelectMany(s=>machine.Boxes.Select(s.Box))).Run(plan,spots,stop);
+            new MinePower(ground,pole,spots.SelectMany(s=>machine.Boxes.Select(s.Box)).Concat(MineSearch.Along(plan)),machine.Ported).Run(plan,spots,stop);
         }
         // PowerSystem.OnNodeAdded measures from the place on the ground to the
         // place of the machine, both on the same height.
@@ -103,6 +106,7 @@ namespace FactoryCompass {
         bool Stands(MineSpot s){
             foreach(var b in pole.Boxes){
                 var box=s.Box(b);
+                if(aside&&ground.OnBelt(box))return false;
                 foreach(var w in standing)if(MineBox.Meet(box,w,MineGround.Spare))return false;
             }
             return Spaced(s.At,placed)&&ground.Free(s,pole);

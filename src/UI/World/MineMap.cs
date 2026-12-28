@@ -18,6 +18,9 @@ namespace FactoryCompass {
         internal readonly List<Vector2[]> Machines=new List<Vector2[]>(),Walls=new List<Vector2[]>();
         internal readonly List<Vector2> Poles=new List<Vector2>();
         internal readonly List<Vector2> Links=new List<Vector2>();
+        // Pieces of belt from one end to the other, and for each outlet its
+        // place and the way the ore goes on.
+        internal readonly List<Vector2> Belts=new List<Vector2>(),Outlets=new List<Vector2>();
         internal Vector2 Middle;
         internal float Half=10;
         internal static MineSketch Of(MineGround ground,MinePlan plan,MineModel machine,MineModel pole,int group){
@@ -30,6 +33,8 @@ namespace FactoryCompass {
             foreach(var v in ground.Veins)
                 if((v.At-ground.Middle).sqrMagnitude<3600)s.Veins.Add(new Dot{At=see(v.At),Own=v.Group==group,Mined=mined.Contains(v.Id),Taken=v.Taken});
             foreach(var m in plan.Miners)foreach(var b in machine.Boxes)s.Machines.Add(outline(m.Spot.Box(b)));
+            foreach(var k in plan.Knots)if(k.Next>=0){s.Belts.Add(see(k.Spot.At));s.Belts.Add(see(plan.Knots[k.Next].Spot.At));}
+            foreach(var l in plan.Lanes){var end=plan.Knots[l.Outlet].Spot;s.Outlets.Add(see(end.At));s.Outlets.Add(see(end.At+end.Forward)-see(end.At));}
             foreach(var w in ground.Walls)if((w.At-ground.Middle).sqrMagnitude<3600)s.Walls.Add(outline(w));
             // The game links every pair within reach, the nearest one is
             // enough to see where the line runs.
@@ -40,7 +45,7 @@ namespace FactoryCompass {
                 if(near.Length>0){s.Links.Add(see(p.At));s.Links.Add(see(near[0].At));}
                 ends.Add(new MineNode{At=p.At,Link=pole.Link});
             }
-            var seen=s.Veins.Where(v=>v.Own).Select(v=>v.At).Concat(s.Machines.SelectMany(m=>m)).ToArray();
+            var seen=s.Veins.Where(v=>v.Own).Select(v=>v.At).Concat(s.Machines.SelectMany(m=>m)).Concat(s.Belts).ToArray();
             if(seen.Length==0)return s;
             var low=new Vector2(seen.Min(p=>p.x),seen.Min(p=>p.y));var high=new Vector2(seen.Max(p=>p.x),seen.Max(p=>p.y));
             s.Middle=(low+high)*.5f;
@@ -52,7 +57,7 @@ namespace FactoryCompass {
         internal MineSketch Sketch;
         internal Color Ore;
         static readonly Color Pole=new Color(1f,.86f,.42f),Machine=new Color(.30f,.83f,.91f,.20f),Edge=new Color(.30f,.83f,.91f,.9f),
-            Wall=new Color(.45f,.55f,.68f,.35f),Dark=new Color(.02f,.06f,.11f),Idle=new Color(.45f,.55f,.64f);
+            Wall=new Color(.45f,.55f,.68f,.35f),Dark=new Color(.02f,.06f,.11f),Belt=new Color(.93f,.96f,.98f),Idle=new Color(.45f,.55f,.64f);
         protected override void OnPopulateMesh(VertexHelper mesh){
             mesh.Clear();
             if(Sketch==null)return;
@@ -68,6 +73,17 @@ namespace FactoryCompass {
                 if(!c.All(inside))continue;
                 Quad(mesh,c,Machine);
                 for(int i=0;i<4;i++)SiteGlobe.Stroke(mesh,c[i],c[(i+1)%4],1.4f,Edge);
+            }
+            for(int i=0;i+1<Sketch.Belts.Count;i+=2){
+                Vector2 a=on(Sketch.Belts[i]),b=on(Sketch.Belts[i+1]);
+                if(inside(a)&&inside(b))SiteGlobe.Stroke(mesh,a,b,2.2f,Belt);
+            }
+            for(int i=0;i+1<Sketch.Outlets.Count;i+=2){
+                Vector2 at=on(Sketch.Outlets[i]),way=Sketch.Outlets[i+1].normalized,side=new Vector2(-way.y,way.x);
+                if(!inside(at))continue;
+                int n=mesh.currentVertCount;
+                foreach(var p in new[]{at+side*6,at+way*10,at-side*6})mesh.AddVert(p,Belt,Vector2.zero);
+                mesh.AddTriangle(n,n+1,n+2);
             }
             for(int i=0;i+1<Sketch.Links.Count;i+=2){
                 Vector2 a=on(Sketch.Links[i]),b=on(Sketch.Links[i+1]);

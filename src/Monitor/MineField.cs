@@ -56,6 +56,11 @@ namespace FactoryCompass {
     internal sealed class MineModel {
         internal int Item,Model,Period;
         internal bool Large,Oil,Station,Stellar,Ejector,Pole;
+        // Sends its ore out of a port in front, onto a belt.
+        internal bool Ported;
+        internal Vector3 Port;
+        // Units of motion a tick, zero for all that is not a belt.
+        internal int Speed;
         internal float Link,Cover,Tall,Wide,LandOffset;
         internal long Work;
         internal MineBox[] Boxes=new MineBox[0];
@@ -66,7 +71,9 @@ namespace FactoryCompass {
             if(d==null)return null;
             var shapes=d.buildColliders!=null&&d.buildColliders.Length>0?d.buildColliders:new[]{d.buildCollider};
             var ball=(d.colliders??new ColliderData[0]).FirstOrDefault(c=>c.shape==EColliderShape.Sphere);
+            bool ported=d.minerPeriod>0&&!d.isVeinCollector&&!d.oilMiner&&d.portPoses!=null&&d.portPoses.Length>0;
             return new MineModel{Item=item,Model=model,Period=d.minerPeriod,Large=d.isVeinCollector,Oil=d.oilMiner,
+                Ported=ported,Port=ported?d.portPoses[0].position:Vector3.zero,Speed=d.isBelt?d.beltSpeed:0,
                 Station=d.isStation&&!d.isVeinCollector,Stellar=d.isStellarStation,Ejector=d.isEjector,
                 Pole=d.isPowerNode,Link=d.powerConnectDistance,Cover=d.powerCoverRadius,Tall=d.cullingHeight,Work=d.workEnergyPerTick,
                 Wide=Mathf.Sqrt(d.buildCollider.ext.x*d.buildCollider.ext.x+d.buildCollider.ext.z*d.buildCollider.ext.z),
@@ -112,6 +119,9 @@ namespace FactoryCompass {
         internal readonly List<MineVein> Veins=new List<MineVein>();
         internal readonly List<MineNode> Nodes=new List<MineNode>();
         internal readonly List<MineBox> Walls=new List<MineBox>();
+        // The player's belts from one piece to the next. The game looks at the
+        // pieces only, and a leg, a pole or another belt fits in between.
+        internal readonly List<MineBox> Runs=new List<MineBox>();
         // Where the game has turned down a part, and which way that faced.
         internal readonly List<KeyValuePair<Vector3,Vector3>> Refused=new List<KeyValuePair<Vector3,Vector3>>();
         internal readonly List<MineTower> Towers=new List<MineTower>();
@@ -146,7 +156,9 @@ namespace FactoryCompass {
             for(int i=1;f.entityPool!=null&&i<Math.Min(f.entityCursor,f.entityPool.Length);i++){
                 if((n++&63)==0)yield return 0;
                 var e=f.entityPool[i];
-                if(e.id==i&&(e.pos-Middle).sqrMagnitude<far)Add(model(e.modelIndex),e.pos,e.rot);
+                if(e.id!=i||(e.pos-Middle).sqrMagnitude>=far)continue;
+                Add(model(e.modelIndex),e.pos,e.rot);
+                if(e.beltId>0)Run(f,i,e.pos);
             }
             for(int i=1;f.prebuildPool!=null&&i<Math.Min(f.prebuildCursor,f.prebuildPool.Length);i++){
                 if((n++&63)==0)yield return 0;
@@ -154,6 +166,7 @@ namespace FactoryCompass {
                 if(p.id!=i||(p.pos-Middle).sqrMagnitude>=far)continue;
                 var m=model(p.modelIndex);
                 Add(m,p.pos,p.rot);
+                if(m!=null&&m.Speed>0)Run(f,-i,p.pos);
                 // It is not in a grid before it is finished.
                 if(m!=null&&m.Pole)Nodes.Add(new MineNode{At=p.pos,Link=m.Link,Cover=m.Cover});
             }
@@ -179,6 +192,15 @@ namespace FactoryCompass {
                 var r=f.ruinPool[i];
                 if(r.id==i&&(r.pos-Middle).sqrMagnitude<far)Solid(r.modelIndex,r.pos,r.rot,0);
             }
+        }
+        // PlanetFactory.WriteObjectConn: slot 0 of a belt is its way out. What
+        // is not finished yet has a number below zero.
+        void Run(PlanetFactory f,int belt,Vector3 from){
+            bool leaves;int to,slot;
+            f.ReadObjectConn(belt,0,out leaves,out to,out slot);
+            if(!leaves||to==0||(to>0?f.entityPool[to].id:-f.prebuildPool[-to].id)!=to)return;
+            var at=to>0?f.entityPool[to].pos:f.prebuildPool[-to].pos;
+            if((at-from).sqrMagnitude>.01f)Runs.Add(Hop(from,at));
         }
         // Of what the Dark Fog builds and leaves only the boxes made for
         // building count: ColliderPool puts those on layer 17.
@@ -209,14 +231,15 @@ namespace FactoryCompass {
         internal void Terrain(PlanetRawData data,float dryAbove){dry=dryAbove;Heights=TerrainCopy.Of(data);}
 
         // From here on a worker owns everything.
-        readonly Dictionary<long,List<int>> cells=new Dictionary<long,List<int>>();
+        readonly Dictionary<long,List<int>> cells=new Dictionary<long,List<int>>(),runs=new Dictionary<long,List<int>>();
         const float Side=8;
         static long Key(int x,int y,int z){return ((x+512L)*1048576+y+512)*1048576+z+512;}
         static int Cell(float v){return (int)Math.Floor(v/Side);}
-        internal void Index(){
+        internal void Index(){Sort(Walls,cells);Sort(Runs,runs);}
+        static void Sort(List<MineBox> boxes,Dictionary<long,List<int>> cells){
             cells.Clear();
-            for(int i=0;i<Walls.Count;i++){
-                var b=Walls[i];float r=b.Round;
+            for(int i=0;i<boxes.Count;i++){
+                var b=boxes[i];float r=b.Round+BeltBall;
                 for(int x=Cell(b.At.x-r);x<=Cell(b.At.x+r);x++)for(int y=Cell(b.At.y-r);y<=Cell(b.At.y+r);y++)for(int z=Cell(b.At.z-r);z<=Cell(b.At.z+r);z++){
                     List<int> list;long key=Key(x,y,z);
                     if(!cells.TryGetValue(key,out list))cells[key]=list=new List<int>();
@@ -224,11 +247,13 @@ namespace FactoryCompass {
                 }
             }
         }
-        bool Walled(MineBox b){
+        internal bool OnBelt(MineBox b){return Meets(b,Runs,runs);}
+        bool Walled(MineBox b){return Meets(b,Walls,cells);}
+        static bool Meets(MineBox b,List<MineBox> boxes,Dictionary<long,List<int>> cells){
             if(cells.Count==0)return false;
             float r=b.Round+Spare;List<int> list;
             for(int x=Cell(b.At.x-r);x<=Cell(b.At.x+r);x++)for(int y=Cell(b.At.y-r);y<=Cell(b.At.y+r);y++)for(int z=Cell(b.At.z-r);z<=Cell(b.At.z+r);z++)
-                if(cells.TryGetValue(Key(x,y,z),out list))foreach(int i in list)if(MineBox.Meet(b,Walls[i],Spare))return true;
+                if(cells.TryGetValue(Key(x,y,z),out list))foreach(int i in list)if(MineBox.Meet(b,boxes[i],Spare))return true;
             return false;
         }
         internal bool Dry(MineSpot spot,MineModel m){
@@ -254,7 +279,7 @@ namespace FactoryCompass {
                 // on its well, so the game does not look.
                 if(!m.Oil)foreach(var v in Veins)
                     if(v.Ball>0&&(v.At-box.At).sqrMagnitude<144&&box.Near(v.At+v.At.normalized*v.BallUp,v.Ball+Spare))return false;
-                if(Walled(box))return false;
+                if(Walled(box)||m.Ported&&OnBelt(box))return false;
             }
             return Dry(spot,m);
         }
@@ -265,10 +290,66 @@ namespace FactoryCompass {
         static Reach Past(float value,float limit){
             return value>limit+.03f?Reach.Out:value<limit-.03f?Reach.In:Reach.Edge;
         }
-        internal static Reach Covers(MineSpot spot,Vector3 vein){
+        // How far in front of the middle of its reach a miner stands, how far
+        // from there a vein can be, and how far from the miner itself.
+        internal static float Ahead(MineModel m){return m.Large?10:5.7f;}
+        internal static float Rough(MineModel m){return m.Large?11:6;}
+        internal static float Far(MineModel m){return m.Large?20.5f:9.5f;}
+        internal static Reach Covers(MineModel m,MineSpot spot,Vector3 vein){
+            if(!m.Large)return Fan(spot,vein);
             var d=vein-(spot.At-spot.Forward*10);
             var a=Past(d.magnitude,10);var b=Past(Math.Abs(Vector3.Dot(d,spot.Forward)),7.75f);var c=Past(Math.Abs(Vector3.Dot(d,spot.Right)),6.25f);
             return a==Reach.Out||b==Reach.Out||c==Reach.Out?Reach.Out:a==Reach.In&&b==Reach.In&&c==Reach.In?Reach.In:Reach.Edge;
+        }
+        // A fan behind the machine that begins 1.2 m behind its middle. The
+        // height is taken out first, and may be two metres.
+        static Reach Fan(MineSpot spot,Vector3 vein){
+            var d=vein-(spot.At-spot.Forward*1.2f);
+            float rise=Vector3.Dot(d,spot.Up);
+            d-=spot.Up*rise;
+            float length=d.magnitude;
+            var a=Past(length,MinerComponent.kFanRadius);var b=Past(Math.Abs(rise),MinerComponent.kMaxHeightShiftAllow);
+            if(a==Reach.Out||b==Reach.Out)return Reach.Out;
+            if(length<.1f)return Reach.Edge;
+            // Three centimetres turn a vein close by further than one far off.
+            float off=-Vector3.Dot(d,spot.Forward)/length-MinerComponent.kFanDot,slack=.002f+.02f/length;
+            return off<-slack?Reach.Out:off>slack&&a==Reach.In&&b==Reach.In?Reach.In:Reach.Edge;
+        }
+
+        // How high a belt has to run here to pass the veins, in metres above
+        // the ground, or -1 when it cannot. The game looks with a ball of half
+        // a metre, 0.4 m above the belt or above the ground if that is higher.
+        internal const float Highest=2.5f;
+        internal float Lift(MineSpot spot){
+            float hill=Heights==null?0:Math.Max(0,Heights.QueryModifiedHeight(spot.At)-Height);
+            float lift=0;
+            foreach(var v in Veins){
+                if(v.Ball<=0||(v.At-spot.At).sqrMagnitude>36)continue;
+                var ball=v.At+v.At.normalized*v.BallUp-(spot.At+spot.Up*(hill+.4f));
+                float up=Vector3.Dot(ball,spot.Up),gap=v.Ball+.5f+Spare,side=gap*gap-(ball-spot.Up*up).sqrMagnitude;
+                if(side<=0)continue;
+                side=(float)Math.Sqrt(side);
+                // Below the ball there is no way through, it lies on the ground.
+                if(up+side>0&&up-side<Highest)lift=Math.Max(lift,up+side);
+            }
+            return lift>Highest?-1:lift;
+        }
+        // Against buildings a belt is a ball of 0.23 m, 0.2 m above its place.
+        internal const float BeltBall=.23f+Spare;
+        internal static Vector3 Ball(MineSpot spot,float lift){return spot.At+spot.Up*(lift+.2f);}
+        // A belt between two pieces. The game looks at little more than the
+        // pieces, but a pole or another belt fits in between.
+        internal static MineBox Hop(Vector3 from,Vector3 to){
+            var way=to-from;var z=way.normalized;var up=from.normalized;var x=Vector3.Cross(up,z).normalized;
+            return new MineBox{At=from+way*.5f+up*.2f,X=x,Y=Vector3.Cross(z,x),Z=z,Half=new Vector3(.23f,.23f,way.magnitude*.5f)};
+        }
+        internal bool Passes(Vector3 from,Vector3 to){var hop=Hop(from,to);return !Walled(hop)&&!OnBelt(hop);}
+        internal bool Passes(MineSpot spot,float lift){
+            foreach(var r in Refused)if((r.Key-spot.At).sqrMagnitude<4)return false;
+            var at=Ball(spot,lift);List<int> list;
+            if(cells.Count>0&&cells.TryGetValue(Key(Cell(at.x),Cell(at.y),Cell(at.z)),out list))
+                foreach(int i in list)if(Walls[i].Near(at,BeltBall))return false;
+            return true;
         }
     }
 

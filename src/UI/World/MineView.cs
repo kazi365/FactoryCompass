@@ -23,6 +23,11 @@ namespace FactoryCompass {
             internal string Name,Version;
             internal double Speed,Cost;
             internal bool Endless;
+            // Only for miners that need a belt. The page shows these and not
+            // what has been unlocked since.
+            internal MineWish Wish;
+            internal int Side;
+            internal string Why="";
             internal readonly List<MinePlan> Plans=new List<MinePlan>();
             internal readonly List<MineSketch> Sketches=new List<MineSketch>();
             internal int Enough;
@@ -33,7 +38,7 @@ namespace FactoryCompass {
             internal void Run(object state){
                 try{
                     Ground.Index();
-                    var search=new MineSearch(Ground,Machine,Row.Group,Row.Type);
+                    var search=new MineSearch(Ground,Machine,Row.Group,Row.Type,Wish);
                     foreach(var poses in search.Run(()=>Stop)){
                         if(Stop)break;
                         var plan=search.Plan(poses,Speed,Cost,Endless);
@@ -42,7 +47,7 @@ namespace FactoryCompass {
                         var sketch=MineSketch.Of(Ground,plan,Machine,Pole,Row.Group);
                         Plans.Add(plan);Sketches.Add(sketch);
                     }
-                    Enough=search.Enough;
+                    Enough=search.Enough;Side=search.Side;Why=search.Why;
                 }catch(Exception ex){Failure=ex;}
                 ready=true;
             }
@@ -61,6 +66,11 @@ namespace FactoryCompass {
         // Parts the game would not have, until the page is opened anew.
         readonly List<KeyValuePair<Vector3,Vector3>> mineRefused=new List<KeyValuePair<Vector3,Vector3>>();
         EVeinType mineKind;
+        // What the player picked for miners with belts. Below zero: the best
+        // side, and the fastest belt there is.
+        bool mineSmall;
+        int mineSide=-1,mineBelt=-1;
+        static readonly string[] MineSides={"北","东","南","西"};
         static readonly Dictionary<int,MineModel> mineModels=new Dictionary<int,MineModel>();
         static MineModel MineBody(int model){
             MineModel m;
@@ -71,7 +81,15 @@ namespace FactoryCompass {
             var item=LDB.items.Select(id);
             return item==null?null:MineModel.Of(id,item.ModelIndex,item.prefabDesc);
         }
-        static int MinerFor(EVeinType type){return type==EVeinType.Oil?GameIds.OilExtractor:GameIds.LargeMiner;}
+        // Without a choice between two the unlocked one is taken, and the
+        // ordinary one while neither is.
+        bool SmallMiner(){return !World.Item(GameIds.LargeMiner)||mineSmall&&World.Item(GameIds.MiningMachine);}
+        int MinerFor(EVeinType type){return type==EVeinType.Oil?GameIds.OilExtractor:SmallMiner()?GameIds.MiningMachine:GameIds.LargeMiner;}
+        static int[] MineBelts(){return Stock.Belts.Where(World.Item).ToArray();}
+        int MineBelt(){
+            var open=MineBelts();
+            return open.Contains(mineBelt)?mineBelt:open.LastOrDefault();
+        }
 
         void OpenMine(int group=-1){
             if(building!=null||undoing!=null){Alert("上一次建造还没有结束，请稍等。");return;}
@@ -127,7 +145,8 @@ namespace FactoryCompass {
             if(planet.id==GameMain.galaxy.birthPlanetId&&history.SpaceCapsuleExist())ground.Capsule=planet.birthPoint;
             ground.Refused.AddRange(mineRefused);
             ground.Terrain(planet.data,DryAbove(planet));
-            b.Task=new MineTask{Row=row,Ground=ground,Machine=MineItem(MinerFor(row.Type)),Pole=World.Item(GameIds.TeslaTower)?MineItem(GameIds.TeslaTower):null,
+            int belt=MineBelt();
+            b.Task=new MineTask{Row=row,Wish=new MineWish{Side=mineSide,Belt=belt>0?MineItem(belt):null,Tech=history.miningSpeedScale},Ground=ground,Machine=MineItem(MinerFor(row.Type)),Pole=World.Item(GameIds.TeslaTower)?MineItem(GameIds.TeslaTower):null,
                 Name=VeinName(row.Type)+"矿区",Version=GameConfig.gameVersion.ToFullString(),Speed=history.miningSpeedScale,Cost=history.miningCostRate,
                 Endless=GameMain.data.gameDesc.isInfiniteResource};
         }
@@ -216,19 +235,26 @@ namespace FactoryCompass {
             var row=mine.Rows==null?null:mine.Rows.FirstOrDefault(r=>r.Group==mine.Chosen);
             var plan=mine.Current;
             if(row==null){Center(panel,mine.Rows==null?"":"在左边选一片矿。",24,200,492,40,14,Mute);return;}
-            bool oil=row.Type==EVeinType.Oil;
-            Title(panel,VeinName(row.Type)+"  ·  "+Whereabouts(row.At),16,8,508,30,17);
+            bool oil=row.Type==EVeinType.Oil,small=(mine.Task!=null?mine.Task.Machine.Item:MinerFor(row.Type))==GameIds.MiningMachine;
+            Title(panel,VeinName(row.Type)+"  ·  "+Whereabouts(row.At),16,8,oil?508:330,30,17);
+            if(!oil){
+                MineChoice(panel,"大型",362,!small,World.Item(GameIds.LargeMiner));
+                MineChoice(panel,"普通",447,small,World.Item(GameIds.MiningMachine));
+            }
+            if(small&&World.Item(GameIds.MiningMachine)&&row.Open>0)MineOutlet(panel,plan);
+            // The settings of the belts stand to the right of the picture.
+            float wide=small?346:532;
             if(plan==null){
                 int id=MinerFor(row.Type);
                 string why=!World.Item(id)?"要先解锁「"+World.Name(id)+"」。":row.Open==0?"这片矿已经都有机器在采。":!mine.Done?"正在排位置…":
-                    mine.Task.Failure!=null?"这片矿没有算成，原因写在日志里。":
+                    mine.Task.Failure!=null?"这片矿没有算成，原因写在日志里。":mine.Task.Why!=""?mine.Task.Why:
                     oil?"油井在水里或被挡住，要先铺地基或清理旁边的建筑。":"没有放得下的位置，可以先铺地基，或拆掉旁边的建筑。";
-                Center(panel,why,24,200,492,60,14,mine.Task!=null&&!mine.Done?Ice:Gold);
+                Center(panel,why,20,200,wide-32,60,14,mine.Task!=null&&!mine.Done?Ice:Gold);
                 return;
             }
-            var map=Box(panel,"Field",4,42,532,248).gameObject.AddComponent<MineMap>();
+            var map=Box(panel,"Field",4,42,wide,248).gameObject.AddComponent<MineMap>();
             map.Sketch=mine.Task.Sketches[mine.Plan];map.Ore=GlobeMarks.Tone(row.Type);map.raycastTarget=false;
-            Right(panel,"上面是北",424,42,100,20,12,Ghost);
+            Right(panel,"上面是北",wide-108,42,100,20,12,Ghost);
             MineFigure(panel,0,0,oil?"油井":"矿点",plan.Covered+" / "+plan.Free);
             MineFigure(panel,1,0,"每分钟",Math.Round(plan.Rate).ToString("N0"));
             MineFigure(panel,2,0,"能采多久",MineTime(plan));
@@ -240,11 +266,40 @@ namespace FactoryCompass {
             bool more=mine.Plan+1<mine.Task.Plans.Count;
             ButtonAt(step,"+",128,7,32,32,more?(Action)(()=>TurnMine(1)):null,more?0:4,17);
             Label(panel,MineGrid(plan),16,398,508,20,13,plan.Powered?Mute:Gold);
-            string tip=oil?"萃取站要接传送带，把原油运走":mine.Plan>=mine.Task.Enough?"比够用的多，几台共用矿点：产量高，也采得更快":
+            string tip=small?MineBeltTip(plan):oil?"萃取站要接传送带，把原油运走":mine.Plan>=mine.Task.Enough?"比够用的多，几台共用矿点：产量高，也采得更快":
                 "采矿机自己就是物流站，行星塔需求这种矿就会来取";
-            Label(panel,tip,16,418,508,20,13,Mute);
+            Label(panel,tip,16,418,508,20,13,small&&plan.Blocked>=1?Gold:Mute);
             string reason=PasteBlock(new Entry{Count=plan.Sheet.buildings.Length});
             ButtonAt(panel,reason==""?"建在这里":reason,12,444,516,42,reason==""?(Action)BuildMine:null,reason==""?2:4,16);
+        }
+        void MineChoice(RectTransform panel,string name,float x,bool on,bool open){
+            ButtonAt(panel,name,x,9,81,28,open&&!on?(Action)(()=>{mineSmall=name=="普通";ChooseField(mine.Chosen);}):null,on?1:open?0:4,14);
+        }
+        // Which way the ore goes and on what. Whoever picks either wants to stay
+        // with this miner, also when the large one was unlocked meanwhile.
+        void MineOutlet(RectTransform panel,MinePlan plan){
+            const float x=362,w=166;
+            Label(panel,"从哪一侧送出",x,46,w,20,12,Mute);
+            var sides=new[]{-1,0,1,2,3};
+            Func<int,string> name=s=>s<0?"自动选":MineSides[s]+"侧";
+            Selector(panel,x,67,w,34,mineSide<0&&plan!=null?"自动选："+MineSides[mine.Task.Side]+"侧":name(mineSide),()=>
+                sides.Select(s=>new MenuEntry(name(s),()=>{mineSide=s;mineSmall=true;ChooseField(mine.Chosen);},s==mineSide)).ToList(),0,w);
+            int belt=mine.Task==null?MineBelt():mine.Task.Wish.Belt==null?0:mine.Task.Wish.Belt.Item;
+            Label(panel,"用哪种传送带",x,109,w,20,12,Mute);
+            if(belt>0)Selector(panel,x,130,w,34,World.Name(belt),()=>
+                MineBelts().Select(b=>new MenuEntry(World.Name(b),()=>{mineBelt=b;mineSmall=true;ChooseField(mine.Chosen);},b==belt,b)).ToList(),belt,w);
+            if(plan==null)return;
+            var lanes=Round(panel,x,180,w,46,Panel,7);
+            Label(lanes,"传送带",10,0,60,46,12,Mute);
+            Right(lanes,plan.Lanes.Count+" 条",66,0,92,46,15,Ice,true);
+            var length=Round(panel,x,231,w,46,Panel,7);
+            Label(length,"一共长",10,0,60,46,12,Mute);
+            Right(length,Math.Ceiling(plan.Length)+" 米",66,0,92,46,15,Ice,true);
+        }
+        string MineBeltTip(MinePlan plan){
+            if(plan.Blocked>=1)return "传送带运不完，每分钟还有 "+Math.Round(plan.Blocked).ToString("N0")+" 个堵在采矿机里";
+            return mine.Plan>=mine.Task.Enough?"比够用的多，几台共用矿点：产量高，也采得更快":
+                "矿石从"+MineSides[mine.Task.Side]+"侧的带子尽头出来，接着往下铺就行";
         }
         void TurnMine(int way){
             if(mine==null||!mine.Done)return;
