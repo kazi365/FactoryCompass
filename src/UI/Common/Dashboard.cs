@@ -15,10 +15,10 @@ namespace FactoryCompass {
             string list=string.Join(",",new[]{id}.Concat(RecentProducts()).Distinct().Take(6).Select(i=>i.ToString()).ToArray());
             if(list!=recentItems.Value)recentItems.Value=list;
         }
-        // Three wide cards above four narrower ones.
+        // Two rows of four.
         void DashboardCard(int k,string name,string subtext,int id,Color accent,Action run){
-            int w=k<3?280:208;
-            var block=Round(body,k<3?24+288*k:24+216*(k-3),k<3?126:204,w,70,k==0?Selected:Panel,9);
+            const int w=208;
+            var block=Round(body,24+216*(k%4),k<4?126:204,w,70,k==0?Selected:Panel,9);
             ActionOn(block,run);
             MapIcon(Round(block,12,13,44,44,Color.Lerp(Ink,accent,.16f),8),id,7,7,30);
             Title(block,name,70,11,w-76,26,18);
@@ -75,6 +75,7 @@ namespace FactoryCompass {
             DashboardCard(4,"本地蓝图库",catalog.All.Count==0?"保存和管理蓝图":"共 "+catalog.All.Count+" 张蓝图",GameIds.ILS,C(0xb5abff),delegate{OpenTask(Page.Library);});
             DashboardCard(5,"发电阵列","按功率出供电蓝图",GameIds.TeslaTower,Gold,()=>OpenPower(200));
             DashboardCard(6,"黑雾回收","收集并分拣战场掉落物",GameIds.DarkFogMatrix,C(0xb5abff),()=>Go(Page.Salvage));
+            DashboardCard(7,"矿区规划","摆好采矿机并接上电",GameIds.LargeMiner,Gold,()=>OpenMine());
 
             var recent=RecentProducts().Distinct().Take(6).ToArray();
             string caption=recent.Length>0?"最近使用":"开局常用";

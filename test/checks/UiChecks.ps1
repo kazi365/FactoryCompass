@@ -45,7 +45,7 @@ $all = foreach ($file in $files) {
 $text = $all -join [Environment]::NewLine
 $members = [regex]::Match($text,'enum Page\s*\{([^}]+)\}').Groups[1].Value
 $pages = @(($members -split ',') | ForEach-Object { $_.Trim() })
-if ($pages.Count -ne 24) { $issues.Add("Unexpected page count $($pages.Count)") }
+if ($pages.Count -ne 25) { $issues.Add("Unexpected page count $($pages.Count)") }
 foreach ($page in $pages) {
     if ($page -eq 'Calc' -and $text.Contains('page=row.Inventory?Page.Goals:Page.Calc;')) { continue }
     if ($page -ne 'Home' -and $text -notmatch "\b(?:Go|OpenTask)\(Page\.$page\b") { $issues.Add("Missing entry $page") }
@@ -99,13 +99,19 @@ foreach ($entry in 'else if(page==Page.Site)SiteView();','"选位置"','"建在�
         'if(!Here(awaiting.Session)){awaiting=null;','ResourceSurveyLive.Visible(','if(Pick==null||e.dragging)return;') {
     if (!$text.Contains($entry)) { $issues.Add("Missing part of choosing a place: $entry") }
 }
+# A mining field: read in steps, planned on a worker, and built where it was
+# drawn. Another place would have no ore under the machines.
+foreach ($entry in 'else if(page==Page.Mine)MineView();','DashboardCard(7,"矿区规划"','MineTick(deadline);','ScanBudget.Step(ref mine.Reading,deadline)',
+        'ThreadPool.QueueUserWorkItem(mine.Task.Run)','if(!Here(mine.Session)||!visible||page!=Page.Mine||!OnGround(mine.Planet)){','if(run.Map==null&&!fixedPlace){','"回矿区规划"') {
+    if (!$text.Contains($entry)) { $issues.Add("Missing part of planning a mining field: $entry") }
+}
 if ($text -match 'SiteSearch ReadGround\(') { $issues.Add('The ground is read in one frame') }
 if ($text.Contains('diagnosticsUi.Scan=null')) { $issues.Add('The findings are dropped with the page') }
 # Guard the redraw path, including the globe. Selection and sampling own
 # the cached arrays. Neither scrolling nor changing a marker re-reads pools.
-$views = 'PriorityView','LocationView','LocationRows','ShopLocationView','ShopRowsView','ShopNotice','Globe','GalaxyPage','SiteView','SitePicks','SiteVeins','SiteMap'
+$views = 'PriorityView','LocationView','LocationRows','ShopLocationView','ShopRowsView','ShopNotice','Globe','GalaxyPage','SiteView','SitePicks','SiteVeins','SiteMap','MineView','MineField','MinePanel'
 $seen = @()
-foreach ($file in $files | Where-Object { $_.BaseName -in 'DiagnosticSummary','LocationView','ShopLocationView','SiteGlobe','PlanetReport','SitePicker' }) {
+foreach ($file in $files | Where-Object { $_.BaseName -in 'DiagnosticSummary','LocationView','ShopLocationView','SiteGlobe','PlanetReport','SitePicker','MineView' }) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName))
     foreach ($method in $tree.GetRoot().DescendantNodes()) {
         if ($method -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { continue }

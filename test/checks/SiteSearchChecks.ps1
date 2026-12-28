@@ -10,7 +10,7 @@ $null=[Reflection.Assembly]::LoadFrom("$managed\Assembly-CSharp.dll")
 $file=Join-Path ([IO.Path]::GetTempPath()) ('FactoryCompass-Site-'+[guid]::NewGuid().ToString('N')+'.dll')
 try {
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /noconfig /nostdlib+ /target:library /optimize+ @refs "/out:$file" `
-        @($sources.Units) (Join-Path $PSScriptRoot '..\..\src\Monitor\SiteSearch.cs') (Join-Path $PSScriptRoot '..\..\src\Monitor\SiteGround.cs') `
+        @($sources.Units) (Join-Path $PSScriptRoot '..\..\src\Monitor\SiteSearch.cs') (Join-Path $PSScriptRoot '..\..\src\Monitor\SiteGround.cs') (Join-Path $PSScriptRoot '..\..\src\Monitor\TerrainCopy.cs') `
         (Join-Path $PSScriptRoot '..\..\src\UI\World\GlobeFrame.cs') (Join-Path $PSScriptRoot 'SiteSearchTests.cs') (Join-Path $PSScriptRoot 'SiteMapTests.cs')
     if ($LASTEXITCODE) {throw 'Site search fixture compilation failed'}
     $built=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))

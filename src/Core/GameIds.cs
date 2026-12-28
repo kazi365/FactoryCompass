@@ -89,6 +89,7 @@ namespace FactoryCompass {
         internal const int AssemblerIII = 2305;
         internal const int WaterPump = 2306;
         internal const int OilExtractor = 2307;
+        internal const int LargeMiner = 2316;
         internal const int Refinery = 2308;
         internal const int ChemicalPlant = 2309;
         internal const int ParticleCollider = 2310;
