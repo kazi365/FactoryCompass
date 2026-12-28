@@ -67,6 +67,7 @@
 | --- | --- | --- |
 | 正在改某一处 | `python test/flow/flow.py full --only <步骤或订单>` | 看选了什么 |
 | 每次改完 | `python test/flow/flow.py quick` | 约 2 分钟 |
+| 改排布或超市的过程中 | `python test/flow/flow.py medium` | 全部重跑约 6 分钟，不能代替完整测试 |
 | 一件工作做完，跑一次 | `python test/flow/flow.py full` | 全部重跑约 23 分钟，没变的步骤沿用上次结果 |
 | 发版前，跑一次 | `python test/flow/flow.py release` | 全部重跑，没有量过 |
 | 和旧版对比 | `python test/flow/flow.py quick --ref v0.4.9` | 约 9 分钟，旧版没有拆开 |
@@ -84,7 +85,7 @@
 - 缺游戏数据时，跑能[单独跑的检查](test/README.md#单独跑一项检查)，写明哪些没跑。
 - 测试台编译的 DLL 用的是空壳，不能实机测试，也不能发给玩家。
 - **图纸能不能放下**，测试台用游戏自己的规则查，但只查平整空地。真实地形、水面和已有建筑旁边要在游戏里看。画面、手感、帧率和存档钩子也测不了。
-- 改了排布规则或超市，交接前必须跑完整测试，不能只跑 `quick`。
+- 改了排布规则或超市，交接前必须跑完整测试，不能只跑 `quick` 或 `medium`。
 
 ## 7. 复审
 
