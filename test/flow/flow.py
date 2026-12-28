@@ -478,7 +478,7 @@ class Run:
                     if j.solo and (now or len(waiting) > sum(x.solo for x in waiting)) or any(x.solo for x in now):
                         continue
                     if now and sum(x.weight for x in now) + j.weight > CORES - 1 or now and free_gb() < 1.5:
-                        continue
+                        break  # and nothing smaller goes ahead, or a step that needs several cores would wait until all others are done
                     j.status, j.begun = 'run', time.time()
                     threading.Thread(target=self.work, args=(j,), daemon=True).start()
                 if not busy() and not any(j.status == 'wait' for j in self.jobs):
