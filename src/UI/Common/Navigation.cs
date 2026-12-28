@@ -49,7 +49,9 @@ namespace FactoryCompass {
         }
         void OpenArea(Area next){
             if(area==next&&RootPage()&&trail.Count==0&&page!=Page.Home)return;
-            StartHome();area=next;OpenRoot();
+            bool planning=page==Page.Calc;
+            StartHome();if(planning)DropPreview();
+            area=next;OpenRoot();
         }
         void OpenRoot(){
             switch(area){
@@ -79,10 +81,19 @@ namespace FactoryCompass {
         void LeaveSearch(){
             if(trail.Count>0){
                 page=trail.Pop();
-                RestoreIfLeavingWorkshop();ReturnToTarget(Page.Home);
+                RestoreIfLeavingWorkshop();ReturnToTarget(Page.Home);SeatJob();
+                if(page==Page.Calc&&desk.Return!=null&&!HasLayout)Schedule();
                 if(page==Page.Site&&board==null)StartHome();
             }
             Dirty();
+        }
+        // The build pages show the sheet of the job. Another product may have
+        // been looked at in between.
+        void SeatJob(){
+            bool under=(page==Page.Ports||page==Page.SuiteBill)&&trail.Count>0&&trail.Peek()==Page.Stages;
+            if(page!=Page.Stages&&!under)return;
+            if(!hasJob){StartHome();return;}
+            if(sheets!=job.Pages){sheets=job.Pages;stagePage=job.Page;}
         }
         // The hotkey brings back the page that was put away, unless the save or
         // the planet is another one by now.
@@ -90,9 +101,10 @@ namespace FactoryCompass {
             bool same=hiddenAt==Location()&&Here(hiddenSession);
             if(!ScanKept()||!ViewingMonitor(MonitorTab.Diagnostics)){
                 if(!same||page==Page.Site)StartHome();
+                SeatJob();
                 if(page==Page.Home){if(Query=="")OpenRoot();}
                 else if(page==Page.Monitor)SwitchMonitor((int)diagnosticsUi.Tab);
-                else if(page==Page.Calc&&Target!=null&&!HasLayout)Schedule();
+                else if(page==Page.Calc&&(Target!=null||desk.Return!=null)&&!HasLayout)Schedule();
                 else if(MallGoals&&AtWorkspace&&Target!=null&&shopSearch==null&&(shopResult==null||shopResult.Layout!=sheets))ComputePlan();
             }
             Show();

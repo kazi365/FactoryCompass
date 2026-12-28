@@ -12,7 +12,7 @@ namespace FactoryCompass {
     class Stock { /*Pools*/ }
     internal static class InletPolicy {internal const int MostKinds=5;}
     public sealed partial class Assistant {
-        enum Page { Home,Choose,Equipment,Goals,Stages,Calc,Products,Enlarge,Monitor,Locate,Facilities,Ports,SuiteBill,Library,Structure,Power,Salvage,Details,Upgrade,Mine }
+        enum Page { Home,Choose,Equipment,Goals,Stages,Calc,Products,Enlarge,Monitor,Locate,Facilities,Ports,SuiteBill,Library,Structure,Power,Salvage,Details,Upgrade,Mine,Site }
         enum PlanTab {Preview,Logistics}
         enum RoutePreference { Standard, Rare, Economy }
         enum LogisticsDetail {None,Ports}
@@ -119,7 +119,8 @@ namespace FactoryCompass {
         void OpenTask(Page next){Go(next);}
         void RestoreBasket(){mallUi.Transient=false;}
         void CancelGoalSearch(){pendingShop=false;shopSearch=null;}
-        void Schedule(){SyncLineSettings();lineTicket=AtWorkspace?workspace.Begin():null;}
+        int scheduled;
+        void Schedule(){scheduled++;SyncLineSettings();lineTicket=AtWorkspace?workspace.Begin():null;}
         void ComputePlan(bool refresh=false){CancelGoalSearch();if(PrepareShop())shopResult=new Response{Layout=sheets=new Drawings()};}
         void DropPreview(){lineTicket=null;}
         void Dirty(){NoteArea();}void ClearSupplyContext(){desk.Before=null;lineUi.RouteTab=0;}void CheckPlace(){}void Top(string key){offsets.Remove(key);}
@@ -147,7 +148,7 @@ namespace FactoryCompass {
             hasJob=true;if(show)Go(Page.Stages);return true;
         }
         void UseLive(bool build,bool byHand=false,bool choose=false){if(!HasLayout)return;sheets=new Drawings();TryBeginJob();}
-        sealed class BuildSet {internal Drawings Pages=new Drawings();internal int Copies=1;}
+        sealed class BuildSet {internal Drawings Pages=new Drawings();internal int Copies=1,Page=0;}
         int NextNumber(int index){for(int k=0;k<job.Copies;k++)if(!marked.Contains(3*k+index))return 3*k+index;return index;}
         BuildSet job=new BuildSet();
         HashSet<int> marked=new HashSet<int>();
@@ -174,6 +175,9 @@ namespace FactoryCompass {
         /*Feeder*/
         /*Areas*/
         /*Roots*/
+        /*Search*/
+        object board=null;
+        void StartHome(){page=Page.Home;trail.Clear();quickFind.text="";}
         /*Nav*/
         /*Entry*/
         /*Units*/
@@ -183,6 +187,38 @@ namespace FactoryCompass {
             if(!ok)throw new Exception("#"+tests+" "+test+" page="+page+" depth="+trail.Count+
                 " item="+(Target==null?0:Target.Item)+" rows="+workspace.Targets.Count+
                 " rate="+rateField.text+" issue="+planIssue+" notice="+notice);
+        }
+        // Typing in the box on top covers any page, clearing it brings that back.
+        void Search(Action open){
+            quickFind.text="x";Go(Page.Home);
+            if(open!=null){open();Back();}
+            Check(page==Page.Home,"on the results");quickFind.text="";LeaveSearch();
+        }
+        // A list of lines only leaves the shop page without a row.
+        void CheckOneKind(int line,int shelf){
+            foreach(bool shop in new[]{false,true}){
+                while(workspace.Targets.Count>0){workspace.Select(workspace.Targets[0]);RemoveTarget(Target);}
+                if(shop)AddShelf(shelf);else OpenProductTarget(line);
+                if(shop)OpenLines();else OpenShop();
+                Check(Target==null&&workspace.Targets.Count==1,"nothing of this kind");
+                workspace.Save(WorkspacePath);
+                var back=ProductionWorkspace.Load(WorkspacePath,StackFor);
+                Check(back.Targets.Count==1&&back.Selected!=null,"a list without a selected row reads back");
+            }
+        }
+        void CheckSearch(int item){
+            StartHome();OpenShop();if(Target==null)AddShelf(item);ComputePlan();
+            hasJob=false;TryBeginJob();job.Pages=sheets;Check(page==Page.Stages,"on the build page");
+            Search(()=>OpenProductTarget(item));
+            Check(page==Page.Stages&&sheets==job.Pages,"the build page comes back with its sheet");
+            hasJob=false;Search(()=>OpenProductTarget(item));
+            Check(page==Page.Home&&trail.Count==0,"no job, no build page");
+        }
+        void CheckFeederSearch(int item,int part){
+            StartHome();OpenProductTarget(item);StartFeeder(part,65,new LocalFeed{Available=15});
+            Check(page==Page.Calc&&desk.Return!=null,"on the page of a feeding line");
+            HasLayout=false;scheduled=0;Search(null);
+            Check(page==Page.Calc&&desk.Return!=null&&scheduled>0,"a feeding line is planned again after a search");
         }
         // One press builds every page that is not standing yet. Placing by
         // hand needs a build job too: without one the preview once claimed
@@ -509,7 +545,7 @@ namespace FactoryCompass {
             Check(page==Page.Calc&&Target==first&&trail.Count==0,"nested type switch selects correct panel");
             ChangeKind(first,true);Back();
             foreach(var caller in new[]{Page.Monitor,Page.Locate,Page.Stages}){
-                Go(caller);offsets["caller"]=77;OpenProductTarget(part);
+                hasJob=true;sheets=job.Pages;Go(caller);offsets["caller"]=77;OpenProductTarget(part);
                 Go(Page.Enlarge);Back();Check(page==Page.Calc&&Target==material,"line after enlarge");
                 Go(Page.Ports);Back();Check(page==Page.Calc&&Target==material,"line after its inlets");
                 lineUi.Tab=PlanTab.Logistics;lineUi.Detail=LogisticsDetail.Ports;
@@ -571,6 +607,10 @@ namespace FactoryCompass {
             CheckTravel(a,b,part);
             CheckPairs(a,b,part);
             CheckSites(a,part);
+            var failed=new List<string>();
+            foreach(var check in new Action[]{()=>CheckOneKind(b,a),()=>CheckSearch(a),()=>CheckFeederSearch(a,part)})
+                try{check();}catch(Exception e){failed.Add(e.Message);}
+            if(failed.Count>0)throw new Exception(string.Join("\n",failed.ToArray()));
             Console.WriteLine("Production workspace OK, "+tests+" assertions. Real session, Back and feeder callbacks. Offline UI and solver stubs.");
         }
         public static int Main(){

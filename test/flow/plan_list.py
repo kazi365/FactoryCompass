@@ -290,6 +290,7 @@ QUICK_MOST = 30
 QUICK_KNOWN = {
     'place-': 60, 'sim-': 60,  # reading the game's data takes about 25 of them, however small the sheet is
     'MineGame-lines': 45,  # building the checks and a real planet takes about 20 of them, the seven fields about 7
+    'MineGame-11': 45, 'MineGame-batch': 60,  # the same 20, then the game's paste check on every plan; splitting would pay the 20 twice
 }
 
 # how the page calls them

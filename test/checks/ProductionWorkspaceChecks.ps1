@@ -17,6 +17,7 @@ $extract=@{
     Nav=Get-WorkspaceCode 'UI\Common\View' 'void Go(Page next)' 'void StartHome()'
     Areas=Get-WorkspaceCode 'UI\Common\Navigation' 'enum Area ' '// Where the panel was put away.'
     Roots=Get-WorkspaceCode 'UI\Common\Navigation' 'string Query ' 'void OpenArea('
+    Search=Get-WorkspaceCode 'UI\Common\Navigation' 'void LeaveSearch()' '// The hotkey brings back'
     Overlay=Get-WorkspaceCode 'UI\Planning\StructureView' 'static bool Overlay(Page p)' '// Any two of these'
     Entry=Get-WorkspaceCode 'UI\Planning\ProductionTabs' 'void OpenLines()' 'void ShopNavigation('
     Starter=Get-WorkspaceCode 'UI\Planning\StarterView' 'void UseStarter(' '#end'

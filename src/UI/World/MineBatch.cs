@@ -49,7 +49,7 @@ namespace FactoryCompass {
         }
         // Another machine, side or belt: every plan is out of date.
         void ReplanMine(){
-            HaltMine(e=>true);mine.Loose=null;
+            HaltMine(e=>true);mine.Loose=null;mine.Go=false;
             foreach(var e in mine.Entries)e.Task=null;
             Dirty();
         }
@@ -108,7 +108,11 @@ namespace FactoryCompass {
             if(at<0)return;
             var entry=mine.Entries[at];
             mine.Work=new MineWork{For=entry};
-            mine.Work.Reading=ReadField(mine.Work,entry.Row,GameMain.localPlanet,mine.Entries.Take(at).Select(e=>e.Task).ToArray()).GetEnumerator();
+            mine.Work.Reading=ReadField(mine.Work,entry.Row,GameMain.localPlanet,FieldsBefore(at)).GetEnumerator();
+        }
+        // The fields a plan may count on: those that will really be built.
+        MineTask[] FieldsBefore(int at){
+            return mine.Entries.Take(at).Where(e=>e.Task!=null&&e.Task.Plan!=null&&MineLeftOut(e)=="").Select(e=>e.Task).ToArray();
         }
         // Why a ticked field is left out, or nothing.
         string MineLeftOut(MineEntry e){
@@ -128,9 +132,9 @@ namespace FactoryCompass {
             if(ready.Count==0){Alert("勾选的矿都没有排出位置，原因写在每一行。");return;}
             string reason=PasteBlock(new Entry{Count=ready.Max(e=>e.Task.Plan.Sheet.buildings.Length)});
             if(reason!=""){Alert(reason);return;}
-            BuildFields(ready.Select(e=>e.Task).ToList(),true);
+            BuildFields(ready.Select(e=>e.Task).ToList(),true,mine.Entries.Except(ready).ToList());
         }
-        void BuildFields(List<MineTask> tasks,bool batch){
+        void BuildFields(List<MineTask> tasks,bool batch,List<MineEntry> left=null){
             var plans=tasks.Select(t=>t.Plan).ToArray();
             var order=OrderOf(batch?"矿区":tasks[0].Name,plans.Select(p=>p.Sheet).ToList(),null,null,null,false);
             order.Planet=mine.Planet;order.Batch=batch;order.Foundations=plans.Any(p=>p.Knots.Count>0);
@@ -138,6 +142,8 @@ namespace FactoryCompass {
                 order.Fields.Add(tasks[i].Row.Group);
                 order.Places.Add(new SiteOption{Pos=plans[i].Pos,Center=plans[i].Center});
             }
+            // The report at the end names these too.
+            if(left!=null)foreach(var e in left)order.Failed.Add(new KeyValuePair<int,string>(e.Row.Group,MineLeftOut(e).TrimEnd('。')));
             CloseMine();
             StartRun(order,order.Places[0]);
         }

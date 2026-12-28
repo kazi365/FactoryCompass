@@ -67,7 +67,11 @@ namespace FactoryCompass {
                 if(notice!="" && Time.unscaledTime>noticeEnd) { notice=""; Footer(); }
                 LiveTick();AssistTick();PowerTick();ReachTick();
                 if((ViewingMonitor(MonitorTab.Diagnostics)||ViewingMonitor(MonitorTab.Acceptance))&&!diagnosticCamera.Dragging&&Time.unscaledTime>=diagnosticsUi.ScanTime)ReadScan();
-                if(page==Page.Home&&Query=="")OpenRoot();
+                if(page==Page.Home&&Query==""){
+                    // Why a page was left has to stay readable on the next one.
+                    string said=notice;OpenRoot();
+                    if(notice=="")notice=said;
+                }
                 if(Input.GetKeyDown(KeyCode.Slash)&&!Typing()){quickFind.Select();quickFind.ActivateInputField();}
                 if(armed!=""&&Time.unscaledTime>armedUntil){armed="";Dirty();}
                 if(dirty&&!MenuHolds) Redraw();
@@ -76,7 +80,10 @@ namespace FactoryCompass {
                     int shift=Input.GetKeyDown(KeyCode.PageDown)?1:-1;
                     if(flip!=null)flip(shift);
                 }
-            } catch(Exception ex) { Hide(); Logger.LogError("Window error: "+ex); }
+            } catch(Exception ex) {
+                // Not back to a page that cannot be drawn.
+                Hide();hiddenAt=null;Logger.LogError("Window error: "+ex);
+            }
         }
         static bool Typing(){
             var chosen=EventSystem.current==null?null:EventSystem.current.currentSelectedGameObject;

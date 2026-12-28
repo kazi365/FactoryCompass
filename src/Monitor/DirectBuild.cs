@@ -56,6 +56,10 @@ namespace FactoryCompass {
             internal readonly List<int> Numbers=new List<int>();
             // Negative while it is a construction site, then the entity.
             internal readonly HashSet<int> Parts=new HashSet<int>();
+            // Only for several fields: the grid before the first, then the
+            // nodes of each one that was built.
+            internal List<KeyValuePair<Vector3,float>> Grid;
+            internal readonly List<List<KeyValuePair<Vector3,float>>> Fields=new List<List<KeyValuePair<Vector3,float>>>();
         }
         // Measuring a sheet of tens of thousands of parts takes a third of a
         // second, and a whole planet still longer. The game keeps drawing.
@@ -250,7 +254,10 @@ namespace FactoryCompass {
                 HandOver(run,run.Area!=null?NoRoomIn(run.Area):NoRoom(plan));return;
             }
             if(!run.Open){
-                if(build.blueprintMode!=EBlueprintMode.None){building=null;WarnBar("还不能建造","请先退出已有蓝图模式");return;}
+                if(build.blueprintMode!=EBlueprintMode.None){
+                    building=null;
+                    if(run.Order.Batch){FailRest(run,"请先退出已有蓝图模式");ReportFields(run);return;}
+                    WarnBar("还不能建造","请先退出已有蓝图模式");return;}
                 GameMain.mainPlayer.controller.OpenBlueprintPasteMode(plan,"",true);
                 WatchPlacement(run.Shelves);
                 run.Open=true;run.OpenedAt=Time.frameCount;run.WaitUntil=Time.frameCount+1;
@@ -370,6 +377,10 @@ namespace FactoryCompass {
                 if(run.Next+1<run.Plans.Count)run.Added.Add(SiteGround.Body(p.pos,p.rot,ModelBody(p.modelIndex)));
             }
             result.PowerGap=Math.Min(result.PowerGap,PowerGap(f,nodes));
+            if(run.Order.Batch){
+                if(result.Grid==null)result.Grid=GridNodes(f);
+                result.Fields.Add(nodes);
+            }
             if(result.Pages++==0)result.Center=site.Center;
             // What stands needs its tick no more. All others keep theirs.
             if(run.Order.Fields.Count>0)mineTicks.Remove(run.Order.Fields[run.Next]);
@@ -426,6 +437,13 @@ namespace FactoryCompass {
                 if(best<=0)return 0;
             }
             return best;
+        }
+
+        static List<KeyValuePair<Vector3,float>> GridNodes(PlanetFactory f){
+            var nodes=new List<KeyValuePair<Vector3,float>>();
+            var pool=f.powerSystem.nodePool;
+            for(int i=1;i<f.powerSystem.nodeCursor;i++)if(pool[i].id==i)nodes.Add(new KeyValuePair<Vector3,float>(pool[i].powerPoint,pool[i].connectDistance));
+            return nodes;
         }
 
         // The last resort is the game's normal paste mode.
@@ -485,6 +503,8 @@ namespace FactoryCompass {
             string cost="地基 "+run.Blocks+" 块"+(run.Sand>0?"，沙土 "+run.Sand:"");
             WarnBar(done>0?"已开工 "+done+" 片，另外 "+run.Later.Count+" 片要铺地基":"这 "+run.Later.Count+" 片矿要铺地基",cost,"铺好并建造",()=>LayFields(run),
                 "不铺了",()=>{FailLater(run);ReportFields(run);});
+            // Closing the question is a no. What stands can still be taken down.
+            barLeft=()=>{FailLater(run);ReportFields(run);};
         }
         // What was left for later, now with foundations. It joins the same
         // record, so one press takes everything down again.
@@ -506,7 +526,11 @@ namespace FactoryCompass {
             if(r.Pages==0){WarnBar(failed.Count==1?"这片矿没有建成":"这 "+failed.Count+" 片矿都没有建成",why,"回矿区规划",again);return;}
             built=r;MarkPoint(r.Center,r.Name,0,true);
             string title="已开工 "+r.Pages+" 片矿"+(failed.Count>0?"，"+failed.Count+" 片没建":"");
+            // A field may have counted on the poles of one that is not there.
+            int apart=MinePower.Apart(r.Grid,r.Fields);
+            if(apart>0)why=apart+" 片还没连到电网"+(why==""?"":"  ·  "+why);
             if(failed.Count>0)WarnBar(title,why,"回矿区规划",again,"撤销",UndoBuild);
+            else if(apart>0)WarnBar(title,why+(r.Lacking>0?"  ·  背包还缺 "+r.Lacking+" 件":""),"撤销",UndoBuild);
             else ShowBar(title,r.Lacking>0?"背包还缺 "+r.Lacking+" 件，补上就接着建":"建好以后，把矿石接到要用的地方","撤销",UndoBuild);
         }
         static string NoRoomIn(double[] area){

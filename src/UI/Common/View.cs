@@ -73,7 +73,7 @@ namespace FactoryCompass {
             if(page==Page.Home)compactPageProduct=0;
             if(prior==Page.Equipment && page==Page.Goals)ComputePlan(true);
             RestoreIfLeavingWorkshop();
-            ReturnToTarget(prior);
+            ReturnToTarget(prior);SeatJob();
             if(page==Page.Calc&&desk.Return!=null&&(!Overlay(prior)||!HasLayout))Schedule();
             notice="";Dirty();
         }

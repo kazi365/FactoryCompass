@@ -310,7 +310,10 @@ namespace FactoryCompass {
             string reason=PasteBlock(new Entry{Count=plan.Sheet.buildings.Length});
             // With ticks on the list the button beside it leads.
             bool lead=mine.Entries.Count==0;
-            ButtonAt(panel,reason!=""?reason:lead?"建在这里":"只建这一片",12,ph-52,pw-24,40,reason==""?(Action)BuildMine:null,reason!=""?4:lead?2:0,lead?16:14);
+            // The poles of this plan may end at a field that was ticked before.
+            bool leans=FieldsBefore(Math.Max(0,mine.Entries.IndexOf(mine.Entry))).Length>0,can=reason==""&&!leans;
+            var only=ButtonAt(panel,reason!=""?reason:lead?"建在这里":"只建这一片",12,ph-52,pw-24,40,can?(Action)BuildMine:null,!can?4:lead?2:0,lead?16:14);
+            if(leans&&reason=="")HintOn(only,"这片按前面勾选的已经建好来排，电线可能接在它们上面。点右边一起部署，或者先取消前面的勾选");
         }
         void MineChoice(RectTransform panel,string name,float x,bool on,bool open){
             ButtonAt(panel,name,x,9,81,28,open&&!on?(Action)(()=>{mineSmall=name=="普通";ReplanMine();}):null,on?1:open?0:4,14);

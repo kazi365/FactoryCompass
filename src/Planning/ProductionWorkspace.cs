@@ -165,7 +165,9 @@ namespace FactoryCompass {
                     if(equipment){w.Write(ShopGrid);w.Write(OnlyPile);}
                     w.Write(Machines.Count);
                     foreach(var p in Machines.OrderBy(x=>x.Key)){w.Write(p.Key);w.Write(p.Value);}
-                    w.Write(Targets.Count);w.Write(Targets.IndexOf(Selected));
+                    // The page of the other kind has no row to select. Versions up
+                    // to 0.4.9 only read a list that names one.
+                    w.Write(Targets.Count);w.Write(Targets.Count==0?-1:Math.Max(0,Targets.IndexOf(Selected)));
                     foreach(var t in Targets){
                         w.Write(t.Item);w.Write(t.Inventory);w.Write(t.Shelf);
                         w.Write(t.Seconds);w.Write(t.Rate);

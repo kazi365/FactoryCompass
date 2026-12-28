@@ -381,6 +381,11 @@ public static class MineGameTests {
     // from the same state of the planet. Then all are built in that order.
     public static void Batch(string seeds){
         Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();
+        // Three fields in a row, each within reach of the one before only.
+        List<KeyValuePair<Vector3,float>> At(float x)=>new(){new(new Vector3(x,0,0),20),new(new Vector3(x+15,0,0),20)};
+        var grid=At(0);int Apart(params float[] xs)=>MinePower.Apart(grid,xs.Select(At).ToList());
+        Need(Apart(90,60,30)==0&&Apart(90,30)==1&&Apart(90,60)==2&&Apart(30)==0,"fields without a way to the grid are not counted");
+        Need(MinePower.Apart(new(),new(){At(0)})==1,"a planet without a grid joins a field");
         int fields=0,machines=0,alone=0,led=0,shared=0;
         foreach(var seed in seeds.Split(','))foreach(int kind in new[]{2316,2301}){
             var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));var p=c.D.galaxy.PlanetById(c.D.galaxy.birthPlanetId);c.D.history.blueprintLimit=1048576;

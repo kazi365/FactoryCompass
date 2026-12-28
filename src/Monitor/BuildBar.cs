@@ -9,6 +9,8 @@ namespace FactoryCompass {
         RectTransform bar;
         Canvas barCanvas;
         float barEnd;
+        // Runs when the player closes the bar or lets it time out.
+        Action barLeft;
         const float BarStay=9,BarChoice=45;
 
         void WarnBar(string title,string note,string first=null,Action act=null,string second=null,Action other=null){
@@ -74,22 +76,26 @@ namespace FactoryCompass {
             var b=t.gameObject.AddComponent<Button>();b.targetGraphic=t.GetComponent<Image>();
             var nav=b.navigation;nav.mode=Navigation.Mode.None;b.navigation=nav;
             b.onClick.AddListener(delegate{
-                CloseBar();
-                try{if(fn!=null)fn();}
+                var left=barLeft;CloseBar();
+                try{if(fn!=null)fn();else if(left!=null)left();}
                 catch(Exception ex){Logger.LogWarning(ex);WarnBar("这一步没有完成",ex.Message);}
             });
             BarLabel(t,s,0,0,w,h-1,15,ink,bold,TextAnchor.MiddleCenter);
         }
         void BarTick(){
             if(bar==null)return;
-            if(!World.Playing||Time.unscaledTime>barEnd){CloseBar();return;}
+            if(!World.Playing||Time.unscaledTime>barEnd){
+                var left=World.Playing?barLeft:null;CloseBar();
+                if(left!=null)left();
+                return;
+            }
             FitBar();
             bool show=!visible&&!VFInput.inFullscreenGUI;
             if(barCanvas.enabled!=show)barCanvas.enabled=show;
         }
         void CloseBar(){
             if(bar!=null)Destroy(bar.gameObject);
-            bar=null;barCanvas=null;
+            bar=null;barCanvas=null;barLeft=null;
         }
     }
 }

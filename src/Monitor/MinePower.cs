@@ -29,6 +29,17 @@ namespace FactoryCompass {
             every=ground.Nodes.Where(n=>(n.At-ground.Middle).magnitude<far).ToArray();
             fed=every.Where(n=>n.Live).OrderBy(n=>(n.At-ground.Middle).sqrMagnitude).Take(300).ToArray();
         }
+        // How many fields no pole leads to, by way of the others or not. The game
+        // links two nodes within the longer of their two reaches.
+        internal static int Apart(List<KeyValuePair<Vector3,float>> grid,List<List<KeyValuePair<Vector3,float>>> fields){
+            var left=fields.Where(f=>f.Count>0).ToList();var live=grid;
+            while(left.Count>0&&live.Count>0){
+                var next=left.Where(f=>f.Any(a=>live.Any(b=>(a.Key-b.Key).sqrMagnitude<=Math.Max(a.Value,b.Value)*Math.Max(a.Value,b.Value)))).ToList();
+                left.RemoveAll(next.Contains);
+                live=next.SelectMany(f=>f).ToList();
+            }
+            return left.Count;
+        }
         internal static void Join(MineGround ground,MinePlan plan,MineModel machine,MineModel pole,Func<bool> stop){
             var spots=plan.Miners.Select(m=>m.Spot).ToArray();
             float near=ground.Gap();

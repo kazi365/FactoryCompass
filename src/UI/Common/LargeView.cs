@@ -147,7 +147,8 @@ namespace FactoryCompass {
                 }
                 ButtonAt(body,"取消选择",WorkWidth-266,621,92,35,delegate{lineUi.PickedIndex=-1;lineUi.MaterialTrace=0;RefreshEditor();},5,13);
             }
-            ButtonAt(body,"保存蓝图",WorkWidth-162,616,142,42,SaveLive,2,15);
+            var keep=ButtonAt(body,"保存蓝图",WorkWidth-162,616,142,42,rateStale?null:(Action)SaveLive,rateStale?4:2,15);
+            if(rateStale)HintOn(keep,"产量还没填完，填好后图纸会重画");
         }
         // What a part of a sheet that is only looked at has to do with goods.
         string PartText(int index){

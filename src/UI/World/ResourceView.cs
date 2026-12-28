@@ -275,8 +275,9 @@ namespace FactoryCompass {
         }
 
         void ViewResource(int item){
-            if(Target==null)ToProduct(lineUi.Product);
-            else OpenLines();
+            if(LastTarget(false)!=null)OpenLines();
+            else if(LastTarget(true)!=null)OpenShop();
+            else ToProduct(lineUi.Product);
             surveySnapshot=null;
             OpenResourceSurvey();
             if(surveySnapshot==null)return;
