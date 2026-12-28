@@ -64,8 +64,6 @@ namespace FactoryCompass {
         // Measuring a sheet of tens of thousands of parts takes a third of a
         // second, and a whole planet still longer. The game keeps drawing.
         sealed class SiteQuery {
-            // How far a refused place may move by itself.
-            internal const float Nearby=30;
             readonly SiteGround ground;
             readonly List<SiteBody> added;
             readonly Footprint size;
@@ -90,12 +88,7 @@ namespace FactoryCompass {
                     foreach(var body in added)body.Put(map);
                     map.Low=area==null?0:area[0];map.High=area==null?90:area[1];
                     if(!chosen.HasValue)found=map.Find(size,1,dry,limit,plan);
-                    else{
-                        var first=chosen.Value;
-                        found=new List<SiteOption>{first};
-                        found.AddRange(map.Find(size,1,dry,limit,plan,new SiteWish{From=first.Center,Within=Nearby,
-                            Accept=v=>v.Yaw!=first.Yaw||(v.Center-first.Center).sqrMagnitude>4}));
-                    }
+                    else found=new List<SiteOption>{chosen.Value};
                 }catch(Exception ex){failure=ex;}
                 ready=true;
             }
@@ -459,7 +452,7 @@ namespace FactoryCompass {
                 WarnBar(reason,run.NeedsGround?"采矿机或电线杆脚下有水":run.Refused.Count==0?"规划以后那里可能有变化，回去会重新看一遍":"回去会避开游戏不接受的位置，重新排一遍","回矿区规划",()=>ReopenMine(run.Order,run.Refused),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
             }
             if(run.Next==0&&run.Chosen.HasValue){
-                WarnBar(reason,"游戏不接受这里和旁边 "+SiteQuery.Nearby+" 米以内的位置","换一处",()=>PickAgain(run),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
+                WarnBar(reason,"所选位置未通过游戏检查，请另选一处","换一处",()=>PickAgain(run),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
             }
             if(run.Next==0){WarnBar(reason,size,"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;}
             built=run.Result;MarkPoint(built.Center,built.Name,0,true);
@@ -514,15 +507,22 @@ namespace FactoryCompass {
             var order=new SiteOrder{Name=first.Name,Session=first.Session,Planet=first.Planet,Batch=true,Foundations=true};
             foreach(int i in run.Later){order.Plans.Add(first.Plans[i]);order.Fields.Add(first.Fields[i]);order.Places.Add(first.Places[i]);}
             order.Failed.AddRange(first.Failed);
+            foreach(var pair in first.FieldNames)order.FieldNames[pair.Key]=pair.Value;
             var next=new BuildRun{Name=run.Name,Order=order,Planet=run.Planet,Session=run.Session,WaitUntil=Time.frameCount+2,
                 Chosen=order.Places[0],Laying=true,Result=run.Result};
             next.Plans.AddRange(order.Plans);next.Refused.AddRange(run.Refused);
             CloseBar();building=next;
         }
+        static string FailedFields(SiteOrder order){
+            if(order.Failed.Count==0)return "";
+            var rows=order.Failed.Take(2).Select(p=>order.FieldNames[p.Key]+"（"+p.Value+"）");
+            return string.Join("、",rows.ToArray())+(order.Failed.Count>2?"  ·  返回查看其余 "+(order.Failed.Count-2)+" 片":"");
+        }
         void ReportFields(BuildRun run){
             var failed=run.Order.Failed;var r=run.Result;
             Action again=()=>ReopenMine(run.Order,run.Refused);
-            string why=failed.Count==0?"":string.Join("、",failed.Select(p=>p.Value).Distinct().Take(2).ToArray());
+            string why=FailedFields(run.Order);
+            if(Here(run.Session)&&run.Planet.id==LocalId)KeepTicks(LocalId,failed.Select(p=>p.Key));
             if(r.Pages==0){WarnBar(failed.Count==1?"这片矿没有建成":"这 "+failed.Count+" 片矿都没有建成",why,"回矿区规划",again);return;}
             built=r;MarkPoint(r.Center,r.Name,0,true);
             string title="已开工 "+r.Pages+" 片矿"+(failed.Count>0?"，"+failed.Count+" 片没建":"");

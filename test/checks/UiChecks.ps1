@@ -110,6 +110,19 @@ foreach ($entry in 'else if(page==Page.Mine)MineView();','MineTick(deadline);','
         'ThreadPool.QueueUserWorkItem(work.Task.Run)','if(!Here(mine.Session)||!visible||page!=Page.Mine||!OnGround(mine.Planet)){','if(run.Map==null&&!fixedPlace){','"回矿区规划"','ground.Reserve(t.Plan,t.Machine,t.Pole)','if(run.Order.Batch){LeaveField(run,build,tool);return;}') {
     if (!$text.Contains($entry)) { $issues.Add("Missing part of planning a mining field: $entry") }
 }
+$minePage = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq MineView).FullName)
+if ($minePage.Contains('TurnMine(') -or $minePage.Contains('"建在这里"') -or !$minePage.Contains('"一键部署"')) { $issues.Add('A single field should deploy the best layout directly') }
+if (!$minePage.Contains('GroupBy(r=>r.Type)')) { $issues.Add('Group the field list by ore') }
+if (!$minePage.Contains('ToggleKind(') -or !$minePage.Contains('MineItems()') -or $minePage.Contains('rows.Length,57') -or $minePage.Contains('slot,102,0')) { $issues.Add('Use collapsible ore headings with one line per field') }
+if (!$text.Contains('bool wrong=!Goal(out value);')) { $issues.Add('Empty production must use the same warning as incomplete expressions') }
+if (!$text.Contains('FailedFields(')) { $issues.Add('Identify the unbuilt fields after a batch is cancelled') }
+if ($text.Contains('Within=Nearby')) { $issues.Add('Do not move the chosen anchor on rejection') }
+if (!$text.Contains('SaveFollow(') -or !$text.Contains('RestoreFollow(')) { $issues.Add('An unfinished construction card is lost across reload') }
+if (!$text.Contains('ResumeFollow(') -or !$text.Contains('pendingFollow')) { $issues.Add('A construction card loaded before its factory must be deferred') }
+if (!$text.Contains('ScanBudget.Step(ref w.Watch.SupplyScan')) { $issues.Add('Tower supply checks need a frame budget') }
+if (!$text.Contains('SameStock(')) { $issues.Add('Steady shelves must not trigger a periodic page rebuild') }
+if (!$minePage.Contains('Limit=World.Limit') -or !$minePage.Contains('MineSearch.SelectPlan(')) { $issues.Add('Avoid stranding a field above the current blueprint limit') }
+if (!$text.Contains('playerMoved')) { $issues.Add('Refresh the globe when the player moves') }
 if ($text -match 'SiteSearch ReadGround\(') { $issues.Add('The ground is read in one frame') }
 if ($text.Contains('diagnosticsUi.Scan=null')) { $issues.Add('The findings are dropped with the page') }
 # Guard the redraw path, including the globe. Selection and sampling own

@@ -31,6 +31,7 @@ namespace FactoryCompass {
             // Several fields at once. One that cannot be built does not hold up
             // the others, the reasons are told at the end.
             internal bool Batch;
+            internal readonly Dictionary<int,string> FieldNames=new Dictionary<int,string>();
             internal readonly List<KeyValuePair<int,string>> Failed=new List<KeyValuePair<int,string>>();
             // It may stand where foundations have to be laid first.
             internal bool Foundations;

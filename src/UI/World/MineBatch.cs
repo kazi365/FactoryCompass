@@ -138,6 +138,7 @@ namespace FactoryCompass {
             var plans=tasks.Select(t=>t.Plan).ToArray();
             var order=OrderOf(batch?"矿区":tasks[0].Name,plans.Select(p=>p.Sheet).ToList(),null,null,null,false);
             order.Planet=mine.Planet;order.Batch=batch;order.Foundations=plans.Any(p=>p.Knots.Count>0);
+            foreach(var row in mine.Rows)order.FieldNames[row.Group]=VeinName(row.Type)+" · "+Whereabouts(row.At);
             for(int i=0;i<plans.Length;i++){
                 order.Fields.Add(tasks[i].Row.Group);
                 order.Places.Add(new SiteOption{Pos=plans[i].Pos,Center=plans[i].Center});
@@ -150,12 +151,8 @@ namespace FactoryCompass {
 
         // The column on the right: what is ticked, what it takes, one button.
         void MineBasket(RectTransform panel,float w,float h){
-            Title(panel,"要部署的矿区"+(mine.Entries.Count>0?"   "+mine.Entries.Count+" 片":""),14,8,w-100,30,17);
-            if(mine.Entries.Count==0){
-                Center(panel,"在左边打勾，可以选几片矿一起部署",14,h/2-60,w-28,30,14,Ice);
-                Center(panel,"位置、传送带和电线杆会自动排好，互相让开",14,h/2-30,w-28,26,12,Mute);
-                return;
-            }
+            if(mine.Entries.Count==0){MineSingle(panel,w,h);return;}
+            Title(panel,"已选矿区   "+mine.Entries.Count+" 片",14,8,w-100,30,17);
             ButtonAt(panel,"清空",w-66,10,54,26,()=>{HaltMine(e=>e!=null);mine.Go=false;mine.Entries.Clear();KeepTicks(mine.Planet,new int[0]);Dirty();},5,12);
             const int foot=212;
             Rows(panel,"mine-basket",12,46,(int)w-22,(int)(h-foot-54),mine.Entries.Count,47,(slot,i)=>{
@@ -192,7 +189,7 @@ namespace FactoryCompass {
             string reason=ready.Count==0?"":PasteBlock(new Entry{Count=ready.Max(e=>e.Task.Plan.Sheet.buildings.Length)});
             bool open=reason==""&&(waiting>0||ready.Count>0);
             string text=reason!=""?reason:mine.Go?"排好就动工  ·  点一下取消":waiting+ready.Count==0?"没有能建的":"一键部署 "+(waiting+ready.Count)+" 片";
-            ButtonAt(panel,text,12,h-66,w-24,48,open?(Action)BuildTicked:null,!open?4:mine.Go?1:2,16);
+            ButtonAt(panel,text,w-226,h-58,212,42,open?(Action)BuildTicked:null,!open?4:mine.Go?1:2,16);
         }
         static bool IsMiner(int item){return item==GameIds.LargeMiner||item==GameIds.MiningMachine||item==GameIds.OilExtractor;}
     }
