@@ -60,13 +60,17 @@ namespace FactoryCompass {
             var spots=Around(open);
             var chosen=new List<MineSpot>();
             while(open.Count>0&&!stop()){
-                MineSpot best=default(MineSpot);int most=0;float away=0;
+                MineSpot best=default(MineSpot);int most=0;float away=0;bool dry=false;
                 foreach(var s in spots){
                     int count=open.Count(m=>(m.At-s.At).magnitude<=pole.Cover-Loose);
-                    if(count<most||count==0||!Spaced(s.At,chosen))continue;
-                    float far=Away(s.At,chosen)+(aside&&!ground.Dry(s,pole)?Dive:0);
-                    if(count==most&&far>=away)continue;
-                    best=s;most=count;away=far;
+                    if(count==0||!Spaced(s.At,chosen))continue;
+                    // A second dry pole costs no foundations. Only use water
+                    // if none on land can reach any remaining machine.
+                    bool land=!aside||ground.Dry(s,pole);
+                    if(!land&&dry||land==dry&&count<most)continue;
+                    float far=Away(s.At,chosen);
+                    if(land==dry&&count==most&&far>=away)continue;
+                    best=s;most=count;away=far;dry=land;
                 }
                 // Too crowded for a pole: the player has to help with the rest.
                 if(most==0)break;
@@ -143,7 +147,7 @@ namespace FactoryCompass {
             Func<Vector3,float> rest=at=>goals.Min(g=>(g.At-at).magnitude-Math.Max(g.Link,pole.Link))+Loose;
             var open=new SortedDictionary<double,Stop>();var seen=new HashSet<long>();
             Action<Stop> add=s=>{
-                double key=s.Count+Hurry*Math.Max(0,s.Rest)/(pole.Link-Loose)+s.Rest*1e-4;
+                double key=s.Count+(aside&&!ground.Dry(s.Spot,pole)?Dive:0)+Hurry*Math.Max(0,s.Rest)/(pole.Link-Loose)+s.Rest*1e-4;
                 while(open.ContainsKey(key))key+=1e-9;
                 open.Add(key,s);
             };

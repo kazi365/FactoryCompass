@@ -35,6 +35,12 @@ namespace FactoryCompass {
         internal float Gap=float.NaN;
         internal bool Powered;
         internal BlueprintData Sheet;
+        // Retain the last feasible stage when an extra junction would
+        // consume the last blueprint slots or the only space for a pole.
+        internal MinePlan BeforeMerge;
+        internal IEnumerable<MinePlan> Stages(){
+            for(var p=this;p!=null;p=p.BeforeMerge)yield return p;
+        }
         // The cell the paste tool points at, and the middle of the machines.
         internal Vector3 Pos,Center;
     }
@@ -42,7 +48,7 @@ namespace FactoryCompass {
     // Where the machines of one field stand. Runs on a worker.
     internal sealed partial class MineSearch {
         internal const int Most=12;
-        const int Kept=6,Width=40,WideAlong=120,Tries=60,Extra=3;
+        const int Kept=6,Width=40,WideAlong=120,Tries=60;
         const float Turn=15;
         // Set of veins, by their place in the list of the field.
         struct Mask : IEquatable<Mask> {
@@ -233,12 +239,10 @@ namespace FactoryCompass {
                     .GroupBy(r=>r.Reach).SelectMany(g=>g.Take(3)).Take(whole?8:wide).ToList();
                 // From here on another machine only shares veins.
                 bool more=best.Count==0||rows[0].Reach.Count>best[best.Count-1].Reach.Count;
-                // Along belts the plain way stops where a machine finds no room
-                // on them. One more than that is for the player to add.
                 if(more&&(!whole||!miner.Ported))Enough=n+1;
                 best.Add(rows[0]);
                 if(whole)continue;
-                if(rows[0].Reach.Count==targets.Length||n+1==plain.Count){whole=true;end=Math.Min(Most,Enough+Extra);}
+                if(rows[0].Reach.Count==targets.Length||n+1==plain.Count){whole=true;end=Most;}
             }
             return best;
         }
@@ -262,6 +266,29 @@ namespace FactoryCompass {
             return list;
         }
 
+        // Preserve the economical cover for comparison. Deployment is ranked
+        // separately by deliverable output, including shared veins.
+        internal static IOrderedEnumerable<MinePlan> Ranked(IEnumerable<MinePlan> plans){
+            return plans.OrderByDescending(p=>p.Covered).ThenByDescending(p=>Math.Round(p.Rate,4)).ThenBy(p=>p.Lanes.Count)
+                .ThenByDescending(p=>p.Miners.Count).ThenBy(p=>p.Wet).ThenBy(p=>p.Length);
+        }
+        // Limits count belts and power poles too. If no plan fits, retain
+        // the best one so the page can explain what is missing.
+        internal static MinePlan SelectPlan(IEnumerable<MinePlan> plans,int limit,Action<MinePlan> wire,Func<bool> stop){
+            MinePlan first=null,fit=null;
+            foreach(var plan in Ranked(plans.SelectMany(p=>p.Stages()))){
+                if(stop())return null;
+                int parts=plan.Miners.Count+plan.Knots.Count;
+                if(first!=null&&limit>0&&parts>limit)continue;
+                if(wire!=null)wire(plan);
+                if(first==null)first=plan;
+                if(limit>0&&parts+plan.Poles.Count>limit)continue;
+                if(fit==null)fit=plan;
+                if(plan.Powered)return plan;
+                if(float.IsInfinity(plan.Gap))break;
+            }
+            return fit??first;
+        }
         // The numbers a player decides on, before anything stands.
         // MinerComponent.InternalUpdate: every vein in reach adds its share to
         // the speed, and an item costs `cost` of the vein it comes from.

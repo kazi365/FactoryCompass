@@ -8,11 +8,12 @@ namespace FactoryCompass {
     // machine is put down, and its ore finds its own way round everything that
     // stands there: onto a belt with room, or out of the field by itself.
     internal sealed partial class MineSearch {
-        const int MostWays=8,MostMended=20;
+        const int MostMended=20;
         // Metres of detour that are better than one more belt out of the field.
         const float NewBelt=15;
         // Metres in front of an outlet that stay free for the player.
-        const float Ahead=9.7f;
+        // Keep the outlet corridor free through the entire routing grid.
+        const float Ahead=22;
         static readonly int[] StepX={0,1,1,1,0,-1,-1,-1},StepZ={1,1,0,-1,-1,-1,0,1};
         // The ground round the field in cells of a metre, seen along the belts.
         sealed class Net {
@@ -76,7 +77,7 @@ namespace FactoryCompass {
             var b=new Built();
             foreach(var p in picks){
                 var feed=p.Feed;var t=feed.Track;
-                b.Machines.AddRange(p.Boxes);b.Hops.AddRange(feed.Hops);
+                b.Machines.AddRange(p.Boxes);b.Hops.AddRange(feed.Hops.Select(Padded));
                 for(int i=0;i<feed.Spots.Length;i++)Pave(b,f,feed.Spots[i].At,i+1<feed.Spots.Length?feed.Spots[i+1].At:t.Spots[feed.Node].At);
                 int node;b.First[t]=b.First.TryGetValue(t,out node)?Math.Min(node,feed.Node):feed.Node;
                 int load;b.Load.TryGetValue(t,out load);b.Load[t]=load+p.Load;
@@ -85,14 +86,19 @@ namespace FactoryCompass {
             foreach(var x in b.First){
                 var t=x.Key;
                 for(int i=x.Value;i<t.End;i++){
-                    b.Hops.Add(MineGround.Hop(High(t.Spots[i],t.Lifts[i]),High(t.Spots[i+1],t.Lifts[i+1])));
+                    b.Hops.Add(Padded(MineGround.Hop(High(t.Spots[i],t.Lifts[i]),High(t.Spots[i+1],t.Lifts[i+1]))));
                     Pave(b,f,t.Spots[i].At,t.Spots[i+1].At);
                 }
                 // The place where the player goes on.
                 var end=t.Spots[t.End];var on=end.At+end.Forward*Ahead;
-                b.Hops.Add(MineGround.Hop(end.At,on));Pave(b,f,end.At,on);
+                b.Hops.Add(Exit(end));Pave(b,f,end.At,on);
             }
             return b;
+        }
+        // Keep a swept belt clear at both ends, also on sharp turns.
+        static MineBox Padded(MineBox hop){
+            hop.Half.z+=.24f;
+            return hop;
         }
         static void Pave(Built b,Field f,Vector3 from,Vector3 to){
             Vector2 p=Flat(f.Frame,from),q=Flat(f.Frame,to);
@@ -152,7 +158,7 @@ namespace FactoryCompass {
                     }
                 }
             }
-            if(b.First.Count<MostWays)for(int z=Math.Max(0,(int)Math.Ceiling(net.Edge-net.Z));z<net.H-10;z++)for(int a=0;a<net.W;a++){
+            if(b.First.Count<MostMended)for(int z=Math.Max(0,(int)Math.Ceiling(net.Edge-net.Z));z<net.H-10;z++)for(int a=0;a<net.W;a++){
                 int i=net.At(a,z);bool open=net.Lifts[i]<.001f&&f.Outside(new Vector2(net.X+a,net.Z+z));
                 for(int k=0;open&&k<10;k++){int j=i+k*net.W;open=!net.Busy[j]&&(k>3||!net.Shut[j]&&Runs(net,j,0));}
                 if(!open||b.Machines.Any(m=>MineBox.Meet(Exit(net.Spots[i]),m,.2f)))continue;
@@ -175,7 +181,11 @@ namespace FactoryCompass {
             }
             return w;
         }
-        static MineBox Exit(MineSpot s){return MineGround.Hop(s.At,s.At+s.Forward*Ahead);}
+        static MineBox Exit(MineSpot s){
+            var box=MineGround.Hop(s.At,s.At+s.Forward*Ahead);
+            box.At+=s.Up*.3f;box.Half.x=.36f;box.Half.y=.5f;
+            return box;
+        }
         static Vector2 Toward(int step){return new Vector2(StepX[step],StepZ[step]).normalized;}
         // The cheapest way from the outlet of a machine, or -1.
         static int Leave(Net net,Ways w,Stand s,out int cost){
@@ -216,11 +226,11 @@ namespace FactoryCompass {
             for(int i=0;i<count;i++)if(!ground.Passes(spots[i],lifts[i]))return null;
             for(int i=0;i<hops.Length;i++){
                 var from=High(spots[i],lifts[i]);var to=i+1<count?High(spots[i+1],lifts[i+1]):High(end.Track.Spots[end.Node],end.Track.Lifts[end.Node]);
-                if(!ground.Passes(from,to))return null;
-                hops[i]=MineGround.Hop(from,to);
-                foreach(var m in b.Machines)if(MineBox.Meet(hops[i],m,MineGround.Spare))return null;
+                if(i==0&&!Forward(s,from,to)||!ground.Passes(from,to))return null;
+                hops[i]=MineGround.Hop(from,to);var swept=Padded(hops[i]);
+                foreach(var m in b.Machines)if(MineBox.Meet(swept,m,MineGround.Spare))return null;
                 // Only the first three pieces may touch their own machine.
-                if(i>1)foreach(var m in s.From.Boxes)if(MineBox.Meet(hops[i],m,MineGround.Spare))return null;
+                if(i>1)foreach(var m in s.From.Boxes)if(MineBox.Meet(swept,m,MineGround.Spare))return null;
             }
             if(!join&&s.From.Boxes.Any(m=>MineBox.Meet(Exit(spots[count-1]),m,.2f)))return null;
             if(join)return With(s.From,new MineFeed{Track=end.Track,Node=end.Node,Left=end.Left,Spots=spots,Lifts=lifts.Take(count).ToArray(),Hops=hops});
@@ -254,15 +264,15 @@ namespace FactoryCompass {
             Enough=best.Count;
             // With fewer machines the straight belts may do better.
             for(int n=0;n<Enough-1&&n<rows.Count;n++)if(Sum(rows[n]).Count>Sum(best[n]).Count)best[n]=rows[n];
-            // A few more that only share veins, for the player to add.
-            return best.Concat(Carry(f,best[best.Count-1],Math.Min(MostMended,Enough+Extra),true,stop)).ToList();
+            return best;
         }
         // One machine more at a time, each step is a plan of its own.
-        List<List<Choice>> Carry(Field f,List<Choice> picks,int end,bool whole,Func<bool> stop){
+        List<List<Choice>> Carry(Field f,List<Choice> picks,int end,bool whole,Func<bool> stop,bool separate=false){
             var steps=new List<List<Choice>>();
             var reach=Sum(picks);var now=new List<Choice>(picks);
             while(now.Count<end&&!stop()&&(whole||reach.Count<targets.Length)){
                 var built=Standing(f,now);Mark(net,built,f);
+                if(separate)foreach(var t in built.First.Keys)built.Load[t]=slots;
                 var ways=new Dictionary<int,Ways>();
                 Choice found=null;
                 foreach(var level in between.Select(s=>new {Stand=s,Gain=whole?s.From.Load:s.From.Reach.Less(reach).Count}).Where(s=>s.Gain>0).GroupBy(s=>s.Gain).OrderByDescending(g=>g.Key)){

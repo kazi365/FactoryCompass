@@ -363,7 +363,17 @@ namespace FactoryCompass {
             var way=to-from;var z=way.normalized;var up=from.normalized;var x=Vector3.Cross(up,z).normalized;
             return new MineBox{At=from+way*.5f+up*.2f,X=x,Y=Vector3.Cross(z,x),Z=z,Half=new Vector3(.23f,.23f,way.magnitude*.5f)};
         }
-        internal bool Passes(Vector3 from,Vector3 to){var hop=Hop(from,to);return !Walled(hop)&&!OnBelt(hop);}
+        // A neighbouring field reserves the whole segment including the
+        // joint. Check the same envelope before committing this one.
+        internal static MineBox Clearance(Vector3 from,Vector3 to){
+            var hop=Hop(from,to);
+            hop.Half+=new Vector3(.07f,.07f,.3f);
+            return hop;
+        }
+        internal bool Passes(Vector3 from,Vector3 to){
+            var hop=Clearance(from,to);
+            return !Walled(hop)&&!OnBelt(hop);
+        }
         internal bool Passes(MineSpot spot,float lift){
             foreach(var r in Refused)if((r.Key-spot.At).sqrMagnitude<4)return false;
             var at=Ball(spot,lift);List<int> list;

@@ -9,6 +9,7 @@ namespace FactoryCompass {
     internal sealed class MineWish {
         internal int Side=-1;
         internal MineModel Belt;
+        internal int[] FeedSpeeds=new int[0];
         internal double Tech=1;
     }
     // One piece of belt of a plan.
@@ -109,7 +110,13 @@ namespace FactoryCompass {
             var plans=new List<List<MinePose>>();
             if(wish.Belt==null||wish.Belt.Speed<=0){Why="要先解锁传送带。";return plans;}
             double each=ResourceSurvey.PerMinute(miner.Period,10000,wish.Tech);
-            slots=(int)Math.Floor(OreSource.OutletRate(wish.Belt.Speed,CargoPath.kCargoLength,1)/each+1e-6);
+            // Size the branches independently of the final trunks. Otherwise
+            // a wider first trunk grabs a different side of the ore and can
+            // leave less room for miners even on an empty field. Combine()
+            // uses the actual selected belt, including on these branches.
+            var limits=wish.FeedSpeeds.Concat(new[]{wish.Belt.Speed}).Where(s=>s>0&&s<=wish.Belt.Speed)
+                .Select(s=>(int)Math.Floor(OreSource.OutletRate(s,CargoPath.kCargoLength,1)/each+1e-6)).Distinct().OrderBy(n=>n).ToArray();
+            slots=limits[0];
             int sunk=targets.Count(ground.Sunk);
             if(sunk>0){Why="有 "+sunk+" 个矿点在水面以下，机器够不着。先在上面铺地基把矿抬上来，再回来规划。";return plans;}
             var spots=Choices(stop,40,0);
@@ -150,8 +157,63 @@ namespace FactoryCompass {
             if(stop()||rows.Count==0)return plans;
             // What the straight belts leave over gets machines of its own.
             if(Sum(rows[Enough-1]).Count<targets.Length)rows=Mend(best,rows,spots,stop);
+            // Complete coverage is the starting point. Go round the other
+            // faces of the patch, sharing veins even when the first trunk
+            // cannot reach them. Only compare ore that can actually leave.
+            if(net==null){
+                net=Survey(best);
+                between=Stands(best,spots.Concat(Choices(stop,40,0,.5f,.5f,Turn/2)).ToArray());
+            }
+            var start=rows[Enough-1];
+            var extra=Carry(best,start,MostMended,true,stop);
+            foreach(var row in extra)Keep(rows,row,each);
+            if(!stop()){
+                // Also try independent feeds. An early merge may strand
+                // enough free space across several belts for a whole miner.
+                var ring=Carry(best,new List<Choice>(),MostMended,true,stop,true);
+                foreach(var row in ring)Keep(rows,row,each);
+            }
+            // A wider branch may take a second machine on an existing
+            // track. Keep all earlier candidates when the player upgrades.
+            foreach(int limit in limits.Skip(1)){
+                if(stop())return plans;
+                slots=limit;
+                var fast=Greedy(all);
+                foreach(var row in Rows(all,fast,stop))Keep(rows,row.Picks.ToList(),each);
+            }
+            // Redundant miners can be removed without changing the remaining
+            // connections. Retain the strongest smaller covers too.
+            for(int i=rows.Count-1;i>0;i--){
+                var line=rows[i];
+                for(int j=0;j<line.Count;j++){
+                    var subset=new List<Choice>(line);subset.RemoveAt(j);
+                    Keep(rows,subset,each);
+                }
+            }
+            int reached=rows.Max(r=>Sum(r).Count);
+            Enough=rows.FindIndex(r=>Sum(r).Count==reached)+1;
             foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
             return plans;
+        }
+        void Keep(List<List<Choice>> rows,List<Choice> row,double each){
+            if(row.Count>rows.Count)rows.Add(row);
+            else if(Prefer(row,rows[row.Count-1],each))rows[row.Count-1]=row;
+        }
+        bool Prefer(List<Choice> a,List<Choice> b,double each){
+            int coverage=Sum(a).Count-Sum(b).Count;
+            if(coverage!=0)return coverage>0;
+            double gain=Delivered(a,each)-Delivered(b,each);
+            if(Math.Abs(gain)>.001)return gain>0;
+            int exits=a.Select(p=>p.Feed.Track).Distinct().Count()-b.Select(p=>p.Feed.Track).Distinct().Count();
+            if(exits!=0)return exits<0;
+            if(a.Count!=b.Count)return a.Count>b.Count;
+            return a.Sum(p=>p.Feed.Spots.Length)<b.Sum(p=>p.Feed.Spots.Length);
+        }
+        double Delivered(List<Choice> row,double each){
+            return row.GroupBy(c=>c.Feed.Track).Sum(l=>{
+                double made=l.Sum(c=>c.Load)*each;
+                return Math.Min(made,OreSource.OutletRate(wish.Belt.Speed,CargoPath.kCargoLength,made));
+            });
         }
         static bool Better(Field a,Field b){
             if(a.Covered!=b.Covered)return a.Covered>b.Covered;
@@ -259,10 +321,15 @@ namespace FactoryCompass {
                 if(!ground.Passes(feed.Spots[i],lifts[i]))return null;
                 feed.Lifts[i]=lifts[i];
                 var from=High(feed.Spots[i],lifts[i]);var to=i+1<hops?High(feed.Spots[i+1],lifts[i+1]):High(t.Spots[node],t.Lifts[node]);
-                if(!ground.Passes(from,to))return null;
+                if(i==0&&!Forward(s,from,to)||!ground.Passes(from,to))return null;
                 feed.Hops[i]=MineGround.Hop(from,to);
             }
             return With(s.From,feed);
+        }
+        // The rise over a vein counts towards the first turn. Check the
+        // actual 3D direction, not just its projection into the field.
+        static bool Forward(Stand s,Vector3 from,Vector3 to){
+            return Vector3.Dot(s.From.Pose.Spot.Forward,(to-from).normalized)>.61f;
         }
         int made;
         Choice With(Choice c,MineFeed feed){
@@ -426,15 +493,139 @@ namespace FactoryCompass {
                 plan.Lanes.Add(new MineLane{Outlet=first+t.End,Machines=count,Made=ore,Rate=rate});
                 plan.Rate+=rate;plan.Blocked+=ore-rate;
             }
-            foreach(var k in plan.Knots)if(k.Next>=0)plan.Length+=(plan.Knots[k.Next].At-k.At).magnitude;
+            Combine(plan);
+            foreach(var stage in plan.Stages())
+                foreach(var k in stage.Knots)if(k.Next>=0)stage.Length+=(stage.Knots[k.Next].At-k.At).magnitude;
+        }
+        // Fit whole sources into as few belts as possible before deciding
+        // where they meet. Visit neighbouring sources first to favour short
+        // runs. A lone miner can stack. Mixed lanes cannot assume stacks.
+        static int[] Pack(MineLane[] lanes,double capacity){
+            int n=lanes.Length,best=n,visits=0;
+            var answer=Enumerable.Range(0,n).ToArray();
+            var bins=new double[n];var trial=new int[n];
+            int min=(int)Math.Ceiling(lanes.Sum(l=>Math.Min(capacity,l.Made))/capacity-1e-7);
+            Action<int,int> place=null;
+            place=(i,used)=>{
+                if(used>=best||best==min||++visits>30000)return;
+                if(i==n){best=used;Array.Copy(trial,answer,n);return;}
+                double amount=Math.Min(capacity,lanes[i].Made);
+                for(int k=used-1;k>=0;k--){
+                    if(bins[k]+amount>capacity+.0001)continue;
+                    trial[i]=k;bins[k]+=amount;place(i+1,used);bins[k]-=amount;
+                }
+                trial[i]=used;bins[used]=amount;place(i+1,used+1);bins[used]=0;
+            };
+            place(0,0);
+            return answer;
+        }
+        internal void Combine(MinePlan plan){
+            if(plan.Lanes.Count<2)return;
+            var frame=MineSpot.Of(ground.Middle,ground.Height,Yaw);
+            Func<MineLane,Vector2> end=l=>Flat(frame,plan.Knots[l.Outlet].Spot.At);
+            double capacity=OreSource.OutletRate(wish.Belt.Speed,CargoPath.kCargoLength,1);
+            while(plan.Lanes.Count>1){
+                var lanes=plan.Lanes.OrderBy(l=>end(l).x).ToArray();
+                var packed=Pack(lanes,capacity);
+                var pairs=from i in Enumerable.Range(0,lanes.Length)
+                          from j in Enumerable.Range(i+1,lanes.Length-i-1)
+                          where lanes[i].Made+lanes[j].Made<=capacity+.0001
+                          orderby packed[i]!=packed[j],j-i,end(lanes[j]).x-end(lanes[i]).x
+                          select new {A=lanes[i],B=lanes[j],Bridge=j>i+1};
+                bool joined=false;
+                foreach(var pair in pairs){
+                    var a=pair.A;var b=pair.B;
+                    if(end(b).y>end(a).y){var swap=a;a=b;b=swap;}
+                    if(Connect(plan,frame,a,b,pair.Bridge)||Connect(plan,frame,b,a,pair.Bridge)){joined=true;break;}
+                }
+                if(!joined)break;
+            }
+        }
+        bool Connect(MinePlan plan,MineSpot frame,MineLane trunk,MineLane arm,bool bridge){
+            var a=Flat(frame,plan.Knots[trunk.Outlet].At);
+            var b=Flat(frame,plan.Knots[arm.Outlet].At);
+            float width=Math.Abs(a.x-b.x);
+            if(width<.77f)return false;
+            float z=Math.Max(a.y,b.y)+2*Hop;
+            foreach(var m in plan.Miners)foreach(var box in miner.Boxes){
+                var obstacle=m.Spot.Box(box);
+                z=Math.Max(z,Flat(frame,obstacle.At).y+obstacle.Round+.5f);
+            }
+            foreach(var knot in plan.Knots)z=Math.Max(z,Flat(frame,knot.At).y+Hop);
+            // Cross unrelated ground outlets one level above. Both legs
+            // climb before the junction and the combined belt descends.
+            if(bridge)z+=3*Hop;
+            int over=Math.Max(1,(int)Math.Round(width/Hop));
+            var main=Stretch(frame,a,z);
+            int join=main.Count-1;
+            var side=Stretch(frame,b,z);
+            float lift=bridge?Level:0;
+            if(bridge)for(int i=0;i<3;i++){
+                main[join-i].Lift=lift*(3-i)/3;
+                side[side.Count-1-i].Lift=lift*(3-i)/3;
+            }
+            for(int i=1;i<=(bridge?4:2);i++)main.Add(new MineKnot{Spot=Along(frame,a.x,z+i*Hop,0,1),Lift=lift*Math.Max(0,3-i)/3});
+            for(int j=1;j<over;j++)side.Add(new MineKnot{Spot=Along(frame,b.x+(a.x-b.x)*j/over,z,a.x-b.x,0),Lift=lift});
+            side.Add(main[join]);
+            var exit=main[main.Count-1].Spot;
+            if(!ground.Passes(exit.At,exit.At+exit.Forward*(2*Hop)))return false;
+            if(!OpenPath(plan,trunk.Outlet,main)||!OpenPath(plan,arm.Outlet,side))return false;
+            // Only the two former outlets change. Older links are immutable.
+            var prior=new MinePlan{BeforeMerge=plan.BeforeMerge,Free=plan.Free,Covered=plan.Covered,Wet=plan.Wet,
+                Rate=plan.Rate,Reserve=plan.Reserve,Blocked=plan.Blocked,Work=plan.Work};
+            prior.Miners.AddRange(plan.Miners);
+            prior.Knots.AddRange(plan.Knots);
+            foreach(var line in plan.Lanes){
+                var k=plan.Knots[line.Outlet];
+                prior.Knots[line.Outlet]=new MineKnot{Spot=k.Spot,Lift=k.Lift,Slot=k.Slot,Miner=k.Miner};
+                prior.Lanes.Add(new MineLane{Machines=line.Machines,Outlet=line.Outlet,Made=line.Made,Rate=line.Rate});
+            }
+            plan.BeforeMerge=prior;
+            int node=plan.Knots.Count+join;
+            trunk.Outlet=Extend(plan,trunk.Outlet,main);
+            side.RemoveAt(side.Count-1);
+            var last=plan.Knots[Extend(plan,arm.Outlet,side)];
+            last.Next=node;last.Slot=b.x<a.x?2:3;
+            trunk.Machines+=arm.Machines;trunk.Made+=arm.Made;trunk.Rate+=arm.Rate;
+            plan.Lanes.Remove(arm);
+            return true;
+        }
+        List<MineKnot> Stretch(MineSpot frame,Vector2 from,float z){
+            int count=Math.Max(1,(int)Math.Round((z-from.y)/Hop));
+            var steps=new List<MineKnot>();
+            for(int j=1;j<=count;j++)steps.Add(new MineKnot{Spot=Along(frame,from.x,from.y+(z-from.y)*j/count,0,1)});
+            return steps;
+        }
+        bool OpenPath(MinePlan plan,int start,List<MineKnot> path){
+            var from=plan.Knots[start].At;
+            foreach(var s in path){
+                float low=ground.Lift(s.Spot);
+                if(low<0||low>s.Lift||!ground.Passes(s.Spot,s.Lift)||!ground.Passes(from,s.At))return false;
+                var hop=MineGround.Hop(from,s.At);
+                foreach(var m in plan.Miners)foreach(var box in miner.Boxes)
+                    if(MineBox.Meet(hop,m.Spot.Box(box),MineGround.Spare))return false;
+                for(int i=0;i<plan.Knots.Count;i++){
+                    var k=plan.Knots[i];
+                    if(i==start||k.Next==start)continue;
+                    if(k.Next>=0&&MineBox.Meet(hop,MineGround.Hop(k.At,plan.Knots[k.Next].At),MineGround.Spare))return false;
+                }
+                from=s.At;
+            }
+            return true;
+        }
+        static int Extend(MinePlan plan,int start,List<MineKnot> path){
+            foreach(var s in path){
+                plan.Knots[start].Next=plan.Knots.Count;
+                start=plan.Knots.Count;
+                plan.Knots.Add(s);
+            }
+            return start;
         }
         // The belts as walls for poles, without gaps between the pieces, and
         // the place where the player goes on.
         internal static IEnumerable<MineBox> Along(MinePlan plan){
             foreach(var k in plan.Knots){
-                var hop=MineGround.Hop(k.At,k.Next<0?k.At+k.Spot.Forward*(2*Hop):plan.Knots[k.Next].At);
-                hop.Half+=new Vector3(.07f,.07f,.3f);
-                yield return hop;
+                yield return MineGround.Clearance(k.At,k.Next<0?k.At+k.Spot.Forward*(2*Hop):plan.Knots[k.Next].At);
             }
         }
         // BlueprintUtils.RefreshBuildPreview: a level of a belt is 4/3 metres.
