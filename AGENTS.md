@@ -67,7 +67,7 @@
 | --- | --- | --- |
 | 正在改某一处 | `python test/flow/flow.py full --only <步骤或订单>` | 看选了什么 |
 | 每次改完 | `python test/flow/flow.py quick` | 约 2 分钟 |
-| 一件工作做完，跑一次 | `python test/flow/flow.py full` | 约 27 分钟，没变的步骤沿用上次结果 |
+| 一件工作做完，跑一次 | `python test/flow/flow.py full` | 全部重跑约 23 分钟，没变的步骤沿用上次结果 |
 | 发版前，跑一次 | `python test/flow/flow.py release` | 全部重跑，没有量过 |
 | 和旧版对比 | `python test/flow/flow.py quick --ref v0.4.9` | 约 9 分钟，旧版没有拆开 |
 | 看当前代码过了哪几档 | `python test/flow/flow.py gate` | 马上 |
