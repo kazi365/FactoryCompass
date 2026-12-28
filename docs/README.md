@@ -6,6 +6,8 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [InGame](InGame.md) | 这一版的实机清单和每条的结果，最多 10 条 |
+| [KnownLimits](KnownLimits.md) | 已知的弱点：产品、实际和目标产量、原因 |
 | [UiRefresh](UiRefresh.md) | 0.4.4 以来的界面、直接建造、施工跟进、按纬度出图和大图，附 29 条实机核验清单 |
 | [FactoryLocator](FactoryLocator.md) | 设备定位和工厂诊断，附实机核验清单 |
 | [UnifiedProduction](UnifiedProduction.md) | 统一生产规划和超市混接的验收，设计见 [UnifiedProductionPlan](UnifiedProductionPlan.md) |

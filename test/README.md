@@ -28,5 +28,6 @@ pwsh -NoProfile -File test\checks\LatitudeChecks.ps1 -GameRoot $game -Fixture $f
 | `Benchmark.ps1`、`CompareBenchmark.py` | 跑 168 个固定场景，比较两个版本 |
 | `ExportVanilla.cs`、`ExportPower.cs` | 游戏更新后，重新导出原版配方和发电数据 |
 | `NativePreflight.cs.in` | 在游戏里批量检查蓝图能不能放，见 [NativePreflight](../docs/NativePreflight.md) |
+| `guard.py` | 提交前扫描游戏文件、反编译的源码、本机路径和个人信息。运行一次 `git config core.hooksPath .githooks` 就会自动执行，快速测试也会查整个仓库 |
 | `PublicArchiveChecks.py` | 检查发布包里有没有混入不该有的文件 |
 | `SprayFit.py`、`spray-d5940a3.csv` | 增产剂成本系数的来源 |

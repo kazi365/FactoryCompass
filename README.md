@@ -320,7 +320,7 @@
 | [docs](docs/README.md) | 实机核验清单、设计说明和各版本的验收记录 |
 | [AGENTS.md](AGENTS.md) | 给 AI 代理的开发须知，改代码前先读 |
 
-双击 `test/flow/run.cmd`，在打开的网页上点「快速测试」或「完整测试」。需要的软件和游戏数据见 [test/flow](test/flow/README.md#需要什么)。测试不会启动游戏，也不会改动游戏里的插件。
+双击 `test/flow/run.cmd`，在打开的网页上点「快速测试」或「完整测试」。需要的软件和游戏数据见 [test/flow](test/flow/README.md#需要什么)。测试不会启动游戏，也不会改动游戏里的插件。打包前要在同一份代码上通过一次 `python test/flow/flow.py release`，否则打包脚本会停下。
 
 画面、手感和帧率仍要进游戏确认，按 [docs/UiRefresh.md](docs/UiRefresh.md) 的清单逐条核验。发版前还要在装了 BepInEx 的电脑上单独跑 `test/checks/ShopSaveHookChecks.ps1 -GameRoot <游戏目录>`。
 
