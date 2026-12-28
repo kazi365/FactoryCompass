@@ -8,12 +8,12 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
-[assembly: System.Reflection.AssemblyVersion("0.4.9.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.4.9.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.4.9")]
+[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.5.0")]
 
 namespace FactoryCompass {
-    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.4.9")]
+    [BepInPlugin("local.dsp.factorycompass","Factory Compass","0.5.0")]
     [BepInProcess("DSPGAME.exe")]
     public sealed partial class Assistant:BaseUnityPlugin {
         ConfigEntry<KeyCode> toggle;
