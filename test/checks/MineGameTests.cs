@@ -691,13 +691,20 @@ public static class MineGameTests {
         // Upgrading the belt must not take miners away from an otherwise
         // unchanged patch or reduce the ore delivered per minute.
         foreach(int i in Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].type is EVeinType.Copper or EVeinType.Iron).Take(6)){
-            MinePlan prev=null;
+            MinePlan prev=null,prevRing=null;
             for(int grade=1;grade<=3;grade++){
                 var current=Line(f,i,Wish(-1,grade,1.4,true),out _);
                 Need(current!=null,$"field {i}: missing grade {grade}");
                 if(prev!=null)Need(current.Covered>=prev.Covered&&current.Rate+.01>=prev.Rate,
                     $"field {i}: belt upgrade to {grade} dropped output from {prev.Rate} to {current.Rate}");
                 prev=current;
+                var circle=Wish(-1,grade,1.4,true);circle.Ring=true;
+                var ring=Line(f,i,circle,out _);
+                Need(ring!=null&&ring.Covered==current.Covered&&ring.Rate<=current.Rate+.01,$"field {i}: inconsistent ring at grade {grade}");
+                if(prevRing!=null)Need(ring.Covered>=prevRing.Covered&&ring.Rate+.01>=prevRing.Rate,
+                    $"field {i}: belt upgrade to {grade} dropped ring output from {prevRing.Rate} to {ring.Rate}");
+                Console.WriteLine($"  Field {i} belt {grade}: ring {ring.Rate:0}/min, maximum {current.Rate:0}/min");
+                prevRing=ring;
             }
         }
         // All of it under water: the player lays foundations, so the plan is as good as on dry ground and says who needs them.

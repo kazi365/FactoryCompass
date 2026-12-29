@@ -84,7 +84,7 @@ namespace FactoryCompass {
         internal float Yaw;
         internal string Why="";
         // Veins that one belt can take.
-        int slots;
+        int slots,feedSpeed;
 
         // A spot of a machine seen along the tracks: x across, z outwards.
         struct Stand {
@@ -121,8 +121,8 @@ namespace FactoryCompass {
             // a wider first trunk grabs a different side of the ore and can
             // leave less room for miners even on an empty field. Combine()
             // uses the actual selected belt, including on these branches.
-            var limits=wish.FeedSpeeds.Concat(new[]{wish.Belt.Speed}).Where(s=>s>0&&s<=wish.Belt.Speed)
-                .Select(s=>(int)Math.Floor(OreSource.OutletRate(s,CargoPath.kCargoLength,1)/each+1e-6)).Distinct().OrderBy(n=>n).ToArray();
+            var speeds=wish.FeedSpeeds.Concat(new[]{wish.Belt.Speed}).Where(s=>s>0&&s<=wish.Belt.Speed).Distinct().OrderBy(s=>s).ToArray();
+            var limits=speeds.Select(s=>(int)Math.Floor(OreSource.OutletRate(s,CargoPath.kCargoLength,1)/each+1e-6)).ToArray();
             slots=limits[0];
             int sunk=targets.Count(ground.Sunk);
             if(sunk>0){Why="有 "+sunk+" 个矿点在水面以下，机器够不着。先在上面铺地基把矿抬上来，再回来规划。";return plans;}
@@ -156,10 +156,7 @@ namespace FactoryCompass {
             GreedyMachines=laid.GreedyMachines;GreedyVeins=laid.GreedyVeins;
             var rows=laid.Rows;
             if(!wish.Full)rows=rows.Take(Enough).ToList();
-            else{
-                Spread(laid,spots,limits,each,stop);
-                if(!stop())rows=BalancedRows(laid.Field,rows,each,stop);
-            }
+            else rows=Spread(laid,spots,speeds,limits,each,stop);
             foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
             return plans;
         }
@@ -288,8 +285,8 @@ namespace FactoryCompass {
             between=usual;
         }
         // More machines than the veins need, as long as more ore leaves.
-        void Spread(Laid laid,Choice[] spots,int[] limits,double each,Func<bool> stop){
-            var best=laid.Field;var rows=laid.Rows;var all=laid.All;
+        List<List<Choice>> Spread(Laid laid,Choice[] spots,int[] speeds,int[] limits,double each,Func<bool> stop){
+            var best=laid.Field;var all=laid.All;
             // Complete coverage is the starting point. Go round the other
             // faces of the patch, sharing veins even when the first trunk
             // cannot reach them. Only compare ore that can actually leave.
@@ -297,29 +294,44 @@ namespace FactoryCompass {
                 net=Survey(best);
                 between=Stands(best,spots.Concat(Choices(stop,40,0,.5f,.5f,Turn/2)).ToArray());
             }
-            var start=rows[Enough-1];
+            var start=laid.Rows[laid.Enough-1];
             var extra=Carry(best,start,MostMended,true,stop);
-            foreach(var row in extra)Keep(rows,row,each);
             if(!stop()){
                 // Also try independent feeds. An early merge may strand
                 // enough free space across several belts for a whole miner.
-                var ring=Carry(best,new List<Choice>(),MostMended,true,stop,true);
-                foreach(var row in ring)Keep(rows,row,each);
+                extra.AddRange(Carry(best,new List<Choice>(),MostMended,true,stop,true));
             }
             // A short first route can wall off the far half of a patch. Try
             // the perimeter before committing to any trunk, for both modes.
-            if(!stop()&&targets.Length>=RingReach){
-                foreach(var row in Carry(best,new List<Choice>(),MostMended,true,stop,true,true))
-                    Keep(rows,row,each);
+            if(!stop()&&targets.Length>=RingReach)
+                extra.AddRange(Carry(best,new List<Choice>(),MostMended,true,stop,true,true));
+            // A faster feed can merge earlier and block a useful seat. Retain
+            // the best complete layout of each slower grade, including its
+            // local moves. All plans use the selected belt when built.
+            var prior=new List<List<Choice>>();
+            var peaks=new List<List<Choice>>();
+            ringFloor=0;
+            for(int i=0;i<limits.Length&&!stop();i++){
+                slots=limits[i];feedSpeed=speeds[i];
+                if(i>0&&slots!=limits[i-1])
+                    extra.AddRange(Rows(all,Greedy(all),stop).Select(r=>r.Picks.ToList()));
+                if(stop())break;
+                var rows=new List<List<Choice>>(laid.Rows);
+                seen.Clear();
+                foreach(var row in extra)Keep(rows,row,each);
+                Smaller(rows,each);
+                bool final=i==limits.Length-1;
+                var choices=BalancedRows(best,rows,each,stop,prior,final);
+                if(!wish.Ring){
+                    var top=choices.OrderByDescending(r=>Sum(r).Count).ThenByDescending(r=>Delivered(r,each)).First();
+                    if(!final)peaks.Add(top);
+                    else foreach(var p in peaks)if(Sum(top).Less(Sum(p)).None&&Delivered(p,each)>Delivered(top,each)+.001)choices.Add(p);
+                }
+                if(final)return choices;
             }
-            // A wider branch may take a second machine on an existing
-            // track. Keep all earlier candidates when the player upgrades.
-            foreach(int limit in limits.Skip(1)){
-                if(stop())return;
-                slots=limit;
-                var fast=Greedy(all);
-                foreach(var row in Rows(all,fast,stop))Keep(rows,row.Picks.ToList(),each);
-            }
+            return new List<List<Choice>>();
+        }
+        void Smaller(List<List<Choice>> rows,double each){
             // Redundant miners can be removed without changing the remaining
             // connections. Retain the strongest smaller covers too.
             for(int i=rows.Count-1;i>0;i--){
@@ -349,10 +361,11 @@ namespace FactoryCompass {
             }
             return best.Values.ToList();
         }
-        List<List<Choice>> BalancedRows(Field f,List<List<Choice>> rows,double each,Func<bool> stop){
+        List<List<Choice>> BalancedRows(Field f,List<List<Choice>> rows,double each,Func<bool> stop,List<List<Choice>> prior,bool final){
             var rings=Round(rows,each);
             var peak=rings.OrderByDescending(r=>Delivered(r,each)).ThenByDescending(r=>r.Count).First();
             var cover=Sum(peak);
+            double carried=ringFloor;
             ringFloor=Delivered(peak,each);
             var improved=Balance(f,peak,each,stop);
             if(improved!=peak)rings.Add(improved);
@@ -366,6 +379,19 @@ namespace FactoryCompass {
                     if(other!=next&&Delivered(other,each)+.001>=ringFloor)rings.Add(other);
                 }
             }
+            // Protect the amount delivered before upgrading. Repricing a
+            // previously blocked miner must not force an avoidable exception.
+            var local=rings.OrderByDescending(r=>Delivered(r,each)).First();
+            if(prior.Count>0&&cover.Less(Sum(prior.Last())).None)ringFloor=Math.Max(ringFloor,carried);
+            foreach(var p in prior.Distinct())if(cover.Less(Sum(p)).None)rings.Add(p);
+            var winner=rings.Where(r=>cover.Less(Sum(r)).None&&Delivered(r,each)+.001>=ringFloor)
+                .OrderBy(r=>r.Count(p=>p.Reach.Count<RingReach)).ThenByDescending(r=>Delivered(r,each))
+                .ThenByDescending(r=>r.Count).First();
+            if(!final){
+                prior.Add(local);
+                prior.Add(winner);
+                ringFloor=Delivered(winner,each);
+            }
             // Neither mode should miss a better layout found for the other.
             if(!wish.Ring){
                 double best=rows.Where(r=>Sum(r).Count>=cover.Count).Max(r=>Delivered(r,each));
@@ -373,11 +399,7 @@ namespace FactoryCompass {
                 return rows;
             }
             Enough=1;
-            // Keep the original options for part limits and automatic wiring.
-            // Final ranking decides whether a short reach is really needed.
-            var winner=rings.Where(r=>cover.Less(Sum(r)).None&&Delivered(r,each)+.001>=ringFloor)
-                .OrderBy(r=>r.Count(p=>p.Reach.Count<RingReach)).ThenByDescending(r=>Delivered(r,each))
-                .ThenByDescending(r=>r.Count).First();
+            if(!final)return rings;
             // A tight blueprint limit may only fit the old, shorter route.
             foreach(var option in new[]{winner,peak}.Distinct()){
                 var joined=Rewire(f,option,each,stop);
@@ -430,7 +452,7 @@ namespace FactoryCompass {
         double Delivered(List<Choice> row,double each){
             return row.GroupBy(c=>c.Feed.Track).Sum(l=>{
                 double made=l.Sum(c=>c.Load)*each;
-                return Math.Min(made,OreSource.OutletRate(wish.Belt.Speed,CargoPath.kCargoLength,made));
+                return Math.Min(made,OreSource.OutletRate(feedSpeed,CargoPath.kCargoLength,made));
             });
         }
         static bool Better(Field a,Field b){

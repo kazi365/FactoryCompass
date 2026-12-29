@@ -285,11 +285,17 @@ namespace FactoryCompass {
         // The four-vein floor comes first. Give miners below six a second
         // pass, keeping richer positions when they pay for themselves.
         const int RingGoal=6;
+        Stand[] seats;
         List<Choice> Balance(Field f,List<Choice> row,double each,Func<bool> stop){
             if(targets.Length<RingReach||row.All(c=>c.Reach.Count>=RingGoal)||stop())return row;
-            var distinct=new HashSet<Choice>();
-            var sites=between.Concat(f.Stands).Where(s=>s.From.Reach.Count>=RingReach&&distinct.Add(s.From))
-                .OrderByDescending(s=>s.From.Reach.Count).ToArray();
+            // Only the seats are reusable across speeds. The paths and
+            // spare capacity of the remaining belts depend on the grade.
+            if(seats==null){
+                var distinct=new HashSet<Choice>();
+                seats=between.Concat(f.Stands).Where(s=>s.From.Reach.Count>=RingReach&&distinct.Add(s.From))
+                    .OrderByDescending(s=>s.From.Reach.Count).ToArray();
+            }
+            var sites=seats;
             var current=row;
             foreach(int goal in new[]{RingReach,RingGoal}){
                 if(sites.Length==0||sites[0].From.Reach.Count<goal)break;
