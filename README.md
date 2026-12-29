@@ -5,17 +5,23 @@
 
 ## 下载和安装
 
-[国内下载页](https://42.193.243.223/factorycompass/) · [0.5.0 安装包校验值](https://42.193.243.223/factorycompass/SHA256SUMS_0.5.0.txt) · [实机记录](docs/InGame.md) · [提交问题](https://github.com/kazi365/FactoryCompass/issues)
+[国内下载页](https://42.193.243.223/factorycompass/) · [0.5.1 安装包校验值](https://42.193.243.223/factorycompass/SHA256SUMS_0.5.1.txt) · [实机记录](docs/InGame.md) · [反馈问题](https://github.com/kazi365/FactoryCompass/issues/new?template=bug_report.yml)
 
 适用 Windows x64、BepInEx 5、原版配方。游戏实测版本为 0.10.35.29659。**只选一个包，先退出游戏再安装。**
 
 | 你的情况 | 选择 | 安装方法 |
 | --- | --- | --- |
-| 第一次装模组 | [一体包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.0_AllInOne_BepInEx.zip) | 含 BepInEx 5.4.23.5。把压缩包内容放到 `DSPGAME.exe` 所在目录。已有加载器请用单插件包。 |
-| 手动装过 BepInEx 5 | [单插件包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.0_PluginOnly.zip) | 将包内 `BepInEx` 文件夹合并到游戏根目录。不要多套一层同名目录。 |
-| 使用 r2modman | [管理器包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.0_Thunderstore.zip) | 在游戏配置中本地导入 ZIP，安装依赖，用 Mod 模式启动。不要同时启用手动版。 |
+| 第一次装模组 | [一体包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.1_AllInOne_BepInEx.zip) | 含 BepInEx 5.4.23.5。把压缩包内容放到 `DSPGAME.exe` 所在目录。已有加载器请用单插件包。 |
+| 手动装过 BepInEx 5 | [单插件包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.1_PluginOnly.zip) | 将包内 `BepInEx` 文件夹合并到游戏根目录。不要多套一层同名目录。 |
+| 使用 r2modman | [管理器包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.1_Thunderstore.zip) | 在游戏配置中本地导入 ZIP，安装依赖，用 Mod 模式启动。不要同时启用手动版。 |
 
 **第一次使用**　按 `F8` → 生产规划 → 添加物品 → 设每分钟产量。查看「物流与布局」，确认原料来源和副产物出口，再点「建造」。左侧小窗可查看施工进度、缺件、供电和产量。
+
+## 0.5.1 · 普通和大型采矿机分开记住排法
+
+- 普通采矿机默认「围一圈」，优先让每台够到 6～8 个矿点。遇到只采 1～3 点的机器，会尝试连同相邻矿机一起换位置、重新接带。为保住覆盖和产量仍需保留时，预览和部署清单会提示台数。
+- 大型采矿机默认「最少台数」。切换机型或重启游戏后，各自保留上次的排法。升级时，原来的选择会留给普通采矿机。
+- 换更快的传送带时，会保留原来能送出更多矿石的方案。部署时遇到障碍，会尝试避开它重新排。
 
 ## 0.5.0 · 矿区规划和一键部署
 
