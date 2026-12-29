@@ -107,11 +107,24 @@ namespace FactoryCompass {
 
         // Large miners have no ring: one of them reaches most of a field.
         enum MineAim {Few,Ring,Most}
+        enum LargeAim {Few,Most}
         ConfigEntry<MineAim> mineAim;
+        ConfigEntry<LargeAim> largeMineAim;
         ConfigEntry<bool> minePower;
         void InitMine(){
-            mineAim=Config.Bind("Mining","Miners",MineAim.Ring,"矿区规划放多少普通采矿机：Few 最少台数，Ring 围一圈、优先每台 6～8 点，低于 4 点时提示，Most 产量最大。大型采矿机选 Ring 时按最少台数");
+            // Keep the existing key for ordinary miners when upgrading.
+            mineAim=Config.Bind("Mining","Miners",MineAim.Ring,"普通采矿机排法：Few 最少台数，Ring 围一圈、优先每台 6～8 点，低于 4 点时提示，Most 产量最大");
+            largeMineAim=Config.Bind("Mining","LargeMiners",LargeAim.Few,"大型采矿机排法：Few 最少台数，Most 产量最大");
             minePower=Config.Bind("Mining","Power",false,"矿区规划自动放电塔并接到最近的电网");
+        }
+        MineAim AimFor(bool small){
+            if(small)return mineAim.Value;
+            return largeMineAim.Value==LargeAim.Most?MineAim.Most:MineAim.Few;
+        }
+        void ChooseAim(bool small,MineAim aim){
+            if(small)mineAim.Value=aim;
+            else largeMineAim.Value=aim==MineAim.Most?LargeAim.Most:LargeAim.Few;
+            ReplanMine();
         }
         bool MinePoles(){return minePower.Value&&World.Item(GameIds.TeslaTower);}
 
@@ -180,9 +193,10 @@ namespace FactoryCompass {
             foreach(var t in before)if(t.Plan!=null)ground.Reserve(t.Plan,t.Machine,t.Pole,t.Far);
             foreach(var step in ReadGround(ground,planet,mineRefused))yield return step;
             int belt=MineBelt();
-            bool ring=mineAim.Value==MineAim.Ring&&MinerFor(row.Type)==GameIds.MiningMachine;
-            work.Task=new MineTask{Row=row,Limit=World.Limit,Wish=new MineWish{Side=mineSide,Full=ring||mineAim.Value==MineAim.Most,Ring=ring,FeedSpeeds=MineBelts().Select(id=>MineItem(id).Speed).ToArray(),
-                Belt=belt>0?MineItem(belt):null,Tech=history.miningSpeedScale},Ground=ground,Machine=MineItem(MinerFor(row.Type)),Pole=MinePoles()?MineItem(GameIds.TeslaTower):null,
+            int machine=MinerFor(row.Type);
+            var aim=machine==GameIds.OilExtractor?MineAim.Few:AimFor(machine==GameIds.MiningMachine);
+            work.Task=new MineTask{Row=row,Limit=World.Limit,Wish=new MineWish{Side=mineSide,Full=aim!=MineAim.Few,Ring=aim==MineAim.Ring,FeedSpeeds=MineBelts().Select(id=>MineItem(id).Speed).ToArray(),
+                Belt=belt>0?MineItem(belt):null,Tech=history.miningSpeedScale},Ground=ground,Machine=MineItem(machine),Pole=MinePoles()?MineItem(GameIds.TeslaTower):null,
                 Far=MinePoles()&&World.Item(GameIds.WirelessTower)?MineItem(GameIds.WirelessTower):null,
                 Name=FieldName(row.Type),Version=GameConfig.gameVersion.ToFullString(),Speed=history.miningSpeedScale,Cost=history.miningCostRate,
                 Endless=GameMain.data.gameDesc.isInfiniteResource};
@@ -406,12 +420,12 @@ namespace FactoryCompass {
             const float w=166;
             if(!oil){
                 Label(panel,"采矿机",14,y,72,32,13,Mute);
-                var now=mineAim.Value;
-                var open=small?new[]{MineAim.Few,MineAim.Ring,MineAim.Most}:new[]{now==MineAim.Few?now:MineAim.Ring,MineAim.Most};
-                Func<MineAim,string> name=a=>a==MineAim.Most?"产量最大":a==MineAim.Ring&&small?"围一圈":"最少台数";
-                Func<MineAim,string> tip=a=>a==MineAim.Most?"（多占地）":a==MineAim.Ring&&small?"（优先 6～8 点）":"（少占地）";
+                var now=AimFor(small);
+                var open=small?new[]{MineAim.Few,MineAim.Ring,MineAim.Most}:new[]{MineAim.Few,MineAim.Most};
+                Func<MineAim,string> name=a=>a==MineAim.Most?"产量最大":a==MineAim.Ring?"围一圈":"最少台数";
+                Func<MineAim,string> tip=a=>a==MineAim.Most?"（多占地）":a==MineAim.Ring?"（优先 6～8 点）":"（少占地）";
                 Selector(panel,90,y,w,32,name(now),()=>
-                    open.Select(a=>new MenuEntry(name(a)+tip(a),()=>{mineAim.Value=a;ReplanMine();},a==now)).ToList(),0,small?212:w);
+                    open.Select(a=>new MenuEntry(name(a)+tip(a),()=>ChooseAim(small,a),a==now)).ToList(),0,small?212:w);
             }
             Label(panel,"供电",oil?14:x-w-80,y,66,32,13,Mute);
             Selector(panel,oil?90:x-w-12,y,w,32,minePower.Value?"自动接电":"自己接电",()=>

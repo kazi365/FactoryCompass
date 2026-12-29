@@ -113,6 +113,11 @@ foreach ($entry in 'else if(page==Page.Mine)MineView();','MineTick(deadline);','
 $minePage = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq MineView).FullName)
 if ($minePage.Contains('TurnMine(') -or $minePage.Contains('"建在这里"') -or !$minePage.Contains('"一键部署"')) { $issues.Add('A single field should deploy the best layout directly') }
 if (!$minePage.Contains('GroupBy(r=>r.Type)')) { $issues.Add('Group the field list by ore') }
+# Both the selector and planning must use the active miner's saved choice.
+foreach ($entry in 'Config.Bind("Mining","Miners",MineAim.Ring,','Config.Bind("Mining","LargeMiners",LargeAim.Few,',
+        'var now=AimFor(small);','AimFor(machine==GameIds.MiningMachine)','new[]{MineAim.Few,MineAim.Most}') {
+    if (!$minePage.Contains($entry)) { $issues.Add("Keep miner preferences separate: $entry") }
+}
 $build = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq DirectBuild).FullName)
 foreach ($undo in 'UndoBuild','StepUndo') {
     if ($build -notmatch ("void " + $undo + "\(\)\{[^}]*!OnGround\(LocalId\)")) { $issues.Add("Check that the planet is loaded before dismantling in $undo") }
