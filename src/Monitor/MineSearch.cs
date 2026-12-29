@@ -24,6 +24,9 @@ namespace FactoryCompass {
         internal readonly List<MineLane> Lanes=new List<MineLane>();
         // Veins of the field worked by this plan, and all it has free.
         internal int Covered,Free;
+        // Short reaches retained for coverage in the ordinary ring only.
+        internal int ShortMiners;
+        internal bool BelowRingRate;
         // Machines and poles that need foundations first.
         internal int Wet,WetPoles;
         // Items a minute with full power, and what the ground holds for it.
@@ -338,7 +341,10 @@ namespace FactoryCompass {
         internal static IOrderedEnumerable<MinePlan> Ranked(IEnumerable<MinePlan> plans,bool full){
             if(!full)return plans.OrderByDescending(p=>p.Covered).ThenBy(p=>p.Miners.Count).ThenBy(p=>Math.Round(p.Blocked,4)).ThenBy(p=>p.Lanes.Count)
                 .ThenBy(p=>Math.Round(p.Area/Math.Max(1,p.Rate),4)).ThenBy(p=>p.Length);
-            return plans.OrderByDescending(p=>p.Covered).ThenByDescending(p=>Math.Round(p.Rate,4)).ThenBy(p=>p.Lanes.Count)
+            // Among plans retaining the original rate, prefer fewer exceptions.
+            // A lower rate is a last resort under blueprint or power constraints.
+            return plans.OrderByDescending(p=>p.Covered).ThenBy(p=>p.BelowRingRate?int.MaxValue:p.ShortMiners)
+                .ThenByDescending(p=>Math.Round(p.Rate,4)).ThenBy(p=>p.Lanes.Count)
                 .ThenByDescending(p=>p.Miners.Count).ThenBy(p=>p.Wet).ThenBy(p=>p.Length);
         }
         // Limits count belts and power poles too. If no plan fits, retain
@@ -380,7 +386,12 @@ namespace FactoryCompass {
             })/cost;
             plan.Work=poses.Count*(double)miner.Work*60;
             if(miner.Ported)Lay(plan,each);
-            foreach(var stage in plan.Stages())stage.Area=Ground(stage);
+            int shortMiners=wish.Ring&&miner.Ported?poses.Count(p=>targets.Count(v=>p.Veins.Contains(v.Id))<RingReach):0;
+            foreach(var stage in plan.Stages()){
+                stage.ShortMiners=shortMiners;
+                stage.BelowRingRate=wish.Ring&&stage.Rate+.001<ringFloor;
+                stage.Area=Ground(stage);
+            }
             return plan;
         }
         // The smallest box round everything, turned as it fits best.

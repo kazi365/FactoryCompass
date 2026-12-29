@@ -158,12 +158,7 @@ namespace FactoryCompass {
             if(!wish.Full)rows=rows.Take(Enough).ToList();
             else{
                 Spread(laid,spots,limits,each,stop);
-                if(wish.Ring&&!stop()){
-                    rows=Round(rows,each);
-                    var peak=rows.OrderByDescending(r=>Delivered(r,each)).ThenByDescending(r=>r.Count).First();
-                    var joined=Rewire(laid.Field,peak,each,stop);
-                    if(joined!=null)rows.Add(joined);
-                }
+                if(!stop())rows=BalancedRows(laid.Field,rows,each,stop);
             }
             foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
             return plans;
@@ -340,6 +335,7 @@ namespace FactoryCompass {
         // The game pays each miner for every vein it reaches, including
         // those its neighbours work. Keep a light miner only for unique ore.
         const int RingReach=4;
+        double ringFloor;
         readonly List<List<Choice>> seen=new List<List<Choice>>();
         List<List<Choice>> Round(List<List<Choice>> rows,double each){
             var few=Needed(rows[Enough-1]);
@@ -351,8 +347,43 @@ namespace FactoryCompass {
                 List<Choice> old;
                 if(!best.TryGetValue(ring.Count,out old)||Prefer(ring,old,each,true))best[ring.Count]=ring;
             }
-            Enough=1;
             return best.Values.ToList();
+        }
+        List<List<Choice>> BalancedRows(Field f,List<List<Choice>> rows,double each,Func<bool> stop){
+            var rings=Round(rows,each);
+            var peak=rings.OrderByDescending(r=>Delivered(r,each)).ThenByDescending(r=>r.Count).First();
+            var cover=Sum(peak);
+            ringFloor=Delivered(peak,each);
+            var improved=Balance(f,peak,each,stop);
+            if(improved!=peak)rings.Add(improved);
+            // A second starting layout can free an outlying vein when
+            // moving the closest neighbours still leaves a gap.
+            if(improved.Any(p=>p.Reach.Count<RingReach)&&!stop()){
+                var next=rings.Where(r=>r!=peak&&r!=improved&&cover.Less(Sum(r)).None)
+                    .OrderByDescending(r=>Delivered(r,each)).FirstOrDefault();
+                if(next!=null){
+                    var other=Balance(f,next,each,stop);
+                    if(other!=next&&Delivered(other,each)+.001>=ringFloor)rings.Add(other);
+                }
+            }
+            // Neither mode should miss a better layout found for the other.
+            if(!wish.Ring){
+                double best=rows.Where(r=>Sum(r).Count>=cover.Count).Max(r=>Delivered(r,each));
+                foreach(var r in rings)if(Delivered(r,each)>best+.001)rows.Add(r);
+                return rows;
+            }
+            Enough=1;
+            // Keep the original options for part limits and automatic wiring.
+            // Final ranking decides whether a short reach is really needed.
+            var winner=rings.Where(r=>cover.Less(Sum(r)).None&&Delivered(r,each)+.001>=ringFloor)
+                .OrderBy(r=>r.Count(p=>p.Reach.Count<RingReach)).ThenByDescending(r=>Delivered(r,each))
+                .ThenByDescending(r=>r.Count).First();
+            // A tight blueprint limit may only fit the old, shorter route.
+            foreach(var option in new[]{winner,peak}.Distinct()){
+                var joined=Rewire(f,option,each,stop);
+                if(joined!=null)rings.Add(joined);
+            }
+            return rings;
         }
         static List<Choice> Thin(List<Choice> row){
             var left=new List<Choice>(row);
@@ -376,7 +407,7 @@ namespace FactoryCompass {
             return gap;
         }
         void Keep(List<List<Choice>> rows,List<Choice> row,double each){
-            if(wish.Ring)seen.Add(row);
+            seen.Add(row);
             if(row.Count>rows.Count)rows.Add(row);
             else if(Prefer(row,rows[row.Count-1],each))rows[row.Count-1]=row;
         }
@@ -386,6 +417,8 @@ namespace FactoryCompass {
             double gain=Delivered(a,each)-Delivered(b,each);
             if(Math.Abs(gain)>.001)return gain>0;
             if(ring){
+                int sparse=a.Count(p=>p.Reach.Count<RingReach)-b.Count(p=>p.Reach.Count<RingReach);
+                if(sparse!=0)return sparse<0;
                 double gap=LargestGap(a)-LargestGap(b);
                 if(Math.Abs(gap)>.001)return gap<0;
             }

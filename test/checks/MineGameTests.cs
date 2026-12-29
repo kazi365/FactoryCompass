@@ -549,10 +549,28 @@ public static class MineGameTests {
         for(int i=1;i<angles.Length;i++)gap=Math.Max(gap,angles[i]-angles[i-1]);
         return gap*180/Math.PI;
     }
+    // The original output is still available when the balanced layout
+    // needs a pole or a belt over the blueprint limit.
+    static void RingLimits(){
+        var strong=new MinePlan{Covered=10,Rate=750};
+        strong.Miners.AddRange(new[]{new MinePose(),new MinePose()});
+        var weak=new MinePlan{Covered=10,Rate=720,ShortMiners=1};
+        weak.Miners.Add(new MinePose());
+        var slow=new MinePlan{Covered=10,Rate=690,BelowRingRate=true};
+        slow.Miners.Add(new MinePose());
+        var options=new[]{slow,weak,strong};
+        MinePlan Pick(int limit,Action<MinePlan> wire)=>MineSearch.SelectPlan(options,limit,wire,()=>false,true);
+        Need(Pick(-1,null)==strong,"ring rejected the balanced plan");
+        Need(Pick(1,null)==weak,"ring lost output at a blueprint limit");
+        Need(Pick(-1,p=>p.Powered=p!=strong)==weak,"ring lost output to power");
+        strong.Rate=weak.Rate;
+        Need(Pick(-1,null)==strong,"ring kept a short reach on a tie");
+    }
     // The three ways to fill a field side by side.
     public static void Rings(string seeds,int wanted){
+        RingLimits();
         Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();
-        var sums=new double[3,4];int fields=0,rings=0,wide=0,round=0,dense=0;
+        var sums=new double[3,4];int fields=0,rings=0,wide=0,round=0,dense=0,six=0;
         foreach(var seed in seeds.Split(',')){
             var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));c.D.history.blueprintLimit=1048576;
             foreach(var p in c.D.galaxy.StarById(c.D.galaxy.birthStarId).planets.Where(p=>p.type!=EPlanetType.Gas)){
@@ -574,12 +592,23 @@ public static class MineGameTests {
                     MinePlan few=kinds[0],ring=kinds[1],most=kinds[2];Need(few!=null&&ring!=null&&most!=null,line+" not three plans");
                     Need(few.Covered==ring.Covered&&ring.Covered==most.Covered,line+" one way leaves veins over");
                     Need(ring.Rate+.01>=few.Rate&&most.Rate+.01>=ring.Rate,line+" more machines bring less ore");
-                    // A short reach is justified only by ore that would be left behind.
                     var targets=new HashSet<int>(Read(f,g).Veins.Where(v=>v.Group==g&&v.Type==f.veinGroups[g].type&&!v.Taken&&v.Amount>0).Select(v=>v.Id));
                     var hands=ring.Miners.Select(m=>m.Veins.Where(targets.Contains).ToArray()).ToArray();
                     Need(hands.SelectMany(h=>h).Distinct().Count()==ring.Covered,line+" wrong ring coverage");
-                    bool Own(int i)=>hands[i].Any(v=>hands.Count(h=>h.Contains(v))==1);
-                    Need(Enumerable.Range(0,hands.Length).All(i=>hands[i].Length>=4||Own(i)),line+" a machine of the ring has too little ore");
+                    var shortHands=hands.Where(h=>h.Length<4).ToArray();
+                    Need(ring.Stages().All(q=>q.ShortMiners==shortHands.Length)&&few.ShortMiners==0&&most.ShortMiners==0,line+" wrong short reach notice");
+                    if(shortHands.Length>0){
+                        // Prove an exception independently on these fixtures. The longest
+                        // chord of the fan, plus both height tolerances, bounds the span.
+                        var points=Read(f,g).Veins.Where(v=>targets.Contains(v.Id)).ToArray();
+                        double dot=MinerComponent.kFanDot,r=MinerComponent.kFanRadius,h=MinerComponent.kMaxHeightShiftAllow;
+                        double span2=Math.Max(r*r,4*r*r*(1-dot*dot))+4*h*h;
+                        Need(points.Any(v=>points.Count(u=>(u.At-v.At).sqrMagnitude<=span2+.01)<4),line+" avoidable short reach in the ring");
+                        Need(shortHands.All(hand=>hand.Any(v=>hands.Count(a=>a.Contains(v))==1)),line+" a short miner without exclusive ore");
+                        Need(ring.Covered==targets.Count,line+" incomplete sparse field");
+                        Console.WriteLine("    isolated ore requires a short reach: "+shortHands.Length);
+                    }
+                    six+=hands.Count(h=>h.Length>=6);
                     if(hands.Length>=4){
                         double gap=EmptyArc(f.veinGroups[g].pos,ring);wide++;
                         Console.WriteLine("    largest empty arc: "+gap.ToString("0.0")+" degrees");
@@ -597,6 +626,8 @@ public static class MineGameTests {
         Need(fields>=wanted&&rings>fields/2,$"only {rings} rings on {fields} fields");Need(sums[1,0]>sums[0,0]&&sums[1,0]<sums[2,0]&&sums[1,2]<sums[2,2],"a ring is not between the two others");
         Console.WriteLine("RESULT rings with at least four machines: "+wide+", within 120 degrees: "+round+", dense: "+dense);
         Need(dense>0,"no well-spaced ring exceeds one productive machine per three veins");
+        Console.WriteLine("RESULT at least six target veins: "+six+" of "+sums[1,0]);
+        Need(six*3>=sums[1,0]*2,"less than two thirds of the ring reach six veins");
         Need(round*2>wide,"at least half the rings leave a third of a turn empty");
         for(int k=0;k<3;k++)Console.WriteLine($"RESULT {new[]{"few","ring","most"}[k]}: {fields} fields, {sums[k,0]} machines, {sums[k,1]:0} m, {sums[k,2]:0} m², {sums[k,3]:0}/min");
     }

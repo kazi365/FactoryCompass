@@ -166,7 +166,12 @@ namespace FactoryCompass {
                 var plan=e.Task==null||!e.Task.Ready?null:e.Task.Plan;string left=MineLeftOut(e);
                 string state=left!=""?left:plan!=null?plan.Miners.Count+" 台  ·  每分钟 "+Math.Round(plan.Rate).ToString("N0")+(plan.Powered||!minePower.Value?"":"  ·  没接上电"):
                     mine.Work!=null&&mine.Work.For==e?"正在排位置…":"等前面的排好";
-                Label(row,state,38,22,wide-72,19,12,left!=""||plan!=null&&!plan.Powered&&minePower.Value?Gold:Mute);
+                bool sparse=left==""&&plan!=null&&plan.ShortMiners>0;
+                if(sparse){
+                    HintOn(row,state+"。为保留矿点和产量，"+plan.ShortMiners+" 台不足 4 点。");
+                    state=plan.ShortMiners+" 台不足 4 点"+(plan.Powered||!minePower.Value?"":" · 未接电");
+                }
+                Label(row,state,38,22,wide-72,19,12,left!=""||sparse||plan!=null&&!plan.Powered&&minePower.Value?Gold:Mute);
                 if(left!="")HintOn(row,left);
                 ActionOn(row,()=>ChooseField(e.Row.Group));
                 ButtonAt(row,"×",wide-30,9,24,25,()=>TickField(e.Row),5,15);

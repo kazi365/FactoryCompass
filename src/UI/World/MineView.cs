@@ -110,7 +110,7 @@ namespace FactoryCompass {
         ConfigEntry<MineAim> mineAim;
         ConfigEntry<bool> minePower;
         void InitMine(){
-            mineAim=Config.Bind("Mining","Miners",MineAim.Ring,"矿区规划放多少普通采矿机：Few 最少台数，Ring 围一圈、每台至少 4 个矿点，Most 产量最大。大型采矿机选 Ring 时按最少台数");
+            mineAim=Config.Bind("Mining","Miners",MineAim.Ring,"矿区规划放多少普通采矿机：Few 最少台数，Ring 围一圈、优先每台 6～8 点，低于 4 点时提示，Most 产量最大。大型采矿机选 Ring 时按最少台数");
             minePower=Config.Bind("Mining","Power",false,"矿区规划自动放电塔并接到最近的电网");
         }
         bool MinePoles(){return minePower.Value&&World.Item(GameIds.TeslaTower);}
@@ -384,6 +384,8 @@ namespace FactoryCompass {
             map.Sketch=mine.Task.Sketch;map.Ore=GlobeMarks.Tone(row.Type);map.raycastTarget=false;
             Label(stage,"北",14,9,26,22,13,Mute);
             if(small)Right(stage,MineSides[mine.Task.Side]+"侧出矿   "+plan.Lanes.Count+" 条带",wide-190,9,176,22,13,Ice);
+            if(plan.ShortMiners>0)
+                Label(stage,"为保留矿点和产量，"+plan.ShortMiners+" 台不足 4 点",48,9,wide-238,22,13,Gold);
             float cell=(pw-24-18)/3,top=ph-164;
             Action<int,int,string,string> figure=(column,line,name,value)=>MineFigure(panel,12+(cell+9)*column,top+48*line,cell,name,value);
             figure(0,0,oil?"油井":"矿点",plan.Covered+" / "+plan.Free);
@@ -407,9 +409,9 @@ namespace FactoryCompass {
                 var now=mineAim.Value;
                 var open=small?new[]{MineAim.Few,MineAim.Ring,MineAim.Most}:new[]{now==MineAim.Few?now:MineAim.Ring,MineAim.Most};
                 Func<MineAim,string> name=a=>a==MineAim.Most?"产量最大":a==MineAim.Ring&&small?"围一圈":"最少台数";
-                Func<MineAim,string> tip=a=>a==MineAim.Most?"（多占地）":a==MineAim.Ring&&small?"（每台 4 矿点起）":"（少占地）";
+                Func<MineAim,string> tip=a=>a==MineAim.Most?"（多占地）":a==MineAim.Ring&&small?"（优先 6～8 点）":"（少占地）";
                 Selector(panel,90,y,w,32,name(now),()=>
-                    open.Select(a=>new MenuEntry(name(a)+tip(a),()=>{mineAim.Value=a;ReplanMine();},a==now)).ToList(),0,w);
+                    open.Select(a=>new MenuEntry(name(a)+tip(a),()=>{mineAim.Value=a;ReplanMine();},a==now)).ToList(),0,small?212:w);
             }
             Label(panel,"供电",oil?14:x-w-80,y,66,32,13,Mute);
             Selector(panel,oil?90:x-w-12,y,w,32,minePower.Value?"自动接电":"自己接电",()=>

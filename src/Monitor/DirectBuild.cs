@@ -480,15 +480,16 @@ namespace FactoryCompass {
             if(++run.Next<run.Plans.Count)return;
             if(run.Order.Batch){FinishFields(run);return;}
             building=null;built=result;result.Dark=run.Order.Dark.Count;
-            ReportBuild(result);
+            ReportBuild(result,run.Stand.Sum(t=>t.Plan.ShortMiners));
         }
-        void ReportBuild(BuiltPlan r){
+        void ReportBuild(BuiltPlan r,int shortMiners){
             MarkPoint(r.Center,r.Name,0,true);
             var notes=new List<string>{Whereabouts(r.Center)};
             // The small window in the corner names the missing parts and the way
             // to the grid, and keeps both up to date.
             if(r.Lacking>0&&follow==null)notes.Add("背包还缺 "+r.Lacking+" 件，补上就接着建");
             if(r.PowerGap<float.MaxValue&&r.PowerGap>0&&follow==null)notes.Add(r.PowerGap>999?"还没接上电网":"离电网还差 "+Math.Ceiling(r.PowerGap)+" 米");
+            if(shortMiners>0)notes.Add(shortMiners+" 台不足 4 点");
             if(r.Dark>0)notes.Add("没带电塔，记得接上电");
             string leftover=r.Owner==null?null:r.Owner.Pages.Constraints.FirstOrDefault(x=>x.Contains("取走"));
             if(leftover!=null)notes.Add(leftover);
@@ -620,6 +621,8 @@ namespace FactoryCompass {
             if(r.Pages==0){WarnBar(failed.Count==1?"这片矿没有建成":"这 "+failed.Count+" 片矿都没有建成",why,"回矿区规划",again);return;}
             built=r;MarkPoint(r.Center,r.Name,0,true);
             string title="已开工 "+r.Pages+" 片矿"+(failed.Count>0?"，"+failed.Count+" 片没建":"");
+            int shortMiners=run.Stand.Sum(t=>t.Plan.ShortMiners);
+            if(shortMiners>0)title+=" · "+shortMiners+" 台不足 4 点";
             // A field may have counted on the poles of one that is not there.
             int apart=DarkFields(run);
             if(apart>0)why=apart+" 片还没连到电网"+(why==""?"":"  ·  "+why);

@@ -282,6 +282,95 @@ namespace FactoryCompass {
             int facing=(int)Math.Round(5*(radial.x*s.Fx+radial.y*s.Fz));
             return 8+space+facing+extra+4*Math.Min(c.Load,7)+Math.Max(0,c.Load-7);
         }
+        // The four-vein floor comes first. Give miners below six a second
+        // pass, keeping richer positions when they pay for themselves.
+        const int RingGoal=6;
+        List<Choice> Balance(Field f,List<Choice> row,double each,Func<bool> stop){
+            if(targets.Length<RingReach||row.All(c=>c.Reach.Count>=RingGoal)||stop())return row;
+            var distinct=new HashSet<Choice>();
+            var sites=between.Concat(f.Stands).Where(s=>s.From.Reach.Count>=RingReach&&distinct.Add(s.From))
+                .OrderByDescending(s=>s.From.Reach.Count).ToArray();
+            var current=row;
+            foreach(int goal in new[]{RingReach,RingGoal}){
+                if(sites.Length==0||sites[0].From.Reach.Count<goal)break;
+                foreach(var old in current.Where(c=>c.Reach.Count<goal).OrderBy(c=>c.Reach.Count)){
+                    if(stop())return current;
+                    if(!current.Contains(old))continue;
+                    var around=current.Where(c=>c!=old).OrderBy(c=>(c.Pose.Spot.At-old.Pose.Spot.At).sqrMagnitude).ToList();
+                    var best=Replace(f,sites,current,new[]{old},goal,each,stop);
+                    if(best==null)foreach(var other in around.Take(goal==RingReach?around.Count:2)){
+                        best=Replace(f,sites,current,new[]{old,other},goal,each,stop);
+                        if(best!=null||stop())break;
+                    }
+                    if(best==null&&!stop()){
+                        // A belt can pin a second neighbour behind the first.
+                        for(int j=1;j<Math.Min(goal==RingReach?4:2,around.Count)&&best==null&&!stop();j++)
+                            for(int i=0;i<j&&best==null&&!stop();i++)
+                                best=Replace(f,sites,current,new[]{old,around[i],around[j]},goal,each,stop);
+                    }
+                    if(best!=null)current=best;
+                }
+            }
+            return current;
+        }
+        List<Choice> Replace(Field f,Stand[] sites,List<Choice> row,Choice[] moved,int goal,double each,Func<bool> stop){
+            var rest=row.Where(c=>!moved.Contains(c)).ToList();
+            var cover=Sum(row);
+            double floor=Delivered(row,each);
+            int good=moved.Count(c=>c.Reach.Count>=RingGoal);
+            Func<List<Choice>,int,List<Choice>> fit=null;
+            fit=(placed,i)=>{
+                if(stop())return null;
+                var missing=cover.Less(Sum(placed));
+                if(i>0&&missing.None&&Delivered(placed,each)+.001>=floor&&
+                    (goal==RingReach||placed.Skip(rest.Count).Count(c=>c.Reach.Count>=RingGoal)>good)&&
+                    (goal==RingReach||LargestGap(placed)<=Math.Max(2*Math.PI/3,LargestGap(row))+.001)&&
+                    (placed.All(c=>c.Reach.Count>=RingReach)||Thin(placed).Count==placed.Count))return placed;
+                if(i==moved.Length)return null;
+                // Cover what the other positions cannot, leaving shared veins
+                // available for whichever replacement can work them best.
+                var need=missing.Less(Sum(moved.Skip(i+1)));
+                int minimum=i==0?goal:RingReach;
+                int tries=goal==RingReach&&i+1<moved.Length?4:2;
+                foreach(var next in Seat(f,sites,placed,moved[i],need,minimum,stop).Take(tries)){
+                    var hit=fit(new List<Choice>(placed){next},i+1);
+                    if(hit!=null)return hit;
+                }
+                return null;
+            };
+            return fit(rest,0);
+        }
+        // Keep the untouched belts. Look up paths only for positions which
+        // clear the whole machine and all the existing connections.
+        IEnumerable<Choice> Seat(Field f,Stand[] sites,List<Choice> rest,Choice old,Mask missing,int minimum,Func<bool> stop){
+            if(stop())yield break;
+            var built=Standing(f,rest);
+            var ways=new Dictionary<int,Ways>();
+            var offered=new List<Choice>();
+            foreach(var level in sites.TakeWhile(s=>s.From.Reach.Count>=minimum)
+                .Where(s=>missing.Less(s.From.Reach).None).GroupBy(s=>s.From.Reach.Count)){
+                if(stop())yield break;
+                foreach(var s in level.OrderBy(a=>(a.From.Pose.Spot.At-old.Pose.Spot.At).sqrMagnitude)){
+                    if(offered.Any(p=>p.Reach.Equals(s.From.Reach)&&(p.Pose.Spot.At-s.From.Pose.Spot.At).sqrMagnitude<1))continue;
+                    if(s.From.Boxes.Any(m=>built.Machines.Any(o=>MineBox.Meet(m,o,MineGround.Spare))||built.Hops.Any(o=>MineBox.Meet(m,o,MineGround.Spare))))continue;
+                    int key=0,bit=1;
+                    foreach(var t in built.Load){if(t.Value+s.From.Load<=slots)key|=bit;bit<<=1;}
+                    Ways w;
+                    if(!ways.TryGetValue(key,out w)){
+                        if(stop())yield break;
+                        // A previous yield may have tried another machine on the same grid.
+                        Mark(net,built,f);
+                        ways[key]=w=Trace(net,built,f,s.From.Load);
+                    }
+                    int cost,state=Leave(net,w,s,out cost);
+                    if(state<0)continue;
+                    var pick=Follow(net,w,built,f,s,state);
+                    if(pick==null)continue;
+                    offered.Add(pick);
+                    yield return pick;
+                }
+            }
+        }
         // If a building blocks the final crossbar, try merging between
         // miners. Reserve every footprint and keep the original as fallback.
         List<Choice> Rewire(Field f,List<Choice> row,double each,Func<bool> stop){
