@@ -112,6 +112,7 @@ namespace FactoryCompass {
         List<List<MinePose>> AlongBelts(Func<bool> stop){
             var plans=new List<List<MinePose>>();
             if(wish.Belt==null||wish.Belt.Speed<=0){Why="要先解锁传送带。";return plans;}
+            if(wish.Side<0&&!wish.Full)return BestSide(stop);
             double each=ResourceSurvey.PerMinute(miner.Period,10000,wish.Tech);
             // Size the branches independently of the final trunks. Otherwise
             // a wider first trunk grabs a different side of the ore and can
@@ -125,37 +126,38 @@ namespace FactoryCompass {
             var spots=Choices(stop,40,0);
             if(stop())return plans;
             if(spots.Length==0){Why="没有放得下的位置，先拆掉旁边的建筑。";return plans;}
-            var fields=Cross(spots,stop);
-            if(fields.Count==0||stop()){
-                Why=wish.Side<0?"传送带从哪一侧都出不去，先拆掉旁边的建筑或传送带。":"传送带从这一侧出不去，换一侧试试，或拆掉挡路的建筑和传送带。";
-                return plans;
-            }
-            Laid laid;
-            if(wish.Full)laid=Settle(fields[0],spots,stop);
-            else{
-                // Another side, or machines that share a belt only the fast
-                // one carries, may do with less ground or a machine less.
+            Laid laid=null;
+            if(wish.Full){
+                var fields=Cross(spots,stop);
+                if(fields.Count>0&&!stop())laid=Settle(fields[0],spots,stop);
+            }else{
+                // Machines that share a belt only the fast one carries may do
+                // with less ground or a machine less, or with more.
                 var ways=new List<Laid>();
                 foreach(int limit in new[]{limits[0],limits[limits.Length-1]}.Distinct()){
-                    if(limit!=slots){slots=limit;fields=Cross(spots,stop);}
-                    foreach(var f in fields.Where(f=>f.Covered==fields[0].Covered).Take(3)){
+                    slots=limit;
+                    var there=Cross(spots,stop);
+                    foreach(var f in there.Where(f=>f.Covered==there[0].Covered).Take(2)){
+                        if(stop())return plans;
                         var way=Settle(f,spots,stop);
                         if(way!=null)ways.Add(way);
-                        if(stop())return plans;
                     }
                 }
-                laid=ways.Count==0?null:Tightest(ways,stop);
+                if(ways.Count>0)laid=Tightest(ways,stop);
             }
+            if(laid==null&&!stop())
+                Why=wish.Side<0?"传送带从哪一侧都出不去，先拆掉旁边的建筑或传送带。":Shut;
             if(laid==null||stop())return plans;
             Side=laid.Field.Side;Yaw=laid.Field.Yaw;Enough=laid.Enough;
             GreedyMachines=laid.GreedyMachines;GreedyVeins=laid.GreedyVeins;
             var rows=laid.Rows;
             if(wish.Full)Spread(laid,spots,limits,each,stop);
+            else rows=rows.Take(Enough).ToList();
             foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
             return plans;
         }
-        // Straight belts to each side, those that work the most first. Slanted
-        // ones where these leave something over.
+        // Straight belts to each side allowed, those that work the most first.
+        // Slanted ones where these leave something over.
         List<Field> Cross(Choice[] spots,Func<bool> stop){
             var fields=new List<Field>();
             foreach(int lean in Leans)for(int side=0;side<4&&!stop();side++){
@@ -166,6 +168,27 @@ namespace FactoryCompass {
             }
             return fields.OrderByDescending(f=>f.Covered).ThenBy(f=>f.Picks.Count).ThenBy(f=>f.Used.Count).ToList();
         }
+        // Every side is worked out in full, any may do with less ground or a
+        // machine less. They share the spots and the ground, which is only read.
+        List<List<MinePose>> BestSide(Func<bool> stop){
+            var sides=Workers.Map(4,i=>{
+                var s=new MineSearch(ground,miner,group,type,new MineWish{Side=i,Belt=wish.Belt,FeedSpeeds=wish.FeedSpeeds,Tech=wish.Tech}){shelves=shelves};
+                s.found=s.AlongBelts(stop);
+                return s;
+            });
+            if(stop())return new List<List<MinePose>>();
+            var able=sides.Where(s=>s.found.Count>0).ToList();
+            if(able.Count==0){
+                Why=sides.All(s=>s.Why==sides[0].Why)&&sides[0].Why!=Shut?sides[0].Why:"传送带从哪一侧都出不去，先拆掉旁边的建筑或传送带。";
+                return new List<List<MinePose>>();
+            }
+            var few=able.Select(s=>s.Plan(s.found[s.Enough-1],wish.Tech,1,false)).ToList();
+            var best=able[few.IndexOf(Ranked(few,false).First())];
+            Side=best.Side;Yaw=best.Yaw;Enough=best.Enough;GreedyMachines=best.GreedyMachines;GreedyVeins=best.GreedyVeins;
+            return best.found;
+        }
+        List<List<MinePose>> found;
+        const string Shut="传送带从这一侧出不去，换一侧试试，或拆掉挡路的建筑和传送带。";
         // One choice of belts with the machines along them.
         sealed class Laid {
             internal Field Field;
@@ -180,6 +203,8 @@ namespace FactoryCompass {
             int few=ways.Min(w=>w.Enough);
             Laid best=null;List<Choice> row=null;MinePlan plan=null;
             foreach(var w in ways.Where(w=>w.Enough==few)){
+                // Combine() lays the merges along it.
+                Yaw=w.Field.Yaw;
                 foreach(var r in w.Alike.OrderBy(Belts).Take(Alternatives)){
                     if(stop())return ways[0];
                     var p=Plan(r.Select(c=>c.Pose).ToList(),wish.Tech,1,false);
@@ -219,7 +244,13 @@ namespace FactoryCompass {
             // What the straight belts leave over gets machines of its own.
             if(Sum(rows[Enough-1]).Count<targets.Length){rows=Mend(best,rows,spots,stop);alike.Clear();}
             if(alike.Count==0)alike.Add(rows[Enough-1]);
-            if(!wish.Full)Shrink(best,rows,alike,spots,stop);
+            if(!wish.Full){
+                alike=alike.Select(Needed).ToList();
+                int few=alike.Min(r=>r.Count);
+                alike=alike.Where(r=>r.Count==few).ToList();
+                Enough=few;rows[few-1]=alike[0];
+                Shrink(best,rows,alike,spots,stop);
+            }
             return new Laid{Field=best,All=all,Rows=rows,Alike=alike,Enough=Enough,GreedyMachines=plain.Count,GreedyVeins=covered};
         }
         // Machines that do not stand along straight belts sometimes work the
@@ -231,6 +262,7 @@ namespace FactoryCompass {
             Func<bool,bool> attempt=load=>{
                 var found=Carry(f,new List<Choice>(),Enough-1,load,stop,load).FirstOrDefault(r=>Sum(r).Count>=covered);
                 if(found==null)return false;
+                found=Needed(found);
                 rows[found.Count-1]=found;Enough=found.Count;
                 alike.Clear();alike.Add(found);
                 return true;
@@ -325,8 +357,12 @@ namespace FactoryCompass {
                 return s;
             }).ToArray();
         }
+        // What lies across the field does not depend on how much a belt takes.
+        readonly Dictionary<float,Field> across=new Dictionary<float,Field>();
         Field Across(int side,float yaw,Choice[] spots){
-            var f=new Field{Side=side,Yaw=yaw,Frame=MineSpot.Of(ground.Middle,ground.Height,yaw)};
+            Field f;
+            if(across.TryGetValue(yaw,out f))return new Field{Side=side,Yaw=yaw,Frame=f.Frame,Stands=f.Stands,Out=f.Out,Border=f.Border,Tracks=f.Tracks};
+            across[yaw]=f=new Field{Side=side,Yaw=yaw,Frame=MineSpot.Of(ground.Middle,ground.Height,yaw)};
             f.Stands=Stands(f,spots);
             var ore=ground.Veins.Where(v=>v.Group==group).Select(v=>Flat(f.Frame,v.At)).ToArray();
             float low=ore.Min(p=>p.x)-6,high=ore.Max(p=>p.x)+6,from=ore.Min(p=>p.y)-10,edge=ore.Max(p=>p.y)+1.5f;
@@ -334,7 +370,7 @@ namespace FactoryCompass {
             f.Out=new Vector2((float)Math.Sin(turn),(float)Math.Cos(turn));f.Border=ore.Max(p=>Vector2.Dot(p,f.Out))+1.5f;
             f.Tracks=new List<MineTrack>();
             for(float x=low;x<=high;x++){var t=Track(f,x,from,Math.Max(edge,(f.Border-x*f.Out.x)/f.Out.y));if(t!=null)f.Tracks.Add(t);}
-            return f;
+            return Across(side,yaw,spots);
         }
         // Null when the ore cannot get out along this line.
         MineTrack Track(Field f,float x,float from,float edge){

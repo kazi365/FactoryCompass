@@ -107,7 +107,7 @@ foreach ($entry in 'else if(page==Page.Site)SiteView();','"选位置"','"建在�
 # A mining field: read in steps, planned on a worker, and built where it was
 # drawn. Another place would have no ore under the machines.
 foreach ($entry in 'else if(page==Page.Mine)MineView();','MineTick(deadline);','ScanBudget.Step(ref work.Reading,deadline)',
-        'ThreadPool.QueueUserWorkItem(work.Task.Run)','if(!Here(mine.Session)||!visible||page!=Page.Mine||!OnGround(mine.Planet)){','if(run.Map==null&&!fixedPlace){','"回矿区规划"','ground.Reserve(t.Plan,t.Machine,t.Pole)','if(run.Order.Batch){LeaveField(run,build,tool);return;}') {
+        'ThreadPool.QueueUserWorkItem(work.Task.Run)','if(!Here(mine.Session)||!visible||page!=Page.Mine||!OnGround(mine.Planet)){','if(run.Map==null&&!fixedPlace){','"回矿区规划"','ground.Reserve(t.Plan,t.Machine,t.Pole,t.Far)','Pole=MinePoles()?','Limit,Pole==null?null:wire,','if(run.Order.Batch){LeaveField(run,build,tool);return;}') {
     if (!$text.Contains($entry)) { $issues.Add("Missing part of planning a mining field: $entry") }
 }
 $minePage = [IO.File]::ReadAllText(($files | Where-Object BaseName -eq MineView).FullName)

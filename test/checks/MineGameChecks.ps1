@@ -15,9 +15,9 @@ $env:SIM_DATA=$Fixture;$env:SIM_ENGINE=$engine;$env:SIM_GAME=Split-Path -Parent 
 $text=& $Scene -Managed $managed -Engine $engine -Data $Fixture -Bin $bin -Call Ready
 if($LASTEXITCODE){throw ($text -join "`n")}
 $sim=[AppDomain]::CurrentDomain.GetAssemblies()|Where-Object{!$_.IsDynamic -and $_.Location -like '*\sim-*.dll'}|Select-Object -Last 1
-$names='netstandard','System.Runtime','System.Collections','System.Linq','System.Console','System.Threading','System.Runtime.Extensions','mscorlib','System.Core','System.Diagnostics.Process'
+$names='netstandard','System.Runtime','System.Collections','System.Linq','System.Console','System.Threading','System.Threading.Thread','System.Threading.ThreadPool','System.Runtime.Extensions','mscorlib','System.Core','System.Diagnostics.Process'
 $refs=@('UnityEngine.CoreModule','UnityEngine.PhysicsModule','Assembly-CSharp','FakeUnity'|ForEach-Object{"$engine\run\$_.dll"})+$sim.Location+$names
-$src=@('MineField','MineSearch','MineLines','MineRoute','MinePower','TerrainCopy','ResourceSurvey'|ForEach-Object{"$root\src\Monitor\$_.cs"})+"$PSScriptRoot\MineGameTests.cs"
+$src=@('MineField','MineSearch','MineLines','MineRoute','MinePower','TerrainCopy','ResourceSurvey'|ForEach-Object{"$root\src\Monitor\$_.cs"})+"$root\src\Core\Workers.cs"+"$PSScriptRoot\MineGameTests.cs"
 $bad=$null
 try{Add-Type -Path $src -ReferencedAssemblies $refs -CompilerOptions '-optimize+','-nowarn:CS9236','-nowarn:CS0436;CS8632;CS1701;CS1702;CS0108;CS8019;CS0219;CS0649;SYSLIB0050','-langversion:latest' -ErrorVariable bad -ErrorAction SilentlyContinue}catch{}
 if($bad){throw (($bad|ForEach-Object{($_.Exception.Message -split "`n")[0]}|Select-Object -First 12) -join "`n")}
