@@ -54,7 +54,7 @@ SHOP_PARTS = ['choice-5-metal', 'choice-5-parts', 'choice-23-iron', 'choice-23-s
 # The dear shops take a minute each, so a process gets only a few.
 SHOP_SPLIT = 23
 # Steps that plan with helper threads, as in the game, and how many cores they count for. All others plan in turn.
-THREADS = {'Parallel': 4, 'speed': 1, **{'MineGame-lines' + x: 4 for x in ('', '-11', '-12', '-13', '-14')}}
+THREADS = {'Parallel': 4, 'speed': 1, 'MineGame-lines': 4, **{f'MineGame-lines-{i}': 6 for i in (11, 12, 13, 14)}, 'MineGame-rings-11': 4, 'MineGame-rings-12': 4}
 
 LONG = [
     ('MineGame-work', 'MineGameChecks', M + ['-Part', 'Work', '-Seeds', '12']),
@@ -66,6 +66,8 @@ LONG = [
     ('MineGame-haul-late', 'MineGameChecks', M + ['-Part', 'Haul', '-Seeds', '11', '-Speed', '2.6']),
     *[(f'MineGame-lines-{i}', 'MineGameChecks', M + ['-Part', 'Lines', '-Seeds', str(i), '-Fields', '20' if i == 11 else '24']) for i in (11, 12, 13, 14)],
     ('MineGame-13', 'MineGameChecks', M + ['-Seeds', '13', '-Fields', '10']),
+    *[(f'MineGame-rings-{i}', 'MineGameChecks', M + ['-Part', 'Rings', '-Seeds', str(i), '-Fields', '9']) for i in (11, 12)],
+    *[(f'MineGame-deploy-{i}', 'MineGameChecks', M + ['-Part', 'Deploy', '-Seeds', str(i), '-Fields', '1']) for i in (11, 13)],
     ('MineGame-wire-1', 'MineGameChecks', M + ['-Part', 'Wire', '-Seeds', '11,12']),
     ('MineGame-wire-2', 'MineGameChecks', M + ['-Part', 'Wire', '-Seeds', '13,14']),
     *[('DualTarget-' + p, 'DualTargetChecks', F + ['-Part', p]) for p in SHOP_PARTS],
@@ -299,6 +301,7 @@ TITLES = {
     'Ui': '全部页面', 'ShopWorkbench': '超市页面', 'ProductionWorkspace': '生产规划页面', 'Catalog': '产品目录', 'verify-core': '产量计算和方案编码', 'verify-mall': '超市出图', 'verify-bus': '总线出图', 'verify-courier': '配送机', 'verify-upgrade': '机器升级', 'verify-chain': '产线出图', 'verify-network': '供电与物流',
     'MineGame-work': '矿区：旁边有塔、接电、开采', 'MineGame-11': '矿区：真实星球 1', 'MineGame-13': '矿区：真实星球 2', 'MineGame-wire-1': '矿区：远处接电 1', 'MineGame-wire-2': '矿区：远处接电 2',
     'MineGame-lines': '普通采矿机：真实星球', 'MineGame-batch': '勾选几片矿一起部署 1', 'MineGame-batch-2': '勾选几片矿一起部署 2', 'MineGame-rules': '普通采矿机：范围和让开的规则', 'MineGame-near': '普通采矿机：让开已有的建筑', 'MineGame-haul': '普通采矿机：矿石送到出口', 'MineGame-haul-mid': '普通采矿机：送到出口，中期科技', 'MineGame-haul-late': '普通采矿机：送到出口，带子运不完',
+    **{f'MineGame-rings-{i}': f'普通采矿机：围一圈 {i - 10}' for i in (11, 12)}, 'MineGame-deploy-11': '整颗星球一起部署 1', 'MineGame-deploy-13': '整颗星球一起部署 2',
     **{f'MineGame-lines-{i}': f'普通采矿机：真实星球 {i - 10}' for i in (11, 12, 13, 14)},
     'SiteSearch': '找空地', 'Review': '以前修过的问题', 'DiagnosticClosedLoop': '诊断', 'LineMeter': '产线计量', 'SheetFlow': '图纸流向', 'CoatedRows': '喷涂共轨', 'StarterSet': '推荐目标', 'OddTech': '跳着点科技，非默认偏好', 'StarterSet-late': '推荐目标，中后期', 'SiteSteps': '施工跟进', 'ResourceSurvey': '本星矿产',
     'ShopRouteLevel': '超市合成路线', 'UpdateFile': '更新替换', 'BlueprintUpgrade': '蓝图升降级', 'PowerPlant': '发电阵列', 'DualTarget-belts': '双产物，传送带', 'DualTarget-sorters': '双产物，分拣器',

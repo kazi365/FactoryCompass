@@ -134,15 +134,17 @@ namespace FactoryCompass {
             if(reason!=""){Alert(reason);return;}
             BuildFields(ready.Select(e=>e.Task).ToList(),true,mine.Entries.Except(ready).ToList());
         }
+        static SiteOption PlaceOf(MinePlan plan){return new SiteOption{Pos=plan.Pos,Center=plan.Center};}
         void BuildFields(List<MineTask> tasks,bool batch,List<MineEntry> left=null){
+            if(building!=null||undoing!=null){Alert("上一次建造还没有结束，请稍等。");return;}
             var plans=tasks.Select(t=>t.Plan).ToArray();
             var order=OrderOf(batch?"矿区":tasks[0].Name,plans.Select(p=>p.Sheet).ToList(),null,null,null,false);
             order.Planet=mine.Planet;order.Batch=batch;order.Foundations=plans.Any(p=>p.Knots.Count>0);
             foreach(var row in mine.Rows)order.FieldNames[row.Group]=VeinName(row.Type)+" · "+Whereabouts(row.At);
             for(int i=0;i<plans.Length;i++){
-                order.Fields.Add(tasks[i].Row.Group);
+                order.Fields.Add(tasks[i].Row.Group);order.Tasks.Add(tasks[i]);
                 if(!plans[i].Powered&&plans[i].Poles.Count==0)order.Dark.Add(tasks[i].Row.Group);
-                order.Places.Add(new SiteOption{Pos=plans[i].Pos,Center=plans[i].Center});
+                order.Places.Add(PlaceOf(plans[i]));
             }
             // The report at the end names these too.
             if(left!=null)foreach(var e in left)order.Failed.Add(new KeyValuePair<int,string>(e.Row.Group,MineLeftOut(e).TrimEnd('。')));

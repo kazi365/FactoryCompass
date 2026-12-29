@@ -37,6 +37,10 @@ namespace FactoryCompass {
             internal volatile bool Stop;
             volatile bool ready;
             internal bool Ready {get{return ready;}}
+            // The same wishes on other ground.
+            internal MineTask On(MineGround ground){
+                return new MineTask{Row=Row,Ground=ground,Machine=Machine,Pole=Pole,Far=Far,Name=Name,Version=Version,Speed=Speed,Cost=Cost,Endless=Endless,Wish=Wish,Limit=Limit};
+            }
             internal void Run(object state){
                 try{
                     Ground.Index();
@@ -101,9 +105,12 @@ namespace FactoryCompass {
             return open.Contains(mineBelt)?mineBelt:open.LastOrDefault();
         }
 
-        ConfigEntry<bool> mineFull,minePower;
+        // Large miners have no ring: one of them reaches most of a field.
+        enum MineAim {Few,Ring,Most}
+        ConfigEntry<MineAim> mineAim;
+        ConfigEntry<bool> minePower;
         void InitMine(){
-            mineFull=Config.Bind("Mining","MostOre",false,"矿区规划多放采矿机，换更高的产量。关闭时用最少的采矿机");
+            mineAim=Config.Bind("Mining","Miners",MineAim.Ring,"矿区规划放多少普通采矿机：Few 最少台数，Ring 围一圈、每台至少 4 个矿点，Most 产量最大。大型采矿机选 Ring 时按最少台数");
             minePower=Config.Bind("Mining","Power",false,"矿区规划自动放电塔并接到最近的电网");
         }
         bool MinePoles(){return minePower.Value&&World.Item(GameIds.TeslaTower);}
@@ -171,17 +178,21 @@ namespace FactoryCompass {
             var history=GameMain.history;
             var ground=new MineGround(planet.aux.mainGrid.segment,planet.realRadius,row.At);
             foreach(var t in before)if(t.Plan!=null)ground.Reserve(t.Plan,t.Machine,t.Pole,t.Far);
-            foreach(var step in ground.Read(planet.factory,MineBody))yield return step;
-            // BuildTool_BlueprintPaste keeps the landing place clear for as long.
-            if(planet.id==GameMain.galaxy.birthPlanetId&&history.SpaceCapsuleExist())ground.Capsule=planet.birthPoint;
-            ground.Refused.AddRange(mineRefused);
-            ground.Terrain(planet.data,DryAbove(planet));
+            foreach(var step in ReadGround(ground,planet,mineRefused))yield return step;
             int belt=MineBelt();
-            work.Task=new MineTask{Row=row,Limit=World.Limit,Wish=new MineWish{Side=mineSide,Full=mineFull.Value,FeedSpeeds=MineBelts().Select(id=>MineItem(id).Speed).ToArray(),
+            bool ring=mineAim.Value==MineAim.Ring&&MinerFor(row.Type)==GameIds.MiningMachine;
+            work.Task=new MineTask{Row=row,Limit=World.Limit,Wish=new MineWish{Side=mineSide,Full=ring||mineAim.Value==MineAim.Most,Ring=ring,FeedSpeeds=MineBelts().Select(id=>MineItem(id).Speed).ToArray(),
                 Belt=belt>0?MineItem(belt):null,Tech=history.miningSpeedScale},Ground=ground,Machine=MineItem(MinerFor(row.Type)),Pole=MinePoles()?MineItem(GameIds.TeslaTower):null,
                 Far=MinePoles()&&World.Item(GameIds.WirelessTower)?MineItem(GameIds.WirelessTower):null,
                 Name=FieldName(row.Type),Version=GameConfig.gameVersion.ToFullString(),Speed=history.miningSpeedScale,Cost=history.miningCostRate,
                 Endless=GameMain.data.gameDesc.isInfiniteResource};
+        }
+        static IEnumerable<int> ReadGround(MineGround ground,PlanetData planet,List<KeyValuePair<Vector3,Vector3>> refused){
+            foreach(var step in ground.Read(planet.factory,MineBody))yield return step;
+            // BuildTool_BlueprintPaste keeps the landing place clear for as long.
+            if(planet.id==GameMain.galaxy.birthPlanetId&&GameMain.history.SpaceCapsuleExist())ground.Capsule=planet.birthPoint;
+            ground.Refused.AddRange(refused);
+            ground.Terrain(planet.data,DryAbove(planet));
         }
         void MineTick(long deadline){
             if(mine==null){
@@ -360,7 +371,7 @@ namespace FactoryCompass {
             }
             if(small&&World.Item(GameIds.MiningMachine)&&row.Open>0)MineOutlet(panel,plan,pw);
             int y=small?126:84;
-            MineOptions(panel,small?84:46,pw,oil);
+            MineOptions(panel,small?84:46,pw,oil,small);
             float wide=pw-24,tall=ph-y-172;
             if(plan==null){
                 int id=MinerFor(row.Type);
@@ -389,12 +400,16 @@ namespace FactoryCompass {
             ButtonAt(panel,name,x,9,84,28,open&&!on?(Action)(()=>{mineSmall=name=="普通";ReplanMine();}):null,on?1:open?0:4,14);
         }
         // Kept for the next time: how many machines, and whose job the power is.
-        void MineOptions(RectTransform panel,float y,float x,bool oil){
+        void MineOptions(RectTransform panel,float y,float x,bool oil,bool small){
             const float w=166;
             if(!oil){
                 Label(panel,"采矿机",14,y,72,32,13,Mute);
-                Selector(panel,90,y,w,32,mineFull.Value?"产量最大":"最少台数",()=>
-                    new[]{false,true}.Select(full=>new MenuEntry(full?"产量最大（多占地）":"最少台数（少占地）",()=>{mineFull.Value=full;ReplanMine();},full==mineFull.Value)).ToList(),0,w);
+                var now=mineAim.Value;
+                var open=small?new[]{MineAim.Few,MineAim.Ring,MineAim.Most}:new[]{now==MineAim.Few?now:MineAim.Ring,MineAim.Most};
+                Func<MineAim,string> name=a=>a==MineAim.Most?"产量最大":a==MineAim.Ring&&small?"围一圈":"最少台数";
+                Func<MineAim,string> tip=a=>a==MineAim.Most?"（多占地）":a==MineAim.Ring&&small?"（每台 4 矿点起）":"（少占地）";
+                Selector(panel,90,y,w,32,name(now),()=>
+                    open.Select(a=>new MenuEntry(name(a)+tip(a),()=>{mineAim.Value=a;ReplanMine();},a==now)).ToList(),0,w);
             }
             Label(panel,"供电",oil?14:x-w-80,y,66,32,13,Mute);
             Selector(panel,oil?90:x-w-12,y,w,32,minePower.Value?"自动接电":"自己接电",()=>

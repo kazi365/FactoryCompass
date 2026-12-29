@@ -14,6 +14,9 @@ namespace FactoryCompass {
         // All the ore the belts can take, with machines that share veins.
         // Otherwise few machines on little ground.
         internal bool Full;
+        // The way players go round a field: less than all the ore, but every
+        // machine is worth its place. Only together with Full.
+        internal bool Ring;
     }
     // One piece of belt of a plan.
     internal sealed class MineKnot {
@@ -152,8 +155,11 @@ namespace FactoryCompass {
             Side=laid.Field.Side;Yaw=laid.Field.Yaw;Enough=laid.Enough;
             GreedyMachines=laid.GreedyMachines;GreedyVeins=laid.GreedyVeins;
             var rows=laid.Rows;
-            if(wish.Full)Spread(laid,spots,limits,each,stop);
-            else rows=rows.Take(Enough).ToList();
+            if(!wish.Full)rows=rows.Take(Enough).ToList();
+            else{
+                Spread(laid,spots,limits,each,stop);
+                if(wish.Ring)rows=Round(rows,each);
+            }
             foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
             return plans;
         }
@@ -320,7 +326,64 @@ namespace FactoryCompass {
             int reached=rows.Max(r=>Sum(r).Count);
             Enough=rows.FindIndex(r=>Sum(r).Count==reached)+1;
         }
+        // Veins that a machine of a ring reaches at least, and that are left
+        // for it when each vein is given to one machine only.
+        const int RingReach=4,RingShare=3;
+        readonly List<List<Choice>> seen=new List<List<Choice>>();
+        // The fewest machines first, then the best ring of each size.
+        List<List<Choice>> Round(List<List<Choice>> rows,double each){
+            var few=Needed(rows[Enough-1]);int covered=Sum(few).Count;
+            var best=new SortedDictionary<int,List<Choice>>();
+            foreach(var row in seen.Concat(rows)){
+                var ring=Thin(row,covered);List<Choice> old;
+                if(ring==null)continue;
+                if(ring.Count<few.Count)few=ring;
+                if(ring.Count==few.Count)continue;
+                if(!best.TryGetValue(ring.Count,out old)||Prefer(ring,old,each))best[ring.Count]=ring;
+            }
+            Enough=1;
+            foreach(int n in best.Keys.Where(k=>k<=few.Count).ToArray())best.Remove(n);
+            return new[]{few}.Concat(best.Values).ToList();
+        }
+        // Takes out machines until each of the others is worth its place, or has
+        // ore no other reaches. Null when the row leaves ore over.
+        static List<Choice> Thin(List<Choice> row,int covered){
+            var left=new List<Choice>(row);
+            if(Sum(left).Count<covered)return null;
+            while(true){
+                var spare=left.Where(c=>{
+                    var rest=new Mask();
+                    foreach(var o in left)if(o!=c)rest=rest.Or(o.Reach);
+                    return c.Reach.Less(rest).None;
+                }).OrderByDescending(c=>c.Reach.Count).ToList();
+                if(spare.Count==0)return left;
+                var poor=spare[spare.Count-1];
+                if(poor.Reach.Count>=RingReach)poor=Crowded(left.Except(spare).ToList(),spare);
+                if(poor==null)return left;
+                left.Remove(poor);
+            }
+        }
+        // The first machine that finds no share of its own beside those that
+        // have to stay, and those before it. They may be short themselves.
+        static Choice Crowded(List<Choice> stay,List<Choice> spare){
+            var row=stay.Concat(spare).ToList();
+            var owner=Enumerable.Repeat(-1,Mask.Size).ToArray();
+            for(int i=0;i<row.Count;i++)for(int k=0;k<RingShare;k++)
+                if(!Give(row,i,owner,new bool[Mask.Size])){if(i>=stay.Count)return row[i];break;}
+            return null;
+        }
+        static bool Give(List<Choice> row,int machine,int[] owner,bool[] tried){
+            for(int v=0;v<Mask.Size;v++){
+                if(tried[v]||!row[machine].Reach.Has(v)||owner[v]==machine)continue;
+                tried[v]=true;
+                if(owner[v]>=0&&!Give(row,owner[v],owner,tried))continue;
+                owner[v]=machine;
+                return true;
+            }
+            return false;
+        }
         void Keep(List<List<Choice>> rows,List<Choice> row,double each){
+            if(wish.Ring)seen.Add(row);
             if(row.Count>rows.Count)rows.Add(row);
             else if(Prefer(row,rows[row.Count-1],each))rows[row.Count-1]=row;
         }

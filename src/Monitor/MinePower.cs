@@ -32,14 +32,19 @@ namespace FactoryCompass {
         }
         // How many fields no pole leads to, by way of the others or not. The game
         // links two nodes within the longer of their two reaches.
-        internal static int Apart(List<KeyValuePair<Vector3,float>> grid,List<List<KeyValuePair<Vector3,float>>> fields){
+        internal static List<List<KeyValuePair<Vector3,float>>> Apart(List<KeyValuePair<Vector3,float>> grid,List<List<KeyValuePair<Vector3,float>>> fields){
             var left=fields.Where(f=>f.Count>0).ToList();var live=grid;
             while(left.Count>0&&live.Count>0){
                 var next=left.Where(f=>f.Any(a=>live.Any(b=>(a.Key-b.Key).sqrMagnitude<=Math.Max(a.Value,b.Value)*Math.Max(a.Value,b.Value)))).ToList();
                 left.RemoveAll(next.Contains);
                 live=next.SelectMany(f=>f).ToList();
             }
-            return left.Count;
+            return left;
+        }
+        // A machine that no pole reaches: the field it counted on has moved or is
+        // not there.
+        internal static bool Bare(MinePlan plan,IEnumerable<MineNode> nodes){
+            return plan.Miners.Any(m=>!nodes.Any(n=>Inside(n,m.Spot)));
         }
         internal static void Join(MineGround ground,MinePlan plan,MineModel machine,MineModel pole,Func<bool> stop,MineModel far=null){
             var spots=plan.Miners.Select(m=>m.Spot).ToArray();

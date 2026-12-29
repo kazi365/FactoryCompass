@@ -231,12 +231,12 @@ namespace FactoryCompass {
         // A plan for another field that is built first. To this one it stands
         // already, and where that field is joined to the grid this one may join
         // it. Before Read, which looks further when a grid is near.
-        internal void Reserve(MinePlan plan,MineModel machine,MineModel pole,MineModel far=null){
+        internal void Reserve(MinePlan plan,MineModel machine,MineModel pole,MineModel far=null,bool live=true){
             foreach(var m in plan.Miners){
                 foreach(var b in machine.Boxes)Walls.Add(m.Spot.Box(b));
                 foreach(int id in m.Veins){int n;worked.TryGetValue(id,out n);worked[id]=n+1;}
             }
-            Stand(plan.Poles,pole,plan.Powered);Stand(plan.Towers,far,plan.Powered);
+            Stand(plan.Poles,pole,plan.Powered&&live);Stand(plan.Towers,far,plan.Powered&&live);
             var belts=MineSearch.Along(plan).ToArray();
             Walls.AddRange(belts);Runs.AddRange(belts);
         }
@@ -323,6 +323,24 @@ namespace FactoryCompass {
             var d=vein-(spot.At-spot.Forward*10);
             var a=Past(d.magnitude,10);var b=Past(Math.Abs(Vector3.Dot(d,spot.Forward)),7.75f);var c=Past(Math.Abs(Vector3.Dot(d,spot.Right)),6.25f);
             return a==Reach.Out||b==Reach.Out||c==Reach.Out?Reach.Out:a==Reach.In&&b==Reach.In&&c==Reach.In?Reach.In:Reach.Edge;
+        }
+        // NearColliderLogic.GetVeinsInAreaNonAlloc looks only in the blocks that
+        // hold one of 17 points round the middle. A narrow corner of a block can
+        // lie between them, and the game gives no vein from there.
+        internal static bool Seen(MineModel m,MineSpot spot,Vector3 vein){
+            var middle=spot.At-spot.Forward*(m.Large?10:1.2f);
+            return Seen(m,middle,PlanetPhysics.HashPhysBlock(middle),PlanetPhysics.HashPhysBlock(vein));
+        }
+        internal static bool Seen(MineModel m,Vector3 middle,int home,int block){
+            if(home==block)return true;
+            var up=middle.normalized;var a=Vector3.Cross(up,Vector3.up).normalized;Vector3 b;
+            if(a.sqrMagnitude<.25f){a=Vector3.right;b=Vector3.forward;}
+            else b=Vector3.Cross(a,up).normalized;
+            float step=((m.Large?18:12)+3)*.5f;
+            a*=step;b*=step;
+            for(int ring=1;ring<3;ring++)for(int x=-ring;x<=ring;x+=ring)for(int y=-ring;y<=ring;y+=ring)
+                if(PlanetPhysics.HashPhysBlock(middle+a*x+b*y)==block)return true;
+            return false;
         }
         // A fan behind the machine that begins 1.2 m behind its middle. The
         // height is taken out first, and may be two metres.

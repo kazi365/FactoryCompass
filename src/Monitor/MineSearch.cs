@@ -59,6 +59,7 @@ namespace FactoryCompass {
             internal ulong A,B;
             internal const int Size=128;
             internal void Set(int i){if(i<64)A|=1ul<<i;else B|=1ul<<(i-64);}
+            internal bool Has(int i){return ((i<64?A>>i:B>>(i-64))&1)!=0;}
             internal Mask And(Mask o){return new Mask{A=A&o.A,B=B&o.B};}
             internal Mask Or(Mask o){return new Mask{A=A|o.A,B=B|o.B};}
             internal Mask Less(Mask o){return new Mask{A=A&~o.A,B=B&~o.B};}
@@ -91,6 +92,8 @@ namespace FactoryCompass {
         readonly int group;
         readonly EVeinType type;
         readonly MineVein[] targets,near;
+        // PlanetPhysics.HashPhysBlock of each vein near by.
+        readonly int[] blocks;
         internal readonly MineFrame Frame;
         internal readonly bool Oil;
         internal int Free {get{return targets.Length;}}
@@ -104,6 +107,7 @@ namespace FactoryCompass {
             this.wish=wish??new MineWish();this.ground=ground;this.miner=miner;this.group=group;this.type=type;Oil=miner.Oil;
             targets=ground.Veins.Where(v=>v.Group==group&&v.Type==type&&!v.Taken&&v.Amount>0).Take(Mask.Size).ToArray();
             near=ground.Veins.Where(v=>v.Type!=EVeinType.Oil).ToArray();
+            blocks=near.Select(v=>PlanetPhysics.HashPhysBlock(v.At)).ToArray();
             Frame=new MineFrame(ground.Middle,ground.Segments,ground.Radius);
         }
         // One plan for each number of machines, the one with a single machine
@@ -211,12 +215,15 @@ namespace FactoryCompass {
         // False when the game would see two kinds of ore, or might count a
         // vein differently.
         bool Reached(MineSpot spot,List<int> ids){
-            float far=MineGround.Far(miner);
-            foreach(var v in near){
+            float far=MineGround.Far(miner);int home=-1;var middle=spot.At-spot.Forward*(miner.Large?10:1.2f);
+            for(int i=0;i<near.Length;i++){
+                var v=near[i];
                 if((v.At-spot.At).sqrMagnitude>far*far)continue;
                 var side=MineGround.Covers(miner,spot,v.At);
                 if(side==MineGround.Reach.Out)continue;
                 if(side==MineGround.Reach.Edge||v.Type!=type)return false;
+                if(home<0)home=PlanetPhysics.HashPhysBlock(middle);
+                if(!MineGround.Seen(miner,middle,home,blocks[i]))return false;
                 ids.Add(v.Id);
             }
             return true;

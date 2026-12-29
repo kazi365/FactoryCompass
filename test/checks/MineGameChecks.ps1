@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # Mining fields of real planets, checked by the game's own paste tool. Needs
 # the engine that `flow.py` builds, so run a flow once before.
-param([Parameter(Mandatory)][string]$GameRoot,[string]$Fixture=$env:FC_FIXTURE,[string]$Build,[string]$Scene,[string]$Seeds='11,12,13,14',[int]$Fields=20,[ValidateSet('Fields','Work','Wire','Lines','Haul','Near','Rules','Batch')][string]$Part='Fields',[double]$Speed=1)
+param([Parameter(Mandatory)][string]$GameRoot,[string]$Fixture=$env:FC_FIXTURE,[string]$Build,[string]$Scene,[string]$Seeds='11,12,13,14',[int]$Fields=20,[ValidateSet('Fields','Work','Wire','Lines','Haul','Near','Rules','Batch','Deploy','Rings')][string]$Part='Fields',[double]$Speed=1)
 $ErrorActionPreference='Stop'
 $PSStyle.OutputRendering='PlainText'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
@@ -21,7 +21,7 @@ $src=@('MineField','MineSearch','MineLines','MineRoute','MinePower','TerrainCopy
 $bad=$null
 try{Add-Type -Path $src -ReferencedAssemblies $refs -CompilerOptions '-optimize+','-nowarn:CS9236','-nowarn:CS0436;CS8632;CS1701;CS1702;CS0108;CS8019;CS0219;CS0649;SYSLIB0050','-langversion:latest' -ErrorVariable bad -ErrorAction SilentlyContinue}catch{}
 if($bad){throw (($bad|ForEach-Object{($_.Exception.Message -split "`n")[0]}|Select-Object -First 12) -join "`n")}
-try{if($Part -eq 'Work'){[MineGameTests]::Work($Seeds)}elseif($Part -eq 'Wire'){[MineGameTests]::Wire($Seeds)}elseif($Part -eq 'Lines'){[MineGameTests]::Lines($Seeds,$Fields)}elseif($Part -eq 'Rules'){[MineGameTests]::Rules($Seeds)}elseif($Part -eq 'Near'){[MineGameTests]::Near($Seeds)}elseif($Part -eq 'Batch'){[MineGameTests]::Batch($Seeds)}elseif($Part -eq 'Haul'){[MineGameTests]::Haul($Seeds,$Speed)}else{[MineGameTests]::Run($Seeds,$Fields)}}catch{
+try{if($Part -eq 'Work'){[MineGameTests]::Work($Seeds)}elseif($Part -eq 'Wire'){[MineGameTests]::Wire($Seeds)}elseif($Part -eq 'Lines'){[MineGameTests]::Lines($Seeds,$Fields)}elseif($Part -eq 'Rules'){[MineGameTests]::Rules($Seeds)}elseif($Part -eq 'Near'){[MineGameTests]::Near($Seeds)}elseif($Part -eq 'Rings'){[MineGameTests]::Rings($Seeds,$Fields)}elseif($Part -eq 'Deploy'){[MineGameTests]::Deploy($Seeds,$Fields)}elseif($Part -eq 'Batch'){[MineGameTests]::Batch($Seeds)}elseif($Part -eq 'Haul'){[MineGameTests]::Haul($Seeds,$Speed)}else{[MineGameTests]::Run($Seeds,$Fields)}}catch{
     $x=$_.Exception;while($x.InnerException){$x=$x.InnerException}
     throw "Mining fields failed: $($x.Message)`n$(($x.StackTrace -split "`n"|Select-Object -First 8) -join "`n")"
 }

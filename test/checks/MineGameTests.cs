@@ -208,7 +208,7 @@ public static class MineGameTests {
             Need((part.lpos-pose.Spot.At).magnitude<.02&&Vector3.Dot(part.lrot*Vector3.forward,pose.Spot.Forward)>.99999f,$"{name}: machine {i} stands {(part.lpos-pose.Spot.At).magnitude} m away");
             int head=part.desc.isVeinCollector?2048:0;
             var given=part.parameters.Skip(head).Take(part.paramCount-head).OrderBy(x=>x).ToArray();
-            Need(given.SequenceEqual(pose.Veins.OrderBy(x=>x)),$"{name}: machine {i} gets veins {string.Join(",",given)}, planned {string.Join(",",pose.Veins)}");
+            Need(given.SequenceEqual(pose.Veins.OrderBy(x=>x)),$"{name}: machine {i} gets veins {string.Join(",",given)}, planned {string.Join(",",pose.Veins)}{string.Concat(given.Except(pose.Veins).Concat(pose.Veins.Except(given)).Select(v=>{var d=f.veinPool[v].pos-(part.lpos-part.lrot*Vector3.forward*(head>0?10:1.2f));var r=part.lrot;return $", vein {v} {f.veinPool[v].type} amount {f.veinPool[v].amount}: far {d.magnitude}, ahead {Vector3.Dot(d,r*Vector3.forward)}, aside {Vector3.Dot(d,r*Vector3.right)}, up {Vector3.Dot(d,part.lpos.normalized)}, reach {MineGround.Covers(Model(head>0?2316:2301),pose.Spot,f.veinPool[v].pos)}";}))}");
         }
         // Bodies in the way: veins on layer 11, and what stands already, which
         // the stand-in does not hold. An extractor stands on its well.
@@ -500,9 +500,9 @@ public static class MineGameTests {
         Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();
         // Three fields in a row, each within reach of the one before only.
         List<KeyValuePair<Vector3,float>> At(float x)=>new(){new(new Vector3(x,0,0),20),new(new Vector3(x+15,0,0),20)};
-        var grid=At(0);int Apart(params float[] xs)=>MinePower.Apart(grid,xs.Select(At).ToList());
+        var grid=At(0);int Apart(params float[] xs)=>MinePower.Apart(grid,xs.Select(At).ToList()).Count;
         Need(Apart(90,60,30)==0&&Apart(90,30)==1&&Apart(90,60)==2&&Apart(30)==0,"fields without a way to the grid are not counted");
-        Need(MinePower.Apart(new(),new(){At(0)})==1,"a planet without a grid joins a field");
+        Need(MinePower.Apart(new(),new(){At(0)}).Count==1,"a planet without a grid joins a field");
         int fields=0,machines=0,alone=0,led=0,shared=0;
         foreach(var seed in seeds.Split(','))foreach(int kind in new[]{2316,2301}){
             var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));var p=c.D.galaxy.PlanetById(c.D.galaxy.birthPlanetId);c.D.history.blueprintLimit=1048576;
@@ -513,7 +513,7 @@ public static class MineGameTests {
             var ticked=pairs.SelectMany(x=>new[]{x.a,x.b}).Distinct().ToArray();
             var near=f.veinGroups[ticked[0]].pos*200;var power=Enumerable.Range(0,24).Select(i=>Beside(near,Math.Sin(i*Math.PI/12)*60,Math.Cos(i*Math.PI/12)*60)).First(a=>p.data.QueryModifiedHeight(a)>Dry(p)+.2f);
             w.Build(f,2203,power);
-            var machine=Model(kind);var wish=Wish(-1,3,1);var plans=new List<(int Group,MinePlan Plan,List<MinePose> Poses)>();
+            var machine=Model(kind);var wish=Wish(-1,3,1,kind==2301);wish.Ring=kind==2301;var plans=new List<(int Group,MinePlan Plan,List<MinePose> Poses)>();
             (MinePlan,List<MinePose>) One(int g,MineGround ground){
                 var search=new MineSearch(ground,machine,g,f.veinGroups[g].type,wish);var all=search.Run(()=>false);if(all.Count==0)return (null,null);
                 var plan=MineSearch.Ranked(all.Select(parts=>search.Plan(parts,1,1,false)),wish.Full).First();var poses=plan.Miners;MinePower.Join(ground,plan,machine,Model(2201),()=>false);search.Draw(plan,Model(2201),"mine",GameConfig.gameVersion.ToFullString());return (plan,poses);
@@ -540,6 +540,76 @@ public static class MineGameTests {
         Need(alone+led>0,"no field takes notice of another, the check shows nothing");
         Console.WriteLine($"RESULT {fields} ticked fields, {machines} machines built one after the other, {alone} would have stood in each other, {led} save poles, {shared} share a vein");
     }
+    // The three ways to fill a field side by side.
+    public static void Rings(string seeds,int wanted){
+        Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();
+        var sums=new double[3,4];int fields=0,rings=0;
+        foreach(var seed in seeds.Split(',')){
+            var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));c.D.history.blueprintLimit=1048576;
+            foreach(var p in c.D.galaxy.StarById(c.D.galaxy.birthStarId).planets.Where(p=>p.type!=EPlanetType.Gas)){
+                var f=c.Factory(p);f.landed=true;var w=new Sim(c,f);var paste=new Paste(w);Bodies(f);
+                foreach(int g in Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].count>0&&f.veinGroups[i].type!=EVeinType.Oil).Where((_,i)=>i%5==0)){
+                    if(fields>=wanted)break;fields++;
+                    var kinds=new MinePlan[3];string line=$"{seed}/{p.id} {f.veinGroups[g].type} #{g} {f.veinGroups[g].count} veins:";
+                    for(int k=0;k<3;k++){
+                        var wish=Wish(-1,3,1,k>0);wish.Ring=k==1;var ground=Read(f,g);var search=new MineSearch(ground,Model(2301),g,f.veinGroups[g].type,wish);var clock=Stopwatch.StartNew();var found=search.Run(()=>false);
+                        if(found.Count==0){line+=" none";continue;}
+                        var plan=MineSearch.SelectPlan(found.Select(q=>search.Plan(q,1,1,false)),-1,null,()=>false,k>0);var veins=plan.Miners.Select(m=>m.Veins.Length).OrderBy(x=>x).ToArray();
+                        search.Draw(plan,null,"mine",GameConfig.gameVersion.ToFullString());Check(w,paste,f,plan,plan.Miners,line);
+                        kinds[k]=plan;
+                        sums[k,0]+=veins.Length;sums[k,1]+=plan.Length;sums[k,2]+=plan.Area;sums[k,3]+=plan.Rate;
+                        line+=$"  | {veins.Length} ({string.Join(",",veins)}) {plan.Covered}/{plan.Free} {plan.Lanes.Count}b {plan.Area:0}m² {plan.Rate:0}/min {clock.Elapsed.TotalSeconds:0.0}s";
+                    }
+                    Console.WriteLine("  "+line);
+                    MinePlan few=kinds[0],ring=kinds[1],most=kinds[2];Need(few!=null&&ring!=null&&most!=null,line+" not three plans");
+                    Need(few.Covered==ring.Covered&&ring.Covered==most.Covered,line+" one way leaves veins over");
+                    Need(ring.Rate+.01>=few.Rate&&most.Rate+.01>=ring.Rate,line+" more machines bring less ore");
+                    // The rule said here without the planner: four veins in reach, and three for each when none counts twice.
+                    // Only a machine with ore of its own may have less.
+                    var hands=ring.Miners.Select(m=>m.Veins).ToArray();bool Own(int i)=>hands[i].Any(v=>hands.Count(h=>h.Contains(v))==1);
+                    Need(Enumerable.Range(0,hands.Length).All(i=>hands[i].Length>=4||Own(i)),line+" a machine of the ring has too little ore");
+                    // The most veins a group can share out, three for each at most, is the least of |reach of some| + 3 for each other.
+                    int Share(int[] who){int least=int.MaxValue;for(int set=0;set<1<<who.Length;set++){var reach=new HashSet<int>();int others=0;for(int i=0;i<who.Length;i++)if((set>>i&1)!=0)reach.UnionWith(hands[who[i]]);else others++;least=Math.Min(least,reach.Count+3*others);}return least;}
+                    var every=Enumerable.Range(0,hands.Length).ToArray();var must=every.Where(Own).ToArray();
+                    Need(Share(every)-Share(must)==3*(every.Length-must.Length),line+" a machine of the ring has no ore left for it");
+                    if(ring.Miners.Count>few.Miners.Count)rings++;
+                }
+            }
+        }
+        Need(fields>=wanted&&rings>fields/2,$"only {rings} rings on {fields} fields");Need(sums[1,0]>sums[0,0]&&sums[1,0]<sums[2,0]&&sums[1,2]<sums[2,2],"a ring is not between the two others");
+        for(int k=0;k<3;k++)Console.WriteLine($"RESULT {new[]{"few","ring","most"}[k]}: {fields} fields, {sums[k,0]} machines, {sums[k,1]:0} m, {sums[k,2]:0} m², {sums[k,3]:0}/min");
+    }
+    // Every field of a planet ticked and built with one press, as the player does on a new one: all
+    // planned first, each with those before it in place, then pasted one after the other.
+    public static void Deploy(string seeds,int planets){
+        Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();
+        int fields=0,placed=0;var bad=new List<string>();
+        foreach(var seed in seeds.Split(','))for(int turn=0;turn<planets;turn++)foreach(var (kind,power) in new[]{(2301,false),(2301,true),(2316,false)}){bool full=kind==2301;
+            var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));var all=c.D.galaxy.stars.SelectMany(s=>s.planets).Where(q=>q.type!=EPlanetType.Gas).ToArray();
+            var lands=all.GroupBy(q=>q.theme).OrderBy(t=>t.Key).Select(t=>t.First()).ToArray();if(turn>=lands.Length)break;var p=lands[turn];c.D.history.blueprintLimit=1048576;
+            var f=c.Factory(p);f.landed=true;var w=new Sim(c,f);var paste=new Paste(w);Bodies(f);
+            string where=$"{seed}/{p.id} {LDB.themes.Select(p.theme).displayName} water {p.waterItemId} {(kind==2316?"large":"small")} {(full?"ring":"few")}{(power?", poles":"")}";
+            var ore=Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].count>0&&f.veinGroups[i].type!=EVeinType.Oil).OrderBy(i=>f.veinGroups[i].type).ToArray();
+            var machine=Model(kind);var wish=Wish(-1,3,1,full);wish.Ring=full;var pole=power?Model(2201):null;var far=power?Model(2202):null;var plans=new List<(int Group,MinePlan Plan,List<MinePose> Poses)>();int none=0;
+            foreach(int g in ore){
+                fields++;
+                var ground=new MineGround(200,p.realRadius,f.veinGroups[g].pos);foreach(var b in plans)ground.Reserve(b.Plan,machine,pole,far);
+                if(p.id==c.D.galaxy.birthPlanetId&&c.D.history.SpaceCapsuleExist())ground.Capsule=p.birthPoint; // as MineView.ReadGround
+                foreach(var _ in ground.Read(f,ByModel)){}ground.Terrain(p.data,Dry(p));ground.Index();
+                var search=new MineSearch(ground,machine,g,f.veinGroups[g].type,wish);var found=search.Run(()=>false);
+                var plan=found.Count==0?null:MineSearch.SelectPlan(found.Select(q=>search.Plan(q,1,1,false)),-1,power?x=>MinePower.Join(ground,x,machine,pole,()=>false,far):null,()=>false,full);
+                if(plan==null){none++;bad.Add($"{where} field {g} {f.veinGroups[g].type}, {f.veinGroups[g].count} veins: no plan, {search.Why}, free {search.Free}");continue;}
+                var poses=plan.Miners;if(!power)MinePower.Join(ground,plan,machine,null,()=>false);search.Draw(plan,pole,"mine",GameConfig.gameVersion.ToFullString(),far);plans.Add((g,plan,poses));
+            }
+            int stood=0;
+            foreach(var q in plans)try{Check(w,paste,f,q.Plan,q.Poses,$"field {q.Group} {f.veinGroups[q.Group].type}");Raise(w);stood++;}
+                catch(Exception ex){bad.Add($"{where} {ex.Message}, nearest other field {ore.Where(o=>o!=q.Group).Min(o=>(f.veinGroups[o].pos-f.veinGroups[q.Group].pos).magnitude*200):0} m");}
+            placed+=stood;Console.WriteLine($"  {where}: {ore.Length} fields, {plans.Count} planned, {stood} stand, {plans.Sum(q=>q.Plan.Miners.Count)} machines, {plans.Count(q=>q.Plan.Wet+q.Plan.WetPoles>0)} wet");
+        }
+        foreach(var b in bad.Take(60))Console.WriteLine("  BAD "+b);
+        Need(bad.Count==0,$"{bad.Count} of {fields} fields do not stand, {bad.FirstOrDefault()}");
+        Console.WriteLine($"RESULT {placed} of {fields} fields stand");
+    }
     // The numbers behind the plan, where real fields seldom ask for them: ground
     // that rises, veins high and low, boxes at any place, two ores in one field.
     public static void Rules(string seed){
@@ -547,6 +617,25 @@ public static class MineGameTests {
         var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));var p=c.D.galaxy.PlanetById(c.D.galaxy.birthPlanetId);c.D.history.blueprintLimit=1048576;
         var f=c.Factory(p);f.landed=true;var w=new Sim(c,f);var paste=new Paste(w);Bodies(f);
         int g=Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].type==EVeinType.Iron).OrderByDescending(i=>f.veinGroups[i].count).First();
+        // The game looks for veins only in the blocks that hold one of its 17 points. Every place the
+        // planner takes a vein from has to be in one, as the game's own search marks them.
+        {var logic=p.physics.nearColliderLogic;var any=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic;
+            var marks=(int[])typeof(NearColliderLogic).GetField("activeColHashes",any).GetValue(logic);var many=typeof(NearColliderLogic).GetField("activeColHashCount",any);
+            var luck=new System.Random(5);var hits=new int[256];float Roll()=>(float)(luck.NextDouble()*2-1);
+            foreach(int model in new[]{2301,2316}){var m=Model(model);int inside=0,unseen=0;
+                for(int n=0;n<200000;n++){
+                    // Slivers lie where blocks meet on the edges of the cube, so half the places are there.
+                    var way=new Vector3(Roll(),Roll(),Roll());if(n%2==0){way=new Vector3(luck.Next(2)*2-1,(luck.Next(11)-5)*.2f+Roll()*.04f,luck.Next(2)*2-1+Roll()*.04f);if(n%3==1)way=new Vector3(way.y,way.x,way.z);if(n%3==2)way=new Vector3(way.x,way.z,way.y);}
+                    var up=way.normalized;if(up.sqrMagnitude<.5f)continue;
+                    var ahead=Vector3.Cross(up,new Vector3(Roll(),Roll(),Roll()));if(ahead.sqrMagnitude<.01f)continue;ahead=ahead.normalized;
+                    var spot=new MineSpot{At=up*200.2f,Up=up,Forward=ahead,Right=Vector3.Cross(up,ahead).normalized};
+                    var vein=(spot.At-ahead*(model==2316?10:5)+(ahead*Roll()+spot.Right*Roll())*(model==2316?8:5)).normalized*200;
+                    if(MineGround.Covers(m,spot,vein)!=MineGround.Reach.In)continue;inside++;
+                    logic.GetVeinsInAreaNonAlloc(spot.At-ahead*(model==2316?10:1.2f),model==2316?18:12,ref hits);
+                    bool game=marks.Take((int)many.GetValue(logic)).Contains(PlanetPhysics.HashPhysBlock(vein));if(!game)unseen++;
+                    Need(MineGround.Seen(m,spot,vein)==game,$"a vein at {vein} of a {model} at {spot.At}: the game {(game?"sees":"misses")} it");
+                }
+                Console.WriteLine($"  machine {model}: the game misses {unseen} of {inside} veins in reach");Need(inside>20000,"too few places tried");}}
         // Upgrading the belt must not take miners away from an otherwise
         // unchanged patch or reduce the ore delivered per minute.
         foreach(int i in Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].type is EVeinType.Copper or EVeinType.Iron).Take(6)){
