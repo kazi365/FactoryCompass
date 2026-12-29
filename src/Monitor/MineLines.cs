@@ -367,6 +367,7 @@ namespace FactoryCompass {
             var cover=Sum(peak);
             double carried=ringFloor;
             ringFloor=Delivered(peak,each);
+            StartMoves(false);
             var improved=Balance(f,peak,each,stop);
             if(improved!=peak)rings.Add(improved);
             // A second starting layout can free an outlying vein when
@@ -375,6 +376,7 @@ namespace FactoryCompass {
                 var next=rings.Where(r=>r!=peak&&r!=improved&&cover.Less(Sum(r)).None)
                     .OrderByDescending(r=>Delivered(r,each)).FirstOrDefault();
                 if(next!=null){
+                    StartMoves(true);
                     var other=Balance(f,next,each,stop);
                     if(other!=next&&Delivered(other,each)+.001>=ringFloor)rings.Add(other);
                 }
