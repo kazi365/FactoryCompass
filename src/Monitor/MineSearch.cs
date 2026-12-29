@@ -135,28 +135,29 @@ namespace FactoryCompass {
         // metres from each other, because the machines must not stand in each
         // other. The spots can be moved and turned off the usual ones.
         Choice[] Choices(Func<bool> stop,int most,float apart,float right=0,float up=0,float turned=0,Func<MineSpot,bool> wanted=null){
-            var kept=new Dictionary<Mask,List<MinePose>>();
+            var kept=new Dictionary<Mask,List<Raw>>();
             foreach(var r in Raws(stop,right,up,turned)){
                 if(wanted!=null&&!wanted(r.Pose.Spot))continue;
-                List<MinePose> list;
-                if(!kept.TryGetValue(r.Reach,out list))kept[r.Reach]=list=new List<MinePose>();
+                List<Raw> list;
+                if(!kept.TryGetValue(r.Reach,out list))kept[r.Reach]=list=new List<Raw>();
                 var at=r.Pose.Spot.At;
-                if(apart>0&&list.Any(p=>(p.Spot.At-at).sqrMagnitude<apart*apart)||list.Count>=most)continue;
+                if(apart>0&&list.Any(p=>(p.Pose.Spot.At-at).sqrMagnitude<apart*apart)||list.Count>=most)continue;
                 lock(r)if(!r.Known){
                     r.Known=true;r.Free=ground.Free(r.Pose.Spot,miner,miner.Ported);
-                    if(r.Free)r.Pose.Wet=miner.Ported&&!ground.Dry(r.Pose.Spot,miner);
+                    if(r.Free){r.Pose.Wet=miner.Ported&&!ground.Dry(r.Pose.Spot,miner);r.Boxes=miner.Boxes.Select(r.Pose.Spot.Box).ToArray();}
                 }
-                if(r.Free)list.Add(r.Pose);
+                if(r.Free)list.Add(r);
             }
             int id=0;
-            return kept.SelectMany(k=>k.Value.Select(p=>new {k.Key,Pose=p})).OrderByDescending(c=>c.Key.Count).ThenByDescending(c=>c.Pose.Veins.Length)
-                .Select(c=>new Choice{Id=id++,Pose=c.Pose,Reach=c.Key,Boxes=miner.Boxes.Select(c.Pose.Spot.Box).ToArray()}).ToArray();
+            return kept.Values.SelectMany(k=>k).OrderByDescending(r=>r.Reach.Count).ThenByDescending(r=>r.Pose.Veins.Length)
+                .Select(r=>new Choice{Id=id++,Pose=r.Pose,Reach=r.Reach,Boxes=r.Boxes}).ToArray();
         }
         // A spot that works at least one vein. Whether the machine fits there
         // is only looked up when it matters.
         sealed class Raw {
             internal MinePose Pose;
             internal Mask Reach;
+            internal MineBox[] Boxes;
             internal bool Known,Free;
         }
         // Each side the belts could leave on asks for the same spots again.
@@ -298,8 +299,10 @@ namespace FactoryCompass {
                 }
                 best.Add(rows[0]);
                 if(whole)continue;
-                if(miner.Ported&&!wish.Full&&rows[0].Reach.Count==targets.Length)break;
-                if(rows[0].Reach.Count==targets.Length||n+1==plain.Count){whole=true;end=Most;}
+                if(rows[0].Reach.Count==targets.Length||n+1==plain.Count){
+                    if(miner.Ported&&!wish.Full)break;
+                    whole=true;end=Most;
+                }
             }
             return best;
         }

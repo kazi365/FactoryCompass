@@ -132,12 +132,13 @@ namespace FactoryCompass {
                 if(fields.Count>0&&!stop())laid=Settle(fields[0],spots,stop);
             }else{
                 // Machines that share a belt only the fast one carries may do
-                // with less ground or a machine less, or with more.
+                // with less ground or a machine less, or with more. A second
+                // choice of belts rarely helps once there is a plan.
                 var ways=new List<Laid>();
                 foreach(int limit in new[]{limits[0],limits[limits.Length-1]}.Distinct()){
                     slots=limit;
                     var there=Cross(spots,stop);
-                    foreach(var f in there.Where(f=>f.Covered==there[0].Covered).Take(2)){
+                    foreach(var f in there.Where(f=>f.Covered==there[0].Covered).Take(ways.Count==0?2:1)){
                         if(stop())return plans;
                         var way=Settle(f,spots,stop);
                         if(way!=null)ways.Add(way);

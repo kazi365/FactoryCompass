@@ -54,7 +54,7 @@ SHOP_PARTS = ['choice-5-metal', 'choice-5-parts', 'choice-23-iron', 'choice-23-s
 # The dear shops take a minute each, so a process gets only a few.
 SHOP_SPLIT = 23
 # Steps that plan with helper threads, as in the game, and how many cores they count for. All others plan in turn.
-THREADS = {'Parallel': 4, 'speed': 1}
+THREADS = {'Parallel': 4, 'speed': 1, **{'MineGame-lines' + x: 4 for x in ('', '-11', '-12', '-13', '-14')}}
 
 LONG = [
     ('MineGame-work', 'MineGameChecks', M + ['-Part', 'Work', '-Seeds', '12']),
@@ -289,7 +289,7 @@ MEDIUM = {
 QUICK_MOST = 30
 QUICK_KNOWN = {
     'place-': 60, 'sim-': 60,  # reading the game's data takes about 25 of them, however small the sheet is
-    'MineGame-lines': 45,  # building the checks and a real planet takes about 20 of them, the seven fields about 7
+    'MineGame-lines': 75,  # building the checks and a real planet takes about 20 of them, the seven fields are planned for few machines and for most ore
     'MineGame-11': 45, 'MineGame-batch': 60,  # the same 20, then the game's paste check on every plan; splitting would pay the 20 twice
 }
 

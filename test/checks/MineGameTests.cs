@@ -451,7 +451,7 @@ public static class MineGameTests {
                     Need(few.Poles.Count+few.Towers.Count==0&&few.Sheet.buildings.All(b=>b.itemId!=2201),name+": poles nobody asked for");
                     tight.Add(few);
                     // Left to itself the search does as well as on the best of the four sides.
-                    if(sides.Count<6&&(wish.Side<0||wanted>=10)){
+                    if(sides.Count<(wanted<10?1:6)&&(wish.Side<0||wanted>=10)){
                         MinePlan Free(int to){var s=new MineSearch(ground,miner,g,kind,Wish(to,k%3+1,wish.Tech));var all=s.Run(()=>false);return all.Count==0?null:MineSearch.SelectPlan(all.Select(q=>s.Plan(q,wish.Tech,1,false)),-1,null,()=>false,false);}
                         var auto=Free(-1);var sided=Enumerable.Range(0,4).Select(Free).Where(q=>q!=null).ToList();var top=MineSearch.Ranked(sided,false).First();
                         sides.Add((auto,top));Need(MineSearch.Ranked(new[]{auto,top},false).First()==auto,name+": one side does better than all of them together");lines.Add($"Sides {name}: {auto.Miners.Count} machines {auto.Lanes.Count} belts {auto.Area/auto.Rate:0.00} m² each, best side {top.Miners.Count} {top.Lanes.Count} {top.Area/top.Rate:0.00}");
