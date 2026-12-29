@@ -540,10 +540,19 @@ public static class MineGameTests {
         Need(alone+led>0,"no field takes notice of another, the check shows nothing");
         Console.WriteLine($"RESULT {fields} ticked fields, {machines} machines built one after the other, {alone} would have stood in each other, {led} save poles, {shared} share a vein");
     }
+    // Measure the arc left empty around the ore, independent of belt direction
+    // and of the order in which the planner added its machines.
+    static double EmptyArc(Vector3 middle,MinePlan plan){
+        var local=Quaternion.Inverse(Maths.SphericalRotation(middle,0));
+        var angles=plan.Miners.Select(m=>local*m.Spot.At).Select(p=>Math.Atan2(p.x,p.z)).OrderBy(a=>a).ToArray();
+        double gap=angles[0]+2*Math.PI-angles[angles.Length-1];
+        for(int i=1;i<angles.Length;i++)gap=Math.Max(gap,angles[i]-angles[i-1]);
+        return gap*180/Math.PI;
+    }
     // The three ways to fill a field side by side.
     public static void Rings(string seeds,int wanted){
         Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();
-        var sums=new double[3,4];int fields=0,rings=0;
+        var sums=new double[3,4];int fields=0,rings=0,wide=0,round=0,dense=0;
         foreach(var seed in seeds.Split(',')){
             var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));c.D.history.blueprintLimit=1048576;
             foreach(var p in c.D.galaxy.StarById(c.D.galaxy.birthStarId).planets.Where(p=>p.type!=EPlanetType.Gas)){
@@ -556,6 +565,7 @@ public static class MineGameTests {
                         if(found.Count==0){line+=" none";continue;}
                         var plan=MineSearch.SelectPlan(found.Select(q=>search.Plan(q,1,1,false)),-1,null,()=>false,k>0);var veins=plan.Miners.Select(m=>m.Veins.Length).OrderBy(x=>x).ToArray();
                         search.Draw(plan,null,"mine",GameConfig.gameVersion.ToFullString());Check(w,paste,f,plan,plan.Miners,line);
+                        if(wish.Ring)Flow(w,f,plan,search,wish,g,line);
                         kinds[k]=plan;
                         sums[k,0]+=veins.Length;sums[k,1]+=plan.Length;sums[k,2]+=plan.Area;sums[k,3]+=plan.Rate;
                         line+=$"  | {veins.Length} ({string.Join(",",veins)}) {plan.Covered}/{plan.Free} {plan.Lanes.Count}b {plan.Area:0}m² {plan.Rate:0}/min {clock.Elapsed.TotalSeconds:0.0}s";
@@ -564,19 +574,30 @@ public static class MineGameTests {
                     MinePlan few=kinds[0],ring=kinds[1],most=kinds[2];Need(few!=null&&ring!=null&&most!=null,line+" not three plans");
                     Need(few.Covered==ring.Covered&&ring.Covered==most.Covered,line+" one way leaves veins over");
                     Need(ring.Rate+.01>=few.Rate&&most.Rate+.01>=ring.Rate,line+" more machines bring less ore");
-                    // The rule said here without the planner: four veins in reach, and three for each when none counts twice.
-                    // Only a machine with ore of its own may have less.
-                    var hands=ring.Miners.Select(m=>m.Veins).ToArray();bool Own(int i)=>hands[i].Any(v=>hands.Count(h=>h.Contains(v))==1);
+                    // A short reach is justified only by ore that would be left behind.
+                    var targets=new HashSet<int>(Read(f,g).Veins.Where(v=>v.Group==g&&v.Type==f.veinGroups[g].type&&!v.Taken&&v.Amount>0).Select(v=>v.Id));
+                    var hands=ring.Miners.Select(m=>m.Veins.Where(targets.Contains).ToArray()).ToArray();
+                    Need(hands.SelectMany(h=>h).Distinct().Count()==ring.Covered,line+" wrong ring coverage");
+                    bool Own(int i)=>hands[i].Any(v=>hands.Count(h=>h.Contains(v))==1);
                     Need(Enumerable.Range(0,hands.Length).All(i=>hands[i].Length>=4||Own(i)),line+" a machine of the ring has too little ore");
-                    // The most veins a group can share out, three for each at most, is the least of |reach of some| + 3 for each other.
-                    int Share(int[] who){int least=int.MaxValue;for(int set=0;set<1<<who.Length;set++){var reach=new HashSet<int>();int others=0;for(int i=0;i<who.Length;i++)if((set>>i&1)!=0)reach.UnionWith(hands[who[i]]);else others++;least=Math.Min(least,reach.Count+3*others);}return least;}
-                    var every=Enumerable.Range(0,hands.Length).ToArray();var must=every.Where(Own).ToArray();
-                    Need(Share(every)-Share(must)==3*(every.Length-must.Length),line+" a machine of the ring has no ore left for it");
+                    if(hands.Length>=4){
+                        double gap=EmptyArc(f.veinGroups[g].pos,ring);wide++;
+                        Console.WriteLine("    largest empty arc: "+gap.ToString("0.0")+" degrees");
+                        // Allow awkward fields, but most rings should leave no third of a turn empty.
+                        if(gap<=120){
+                            round++;
+                            // Complementary machines can share enough ore to beat the old three-vein quota.
+                            if(hands.Length*3>ring.Covered&&hands.All(h=>h.Length>=4)&&ring.Rate>few.Rate)dense++;
+                        }
+                    }
                     if(ring.Miners.Count>few.Miners.Count)rings++;
                 }
             }
         }
         Need(fields>=wanted&&rings>fields/2,$"only {rings} rings on {fields} fields");Need(sums[1,0]>sums[0,0]&&sums[1,0]<sums[2,0]&&sums[1,2]<sums[2,2],"a ring is not between the two others");
+        Console.WriteLine("RESULT rings with at least four machines: "+wide+", within 120 degrees: "+round+", dense: "+dense);
+        Need(dense>0,"no well-spaced ring exceeds one productive machine per three veins");
+        Need(round*2>wide,"at least half the rings leave a third of a turn empty");
         for(int k=0;k<3;k++)Console.WriteLine($"RESULT {new[]{"few","ring","most"}[k]}: {fields} fields, {sums[k,0]} machines, {sums[k,1]:0} m, {sums[k,2]:0} m², {sums[k,3]:0}/min");
     }
     // Every field of a planet ticked and built with one press, as the player does on a new one: all

@@ -158,7 +158,12 @@ namespace FactoryCompass {
             if(!wish.Full)rows=rows.Take(Enough).ToList();
             else{
                 Spread(laid,spots,limits,each,stop);
-                if(wish.Ring)rows=Round(rows,each);
+                if(wish.Ring&&!stop()){
+                    rows=Round(rows,each);
+                    var peak=rows.OrderByDescending(r=>Delivered(r,each)).ThenByDescending(r=>r.Count).First();
+                    var joined=Rewire(laid.Field,peak,each,stop);
+                    if(joined!=null)rows.Add(joined);
+                }
             }
             foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
             return plans;
@@ -306,6 +311,12 @@ namespace FactoryCompass {
                 var ring=Carry(best,new List<Choice>(),MostMended,true,stop,true);
                 foreach(var row in ring)Keep(rows,row,each);
             }
+            // A short first route can wall off the far half of a patch. Try
+            // the perimeter before committing to any trunk, for both modes.
+            if(!stop()&&targets.Length>=RingReach){
+                foreach(var row in Carry(best,new List<Choice>(),MostMended,true,stop,true,true))
+                    Keep(rows,row,each);
+            }
             // A wider branch may take a second machine on an existing
             // track. Keep all earlier candidates when the player upgrades.
             foreach(int limit in limits.Skip(1)){
@@ -326,72 +337,58 @@ namespace FactoryCompass {
             int reached=rows.Max(r=>Sum(r).Count);
             Enough=rows.FindIndex(r=>Sum(r).Count==reached)+1;
         }
-        // Veins that a machine of a ring reaches at least, and that are left
-        // for it when each vein is given to one machine only.
-        const int RingReach=4,RingShare=3;
+        // The game pays each miner for every vein it reaches, including
+        // those its neighbours work. Keep a light miner only for unique ore.
+        const int RingReach=4;
         readonly List<List<Choice>> seen=new List<List<Choice>>();
-        // The fewest machines first, then the best ring of each size.
         List<List<Choice>> Round(List<List<Choice>> rows,double each){
-            var few=Needed(rows[Enough-1]);int covered=Sum(few).Count;
-            var best=new SortedDictionary<int,List<Choice>>();
+            var few=Needed(rows[Enough-1]);
+            int covered=Sum(few).Count;
+            var best=new SortedDictionary<int,List<Choice>>{{few.Count,few}};
             foreach(var row in seen.Concat(rows)){
-                var ring=Thin(row,covered);List<Choice> old;
-                if(ring==null)continue;
-                if(ring.Count<few.Count)few=ring;
-                if(ring.Count==few.Count)continue;
-                if(!best.TryGetValue(ring.Count,out old)||Prefer(ring,old,each))best[ring.Count]=ring;
+                if(Sum(row).Count<covered)continue;
+                var ring=Thin(row);
+                List<Choice> old;
+                if(!best.TryGetValue(ring.Count,out old)||Prefer(ring,old,each,true))best[ring.Count]=ring;
             }
             Enough=1;
-            foreach(int n in best.Keys.Where(k=>k<=few.Count).ToArray())best.Remove(n);
-            return new[]{few}.Concat(best.Values).ToList();
+            return best.Values.ToList();
         }
-        // Takes out machines until each of the others is worth its place, or has
-        // ore no other reaches. Null when the row leaves ore over.
-        static List<Choice> Thin(List<Choice> row,int covered){
+        static List<Choice> Thin(List<Choice> row){
             var left=new List<Choice>(row);
-            if(Sum(left).Count<covered)return null;
-            while(true){
-                var spare=left.Where(c=>{
-                    var rest=new Mask();
-                    foreach(var o in left)if(o!=c)rest=rest.Or(o.Reach);
-                    return c.Reach.Less(rest).None;
-                }).OrderByDescending(c=>c.Reach.Count).ToList();
-                if(spare.Count==0)return left;
-                var poor=spare[spare.Count-1];
-                if(poor.Reach.Count>=RingReach)poor=Crowded(left.Except(spare).ToList(),spare);
-                if(poor==null)return left;
-                left.Remove(poor);
+            foreach(var c in row.Where(p=>p.Reach.Count<RingReach).OrderBy(p=>p.Reach.Count)){
+                var rest=new Mask();
+                foreach(var other in left)if(other!=c)rest=rest.Or(other.Reach);
+                if(c.Reach.Less(rest).None)left.Remove(c);
             }
+            return left;
         }
-        // The first machine that finds no share of its own beside those that
-        // have to stay, and those before it. They may be short themselves.
-        static Choice Crowded(List<Choice> stay,List<Choice> spare){
-            var row=stay.Concat(spare).ToList();
-            var owner=Enumerable.Repeat(-1,Mask.Size).ToArray();
-            for(int i=0;i<row.Count;i++)for(int k=0;k<RingShare;k++)
-                if(!Give(row,i,owner,new bool[Mask.Size])){if(i>=stay.Count)return row[i];break;}
-            return null;
-        }
-        static bool Give(List<Choice> row,int machine,int[] owner,bool[] tried){
-            for(int v=0;v<Mask.Size;v++){
-                if(tried[v]||!row[machine].Reach.Has(v)||owner[v]==machine)continue;
-                tried[v]=true;
-                if(owner[v]>=0&&!Give(row,owner[v],owner,tried))continue;
-                owner[v]=machine;
-                return true;
-            }
-            return false;
+        // Use the tangent plane at the ore, not blueprint grid offsets,
+        // which change scale at the latitude boundaries.
+        double LargestGap(List<Choice> row){
+            var frame=MineSpot.Of(ground.Middle,ground.Height,0);
+            var angles=row.Select(c=>{
+                var p=Flat(frame,c.Pose.Spot.At);
+                return Math.Atan2(p.y,p.x);
+            }).OrderBy(a=>a).ToArray();
+            double gap=angles[0]+2*Math.PI-angles[angles.Length-1];
+            for(int i=1;i<angles.Length;i++)gap=Math.Max(gap,angles[i]-angles[i-1]);
+            return gap;
         }
         void Keep(List<List<Choice>> rows,List<Choice> row,double each){
             if(wish.Ring)seen.Add(row);
             if(row.Count>rows.Count)rows.Add(row);
             else if(Prefer(row,rows[row.Count-1],each))rows[row.Count-1]=row;
         }
-        bool Prefer(List<Choice> a,List<Choice> b,double each){
+        bool Prefer(List<Choice> a,List<Choice> b,double each,bool ring=false){
             int coverage=Sum(a).Count-Sum(b).Count;
             if(coverage!=0)return coverage>0;
             double gain=Delivered(a,each)-Delivered(b,each);
             if(Math.Abs(gain)>.001)return gain>0;
+            if(ring){
+                double gap=LargestGap(a)-LargestGap(b);
+                if(Math.Abs(gap)>.001)return gap<0;
+            }
             int exits=a.Select(p=>p.Feed.Track).Distinct().Count()-b.Select(p=>p.Feed.Track).Distinct().Count();
             if(exits!=0)return exits<0;
             if(a.Count!=b.Count)return a.Count>b.Count;

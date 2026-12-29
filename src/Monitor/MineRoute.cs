@@ -122,7 +122,7 @@ namespace FactoryCompass {
         }
         // From the ends back to every cell. A way turns by 45 degrees at most
         // from one piece to the next.
-        Ways Trace(Net net,Built b,Field f,int load){
+        Ways Trace(Net net,Built b,Field f,int load,bool joinOnly=false){
             int n=net.W*net.H*8;
             var w=new Ways{Cost=new int[n],Next=new int[n]};
             for(int i=0;i<n;i++)w.Cost[i]=int.MaxValue;
@@ -158,7 +158,7 @@ namespace FactoryCompass {
                     }
                 }
             }
-            if(b.First.Count<MostMended)for(int z=Math.Max(0,(int)Math.Ceiling(net.Edge-net.Z));z<net.H-10;z++)for(int a=0;a<net.W;a++){
+            if(!joinOnly&&b.First.Count<MostMended)for(int z=Math.Max(0,(int)Math.Ceiling(net.Edge-net.Z));z<net.H-10;z++)for(int a=0;a<net.W;a++){
                 int i=net.At(a,z);bool open=net.Lifts[i]<.001f&&f.Outside(new Vector2(net.X+a,net.Z+z));
                 for(int k=0;open&&k<10;k++){int j=i+k*net.W;open=!net.Busy[j]&&(k>3||!net.Shut[j]&&Runs(net,j,0));}
                 if(!open||b.Machines.Any(m=>MineBox.Meet(Exit(net.Spots[i]),m,.2f)))continue;
@@ -266,8 +266,51 @@ namespace FactoryCompass {
             for(int n=0;n<Enough-1&&n<rows.Count;n++)if(Sum(rows[n]).Count>Sum(best[n]).Count)best[n]=rows[n];
             return best;
         }
+        // A second ordering for the same route search. A miner facing out
+        // leaves its neighbours room to feed their belts. Favour open arcs,
+        // but stop rewarding separation once the next sector is free.
+        static int Perimeter(Stand s,MineSpot frame,Vector2[] occupied,Mask reached){
+            var c=s.From;
+            int extra=c.Reach.Less(reached).Count;
+            if(c.Reach.Count<RingReach)return extra;
+            var radial=Flat(frame,c.Pose.Spot.At).normalized;
+            float nearest=-1;
+            foreach(var axis in occupied)nearest=Math.Max(nearest,Vector2.Dot(radial,axis));
+            // A gap of about 60 degrees earns up to three extra veins
+            // in the search order only. Final plans compete on actual flow.
+            int space=(int)Math.Round(12*Math.Min(1f,2*(1-nearest)));
+            int facing=(int)Math.Round(5*(radial.x*s.Fx+radial.y*s.Fz));
+            return 8+space+facing+extra+4*Math.Min(c.Load,7)+Math.Max(0,c.Load-7);
+        }
+        // If a building blocks the final crossbar, try merging between
+        // miners. Reserve every footprint and keep the original as fallback.
+        List<Choice> Rewire(Field f,List<Choice> row,double each,Func<bool> stop){
+            if(row.Count<2||slots<=0||stop())return null;
+            var plan=new MinePlan();
+            plan.Miners.AddRange(row.Select(c=>c.Pose));
+            Lay(plan,each);
+            if(plan.Lanes.Count<2||plan.Lanes.OrderBy(l=>l.Made).Take(2).Sum(l=>l.Made)>slots*each+.0001)return null;
+            var picks=new List<Choice>(row);
+            bool changed=false;
+            foreach(var s in Stands(f,row.ToArray()).OrderByDescending(x=>x.Z)){
+                if(stop())return null;
+                // A shared trunk still has other machines depending on it.
+                if(picks.Count(p=>p.Feed.Track==s.From.Feed.Track)>1)continue;
+                var built=Standing(f,picks.Where(c=>c!=s.From).ToList());
+                if(!built.Load.Values.Any(load=>load+s.From.Load<=slots))continue;
+                Mark(net,built,f);
+                var ways=Trace(net,built,f,s.From.Load,true);
+                int cost,state=Leave(net,ways,s,out cost);
+                if(state<0)continue;
+                var pick=Follow(net,ways,built,f,s,state);
+                if(pick==null)continue;
+                picks[picks.IndexOf(s.From)]=pick;
+                changed=true;
+            }
+            return changed&&Delivered(picks,each)+.001>=plan.Rate?picks:null;
+        }
         // One machine more at a time, each step is a plan of its own.
-        List<List<Choice>> Carry(Field f,List<Choice> picks,int end,bool whole,Func<bool> stop,bool separate=false){
+        List<List<Choice>> Carry(Field f,List<Choice> picks,int end,bool whole,Func<bool> stop,bool separate=false,bool perimeter=false){
             var steps=new List<List<Choice>>();
             var reach=Sum(picks);var now=new List<Choice>(picks);
             while(now.Count<end&&!stop()&&(whole||reach.Count<targets.Length)){
@@ -275,7 +318,11 @@ namespace FactoryCompass {
                 if(separate)foreach(var t in built.First.Keys)built.Load[t]=slots;
                 var ways=new Dictionary<int,Ways>();
                 Choice found=null;
-                foreach(var level in between.Select(s=>new {Stand=s,Gain=whole?s.From.Load:s.From.Reach.Less(reach).Count}).Where(s=>s.Gain>0).GroupBy(s=>s.Gain).OrderByDescending(g=>g.Key)){
+                var occupied=perimeter?now.Select(c=>Flat(f.Frame,c.Pose.Spot.At).normalized).ToArray():null;
+                var ranked=between.Select(s=>new {Stand=s,Gain=perimeter?Perimeter(s,f.Frame,occupied,reach):
+                    whole?s.From.Load:s.From.Reach.Less(reach).Count});
+                foreach(var level in ranked.Where(s=>s.Gain>0).GroupBy(s=>s.Gain).OrderByDescending(g=>g.Key)){
+                    if(stop())return steps;
                     var able=new List<Leaving>();
                     foreach(var x in level){
                         var s=x.Stand;
