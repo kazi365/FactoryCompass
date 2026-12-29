@@ -451,7 +451,7 @@ namespace FactoryCompass {
             if(run.Order.Batch){FailRest(run,reason);ReportFields(run);return;}
             string size="图纸 "+plan.dragBoxSize_x+" × "+plan.dragBoxSize_y+" 格"+(Vast(plan)?"，要连成一片的空地。可以换颗空星球，或在规划页改成分张":"");
             if(run.Order.Places.Count>0){
-                WarnBar(reason,run.NeedsGround?"采矿机或电线杆脚下有水":run.Refused.Count==0?"规划以后那里可能有变化，回去会重新看一遍":"回去会避开游戏不接受的位置，重新排一遍","回矿区规划",()=>ReopenMine(run.Order,run.Refused),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
+                WarnBar(reason,run.NeedsGround?"采矿机或电塔脚下有水":run.Refused.Count==0?"规划以后那里可能有变化，回去会重新看一遍":"回去会避开游戏不接受的位置，重新排一遍","回矿区规划",()=>ReopenMine(run.Order,run.Refused),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
             }
             if(run.Next==0&&run.Chosen.HasValue){
                 WarnBar(reason,"所选位置未通过游戏检查，请另选一处","换一处",()=>PickAgain(run),"自己选位置",()=>PasteByHand(plan,shelves,owner,number,run.Order));return;
@@ -508,7 +508,7 @@ namespace FactoryCompass {
             var first=run.Order;
             var order=new SiteOrder{Name=first.Name,Session=first.Session,Planet=first.Planet,Batch=true,Foundations=true};
             foreach(int i in run.Later){order.Plans.Add(first.Plans[i]);order.Fields.Add(first.Fields[i]);order.Places.Add(first.Places[i]);}
-            order.Failed.AddRange(first.Failed);
+            order.Failed.AddRange(first.Failed);order.Dark.UnionWith(first.Dark);
             foreach(var pair in first.FieldNames)order.FieldNames[pair.Key]=pair.Value;
             var next=new BuildRun{Name=run.Name,Order=order,Planet=run.Planet,Session=run.Session,WaitUntil=Time.frameCount+2,
                 Chosen=order.Places[0],Laying=true,Result=run.Result};
@@ -531,9 +531,10 @@ namespace FactoryCompass {
             // A field may have counted on the poles of one that is not there.
             int apart=MinePower.Apart(r.Grid,r.Fields);
             if(apart>0)why=apart+" 片还没连到电网"+(why==""?"":"  ·  "+why);
+            int dark=run.Order.Dark.Count(g=>failed.All(p=>p.Key!=g));
             if(failed.Count>0)WarnBar(title,why,"回矿区规划",again,"撤销",UndoBuild);
             else if(apart>0)WarnBar(title,why+(r.Lacking>0?"  ·  背包还缺 "+r.Lacking+" 件":""),"撤销",UndoBuild);
-            else ShowBar(title,r.Lacking>0?"背包还缺 "+r.Lacking+" 件，补上就接着建":"建好以后，把矿石接到要用的地方","撤销",UndoBuild);
+            else ShowBar(title,r.Lacking>0?"背包还缺 "+r.Lacking+" 件，补上就接着建":dark>0?dark+" 片没带电塔，记得接上电":"建好以后，把矿石接到要用的地方","撤销",UndoBuild);
         }
         static string NoRoomIn(double[] area){
             return area[1]>=90?"整颗星球都没有合适的空地":"南北纬 "+area[0]+"–"+area[1]+"° 内没有合适的空地";

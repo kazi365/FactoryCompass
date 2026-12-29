@@ -5,7 +5,8 @@ using UnityEngine;
 
 namespace FactoryCompass {
     // Poles for the machines of one plan: every machine covered, all poles in
-    // one grid, and a line to the grid that is there already.
+    // one grid, and a line to the grid that is there already. A long line
+    // stands on towers with a wider reach where the player has them.
     internal sealed class MinePower {
         const float Loose=.3f;
         const int Steps=6000,Longest=40;
@@ -15,7 +16,7 @@ namespace FactoryCompass {
         // Metres of way that foundations under a pole are worth.
         const float Dive=5;
         readonly MineGround ground;
-        readonly MineModel pole;
+        readonly MineModel pole,far;
         readonly MineBox[] standing;
         // Off the player's belts between their pieces too, and on foundations
         // where it has to be. Large miners keep the poles they have always had.
@@ -23,10 +24,10 @@ namespace FactoryCompass {
         readonly List<MineSpot> placed=new List<MineSpot>();
         // Grid nodes near enough to matter, those of a fed grid first.
         readonly MineNode[] fed,every;
-        MinePower(MineGround ground,MineModel pole,IEnumerable<MineBox> standing,bool aside){
-            this.ground=ground;this.pole=pole;this.standing=standing.ToArray();this.aside=aside;
-            float far=ground.Range+30;
-            every=ground.Nodes.Where(n=>(n.At-ground.Middle).magnitude<far).ToArray();
+        MinePower(MineGround ground,MineModel pole,MineModel far,IEnumerable<MineBox> standing,bool aside){
+            this.ground=ground;this.pole=pole;this.far=far!=null&&far.Link>pole.Link?far:null;this.standing=standing.ToArray();this.aside=aside;
+            float edge=ground.Range+30;
+            every=ground.Nodes.Where(n=>(n.At-ground.Middle).magnitude<edge).ToArray();
             fed=every.Where(n=>n.Live).OrderBy(n=>(n.At-ground.Middle).sqrMagnitude).Take(300).ToArray();
         }
         // How many fields no pole leads to, by way of the others or not. The game
@@ -40,7 +41,7 @@ namespace FactoryCompass {
             }
             return left.Count;
         }
-        internal static void Join(MineGround ground,MinePlan plan,MineModel machine,MineModel pole,Func<bool> stop){
+        internal static void Join(MineGround ground,MinePlan plan,MineModel machine,MineModel pole,Func<bool> stop,MineModel far=null){
             var spots=plan.Miners.Select(m=>m.Spot).ToArray();
             float near=ground.Gap();
             plan.Gap=near;
@@ -49,7 +50,7 @@ namespace FactoryCompass {
                 if(plan.Powered)plan.Gap=0;
                 return;
             }
-            new MinePower(ground,pole,spots.SelectMany(s=>machine.Boxes.Select(s.Box)).Concat(MineSearch.Along(plan)),machine.Ported).Run(plan,spots,stop);
+            new MinePower(ground,pole,far,spots.SelectMany(s=>machine.Boxes.Select(s.Box)).Concat(MineSearch.Along(plan)),machine.Ported).Run(plan,spots,stop);
         }
         // PowerSystem.OnNodeAdded measures from the place on the ground to the
         // place of the machine, both on the same height.
@@ -83,9 +84,10 @@ namespace FactoryCompass {
             var left=chosen.OrderBy(s=>Away(s.At,new List<MineSpot>())).ToList();
             var joined=new List<MineSpot>();
             if(left.Count>0){
-                var way=goals.Count==0?null:Route(left[0].At,goals,chosen,stop);
+                var way=goals.Count==0?null:Lead(left[0].At,goals,chosen,plan.Towers,stop);
                 grid=way!=null;
                 if(grid)joined.AddRange(way);
+                placed.AddRange(plan.Towers);
                 joined.Add(left[0]);left.RemoveAt(0);
             }
             while(left.Count>0&&!stop()){
@@ -93,13 +95,13 @@ namespace FactoryCompass {
                 left.Remove(next);
                 var ends=joined.Select(j=>new MineNode{At=j.At,Link=pole.Link}).ToList();
                 if(grid)ends.AddRange(fed);
-                var way=Route(next.At,ends,chosen.Concat(joined).ToList(),stop);
+                ends.AddRange(plan.Towers.Select(t=>new MineNode{At=t.At,Link=far.Link}));
+                var way=Route(next.At,ends,chosen.Concat(joined).ToList(),pole,stop);
                 if(way==null)whole=false;else joined.AddRange(way);
                 joined.Add(next);
             }
-            placed.AddRange(joined);
-            plan.Poles.AddRange(placed);
-            if(aside)plan.WetPoles=placed.Count(s=>!ground.Dry(s,pole));
+            plan.Poles.AddRange(joined);
+            if(aside)plan.WetPoles=joined.Count(s=>!ground.Dry(s,pole))+plan.Towers.Count(s=>!ground.Dry(s,far));
             plan.Powered=covered&&whole&&grid;
             plan.Gap=grid?0:fed.Length==0||joined.Count==0?ground.Gap():fed.Min(n=>joined.Min(j=>(j.At-n.At).magnitude-Math.Max(n.Link,pole.Link)));
         }
@@ -116,18 +118,18 @@ namespace FactoryCompass {
                 for(int x=-reach;x<=reach;x++)for(int y=-reach;y<=reach;y++){
                     if(x*x+y*y>pole.Cover*pole.Cover)continue;
                     var s=MineSpot.Of(flat.Place(new Vector3(x,0,y)),ground.Height,0);
-                    if(Stands(s))list.Add(s);
+                    if(Stands(s,pole))list.Add(s);
                 }
             }
             return list;
         }
-        bool Stands(MineSpot s){
-            foreach(var b in pole.Boxes){
+        bool Stands(MineSpot s,MineModel m){
+            foreach(var b in m.Boxes){
                 var box=s.Box(b);
                 if(aside&&ground.OnBelt(box))return false;
                 foreach(var w in standing)if(MineBox.Meet(box,w,MineGround.Spare))return false;
             }
-            return Spaced(s.At,placed)&&ground.Free(s,pole,aside);
+            return Spaced(s.At,placed)&&ground.Free(s,m,aside);
         }
         // CheckBuildConditions keeps 3.5 m between two nodes of any kind.
         bool Spaced(Vector3 at,List<MineSpot> own){
@@ -141,17 +143,33 @@ namespace FactoryCompass {
             internal int Count;
             internal float Rest;
         }
-        // Few poles between a spot and any of the goals, round what stands in
+        static float Rest(Vector3 at,List<MineNode> goals,MineModel m){
+            return goals.Min(g=>(g.At-at).magnitude-Math.Max(g.Link,m.Link))+Loose;
+        }
+        // From the field to the grid. The poles are returned, or null when there
+        // is no way. A gap that one pole closes gets no tower.
+        List<MineSpot> Lead(Vector3 from,List<MineNode> goals,List<MineSpot> own,List<MineSpot> towers,Func<bool> stop){
+            if(far==null)return Route(from,goals,own,pole,stop);
+            if(Rest(from,goals,pole)<=pole.Link){
+                var near=Route(from,goals,own,pole,stop);
+                if(near!=null&&near.Count<=1)return near;
+            }
+            var way=Route(from,goals,own,far,stop);
+            if(way==null)return Route(from,goals,own,pole,stop);
+            towers.AddRange(way);
+            return new List<MineSpot>();
+        }
+        // Few of `m` between a pole and any of the goals, round what stands in
         // the way. Null when there is no way.
-        List<MineSpot> Route(Vector3 from,List<MineNode> goals,List<MineSpot> own,Func<bool> stop){
-            Func<Vector3,float> rest=at=>goals.Min(g=>(g.At-at).magnitude-Math.Max(g.Link,pole.Link))+Loose;
+        List<MineSpot> Route(Vector3 from,List<MineNode> goals,List<MineSpot> own,MineModel m,Func<bool> stop){
+            Func<Vector3,float> rest=at=>Rest(at,goals,m);
             var open=new SortedDictionary<double,Stop>();var seen=new HashSet<long>();
             Action<Stop> add=s=>{
-                double key=s.Count+(aside&&!ground.Dry(s.Spot,pole)?Dive:0)+Hurry*Math.Max(0,s.Rest)/(pole.Link-Loose)+s.Rest*1e-4;
+                double key=s.Count+(aside&&!ground.Dry(s.Spot,m)?Dive:0)+Hurry*Math.Max(0,s.Rest)/(m.Link-Loose)+s.Rest*1e-4;
                 while(open.ContainsKey(key))key+=1e-9;
                 open.Add(key,s);
             };
-            var first=new Stop{Spot=MineSpot.Of(from,ground.Height,0),Rest=rest(from)};
+            var first=new Stop{Spot=MineSpot.Of(from,ground.Height,0),Rest=Rest(from,goals,pole)};
             if(first.Rest<=0)return new List<MineSpot>();
             add(first);
             for(int k=0;k<Steps&&open.Count>0&&!stop();k++){
@@ -163,12 +181,12 @@ namespace FactoryCompass {
                 }
                 if(now.Count>=Longest)continue;
                 foreach(float part in new[]{1f,.85f,.7f,.5f,.3f})for(int turn=0;turn<360;turn+=15){
-                    float length=(pole.Link-Loose)*part;
+                    float length=(m.Link-Loose)*part;
                     double a=turn*Math.PI/180;
                     var s=MineSpot.Of(now.Spot.Place(new Vector3((float)Math.Sin(a)*length,0,(float)Math.Cos(a)*length)),ground.Height,0);
                     long cell=((Mathf.RoundToInt(s.At.x/2)+512L)*1048576+Mathf.RoundToInt(s.At.y/2)+512)*1048576+Mathf.RoundToInt(s.At.z/2)+512;
                     if((s.At-ground.Middle).magnitude>ground.Range||seen.Contains(cell))continue;
-                    if((s.At-now.Spot.At).magnitude>pole.Link-.1f||!Spaced(s.At,own)||!Stands(s))continue;
+                    if((s.At-now.Spot.At).magnitude>m.Link-.1f||!Spaced(s.At,own)||!Stands(s,m))continue;
                     seen.Add(cell);
                     add(new Stop{Spot=s,Before=now,Count=now.Count+1,Rest=rest(s.At)});
                 }

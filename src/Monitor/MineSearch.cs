@@ -18,6 +18,8 @@ namespace FactoryCompass {
     internal sealed class MinePlan {
         internal readonly List<MinePose> Miners=new List<MinePose>();
         internal readonly List<MineSpot> Poles=new List<MineSpot>();
+        // The long way to the grid, on towers with a wide reach.
+        internal readonly List<MineSpot> Towers=new List<MineSpot>();
         internal readonly List<MineKnot> Knots=new List<MineKnot>();
         internal readonly List<MineLane> Lanes=new List<MineLane>();
         // Veins of the field worked by this plan, and all it has free.
@@ -28,6 +30,8 @@ namespace FactoryCompass {
         internal double Rate,Reserve;
         // Items a minute the belts have no room for, and metres of belt.
         internal double Blocked,Length;
+        // Square metres of the box round machines and belts.
+        internal double Area;
         // Watts with every machine running.
         internal double Work;
         // Metres from the last pole to the grid: zero when joined, infinite
@@ -119,6 +123,8 @@ namespace FactoryCompass {
             var plain=Greedy(all);
             GreedyMachines=plain.Count;GreedyVeins=plain.Aggregate(new Mask(),(m,c)=>m.Or(c.Reach)).Count;
             foreach(var row in Rows(all,plain,stop))plans.Add(row.Picks.Select(c=>c.Pose).ToList());
+            if(!wish.Full&&plans.Count>0&&tight.Count>1)
+                plans[Enough-1]=Ranked(tight.Select(r=>Plan(r.Picks.Select(c=>c.Pose).ToList(),1,1,false)),false).First().Miners;
             return plans;
         }
 
@@ -206,6 +212,8 @@ namespace FactoryCompass {
             }
             return picked;
         }
+        // Every row found that works as much as the best with as few machines.
+        List<Row> tight=new List<Row>();
         // For each number of machines the rows with the most veins are carried
         // on. The plain way takes part, so the outcome is never worse.
         List<Row> Rows(Choice[] all,List<Choice> plain,Func<bool> stop){
@@ -239,7 +247,10 @@ namespace FactoryCompass {
                     .GroupBy(r=>r.Reach).SelectMany(g=>g.Take(3)).Take(whole?8:wide).ToList();
                 // From here on another machine only shares veins.
                 bool more=best.Count==0||rows[0].Reach.Count>best[best.Count-1].Reach.Count;
-                if(more&&(!whole||!miner.Ported))Enough=n+1;
+                if(more&&(!whole||!miner.Ported)){
+                    Enough=n+1;int full=rows[0].Reach.Count;
+                    tight=next.Where(r=>r.Reach.Count==full).Take(400).ToList();
+                }
                 best.Add(rows[0]);
                 if(whole)continue;
                 if(rows[0].Reach.Count==targets.Length||n+1==plain.Count){whole=true;end=Most;}
@@ -266,25 +277,31 @@ namespace FactoryCompass {
             return list;
         }
 
-        // Preserve the economical cover for comparison. Deployment is ranked
-        // separately by deliverable output, including shared veins.
-        internal static IOrderedEnumerable<MinePlan> Ranked(IEnumerable<MinePlan> plans){
+        // All veins first. Then either the most ore that leaves, or the fewest
+        // machines and of those the least ground for the ore they bring.
+        internal static IOrderedEnumerable<MinePlan> Ranked(IEnumerable<MinePlan> plans,bool full){
+            if(!full)return plans.OrderByDescending(p=>p.Covered).ThenBy(p=>p.Miners.Count).ThenBy(p=>Math.Round(p.Blocked,4)).ThenBy(p=>p.Lanes.Count)
+                .ThenBy(p=>Math.Round(p.Area/Math.Max(1,p.Rate),4)).ThenBy(p=>p.Length);
             return plans.OrderByDescending(p=>p.Covered).ThenByDescending(p=>Math.Round(p.Rate,4)).ThenBy(p=>p.Lanes.Count)
                 .ThenByDescending(p=>p.Miners.Count).ThenBy(p=>p.Wet).ThenBy(p=>p.Length);
         }
         // Limits count belts and power poles too. If no plan fits, retain
         // the best one so the page can explain what is missing.
-        internal static MinePlan SelectPlan(IEnumerable<MinePlan> plans,int limit,Action<MinePlan> wire,Func<bool> stop){
+        // Without `wire` nobody asked for poles. With it a plan may give up a
+        // merge to make room for one, but neither veins nor, when machines are
+        // to be few, another machine.
+        internal static MinePlan SelectPlan(IEnumerable<MinePlan> plans,int limit,Action<MinePlan> wire,Func<bool> stop,bool full){
             MinePlan first=null,fit=null;
-            foreach(var plan in Ranked(plans.SelectMany(p=>p.Stages()))){
+            foreach(var plan in Ranked(plans.SelectMany(p=>p.Stages()),full)){
                 if(stop())return null;
+                if(fit!=null&&(plan.Covered<fit.Covered||!full&&plan.Miners.Count!=fit.Miners.Count))break;
                 int parts=plan.Miners.Count+plan.Knots.Count;
                 if(first!=null&&limit>0&&parts>limit)continue;
                 if(wire!=null)wire(plan);
                 if(first==null)first=plan;
-                if(limit>0&&parts+plan.Poles.Count>limit)continue;
+                if(limit>0&&parts+plan.Poles.Count+plan.Towers.Count>limit)continue;
                 if(fit==null)fit=plan;
-                if(plan.Powered)return plan;
+                if(wire==null||plan.Powered)return plan;
                 if(float.IsInfinity(plan.Gap))break;
             }
             return fit??first;
@@ -307,10 +324,26 @@ namespace FactoryCompass {
             })/cost;
             plan.Work=poses.Count*(double)miner.Work*60;
             if(miner.Ported)Lay(plan,each);
+            foreach(var stage in plan.Stages())stage.Area=Ground(stage);
             return plan;
         }
+        // The smallest box round everything, turned as it fits best.
+        double Ground(MinePlan plan){
+            var frame=MineSpot.Of(ground.Middle,ground.Height,0);var points=plan.Knots.Select(k=>Flat(frame,k.Spot.At)).ToList();
+            foreach(var m in plan.Miners)foreach(var body in miner.Boxes){
+                var b=m.Spot.Box(body);
+                for(int i=-1;i<=1;i+=2)for(int k=-1;k<=1;k+=2)points.Add(Flat(frame,b.At+b.X*(b.Half.x*i)+b.Z*(b.Half.z*k)));
+            }
+            double least=double.MaxValue;
+            for(int turn=0;turn<90;turn+=15){
+                double c=Math.Cos(turn*Math.PI/180),s=Math.Sin(turn*Math.PI/180);
+                double wide=points.Max(p=>p.x*c+p.y*s)-points.Min(p=>p.x*c+p.y*s),high=points.Max(p=>p.y*c-p.x*s)-points.Min(p=>p.y*c-p.x*s);
+                least=Math.Min(least,wide*high);
+            }
+            return least;
+        }
         // One cell of plan with everything at its offset from there.
-        internal void Draw(MinePlan plan,MineModel pole,string name,string version){
+        internal void Draw(MinePlan plan,MineModel pole,string name,string version,MineModel far=null){
             var parts=new List<BlueprintBuilding>();
             foreach(var m in plan.Miners)parts.Add(Part(parts.Count,miner,m.Offset,m.Spot.Yaw,
                 // The first 2048 numbers belong to its station. Left at zero the
@@ -318,6 +351,7 @@ namespace FactoryCompass {
                 miner.Large?new int[2048]:new int[0]));
             AddBelts(plan,parts);
             foreach(var p in plan.Poles)parts.Add(Part(parts.Count,pole,Frame.Offset(p.At),0,new int[0]));
+            foreach(var p in plan.Towers)parts.Add(Part(parts.Count,far,Frame.Offset(p.At),0,new int[0]));
             plan.Sheet=new BlueprintData{time=DateTime.Now,gameVersion=version,shortDesc=name,desc="",author="",externalFields="",customVersion="",
                 layout=EIconLayout.OneIcon,icon0=miner.Item,dragBoxSize_x=1,dragBoxSize_y=1,primaryAreaIdx=0,
                 areas=new[]{new BlueprintArea{index=0,parentIndex=-1,tropicAnchor=0,areaSegments=ground.Segments,width=1,height=1}},

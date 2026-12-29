@@ -26,7 +26,7 @@ namespace FactoryCompass {
         internal Vector2 Middle;
         internal Vector2 Span;
         internal bool Small;
-        internal static MineSketch Of(MineGround ground,MinePlan plan,MineModel machine,MineModel pole,int group){
+        internal static MineSketch Of(MineGround ground,MinePlan plan,MineModel machine,MineModel pole,int group,MineModel far=null){
             var s=new MineSketch{Small=machine.Ported};
             var flat=MineSpot.Of(ground.Middle,ground.Height,0);
             Func<Vector3,Vector2> see=p=>{var d=p-flat.At;return new Vector2(Vector3.Dot(d,flat.Right),Vector3.Dot(d,flat.Forward));};
@@ -46,11 +46,12 @@ namespace FactoryCompass {
             // The game links every pair within reach, the nearest one is
             // enough to see where the line runs.
             var ends=ground.Nodes.Where(n=>n.Live).ToList();
-            foreach(var p in plan.Poles){
+            foreach(var t in plan.Poles.Select(p=>new {p.At,pole.Link}).Concat(plan.Towers.Select(p=>new {p.At,far.Link}))){
+                var p=t;
                 s.Poles.Add(see(p.At));
-                var near=ends.Where(n=>(n.At-p.At).magnitude<=Math.Max(n.Link,pole.Link)).OrderBy(n=>(n.At-p.At).sqrMagnitude).Take(1).ToArray();
+                var near=ends.Where(n=>(n.At-p.At).magnitude<=Math.Max(n.Link,p.Link)).OrderBy(n=>(n.At-p.At).sqrMagnitude).Take(1).ToArray();
                 if(near.Length>0){s.Links.Add(see(p.At));s.Links.Add(see(near[0].At));}
-                ends.Add(new MineNode{At=p.At,Link=pole.Link});
+                ends.Add(new MineNode{At=p.At,Link=p.Link});
             }
             var seen=s.Veins.Where(v=>v.Own).Select(v=>v.At).Concat(s.Machines.SelectMany(m=>m)).Concat(s.Belts).ToArray();
             if(seen.Length==0)return s;

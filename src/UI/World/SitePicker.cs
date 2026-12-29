@@ -28,6 +28,8 @@ namespace FactoryCompass {
             // of each sheet.
             internal readonly List<int> Fields=new List<int>();
             internal readonly List<SiteOption> Places=new List<SiteOption>();
+            // Fields that come without any poles.
+            internal readonly HashSet<int> Dark=new HashSet<int>();
             // Several fields at once. One that cannot be built does not hold up
             // the others, the reasons are told at the end.
             internal bool Batch;

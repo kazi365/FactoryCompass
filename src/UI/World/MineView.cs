@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using BepInEx.Configuration;
 using UnityEngine;
 
 namespace FactoryCompass {
@@ -19,7 +20,9 @@ namespace FactoryCompass {
         sealed class MineTask {
             internal MineRow Row;
             internal MineGround Ground;
-            internal MineModel Machine,Pole;
+            internal MineModel Machine;
+            // Null when the player brings the power, the wide one also without the technology.
+            internal MineModel Pole,Far;
             internal string Name,Version;
             internal double Speed,Cost;
             internal bool Endless;
@@ -39,11 +42,13 @@ namespace FactoryCompass {
                     Ground.Index();
                     var search=new MineSearch(Ground,Machine,Row.Group,Row.Type,Wish);
                     var candidates=search.Run(()=>Stop).Select(p=>search.Plan(p,Speed,Cost,Endless));
-                    Plan=MineSearch.SelectPlan(candidates,Limit,p=>MinePower.Join(Ground,p,Machine,Pole,()=>Stop),()=>Stop);
+                    Action<MinePlan> wire=p=>MinePower.Join(Ground,p,Machine,Pole,()=>Stop,Far);
+                    Plan=MineSearch.SelectPlan(candidates,Limit,Pole==null?null:wire,()=>Stop,Wish.Full);
+                    if(Plan!=null&&Pole==null)wire(Plan);
                     Side=search.Side;Why=search.Why;
                     if(!Stop&&Plan!=null){
-                        search.Draw(Plan,Pole,Name,Version);
-                        Sketch=MineSketch.Of(Ground,Plan,Machine,Pole,Row.Group);
+                        search.Draw(Plan,Pole,Name,Version,Far);
+                        Sketch=MineSketch.Of(Ground,Plan,Machine,Pole,Row.Group,Far);
                     }
                 }catch(Exception ex){Failure=ex;Plan=null;}
                 ready=true;
@@ -95,6 +100,13 @@ namespace FactoryCompass {
             var open=MineBelts();
             return open.Contains(mineBelt)?mineBelt:open.LastOrDefault();
         }
+
+        ConfigEntry<bool> mineFull,minePower;
+        void InitMine(){
+            mineFull=Config.Bind("Mining","MostOre",false,"矿区规划多放采矿机，换更高的产量。关闭时用最少的采矿机");
+            minePower=Config.Bind("Mining","Power",false,"矿区规划自动放电塔并接到最近的电网");
+        }
+        bool MinePoles(){return minePower.Value&&World.Item(GameIds.TeslaTower);}
 
         void OpenMine(){OpenMine(-1,false);}
         void OpenMine(int group,bool again){
@@ -158,15 +170,16 @@ namespace FactoryCompass {
         IEnumerable<int> ReadField(MineWork work,MineRow row,PlanetData planet,MineTask[] before){
             var history=GameMain.history;
             var ground=new MineGround(planet.aux.mainGrid.segment,planet.realRadius,row.At);
-            foreach(var t in before)if(t.Plan!=null)ground.Reserve(t.Plan,t.Machine,t.Pole);
+            foreach(var t in before)if(t.Plan!=null)ground.Reserve(t.Plan,t.Machine,t.Pole,t.Far);
             foreach(var step in ground.Read(planet.factory,MineBody))yield return step;
             // BuildTool_BlueprintPaste keeps the landing place clear for as long.
             if(planet.id==GameMain.galaxy.birthPlanetId&&history.SpaceCapsuleExist())ground.Capsule=planet.birthPoint;
             ground.Refused.AddRange(mineRefused);
             ground.Terrain(planet.data,DryAbove(planet));
             int belt=MineBelt();
-            work.Task=new MineTask{Row=row,Limit=World.Limit,Wish=new MineWish{Side=mineSide,FeedSpeeds=MineBelts().Select(id=>MineItem(id).Speed).ToArray(),
-                Belt=belt>0?MineItem(belt):null,Tech=history.miningSpeedScale},Ground=ground,Machine=MineItem(MinerFor(row.Type)),Pole=World.Item(GameIds.TeslaTower)?MineItem(GameIds.TeslaTower):null,
+            work.Task=new MineTask{Row=row,Limit=World.Limit,Wish=new MineWish{Side=mineSide,Full=mineFull.Value,FeedSpeeds=MineBelts().Select(id=>MineItem(id).Speed).ToArray(),
+                Belt=belt>0?MineItem(belt):null,Tech=history.miningSpeedScale},Ground=ground,Machine=MineItem(MinerFor(row.Type)),Pole=MinePoles()?MineItem(GameIds.TeslaTower):null,
+                Far=MinePoles()&&World.Item(GameIds.WirelessTower)?MineItem(GameIds.WirelessTower):null,
                 Name=FieldName(row.Type),Version=GameConfig.gameVersion.ToFullString(),Speed=history.miningSpeedScale,Cost=history.miningCostRate,
                 Endless=GameMain.data.gameDesc.isInfiniteResource};
         }
@@ -248,10 +261,14 @@ namespace FactoryCompass {
             return hours<1?"不到 1 小时":hours<1000?"约 "+Math.Round(hours)+" 小时":"1000 小时以上";
         }
         string MineGrid(MinePlan p){
-            if(p.Powered)return p.Poles.Count==0?"已经在电网里，不用加电线杆":"接得上现有电网";
-            if(float.IsNaN(p.Gap)||mine.Task.Pole==null)return "还没解锁电力感应塔，要自己接电";
+            if(p.Powered)return p.Poles.Count==0?"已经在电网里，不用加电塔":"接得上电网，用 "+Towers(p);
+            if(mine.Task.Pole==null)return (minePower.Value?"还没解锁电力感应塔，要自己接电":"不带电塔，要自己接电")+
+                (float.IsNaN(p.Gap)||float.IsInfinity(p.Gap)?"":"。最近的电网约 "+Math.Ceiling(Math.Max(0,p.Gap))+" 米");
             if(float.IsInfinity(p.Gap))return "这颗星球还没有发电的电网，要自己供电";
-            return p.Gap>0?"离电网还差 "+Math.Ceiling(p.Gap)+" 米，要自己接上":"有的采矿机旁边放不下电线杆，要自己补";
+            return p.Gap>0?"离电网还差 "+Math.Ceiling(p.Gap)+" 米，要自己接上":"有的采矿机旁边放不下电塔，要自己补";
+        }
+        static string Towers(MinePlan p){
+            return p.Poles.Count+" 根电力感应塔"+(p.Towers.Count>0?"、"+p.Towers.Count+" 座无线输电塔":"");
         }
         string MineWhy(MineTask t){
             return t.Failure!=null?"这片矿没有算成，原因写在日志里。":t.Why!=""?t.Why:
@@ -342,7 +359,8 @@ namespace FactoryCompass {
                 MineChoice(panel,"普通",pw-93,small,World.Item(GameIds.MiningMachine));
             }
             if(small&&World.Item(GameIds.MiningMachine)&&row.Open>0)MineOutlet(panel,plan,pw);
-            int y=small?88:46;
+            int y=small?126:84;
+            MineOptions(panel,small?84:46,pw,oil);
             float wide=pw-24,tall=ph-y-172;
             if(plan==null){
                 int id=MinerFor(row.Type);
@@ -362,13 +380,25 @@ namespace FactoryCompass {
             figure(2,0,"能采多久",MineTime(plan));
             figure(0,1,oil?"萃取站":"采矿机",plan.Miners.Count+" 台");
             figure(1,1,"满载耗电",(plan.Work/1e6).ToString("0.##")+" MW");
-            figure(2,1,"电线杆",plan.Poles.Count+" 根");
-            Label(panel,MineGrid(plan),16,top+99,pw-32,24,13,plan.Powered?Mute:Gold);
+            figure(2,1,"占地",Math.Ceiling(plan.Area).ToString("N0")+" 米²");
+            Label(panel,MineGrid(plan),16,top+99,pw-32,24,13,plan.Powered||!minePower.Value?Mute:Gold);
             string tip=small?MineBeltTip(plan):oil?"接上传送带就能运走原油":"大型采矿机自带物流站，行星塔可直接取矿";
             Label(panel,tip,16,top+124,pw-32,24,13,small&&(plan.Blocked>=1||plan.Wet+plan.WetPoles>0)?Gold:Mute);
         }
         void MineChoice(RectTransform panel,string name,float x,bool on,bool open){
             ButtonAt(panel,name,x,9,84,28,open&&!on?(Action)(()=>{mineSmall=name=="普通";ReplanMine();}):null,on?1:open?0:4,14);
+        }
+        // Kept for the next time: how many machines, and whose job the power is.
+        void MineOptions(RectTransform panel,float y,float x,bool oil){
+            const float w=166;
+            if(!oil){
+                Label(panel,"采矿机",14,y,72,32,13,Mute);
+                Selector(panel,90,y,w,32,mineFull.Value?"产量最大":"最少台数",()=>
+                    new[]{false,true}.Select(full=>new MenuEntry(full?"产量最大（多占地）":"最少台数（少占地）",()=>{mineFull.Value=full;ReplanMine();},full==mineFull.Value)).ToList(),0,w);
+            }
+            Label(panel,"供电",oil?14:x-w-80,y,66,32,13,Mute);
+            Selector(panel,oil?90:x-w-12,y,w,32,minePower.Value?"自动接电":"自己接电",()=>
+                new[]{false,true}.Select(power=>new MenuEntry(power?"自动接电":"自己接电",()=>{minePower.Value=power;ReplanMine();},power==minePower.Value)).ToList(),0,w);
         }
         // Which way the ore goes and on what. Whoever picks either wants to stay
         // with this miner, also when the large one was unlocked meanwhile.
@@ -385,7 +415,7 @@ namespace FactoryCompass {
                 MineBelts().Select(b=>new MenuEntry(World.Name(b),()=>{mineBelt=b;mineSmall=true;ReplanMine();},b==belt,b)).ToList(),belt,w);
         }
         string MineBeltTip(MinePlan plan){
-            string wet=plan.Wet+plan.WetPoles==0?"":(plan.Wet>0?plan.Wet+" 台采矿机":"")+(plan.Wet>0&&plan.WetPoles>0?"、":"")+(plan.WetPoles>0?plan.WetPoles+" 根电线杆":"")+"要铺地基";
+            string wet=plan.Wet+plan.WetPoles==0?"":(plan.Wet>0?plan.Wet+" 台采矿机":"")+(plan.Wet>0&&plan.WetPoles>0?"、":"")+(plan.WetPoles>0?plan.WetPoles+" 座电塔":"")+"要铺地基";
             if(plan.Blocked>=1)return "传送带每分钟运不完 "+Math.Round(plan.Blocked).ToString("N0")+" 个"+(wet==""?"，堵在采矿机里":"  ·  "+wet);
             if(wet!="")return wet+(plan.Wet>0?"，图上是黄边的采矿机":"")+"。建之前会先报要多少地基";
             return "传送带共 "+Math.Ceiling(plan.Length)+" 米，沿箭头方向接出";

@@ -140,7 +140,7 @@ public static class MineGameTests {
     }
     // A live grid further and further away, and lone wells beside the line.
     public static void Wire(string seeds){
-        Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();int plans=0,short_=0;double slowest=0;var lines=new List<string>();
+        Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();int plans=0,short_=0,saved=0;double slowest=0;var lines=new List<string>();
         foreach(var seed in seeds.Split(',')){
             var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));c.D.history.blueprintLimit=1048576;
             foreach(var p in c.D.galaxy.StarById(c.D.galaxy.birthStarId).planets.Where(p=>p.type!=EPlanetType.Gas)){
@@ -157,6 +157,14 @@ public static class MineGameTests {
                     double took=Timed(4,()=>{var search=new MineSearch(ground,miner,g,f.veinGroups[g].type);all.Clear();
                     foreach(var poses in search.Run(()=>false)){var plan=search.Plan(poses,1,1,false);MinePower.Join(ground,plan,miner,pole,()=>false);search.Draw(plan,pole,"mine",GameConfig.gameVersion.ToFullString());all.Add(plan);}});slowest=Math.Max(slowest,took);
                     foreach(var plan in all)Check(w,paste,f,plan,plan.Miners,$"{seed}/{p.id} field {g}");
+                    {var search=new MineSearch(ground,miner,g,f.veinGroups[g].type);var poses=search.Run(()=>false)[search.Enough-1];var plan=search.Plan(poses,1,1,false);string name=$"{seed}/{p.id} field {g} with towers";
+                    MinePower.Join(ground,plan,miner,pole,()=>false,Model(2202));search.Draw(plan,pole,"mine",GameConfig.gameVersion.ToFullString(),Model(2202));Check(w,paste,f,plan,poses,name);
+                    var old=all[search.Enough-1];int before=old.Poles.Count,now=plan.Poles.Count+plan.Towers.Count;
+                    Need(plan.Powered&&now<=before&&(before<4||plan.Towers.Count>0&&now<before),$"{name}: {plan.Poles.Count} poles and {plan.Towers.Count} towers over {far} m, {before} poles alone");
+                    // The game links two nodes within the longer of their two reaches.
+                    var live=ground.Nodes.Where(n=>n.Live).Select(n=>(n.At,n.Link)).ToList();var rest=plan.Poles.Select(q=>(q.At,pole.Link)).Concat(plan.Towers.Select(q=>(q.At,Model(2202).Link))).ToList();
+                    for(bool grown=true;grown;){grown=false;foreach(var r in rest.ToArray())if(live.Any(l=>(l.Item1-r.Item1).magnitude<=Math.Max(l.Item2,r.Item2))){live.Add(r);rest.Remove(r);grown=true;}}
+                    Need(rest.Count==0,$"{name}: {rest.Count} nodes stay apart");saved+=before-now;}
                     plans+=all.Count;int off=all.Count(x=>!x.Powered);if(off>0&&off<all.Count)short_+=off;
                     lines.Add($"{seed}/{p.id} {LDB.veins.Select((int)f.veinGroups[g].type).Name} #{g} grid {far} m: "+string.Join(" ",all.Select(x=>x.Powered?x.Poles.Count+" poles":$"SHORT {x.Gap:0} m"))+$", {took:0.0} s");
                     f.RemoveEntityWithComponents(made,false);
@@ -165,7 +173,7 @@ public static class MineGameTests {
         }
         foreach(var l in lines)Console.WriteLine("  "+l);
         Need(plans>20,"only "+plans+" plans");Need(short_==0,short_+" plans stay without power although the field can be joined");Need(slowest<4,"slowest "+slowest);
-        Console.WriteLine($"RESULT wire {plans} plans, slowest {slowest:0.0} s");
+        Console.WriteLine($"RESULT wire {plans} plans, towers save {saved} poles, slowest {slowest:0.0} s");
     }
     static double Plan2(PlanetFactory f,List<int> built)=>built.Where(e=>f.entityPool[e].stationId>0).Sum(e=>f.factorySystem.minerPool[f.entityPool[e].minerId].veinCount*60.0);
     // what BuildTool_BlueprintPaste.CreatePrebuilds and the drones do with the parts of the last look
@@ -227,7 +235,7 @@ public static class MineGameTests {
         foreach(var e in Pool(f.entityPool,f.entityCursor,x=>x.id))if((e.pos-part.lpos).magnitude<60)foreach(var o in PlanetFactory.PrefabDescByModelIndex[e.modelIndex].buildColliders)
             Need(new Block(e.pos+e.rot*o.pos,e.rot*o.q,o.ext).Away(part.lpos+up*.2f)>=.23f,$"{name} runs through {LDB.items.Select(e.protoId).name}");
     }
-    static MineWish Wish(int side,int tier,double tech)=>new MineWish{Side=side,Belt=Model(2000+tier),FeedSpeeds=Enumerable.Range(2001,tier).Select(id=>Model(id).Speed).ToArray(),Tech=tech};
+    static MineWish Wish(int side,int tier,double tech,bool full=false)=>new MineWish{Full=full,Side=side,Belt=Model(2000+tier),FeedSpeeds=Enumerable.Range(2001,tier).Select(id=>Model(id).Speed).ToArray(),Tech=tech};
     static readonly float[] Heading={0,90,180,270};
     // Every machine on its own start of a belt, every belt out on the chosen side.
     // Read after the paste tool had its say: it drops links it does not keep.
@@ -376,9 +384,9 @@ public static class MineGameTests {
         search.Combine(plan);
         Need(plan.Lanes.Count==2&&plan.Lanes.All(l=>l.Made==720&&l.Rate==720&&l.Machines==2),
             $"four loads of two belts on open ground left {plan.Lanes.Count} outlets");
-        var limited=MineSearch.SelectPlan(new[]{plan},4,x=>x.Powered=true,()=>false);
+        var limited=MineSearch.SelectPlan(new[]{plan},4,x=>x.Powered=true,()=>false,true);
         Need(limited.Lanes.Count==4&&limited.Knots.Count==4&&limited.Knots.All(k=>k.Next<0),"preserve unmerged outlets under a blueprint limit");
-        var powered=MineSearch.SelectPlan(new[]{plan},-1,x=>x.Powered=x.Lanes.Count>=3,()=>false);
+        var powered=MineSearch.SelectPlan(new[]{plan},-1,x=>x.Powered=x.Lanes.Count>=3,()=>false,true);
         Need(powered.Lanes.Count==3&&powered.Powered,"placement for a pole takes precedence over the last merge");
         for(int i=0;i<4;i++){
             int at=i;
@@ -390,7 +398,7 @@ public static class MineGameTests {
     public static void Lines(string seeds,int wanted){
         Load.Protos(Environment.GetEnvironmentVariable("SIM_DATA"));Host.Quiet=true;Heights();var lines=new List<string>();var kinds=new HashSet<EVeinType>();
         Outlets();
-        var missed=new List<string>();int fields=0,machines=0,plain=0,covered=0,free=0,high=0,turn=0,checkedPlain=0,own=0,other=0;double slowest=0;
+        var missed=new List<string>();List<MinePlan> tight=new(),wide=new();int fields=0,machines=0,plain=0,covered=0,free=0,high=0,turn=0,checkedPlain=0,own=0,other=0;double slowest=0;
         foreach(var seed in seeds.Split(',')){
             if(fields>=wanted)break;
             var c=new Cosmos(Ground.Desc(int.Parse(seed),32,1));c.D.history.blueprintLimit=1048576;
@@ -414,16 +422,27 @@ public static class MineGameTests {
                         Check(w,paste,f,made[n],plans[n],name);Flow(w,f,made[n],search,wish,g,name);
                         Need(plans[n].All(m=>made[n].Poles.Any(q=>(q.At-m.Spot.At).magnitude<=pole.Cover)||ground.Nodes.Any(q=>(q.At-m.Spot.At).magnitude<=q.Cover)),name+": a machine is out of reach of every pole");
                     }
-                    var best=made[search.Enough-1];
+                    var best=made[search.Enough-1];var plans0=made;
                     void Wire(MinePlan option){
                         if(option.Sheet!=null)return;
                         MinePower.Join(ground,option,miner,pole,()=>false);
                         search.Draw(option,pole,"mine",GameConfig.gameVersion.ToFullString());
                         Check(w,paste,f,option,option.Miners,name);Flow(w,f,option,search,wish,g,name);
                     }
-                    var peak=MineSearch.SelectPlan(made,-1,Wire,()=>false);
+                    // What is built unless the player asks for more: no more machines than the veins take, each
+                    // with ore of its own, and no pole.
+                    var few=MineSearch.SelectPlan(plans.Select(q=>search.Plan(q,wish.Tech,1,false)),-1,null,()=>false,false);
+                    MinePower.Join(ground,few,miner,null,()=>false);search.Draw(few,null,"mine",GameConfig.gameVersion.ToFullString());Check(w,paste,f,few,few.Miners,name);
+                    Need(few.Miners.Count==best.Miners.Count&&few.Covered==best.Covered,$"{name}: {few.Miners.Count} machines by default, {best.Miners.Count} work the same veins");
+                    foreach(var m in few.Miners)Need(m.Veins.Any(v=>few.Miners.All(o=>o==m||!o.Veins.Contains(v))),name+": a machine without ore of its own by default");
+                    Need(few.Poles.Count+few.Towers.Count==0&&few.Sheet.buildings.All(b=>b.itemId!=2201),name+": poles nobody asked for");
+                    tight.Add(few);
+                    var narrow=(search,wish);wish=Wish(wish.Side,k%3+1,wish.Tech,true);
+                    double again=Timed(3,()=>{search=new MineSearch(ground,miner,g,kind,wish);plans=search.Run(()=>false);made=plans.Select(q=>search.Plan(q,wish.Tech,1,false)).ToArray();});slowest=Math.Max(slowest,again);
+                    foreach(var option in made)Wire(option);
+                    var peak=MineSearch.SelectPlan(made,-1,Wire,()=>false,true);wide.Add(peak);
                     int limit=made.Min(m=>m.Sheet.buildings.Length);
-                    var early=MineSearch.SelectPlan(made,limit,Wire,()=>false);
+                    var early=MineSearch.SelectPlan(made,limit,Wire,()=>false,true);
                     Need(early.Sheet.buildings.Length<=limit,name+": smaller, buildable plan ignored");
                     Need(peak.Covered>=best.Covered&&peak.Rate>=best.Rate-.01,name+": default lost ore");
                     Need(!made.Any(m=>m.Covered>=peak.Covered&&m.Rate>peak.Rate+.01),
@@ -432,6 +451,7 @@ public static class MineGameTests {
                     if(peak.Rate+peak.Blocked<=capacity+.01)
                         Need(peak.Lanes.Count==1,$"{name}: {peak.Lanes.Count} outlets for a single belt load of {peak.Rate:0}");
                     lines.Add($"Peak {name}: {peak.Miners.Count} miners, {peak.Rate:0}/min on {peak.Lanes.Count} outlets");
+                    (search,wish)=narrow;made=plans0;
                     double each=ResourceSurvey.PerMinute(Model(2301).Period,10000,wish.Tech);var way=Plain(f,w,best,g,(int)Math.Floor(360.0*wish.Belt.Speed/each+1e-6));
                     // For the same ore never more machines than the plain way.
                     if(way.Count>0){int mostly=way[way.Count-1];int need=1+Enumerable.Range(0,made.Length).Where(i=>made[i].Covered>=mostly).DefaultIfEmpty(99).First();
@@ -445,12 +465,14 @@ public static class MineGameTests {
         }
         foreach(var l in lines)Console.WriteLine("  "+l);foreach(var o in Cosmos.Odd.Distinct().Take(6))Console.WriteLine("odd "+o);
         Need(fields>=wanted,"only "+fields+" fields");Need(high>0,"no field near a pole");Need(checkedPlain>fields/2,"the plain way was found on "+checkedPlain+" fields only");Need(slowest<3,"slowest "+slowest);Need(missed.Count==0,"veins are left over: "+string.Join("; ",missed));
+        double small=tight.Sum(q=>q.Area),large=wide.Sum(q=>q.Area);Need(small<large*.6,$"the default takes {small:0} m², the most ore {large:0} m²");
+        Console.WriteLine($"  default: {tight.Sum(q=>q.Miners.Count)} machines, {tight.Sum(q=>q.Length):0} m of belt, {small:0} m², {tight.Sum(q=>q.Rate):0}/min; most ore: {wide.Sum(q=>q.Miners.Count)} machines, {wide.Sum(q=>q.Length):0} m, {large:0} m², {wide.Sum(q=>q.Rate):0}/min");
         foreach(var k in new[]{EVeinType.Iron,EVeinType.Copper,EVeinType.Stone,EVeinType.Coal})Need(wanted<10||kinds.Contains(k),"no field of "+k);
         Console.WriteLine($"RESULT {fields} fields with ordinary miners, {high} above 45°, {machines} machines (plain way {plain}) for {covered} of {free} veins, slowest {slowest:0.0} s. For what the way of the check reaches {own} machines, it takes {other} itself, {checkedPlain} fields");
     }
     static MinePlan Line(PlanetFactory f,int g,MineWish wish,out MineSearch search){
         var ground=Read(f,g);var miner=Model(2301);var pole=Model(2201);search=new MineSearch(ground,miner,g,f.veinGroups[g].type,wish);var plans=search.Run(()=>false);if(plans.Count==0)return null;
-        var worker=search;var plan=MineSearch.Ranked(plans.Select(poses=>worker.Plan(poses,wish.Tech,1,false))).First();MinePower.Join(ground,plan,miner,pole,()=>false);search.Draw(plan,pole,"mine",GameConfig.gameVersion.ToFullString());return plan;
+        var worker=search;var plan=MineSearch.Ranked(plans.Select(poses=>worker.Plan(poses,wish.Tech,1,false)),wish.Full).First();MinePower.Join(ground,plan,miner,pole,()=>false);search.Draw(plan,pole,"mine",GameConfig.gameVersion.ToFullString());return plan;
     }
     // Ticked fields are planned one after the other, each round those before it,
     // from the same state of the planet. Then all are built in that order.
@@ -474,7 +496,7 @@ public static class MineGameTests {
             var machine=Model(kind);var wish=Wish(-1,3,1);var plans=new List<(int Group,MinePlan Plan,List<MinePose> Poses)>();
             (MinePlan,List<MinePose>) One(int g,MineGround ground){
                 var search=new MineSearch(ground,machine,g,f.veinGroups[g].type,wish);var all=search.Run(()=>false);if(all.Count==0)return (null,null);
-                var plan=MineSearch.Ranked(all.Select(parts=>search.Plan(parts,1,1,false))).First();var poses=plan.Miners;MinePower.Join(ground,plan,machine,Model(2201),()=>false);search.Draw(plan,Model(2201),"mine",GameConfig.gameVersion.ToFullString());return (plan,poses);
+                var plan=MineSearch.Ranked(all.Select(parts=>search.Plan(parts,1,1,false)),wish.Full).First();var poses=plan.Miners;MinePower.Join(ground,plan,machine,Model(2201),()=>false);search.Draw(plan,Model(2201),"mine",GameConfig.gameVersion.ToFullString());return (plan,poses);
             }
             foreach(int g in ticked){
                 var (plan,poses)=One(g,Read(f,g,plans.Select(q=>(q.Plan,machine)).ToArray()));
@@ -510,7 +532,7 @@ public static class MineGameTests {
         foreach(int i in Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].type is EVeinType.Copper or EVeinType.Iron).Take(6)){
             MinePlan prev=null;
             for(int grade=1;grade<=3;grade++){
-                var current=Line(f,i,Wish(-1,grade,1.4),out _);
+                var current=Line(f,i,Wish(-1,grade,1.4,true),out _);
                 Need(current!=null,$"field {i}: missing grade {grade}");
                 if(prev!=null)Need(current.Covered>=prev.Covered&&current.Rate+.01>=prev.Rate,
                     $"field {i}: belt upgrade to {grade} dropped output from {prev.Rate} to {current.Rate}");
@@ -525,7 +547,7 @@ public static class MineGameTests {
         // Partly under water: as much ore as ever, and few machines and poles in it.
         int wet=0,dryPart=0,wetPoles=0;foreach(int i in Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].type is EVeinType.Iron or EVeinType.Copper or EVeinType.Stone or EVeinType.Coal)){var gr=Read(f,i);
             var tops=gr.Veins.Where(v=>v.Group==i).Select(v=>p.data.QueryModifiedHeight(v.At)).OrderBy(x=>x).ToArray();gr.Terrain(p.data,tops[tops.Length/2]);
-            var part=new MineSearch(gr,Model(2301),i,f.veinGroups[i].type,Wish(-1,3,1));var layouts=part.Run(()=>false).Select(r=>part.Plan(r,1,1,false)).ToList();var q=layouts[part.Enough-1];var peak=MineSearch.Ranked(layouts).First();
+            var part=new MineSearch(gr,Model(2301),i,f.veinGroups[i].type,Wish(-1,3,1));var layouts=part.Run(()=>false).Select(r=>part.Plan(r,1,1,false)).ToList();var q=layouts[part.Enough-1];var peak=MineSearch.Ranked(layouts,true).First();
             MinePower.Join(gr,peak,Model(2301),Model(2201),()=>false);
             Need(peak.Covered>=q.Covered&&peak.Rate>=q.Rate&&peak.WetPoles==peak.Poles.Count(s=>!gr.Dry(s,Model(2201))),"wrong shore plan");
             MinePower.Join(gr,q,Model(2301),Model(2201),()=>false);wet+=q.Wet;dryPart+=q.Miners.Count-q.Wet;wetPoles+=q.WetPoles;}
@@ -536,7 +558,7 @@ public static class MineGameTests {
             var sunk=new MineSearch(gr,Model(2301),i,EVeinType.Iron,Wish(-1,3,1));Need(sunk.Run(()=>false).Count==0&&sunk.Why.Contains("水面以下"),$"field {i} lies under water, but: {sunk.Why}");}
         // One machine digs more than the belt takes: the others get belts of their own.
         int tight=0;foreach(int i in Enumerable.Range(1,f.veinGroups.Length-1).Where(i=>f.veinGroups[i].type==EVeinType.Iron)){
-            var full=Line(f,i,Wish(1,1,2.6),out _);if(full==null||full.Blocked<=0)continue;tight++;
+            var full=Line(f,i,Wish(1,1,2.6,true),out _);if(full==null||full.Blocked<=0)continue;tight++;
             Need(full.Covered==full.Free,$"field {i}: {full.Blocked:0} blocked on one belt, {full.Covered} of {full.Free} veins");}
         Need(tight>0,"no belt was full");
         var dice=new System.Random(7);float Any(double low,double high)=>(float)(low+(high-low)*dice.NextDouble());
@@ -656,7 +678,7 @@ public static class MineGameTests {
         var runs=new List<(string name,double plan,int[] ends,int item,long[] got)>();var ids=new List<int>();int turn=0;
         foreach(var x in fields){
             var dry=Enumerable.Range(0,24).Select(i=>Beside(f.veinGroups[x.g].pos,Math.Sin(i*Math.PI/12)*45,Math.Cos(i*Math.PI/12)*45)).First(a=>p.data.QueryModifiedHeight(a)>Dry(p)+.2f);
-            w.Build(f,2203,dry);var wish=Wish(turn,x.tier,tech);string name=$"{LDB.veins.Select((int)f.veinGroups[x.g].type).Name} side {turn} belt {x.tier}";
+            w.Build(f,2203,dry);var wish=Wish(turn,x.tier,tech,turn>1);string name=$"{(turn>1?"most ore, ":"")}{LDB.veins.Select((int)f.veinGroups[x.g].type).Name} side {turn} belt {x.tier}";
             var plan=Line(f,x.g,wish,out search);Need(plan!=null,name+": "+search.Why);Check(w,paste,f,plan,plan.Miners,name);Flow(w,f,plan,search,wish,x.g,name);
             Need(plan.Powered&&plan.Gap==0,$"{name}: not joined to the grid, {plan.Gap} m");
             var built=Raise(w,turn++%2==1);ids.AddRange(built);

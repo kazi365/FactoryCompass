@@ -231,17 +231,20 @@ namespace FactoryCompass {
         // A plan for another field that is built first. To this one it stands
         // already, and where that field is joined to the grid this one may join
         // it. Before Read, which looks further when a grid is near.
-        internal void Reserve(MinePlan plan,MineModel machine,MineModel pole){
+        internal void Reserve(MinePlan plan,MineModel machine,MineModel pole,MineModel far=null){
             foreach(var m in plan.Miners){
                 foreach(var b in machine.Boxes)Walls.Add(m.Spot.Box(b));
                 foreach(int id in m.Veins){int n;worked.TryGetValue(id,out n);worked[id]=n+1;}
             }
-            foreach(var p in plan.Poles){
-                foreach(var b in pole.Boxes)Walls.Add(p.Box(b));
-                Nodes.Add(new MineNode{At=p.At,Link=pole.Link,Cover=pole.Cover,Live=plan.Powered});
-            }
+            Stand(plan.Poles,pole,plan.Powered);Stand(plan.Towers,far,plan.Powered);
             var belts=MineSearch.Along(plan).ToArray();
             Walls.AddRange(belts);Runs.AddRange(belts);
+        }
+        void Stand(List<MineSpot> spots,MineModel m,bool live){
+            foreach(var p in spots){
+                foreach(var b in m.Boxes)Walls.Add(p.Box(b));
+                Nodes.Add(new MineNode{At=p.At,Link=m.Link,Cover=m.Cover,Live=live});
+            }
         }
         readonly Dictionary<int,int> worked=new Dictionary<int,int>();
         internal void Terrain(PlanetRawData data,float dryAbove){dry=dryAbove;Heights=TerrainCopy.Of(data);}

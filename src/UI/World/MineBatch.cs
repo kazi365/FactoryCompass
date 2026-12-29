@@ -141,6 +141,7 @@ namespace FactoryCompass {
             foreach(var row in mine.Rows)order.FieldNames[row.Group]=VeinName(row.Type)+" · "+Whereabouts(row.At);
             for(int i=0;i<plans.Length;i++){
                 order.Fields.Add(tasks[i].Row.Group);
+                if(!plans[i].Powered&&plans[i].Poles.Count==0)order.Dark.Add(tasks[i].Row.Group);
                 order.Places.Add(new SiteOption{Pos=plans[i].Pos,Center=plans[i].Center});
             }
             // The report at the end names these too.
@@ -161,9 +162,9 @@ namespace FactoryCompass {
                 Icon(row,LDB.veins.Select((int)e.Row.Type).MiningItem,7,9,24);
                 Label(row,VeinName(e.Row.Type)+"  ·  "+Whereabouts(e.Row.At),38,2,wide-72,21,13,Ice);
                 var plan=e.Task==null||!e.Task.Ready?null:e.Task.Plan;string left=MineLeftOut(e);
-                string state=left!=""?left:plan!=null?plan.Miners.Count+" 台  ·  每分钟 "+Math.Round(plan.Rate).ToString("N0")+(plan.Powered?"":"  ·  要自己接电"):
+                string state=left!=""?left:plan!=null?plan.Miners.Count+" 台  ·  每分钟 "+Math.Round(plan.Rate).ToString("N0")+(plan.Powered||!minePower.Value?"":"  ·  没接上电"):
                     mine.Work!=null&&mine.Work.For==e?"正在排位置…":"等前面的排好";
-                Label(row,state,38,22,wide-72,19,12,left!=""||plan!=null&&!plan.Powered?Gold:Mute);
+                Label(row,state,38,22,wide-72,19,12,left!=""||plan!=null&&!plan.Powered&&minePower.Value?Gold:Mute);
                 if(left!="")HintOn(row,left);
                 ActionOn(row,()=>ChooseField(e.Row.Group));
                 ButtonAt(row,"×",wide-30,9,24,25,()=>TickField(e.Row),5,15);
@@ -183,7 +184,7 @@ namespace FactoryCompass {
             int machines=bill.Where(b=>IsMiner(b.Key)).Sum(b=>b.Value),short_=bill.Where(b=>IsMiner(b.Key)).Sum(b=>Math.Max(0,b.Value-World.Have(b.Key)));
             line(2,"采矿设备",machines+" 台"+(short_>0?"，背包少 "+short_:""),short_>0?Gold:Ice);
             int rest=bill.Where(b=>!IsMiner(b.Key)).Sum(b=>Math.Max(0,b.Value-World.Have(b.Key)));
-            line(3,"电线杆和传送带",bill.Where(b=>!IsMiner(b.Key)).Sum(b=>b.Value)+" 件"+(rest>0?"，背包少 "+rest:""),rest>0?Gold:Ice);
+            line(3,"电塔和传送带",bill.Where(b=>!IsMiner(b.Key)).Sum(b=>b.Value)+" 件"+(rest>0?"，背包少 "+rest:""),rest>0?Gold:Ice);
             int wet=plans.Count(p=>p.Wet+p.WetPoles>0);
             Label(panel,waiting>0?"还有 "+waiting+" 片在排，先点也行，排好就动工":wet>0?wet+" 片要铺地基，建好别的以后再问你":short_+rest>0?"缺的先留着虚影，补进背包就接着建":"按现在的地面和背包排好了",14,top+112,w-28,22,12,wet>0&&waiting==0?Gold:Mute);
             string reason=ready.Count==0?"":PasteBlock(new Entry{Count=ready.Max(e=>e.Task.Plan.Sheet.buildings.Length)});

@@ -33,7 +33,7 @@ namespace FactoryCompass {
             recentItems=Config.Bind("Personal","RecentProducts","","最近选过的产品");
             saved=Config.Bind("Personal","Favorites","","收藏的本地蓝图编号");
             stars=new HashSet<string>(saved.Value.Split(new[]{','},StringSplitOptions.RemoveEmptyEntries));
-            InitWeights();
+            InitWeights();InitMine();
             InitUpdater(); Logger.LogInfo("Factory Compass loaded. Toggle "+toggle.Value+" / waiting for game database.");
         }
         void Update() {

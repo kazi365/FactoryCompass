@@ -11,6 +11,9 @@ namespace FactoryCompass {
         internal MineModel Belt;
         internal int[] FeedSpeeds=new int[0];
         internal double Tech=1;
+        // All the ore the belts can take, with machines that share veins.
+        // Otherwise few machines on little ground.
+        internal bool Full;
     }
     // One piece of belt of a plan.
     internal sealed class MineKnot {
@@ -69,7 +72,7 @@ namespace FactoryCompass {
         // A belt may climb 0.6 m for each metre of its own length.
         const float Climb=.68f;
         const float Lane=MineFeed.Lane;
-        const int MostLanes=4,Worth=3,Alike=5;
+        const int MostLanes=4,Worth=3,Alike=5,Alternatives=12;
         const float LongestFeed=8;
         readonly MineWish wish;
         // The side the belts leave on, and why there is no plan.
@@ -122,19 +125,76 @@ namespace FactoryCompass {
             var spots=Choices(stop,40,0);
             if(stop())return plans;
             if(spots.Length==0){Why="没有放得下的位置，先拆掉旁边的建筑。";return plans;}
-            Field best=null;
-            // Slanted belts where straight ones leave something over.
-            foreach(int lean in Leans)for(int side=0;side<4&&!stop();side++){
-                if(wish.Side>=0&&side!=wish.Side||best!=null&&best.Covered==targets.Length)continue;
-                var field=Across(side,side*90+lean,spots);
-                while(field.Used.Count<MostLanes&&!stop()&&Widen(field)){}
-                if(field.Used.Count>0&&(best==null||Better(field,best)))best=field;
-            }
-            if(best==null||stop()){
+            var fields=Cross(spots,stop);
+            if(fields.Count==0||stop()){
                 Why=wish.Side<0?"传送带从哪一侧都出不去，先拆掉旁边的建筑或传送带。":"传送带从这一侧出不去，换一侧试试，或拆掉挡路的建筑和传送带。";
                 return plans;
             }
-            Side=best.Side;Yaw=best.Yaw;
+            Laid laid;
+            if(wish.Full)laid=Settle(fields[0],spots,stop);
+            else{
+                // Another side, or machines that share a belt only the fast
+                // one carries, may do with less ground or a machine less.
+                var ways=new List<Laid>();
+                foreach(int limit in new[]{limits[0],limits[limits.Length-1]}.Distinct()){
+                    if(limit!=slots){slots=limit;fields=Cross(spots,stop);}
+                    foreach(var f in fields.Where(f=>f.Covered==fields[0].Covered).Take(3)){
+                        var way=Settle(f,spots,stop);
+                        if(way!=null)ways.Add(way);
+                        if(stop())return plans;
+                    }
+                }
+                laid=ways.Count==0?null:Tightest(ways,stop);
+            }
+            if(laid==null||stop())return plans;
+            Side=laid.Field.Side;Yaw=laid.Field.Yaw;Enough=laid.Enough;
+            GreedyMachines=laid.GreedyMachines;GreedyVeins=laid.GreedyVeins;
+            var rows=laid.Rows;
+            if(wish.Full)Spread(laid,spots,limits,each,stop);
+            foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
+            return plans;
+        }
+        // Straight belts to each side, those that work the most first. Slanted
+        // ones where these leave something over.
+        List<Field> Cross(Choice[] spots,Func<bool> stop){
+            var fields=new List<Field>();
+            foreach(int lean in Leans)for(int side=0;side<4&&!stop();side++){
+                if(wish.Side>=0&&side!=wish.Side||(wish.Full||lean!=0)&&fields.Any(f=>f.Covered==targets.Length))continue;
+                var field=Across(side,side*90+lean,spots);
+                while(field.Used.Count<MostLanes&&!stop()&&Widen(field)){}
+                if(field.Used.Count>0)fields.Add(field);
+            }
+            return fields.OrderByDescending(f=>f.Covered).ThenBy(f=>f.Picks.Count).ThenBy(f=>f.Used.Count).ToList();
+        }
+        // One choice of belts with the machines along them.
+        sealed class Laid {
+            internal Field Field;
+            internal Choice[] All;
+            internal List<List<Choice>> Rows,Alike;
+            internal int Enough,GreedyMachines,GreedyVeins;
+        }
+        // Of the ways with the fewest machines the one on the least ground.
+        Laid Tightest(List<Laid> ways,Func<bool> stop){
+            int most=ways.Max(w=>Sum(w.Rows[w.Enough-1]).Count);
+            ways=ways.Where(w=>Sum(w.Rows[w.Enough-1]).Count==most).ToList();
+            int few=ways.Min(w=>w.Enough);
+            Laid best=null;List<Choice> row=null;MinePlan plan=null;
+            foreach(var w in ways.Where(w=>w.Enough==few)){
+                foreach(var r in w.Alike.OrderBy(Belts).Take(Alternatives)){
+                    if(stop())return ways[0];
+                    var p=Plan(r.Select(c=>c.Pose).ToList(),wish.Tech,1,false);
+                    if(plan!=null&&Ranked(new[]{plan,p},false).First()==plan)continue;
+                    best=w;row=r;plan=p;
+                }
+            }
+            best.Rows[few-1]=row;
+            return best;
+        }
+        // Metres of belt before anything is merged.
+        static float Belts(List<Choice> row){
+            return row.Sum(c=>c.Feed.Spots.Length*Hop)+row.GroupBy(c=>c.Feed.Track).Sum(t=>(t.Key.End-t.Min(c=>c.Feed.Node))*Hop);
+        }
+        Laid Settle(Field best,Choice[] spots,Func<bool> stop){
             // The usual spots are enough to choose the belts. For the machines
             // along them those in between count as well.
             Func<MineSpot,bool> close=s=>{
@@ -145,18 +205,52 @@ namespace FactoryCompass {
             foreach(var off in new[]{new Vector3(.5f,.5f,0),new Vector3(.5f,0,Turn/2),new Vector3(0,.5f,Turn/2),new Vector3(0,0,Turn/2)})
                 best.Stands=best.Stands.Concat(Stands(best,Choices(stop,40,0,off.x,off.y,off.z,close))).ToArray();
             var all=Beside(best,stop);
-            if(stop())return plans;
+            if(stop())return null;
             together.Clear();
             for(int i=0;i<all.Length;i++)all[i].Id=i;
             var plain=Greedy(all);
             int covered=plain.Aggregate(new Mask(),(m,c)=>m.Or(c.Reach)).Count;
             // Belt after belt can come out better than all belts at once.
             if(best.Covered>covered||best.Covered==covered&&best.Picks.Count<plain.Count){plain=best.Picks;covered=best.Covered;}
-            GreedyMachines=plain.Count;GreedyVeins=covered;
             var rows=Rows(all,plain,stop).Select(r=>r.Picks.ToList()).ToList();
-            if(stop()||rows.Count==0)return plans;
+            if(stop()||rows.Count==0)return null;
+            var alike=tight.Select(r=>r.Picks.ToList()).ToList();
+            net=null;
             // What the straight belts leave over gets machines of its own.
-            if(Sum(rows[Enough-1]).Count<targets.Length)rows=Mend(best,rows,spots,stop);
+            if(Sum(rows[Enough-1]).Count<targets.Length){rows=Mend(best,rows,spots,stop);alike.Clear();}
+            if(alike.Count==0)alike.Add(rows[Enough-1]);
+            if(!wish.Full)Shrink(best,rows,alike,spots,stop);
+            return new Laid{Field=best,All=all,Rows=rows,Alike=alike,Enough=Enough,GreedyMachines=plain.Count,GreedyVeins=covered};
+        }
+        // Machines that do not stand along straight belts sometimes work the
+        // same veins with one less.
+        void Shrink(Field f,List<List<Choice>> rows,List<List<Choice>> alike,Choice[] spots,Func<bool> stop){
+            int covered=Sum(rows[Enough-1]).Count;
+            if(Enough<2||covered>Enough*(long)spots.Max(s=>s.Reach.Count)-spots.Max(s=>s.Reach.Count))return;
+            if(net==null){net=Survey(f);between=Stands(f,spots.Concat(Choices(stop,40,0,.5f,.5f,Turn/2)).ToArray());}
+            Func<bool,bool> attempt=load=>{
+                var found=Carry(f,new List<Choice>(),Enough-1,load,stop,load).FirstOrDefault(r=>Sum(r).Count>=covered);
+                if(found==null)return false;
+                rows[found.Count-1]=found;Enough=found.Count;
+                alike.Clear();alike.Add(found);
+                return true;
+            };
+            foreach(bool load in new[]{false,true})if(Enough>1&&!stop())attempt(load);
+            if(Enough!=3||stop())return;
+            // Two that work it all between them are too few to be met by chance.
+            var masks=between.GroupBy(s=>s.From.Reach).ToDictionary(g=>g.Key,g=>g.ToArray());var kinds=masks.Keys.ToArray();var usual=between;
+            var pairs=new List<KeyValuePair<Mask,Mask>>();
+            for(int i=0;i<kinds.Length;i++)for(int k=i+1;k<kinds.Length;k++)if(kinds[i].Or(kinds[k]).Count>=covered)pairs.Add(new KeyValuePair<Mask,Mask>(kinds[i],kinds[k]));
+            foreach(var pair in pairs.OrderByDescending(p=>Math.Min(masks[p.Key].Length,masks[p.Value].Length)).Take(Alternatives)){
+                if(stop())break;
+                between=masks[pair.Key].Concat(masks[pair.Value]).ToArray();
+                if(attempt(false))break;
+            }
+            between=usual;
+        }
+        // More machines than the veins need, as long as more ore leaves.
+        void Spread(Laid laid,Choice[] spots,int[] limits,double each,Func<bool> stop){
+            var best=laid.Field;var rows=laid.Rows;var all=laid.All;
             // Complete coverage is the starting point. Go round the other
             // faces of the patch, sharing veins even when the first trunk
             // cannot reach them. Only compare ore that can actually leave.
@@ -176,7 +270,7 @@ namespace FactoryCompass {
             // A wider branch may take a second machine on an existing
             // track. Keep all earlier candidates when the player upgrades.
             foreach(int limit in limits.Skip(1)){
-                if(stop())return plans;
+                if(stop())return;
                 slots=limit;
                 var fast=Greedy(all);
                 foreach(var row in Rows(all,fast,stop))Keep(rows,row.Picks.ToList(),each);
@@ -192,8 +286,6 @@ namespace FactoryCompass {
             }
             int reached=rows.Max(r=>Sum(r).Count);
             Enough=rows.FindIndex(r=>Sum(r).Count==reached)+1;
-            foreach(var row in rows)plans.Add(row.Select(c=>c.Pose).ToList());
-            return plans;
         }
         void Keep(List<List<Choice>> rows,List<Choice> row,double each){
             if(row.Count>rows.Count)rows.Add(row);
