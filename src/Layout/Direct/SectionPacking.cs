@@ -284,7 +284,8 @@ namespace FactoryCompass {
         }
         // Power or the site can still rule out a way when it is drawn in full.
         const int BeltsPerAisle=11;
-        const int MostSites=4,SiteBatch=6,EnoughSites=2,ManySections=8;
+        const int MostSites=4,SiteBatch=6,EnoughSites=2;
+        internal const int ManySections=8;
 
         static SectionSite RouteSections(List<List<SectionForm>> shapes,SectionPacking.Plan plan,HashSet<int> made,int rows,bool patient,SectionSite prior=null){
             var site=new SectionSite{Plan=plan,Links=new List<SectionLink>(),RimX=SectionRim,RimY=Math.Max(0,Math.Min(SectionRim,(rows-plan.Tall)/2)),

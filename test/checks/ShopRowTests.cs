@@ -97,6 +97,8 @@ public static partial class ChainTests {
             A(feeds.All(a=>a.Sum()*120<=1800),"cold shop ore peak exceeds a belt");
             var stacked=cold.Fresh();stacked.StationStack=2;
             A(Layout.ShopFeedRows(stacked,ingots).Length==1,"two layers can serve both rows");
+            var ground=stacked.Fresh();ground.Dock=0;
+            A(Layout.ShopFeedRows(ground,ingots).Length==2,"an outside belt cannot borrow a station's stack");
             var exact=cold.Fresh();
             exact.ExitLanes=new Dictionary<int,double[]>{{1101,new[]{810.0,930.0}}};
             var boundaryRows=Layout.ShopFeedRows(exact,ingots);
@@ -192,7 +194,8 @@ public static partial class ChainTests {
         double left=rest.Min(b=>b.localOffset_x),right=rest.Max(b=>b.localOffset_x),low=rest.Min(b=>b.localOffset_y),high=rest.Max(b=>b.localOffset_y);
         double beyond=tanks.Max(t=>Math.Max(Math.Max(left-t.localOffset_x,t.localOffset_x-right),Math.Max(low-t.localOffset_y,t.localOffset_y-high)));
         Console.WriteLine("sheet "+page.dragBoxSize_x+"x"+page.dragBoxSize_y+" cells "+shop.Layout.Area+" parts "+all.Length+" shared belts "+folded+
-            " tanks "+tanks.Length+" beyond "+beyond+" full "+shop.Layout.Trial.Seconds+" s");
+            " tanks "+tanks.Length+" beyond "+beyond+" last first "+shop.Layout.Trial.First.Values.DefaultIfEmpty(0).Max()+" s full "+shop.Layout.Trial.Seconds+" s");
+        A(shop.Layout.Shelf.Keys.All(id=>shop.Layout.Trial.First.ContainsKey(id)),"every shelf receives its first item");
         A(shop.Layout.Trial.Fulfilment>=.999999&&!shop.Layout.Trial.HasFatalStop,"all shelves fill");
         A(folded>0,"long rows of the parts share their belts");
         // 23,142 before the sections were drawn together.

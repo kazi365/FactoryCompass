@@ -171,7 +171,12 @@ namespace FactoryCompass {
                         // The same sections at other places can take half as long
                         // again, by what lies on the belts between them.
                         var laid=new List<ChainSheets>();
-                        JoinSections(chains[i],lines,some[i].Count,chains[i].SizeStationModules(null,1.1),FewSpans,new Dictionary<string,Rows>(),stop??(()=>false),out issue,some[i].Pages,laid);
+                        // Each outside belt needs a lane to the edge. Explore
+                        // shorter folds while SectionSites can still try narrow
+                        // aisles. Keep the original outlines for wide corridors.
+                        int sections=some[i].Count+some[i].Pages.Count;
+                        var spans=lines.Dock==0&&sections<Layout.ManySections?RowSpans:FewSpans;
+                        JoinSections(chains[i],lines,some[i].Count,chains[i].SizeStationModules(null,1.1),spans,new Dictionary<string,Rows>(),stop??(()=>false),out issue,some[i].Pages,laid);
                         issues[i]=issue;
                         foreach(var x in laid){
                             if(pile)Upgrade(x,source);
@@ -402,6 +407,14 @@ namespace FactoryCompass {
             Func<int,int,int,int,bool> free=(x0,y0,x1,y1)=>x0>=0&&y0>=0&&x1<w&&y1<h&&
                 sum[x1+1,y1+1]-sum[x0,y1+1]-sum[x1+1,y0]+sum[x0,y0]==0;
             var spots=new List<int[]>();
+            // Long inlet belts can hide a tank protruding beyond the machines.
+            // A previous tank must not make another strip of empty land free.
+            float left=w,right=0,low=h,high=0;
+            foreach(var b in parts){
+                if(Stock.IsBelt(b.itemId)||Stock.IsArm(b.itemId)||b.itemId==Tank)continue;
+                left=Math.Min(left,b.localOffset_x);right=Math.Max(right,b.localOffset_x);
+                low=Math.Min(low,b.localOffset_y);high=Math.Max(high,b.localOffset_y);
+            }
             // Spread out. The places next to one that no belt reaches are mostly
             // cut off too.
             Func<IEnumerable<int[]>,int,List<int[]>> pick=(all,most)=>{
@@ -419,10 +432,15 @@ namespace FactoryCompass {
                 // counts, which is a long way to a free place inside.
                 int wider=Math.Max(0,Math.Max(rim-(x-2),x+2-(w-1-rim))),longer=Math.Max(0,Math.Max(rim-(y-2),y+2-(h-1-rim)));
                 int grown=wider*(h-2*rim)+longer*(w-2*rim);
+                // A tank port lies two cells from its centre. A belt along
+                // the outer machines already needs this strip of ground.
+                const int reach=2;
+                int edge=right<left?0:(int)Math.Ceiling(Math.Max(0,Math.Max(left-x,x-right)-reach)*(high-low)+
+                    Math.Max(0,Math.Max(low-y,y-high)-reach)*(right-left));
                 // The ground may have no more rows. Any other place comes first.
                 if(longer>0&&h-2*rim+longer>rows)grown+=NoRows;
                 for(int d=0;d<4;d++)spots.Add(new[]{x,y,d,
-                    Math.Abs(x+2*AxisX[d]-tx)+Math.Abs(y+2*AxisY[d]-ty)+grown,grown});
+                    Math.Abs(x+reach*AxisX[d]-tx)+Math.Abs(y+reach*AxisY[d]-ty)+grown+edge,grown});
             }
             var near=spots.OrderBy(p=>p[3]).ToList();
             // Outside there is always room, and it beats no tank at all.
