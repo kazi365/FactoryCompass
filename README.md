@@ -5,17 +5,24 @@
 
 ## 下载和安装
 
-[国内下载页](https://42.193.243.223/factorycompass/) · [0.5.1 安装包校验值](https://42.193.243.223/factorycompass/SHA256SUMS_0.5.1.txt) · [实机记录](docs/InGame.md) · [反馈问题](https://github.com/kazi365/FactoryCompass/issues/new?template=bug_report.yml)
+[国内下载页](https://42.193.243.223/factorycompass/) · [0.5.2 安装包校验值](https://42.193.243.223/factorycompass/SHA256SUMS_0.5.2.txt) · [实机记录](docs/InGame.md) · [反馈问题](https://github.com/kazi365/FactoryCompass/issues/new?template=bug_report.yml)
 
 适用 Windows x64、BepInEx 5、原版配方。游戏实测版本为 0.10.35.29659。**只选一个包，先退出游戏再安装。**
 
 | 你的情况 | 选择 | 安装方法 |
 | --- | --- | --- |
-| 第一次装模组 | [一体包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.1_AllInOne_BepInEx.zip) | 含 BepInEx 5.4.23.5。把压缩包内容放到 `DSPGAME.exe` 所在目录。已有加载器请用单插件包。 |
-| 手动装过 BepInEx 5 | [单插件包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.1_PluginOnly.zip) | 将包内 `BepInEx` 文件夹合并到游戏根目录。不要多套一层同名目录。 |
-| 使用 r2modman | [管理器包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.1_Thunderstore.zip) | 在游戏配置中本地导入 ZIP，安装依赖，用 Mod 模式启动。不要同时启用手动版。 |
+| 第一次装模组 | [一体包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.2_AllInOne_BepInEx.zip) | 含 BepInEx 5.4.23.5。把压缩包内容放到 `DSPGAME.exe` 所在目录。已有加载器请用单插件包。 |
+| 手动装过 BepInEx 5 | [单插件包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.2_PluginOnly.zip) | 将包内 `BepInEx` 文件夹合并到游戏根目录。不要多套一层同名目录。 |
+| 使用 r2modman | [管理器包](https://42.193.243.223/factorycompass/FactoryCompass_0.5.2_Thunderstore.zip) | 在游戏配置中本地导入 ZIP，安装依赖，用 Mod 模式启动。不要同时启用手动版。 |
 
 **第一次使用**　按 `F8` → 生产规划 → 添加物品 → 设每分钟产量。查看「物流与布局」，确认原料来源和副产物出口，再点「建造」。左侧小窗可查看施工进度、缺件、供电和产量。
+
+## 0.5.2 · 建筑超市的升级供料与布局
+
+- 规划外送零件的超市时，如果两台机器能靠在一起，助手会尝试让分拣器把前一级建筑直接递给下一级，减少等传送带铺满的时间。
+- 后期全自制超市自动选带时，上游产线也会优先使用已解锁的高速档。手动指定的带速和前期按库存选带保持原样。
+- 大超市会尝试折回过长的生产排，收拢相邻区块并重新接带。复杂订单出图可能需要更长时间。
+- 「每样都有货」和「预计备齐」会同时考虑先送货架和先供下一级两种取料顺序。请先接通电源和「进料明细」列出的全部入口。轨道采集器需要额外供应充满电的蓄电器。
 
 ## 0.5.1 · 普通和大型采矿机分开记住排法
 
