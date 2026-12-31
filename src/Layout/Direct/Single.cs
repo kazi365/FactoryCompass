@@ -506,7 +506,8 @@ namespace FactoryCompass
                     columns = (stage.Machines.Count + folds - 1) / folds;
                 }
                 // A folded row is half as long as its machines side by side.
-                if (fold != null) columns *= 2;
+                // Where not even that makes a row worth folding, the width stays.
+                if (fold != null && 2 * columns >= FoldLeast) columns *= 2;
                 double ratio = Math.Max(1, stage.Recipe.Qty.Max() / (stage.Gain * stage.Recipe.Amount(stage.Id)));
                 // A lane whose machines only just meet its rate never makes up
                 // for a pause, however many stand idle on the lane beside it.
@@ -570,7 +571,7 @@ namespace FactoryCompass
                         AddBand(stage, units, path, amount, layers);
                         if (s.Shelves > 0)
                             rows.Last().Even = Math.Max(1, units.Sum(u => RatedCapacity(plan, stage, u)) * stage.Rate / (stage.Capacity * amount));
-                        if (fold != null && units.Count >= FoldLeast) FoldBand(rows.Last(), path, fold);
+                        if (fold != null && units.Count >= FoldLeast && amount <= fold.Made * units.Count * (1 + 1e-6)) FoldBand(rows.Last(), path, fold);
                         path.Peak += groupCapacity;
                         remain -= amount;
                     }

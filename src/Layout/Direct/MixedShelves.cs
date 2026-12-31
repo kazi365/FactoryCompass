@@ -164,8 +164,8 @@ namespace FactoryCompass
                 foreach (var from in c.Sources)
                     foreach (var to in c.Sinks)
                     {
-                        int a = blocks.FindIndex(b=>b.Stages.Contains(from.Row));
-                        int b2 = blocks.FindIndex(b=>b.Stages.Contains(to.Row));
+                        int a = blocks.FindIndex(b=>b.Stages.Contains(from.Row.Upper??from.Row));
+                        int b2 = blocks.FindIndex(b=>b.Stages.Contains(to.Row.Upper??to.Row));
                         links[a,b2] += to.Spray ? 4 : -2;
                         links[b2,a] += to.Spray ? 4 : -2;
                     }

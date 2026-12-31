@@ -13,6 +13,8 @@ namespace FactoryCompass {
             // Cells the lower half stands to the right of and below the upper one.
             internal int Shift,Drop;
             internal int Top,Bottom;
+            // What the sorters of one machine carry in a minute, in products.
+            internal double Made;
         }
         readonly Dictionary<Need,FoldPlan> folds=new Dictionary<Need,FoldPlan>();
         // Two halves need more ground across than one row. Shorter rows left as
@@ -60,7 +62,7 @@ namespace FactoryCompass {
             if(best==null||best.Fill<.996)return null;
             int drop=south+best.Lanes.Length-1+north;
             // Two assemblers back to back need a free row between them, two smelters do not.
-            return new FoldPlan{Lanes=best.Lanes,Upper=best.Upper,Lower=best.Lower,Shift=shift,Drop=drop,
+            return new FoldPlan{Made=made,Lanes=best.Lanes,Upper=best.Upper,Lower=best.Lower,Shift=shift,Drop=drop,
                 Top=inside?north-1:north,Bottom=drop+(inside&&kind==1?south-1:south)};
         }
         static IEnumerable<DenseLane[]> Orders(List<DenseLane> goods){

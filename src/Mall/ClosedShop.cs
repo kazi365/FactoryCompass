@@ -394,6 +394,17 @@ namespace FactoryCompass {
             Func<int,int,int,int,bool> free=(x0,y0,x1,y1)=>x0>=0&&y0>=0&&x1<w&&y1<h&&
                 sum[x1+1,y1+1]-sum[x0,y1+1]-sum[x1+1,y0]+sum[x0,y0]==0;
             var spots=new List<int[]>();
+            // Spread out. The places next to one that no belt reaches are mostly
+            // cut off too.
+            Func<IEnumerable<int[]>,int,List<int[]>> pick=(all,most)=>{
+                var some=new List<int[]>();
+                foreach(var p in all){
+                    if(some.Count>=8&&some.Any(q=>Math.Abs(q[0]-p[0])<4&&Math.Abs(q[1]-p[1])<4))continue;
+                    some.Add(p);
+                    if(some.Count==most)break;
+                }
+                return some;
+            };
             for(int y=3;y<h-3;y++)for(int x=3;x<w-3;x++){
                 if(!free(x-3,y-3,x+3,y+3))continue;
                 // A tank outside makes the whole sheet longer. All of that ground
@@ -401,16 +412,11 @@ namespace FactoryCompass {
                 int wider=Math.Max(0,Math.Max(rim-(x-2),x+2-(w-1-rim))),longer=Math.Max(0,Math.Max(rim-(y-2),y+2-(h-1-rim)));
                 int grown=wider*(h-2*rim)+longer*(w-2*rim);
                 for(int d=0;d<4;d++)spots.Add(new[]{x,y,d,
-                    Math.Abs(x+2*AxisX[d]-tx)+Math.Abs(y+2*AxisY[d]-ty)+grown});
+                    Math.Abs(x+2*AxisX[d]-tx)+Math.Abs(y+2*AxisY[d]-ty)+grown,grown});
             }
-            // The places next to one that no belt reaches are mostly cut off too.
-            var tries=new List<int[]>();
-            foreach(var p in spots.OrderBy(p=>p[3])){
-                if(tries.Count>=8&&tries.Any(q=>Math.Abs(q[0]-p[0])<4&&Math.Abs(q[1]-p[1])<4))continue;
-                tries.Add(p);
-                if(tries.Count==48)break;
-            }
-            foreach(var spot in tries){
+            var near=spots.OrderBy(p=>p[3]).ToList();
+            // Outside there is always room, and it beats no tank at all.
+            foreach(var spot in pick(near,48).Concat(pick(near.Where(p=>p[4]>0),16))){
                 int x=spot[0],y=spot[1],d=spot[2];
                 board=SectionBoard(w,h);
                 for(int i=x-2;i<=x+2;i++)for(int j=y-2;j<=y+2;j++){int cell=board.At(i,j);board.Reserve(cell);board.Roof(cell);}

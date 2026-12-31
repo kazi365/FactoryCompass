@@ -3,6 +3,31 @@ using System.Collections.Generic;
 using System.Linq;
 using FactoryCompass;
 
+namespace FactoryCompass {
+    public sealed partial class ChainSheets {
+        // One piece a second enters a belt. After 5 seconds it gets to a sorter that
+        // takes .4 of it, and after 12 to one that would take everything.
+        internal static double[] BeltStopSample(){
+            var first=new BeltStop{Travel=5,Passed=new double[8]};
+            var last=new BeltStop{Before=first,Travel=7};
+            var entered=new double[13];
+            double taken=0;
+            var seen=new double[61];
+            for(int second=1;second<=60;second++){
+                first.Reach(second,entered);last.Reach(second,entered);
+                foreach(var stop in new[]{first,last}){
+                    double sent=Math.Max(0,Math.Min(stop==first?.4:10,stop.Free(taken)));
+                    stop.Taken+=sent;taken+=sent;
+                    if(stop==last)seen[second]=sent;
+                }
+                entered[second%entered.Length]=second;
+                first.Passed[second%first.Passed.Length]=first.Arrived-first.Taken;
+            }
+            return seen.Concat(new[]{first.Taken,last.Taken,taken}).ToArray();
+        }
+    }
+}
+
 public static partial class ChainTests {
     static ShopPlan RowShop(string fixture,int boundary,params int[] ids){
         Stock basic;var p=Vanilla(fixture,out basic);
@@ -18,6 +43,10 @@ public static partial class ChainTests {
     }
     public static void ShopRows(string fixture,string part){
         if(part=="Order"){
+            var seen=ChainSheets.BeltStopSample();
+            A(seen.Take(13).All(v=>v<1e-9)&&seen[13]>0,"nothing reaches the end of a belt before its time: "+string.Join(" ",seen.Take(16)));
+            A(Enumerable.Range(20,41).All(i=>Math.Abs(seen[i]-.6)<1e-9),"the end of a belt gets what the first sorter leaves");
+            A(Math.Abs(seen[61]-.4*55)<1e-9&&Math.Abs(seen[62]-.6*48)<1e-9&&Math.Abs(seen[63]-seen[61]-seen[62])<1e-9,"goods under way are not taken: "+seen[61]+" "+seen[62]);
             // Every sorter at a machine may be the one the game serves first. The
             // station that goes on to the next recipe must not count for the shelf.
             var plan=RowShop(fixture,1,GameIds.PLS,GameIds.ILS);
@@ -28,7 +57,9 @@ public static partial class ChainTests {
             var flow=plan.Layout.Forecast(plan.Chain,plan.Stock);
             Console.WriteLine("shelf of planetary stations "+flow.First[GameIds.PLS]+" s, of interstellar ones "+flow.First[GameIds.ILS]+" s, full "+flow.Seconds+" s");
             A(flow.Fulfilment>=.999999,"both shelves fill");
-            A(flow.First[GameIds.PLS]>flow.First[GameIds.ILS],"the forecast counts on the building order that suits it");
+            A(flow.First[GameIds.PLS]>150,"the shelf of planetary stations may be served last");
+            // With the other order the next shelf waits until this one is full.
+            A(flow.First[GameIds.ILS]>200,"the next recipe may be served last");
             return;
         }
         var shop=RowShop(fixture,0,2003,2013,2020,2102,2103,2104,2206,2210,2305,2308,2309,2310,2311,2314);
@@ -41,7 +72,8 @@ public static partial class ChainTests {
             .Select(b=>new{Arm=b,Belt=Stock.IsBelt(b.inputObj.itemId)?b.inputObj:b.outputObj,Maker=Stock.IsBelt(b.inputObj.itemId)?b.outputObj:b.inputObj})
             .Where(x=>x.Maker.recipeId>0)
             .GroupBy(x=>x.Maker.recipeId+" "+x.Arm.filterId+" "+x.Belt.localOffset_y+" "+Stock.IsBelt(x.Arm.inputObj.itemId)))
-            if(row.Any(x=>x.Maker.localOffset_y>x.Belt.localOffset_y)&&row.Any(x=>x.Maker.localOffset_y<x.Belt.localOffset_y))folded++;
+            if(row.Any(x=>x.Maker.localOffset_y>x.Belt.localOffset_y&&row.Any(y=>y.Maker.localOffset_y<y.Belt.localOffset_y&&
+                Math.Abs(y.Belt.localOffset_x-x.Belt.localOffset_x)<=8)))folded++;
         var tanks=all.Where(b=>b.itemId==2106).ToArray();
         var rest=all.Where(b=>b.itemId!=2106&&!Stock.IsBelt(b.itemId)&&!Stock.IsArm(b.itemId)).ToArray();
         // Rows and columns that only the tanks and the belts to them need.

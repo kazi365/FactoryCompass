@@ -303,7 +303,29 @@ namespace FactoryCompass
 
         public FlowResult Forecast(SupplyChain plan, Stock inventory, Func<bool> cancel = null, bool inspect = false, int duration = 0, bool rejectBlocked = false)
         {
-            return SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null, coldStart: TimeWholeBatches);
+            var flow = SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null, coldStart: TimeWholeBatches);
+            // Nobody knows whether a shelf or the next recipe is served first.
+            if (!IntegratedMall || Shelf.Count == 0 || !plan.Steps.Any(n => n.IsFinal && n.Input > 0)) return flow;
+            return Later(flow, SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null, coldStart: TimeWholeBatches, shelvesFirst: true));
+        }
+
+        // The slower of two runs, and for every shelf the later first piece.
+        static FlowResult Later(FlowResult a, FlowResult b)
+        {
+            bool second = a.HasFatalStop != b.HasFatalStop ? b.HasFatalStop :
+                Math.Abs(a.Fulfilment - b.Fulfilment) > 1e-9 ? b.Fulfilment < a.Fulfilment : b.Seconds > a.Seconds;
+            var slow = second ? b : a;
+            var other = second ? a : b;
+            foreach (int id in slow.First.Keys.ToArray())
+            {
+                int at;
+                if (!other.First.TryGetValue(id, out at)) slow.First.Remove(id);
+                else slow.First[id] = Math.Max(slow.First[id], at);
+            }
+            if (slow.FirstTwoMinutes != null && other.FirstTwoMinutes != null)
+                foreach (int id in slow.FirstTwoMinutes.Keys.ToArray())
+                    slow.FirstTwoMinutes[id] = Math.Min(slow.FirstTwoMinutes[id], PlantBalance.At(other.FirstTwoMinutes, id));
+            return slow;
         }
 
         // Reuse the same finite inlet in planning, the inspector and after
@@ -439,7 +461,7 @@ namespace FactoryCompass
         FlowResult SimulateFlow(SupplyChain plan, Stock inventory, Func<bool> cancel, bool inspect,
             int duration, bool rejectBlocked, IDictionary<int, double> supplyPerMinute, bool limitExports = false, int sampleSeconds = 0,
             IDictionary<int,double> headRates = null, bool passOnly = false, DeliveryReplay replay = null, bool omitLoads = false,
-            int firstDeadline = 0, bool coldStart = false)
+            int firstDeadline = 0, bool coldStart = false, bool shelvesFirst = false)
         {
             if(!coldStart&&Modular&&Trial!=null)return Trial;
             if(IsFractionator)return ForecastFraction(inventory,cancel);
@@ -954,15 +976,15 @@ namespace FactoryCompass
             }
 
             if(refill){
-                // Of the sorters that wait at one machine the first in the list takes
-                // the product (FactorySystem.GameTickInserters, PlanetFactory.PickFrom),
-                // and the list follows the order in which the player's drones built
-                // them. A station on its way to the next recipe may win every time:
-                // with a belt between, all 58 of a quarter of an hour went there.
-                // Count on the worse order, in which the shelf comes last.
+                // Of the sorters that wait at one machine the one that comes first
+                // takes the product (FactorySystem.GameTickInserters goes by their
+                // numbers, PlanetFactory.PickFrom hands out one piece). The numbers
+                // depend on the order of building, so either may win every time: with
+                // a belt to the next recipe, all 58 stations of a quarter of an hour
+                // went there and none to the shelf. Forecast runs both orders.
                 var handed=new HashSet<Buffer>(plants.Where(p=>p.Item.IsFinal&&p.Item.Input>0).Select(p=>p.Output));
                 foreach(var link in links)
-                    if(handed.Contains(link.From)&&bins.Contains(link.To))link.Rank=9999;
+                    if(handed.Contains(link.From)&&bins.Contains(link.To))link.Rank=shelvesFirst?0:9999;
             }
             var ordered = links.OrderBy(x => x.Rank).ToArray();
             foreach (var stage in sink)
@@ -1097,14 +1119,15 @@ namespace FactoryCompass
                             if (free <= 0) continue;
                             rate = Math.Min(rate, free);
                         }
+                        double there = link.From.Qty;
                         if (link.Stop != null)
                         {
-                            double free = link.Stop.Free(link.From.Taken);
-                            if (free <= 0) continue;
-                            rate = Math.Min(rate, free);
+                            there = Math.Min(there, link.Stop.Free(link.From.Taken));
+                            if (there <= 0) continue;
+                            rate = Math.Min(rate, there);
                         }
                         if (link.Half)
-                            rate = Math.Min(rate, Math.Min(link.From.Qty, link.From.Rate - link.From.Sent) * .5);
+                            rate = Math.Min(rate, Math.Min(there, link.From.Rate - link.From.Sent) * .5);
                         double sent = link.From.Move(link.To, rate);
                         if (link.Stop != null) link.Stop.Taken += sent;
                         if (measureLinks)
