@@ -782,7 +782,16 @@ namespace FactoryCompass {
             var option=DrawLayout(buy,parallel,pattern,paired,verifyRefill);
             if(pattern!=0||!upgrades)return option;
             var direct=DrawLayout(buy,parallel,Stock.HandOver,paired,verifyRefill);
-            return option==null||direct!=null&&Better(direct,option)?direct:option;
+            var selected=option==null||direct!=null&&Better(direct,option)?direct:option;
+            // If either arm can empty the source, handing the part to the shelf
+            // first also lets the next workshop take it from there as needed.
+            if(selected!=null&&Fits(selected)&&!Prompt(selected)&&!stock.ShopClosed&&stock.Dock==0&&
+                stock.Mode==1&&stock.Inlets==null&&!stock.ShopFold&&!stock.KeepLanes&&!stock.PreferHistory&&
+                selected.Chain.Steps.All(n=>n.IsFinal)&&selected.Chain.Steps.Any(n=>n.Input>1e-7)){
+                var buffered=DrawLayout(buy,parallel,Stock.ThroughShelf,paired,verifyRefill);
+                if(buffered!=null&&Better(buffered,selected))return buffered;
+            }
+            return selected;
         }
         ShopPlan DrawLayout(HashSet<int> buy,int parallel,int pattern,Need paired,bool verifyRefill){
             try{
@@ -811,6 +820,7 @@ namespace FactoryCompass {
                 if(Fits(option)&&option.Service==null&&(verifyRefill||upgrades||sheet.Units.Values.Sum(u=>u.Count)<=32))
                     option.Service=sheet.Forecast(plan,s,canceled,false,verifyRefill?RefillWindow:0);
                 if(verifyRefill&&(!Fits(option)||!Restocked(option)))return null;
+                if(pattern==Stock.ThroughShelf&&(!Fits(option)||!Prompt(option)||!Restocked(option)))return null;
                 if(pattern==Stock.SplitBranches&&(best.Service==null||option.Service==null||option.Service.Fulfilment<.999999||
                     option.Service.First.Count!=sheet.Shelf.Count||option.Service.Seconds>best.Service.Seconds||
                     option.Service.First.Values.Max()>=best.Service.First.Values.DefaultIfEmpty(0).Max()||

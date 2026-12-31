@@ -337,7 +337,7 @@ namespace FactoryCompass {
             int dir=p.Cell.Side==0?1:-1;
             int d=DistanceToLane(p,lanes[p.Id].Y);
             if(d<0){
-                p.Offset=lanes[p.Id].West?-flank:d==-4?-1:1;
+                p.Offset=lanes[p.Id].West?-flank:d==-4&&!(s.ShopPattern==Stock.ThroughShelf&&p.Offset==1)?-1:1;
                 return FitPorts(ports,index+1,lanes,used);
             }
             foreach(int side in p.Cell.Chemical?new[]{0,-1,1,2}:new[]{0,-1,1,-flank,flank}){
@@ -849,7 +849,11 @@ namespace FactoryCompass {
             // share a direct sorter. Keep every multi-consumer trunk intact.
             var direct=new List<ShopLane>();
             bool woven=(handOver||s.ShopClosed&&!s.ShopBelts)&&!sideShelves;
-            if(westShop||paired||woven){
+            bool buffered=s.ShopPattern==Stock.ThroughShelf;
+            // A shared shelf straddles the workshops. Its neighbour moves by one cell
+            // to leave three cells between boxes. Use opposite corner sockets.
+            var linked=new Dictionary<ShopCell,int>();
+            if(westShop||paired||woven||buffered){
                 foreach(var l in lanes.Values.Where(l=>!l.Import&&l.Ports.Count==2)){
                     var a=l.Ports.First(t=>t.Supply).Cell;
                     var b=l.Ports.First(t=>!t.Supply).Cell;
@@ -860,6 +864,28 @@ namespace FactoryCompass {
             if(direct.Count>0){
                 foreach(var l in direct)foreach(var t in l.Ports)t.Cell.Ports.Remove(t);
                 lanes=ShopLanes(cells);
+                if(buffered)foreach(var link in direct){
+                    var a=link.Ports.First(t=>t.Supply).Cell;
+                    var b=link.Ports.First(t=>!t.Supply).Cell;
+                    if(linked.ContainsKey(a)||linked.ContainsKey(b)||a.Item.Kind!=0||b.Item.Kind!=0||sideShelves)
+                        throw new InvalidOperationException("无法串接货架");
+                    linked.Add(a,2);linked.Add(b,1);
+                    // Free the inside corner for the grab from the shelf.
+                    foreach(var tap in b.Ports)if(DistanceToLane(tap,lanes[tap.Id].Y)==-4)tap.Offset=1;
+                    // The feeder now supplies both orders. Give its heaviest
+                    // ingredient two short grabs instead of a chain of relays.
+                    int id=a.Job.Input[Array.IndexOf(a.Job.Qty,a.Job.Qty.Max())];
+                    var feed=a.Ports.First(t=>t.Id==id);
+                    int old=lanes[id].Y;
+                    if(DistanceToLane(feed,old)<2||shopTop<2)continue;
+                    int near=a.Side==0?1:shopTop-1;
+                    foreach(var lane in lanes.Values){
+                        if(lane.Y==near)lane.Y=old;
+                        else if(lane.Y==old)lane.Y=near;
+                    }
+                    var pickup=new ShopTap{Cell=a,Id=id};
+                    a.Ports.Add(pickup);lanes[id].Ports.Add(pickup);
+                }
                 ArrangeShop(cells,lanes);
                 Func<ShopLane,bool> apart=l=>Math.Abs(l.Ports[0].Cell.X-l.Ports[1].Cell.X)>5;
                 while(direct.Any(apart)){
@@ -877,6 +903,8 @@ namespace FactoryCompass {
             }else ArrangeShop(cells,lanes);
             FoldShopLanes(lanes);
             CompressShop(lanes);
+            if(buffered&&(direct.Count==0||linked.Count!=2*direct.Count))throw new InvalidOperationException("无相邻货架");
+            var bins=new Dictionary<BlueprintBuilding,BlueprintBuilding>();
             foreach(var c in cells.Where(c=>!c.Empty)){
                 int y=c.Side==0?(c.Chemical?-3:-2):shopTop+2;
                 c.Unit=Machine(c.Job,c.X,y);
@@ -889,13 +917,22 @@ namespace FactoryCompass {
                 }
                 int side=c.Side==0?2:0;
                 int step=lanes.Values.Any(l=>l.Y==(c.Side==0?-5:shopTop+5))?5:4;
-                var box=Store(c.X,y+(c.Side==0?-step:step),c.Item.Id,false,false);
-                Arm(new End(c.Unit,side,0),new End(box,2-side,0),c.Item.Id);
+                int shift;linked.TryGetValue(c,out shift);
+                var box=Store(c.X+shift,y+(c.Side==0?-step:step),c.Item.Id,false,false);
+                int east=side==0?1:-1;
+                Arm(new End(c.Unit,side,shift==2?east:0),new End(box,2-side,shift>0?east:0),c.Item.Id);
+                if(shift==2)bins.Add(c.Unit,box);
             }
             foreach(var l in direct){
                 var a=l.Ports.First(t=>t.Supply).Cell.Unit;
                 var b=l.Ports.First(t=>!t.Supply).Cell.Unit;
-                Arm(new End(a,1,0),new End(b,3,0),l.Id);
+                if(buffered){
+                    var box=bins[a];
+                    if(b.localOffset_x-a.localOffset_x!=4)throw new InvalidOperationException("货架离下游太远");
+                    int side=box.localOffset_y>a.localOffset_y?0:2;
+                    int west=side==0?-1:1;
+                    Arm(new End(box,2-side,west),new End(b,side,west),l.Id);
+                }else Arm(new End(a,1,0),new End(b,3,0),l.Id);
             }
             var heads=new List<BlueprintBuilding>();
             IEnumerable<ShopLane> routed=lanes.Values;
