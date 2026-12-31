@@ -255,6 +255,10 @@ SHOPS = [
     # Dear goods with seven rows of refineries. In one drawing the hydrogen of five rows had nowhere to go: 76 minutes instead of 13.
     {'id': 'shop-5', 'title': '超市 5 种建筑 · 物流站、采集器和高级带爪', 'item': 2003, 'rate': 1, 'minutes': 30, 'env': {
         **LATE, 'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902', 'FC_DOCK': '0', 'FC_SHOP_FROM': '0', 'FC_SHOP': '2003+2014+2103+2104+2105'}},
+    # The simulator builds in the order that starves the shelf of a building that another one is made of: 99 minutes with a belt between the two.
+    {'id': 'shop-parts', 'quick': True, 'title': '超市 13 种建筑 · 外接零件，全由物流塔送', 'item': 2001, 'rate': 1, 'minutes': 20, 'env': {
+        **LATE, 'FC_DOCK': '0', 'FC_SHOP_FROM': '2', 'FC_SHOP': '2105+2104+2103+2040+2206+2208+2209+2212+2201+2202+2203+2204+2205',
+        'FC_IN': '+'.join(f'{i}:3' for i in (1106, 1404, 1303, 1103, 1205, 2207, 1406, 1206, 1201, 1107, 1105, 1125, 1401, 1202, 1101, 1104, 1301, 1108, 1113))}},
     {'id': 'shop-33', 'title': '超市 33 种建筑 · 全用 I 级设备', 'item': 2001, 'rate': 1, 'minutes': 60, 'env': {
         'FC_BAG': '99999', 'FC_LOCK': '2316+2317+2318+2319+2902+2014+2040+2104+2105+2209+2210+2212+2310+2305+2312+2315+2211',
         'FC_DOCK': '0', 'FC_SHOP_FROM': '1', 'FC_GEAR': '1,1,1,1,1', 'FC_SHOP': '2001+2002+2003+2011+2012+2013+2020+2030+2101+2102+2103+2106+2107+2201+2202+2203+2204+2205+2206+2208+2213+2301+2302+2303+2304+2306+2307+2308+2309+2311+2313+2314+2901'}},

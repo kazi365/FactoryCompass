@@ -840,12 +840,15 @@ namespace FactoryCompass {
             bool paired=!chemicalShop&&(s.ShopPattern==Stock.PairShelves?
                 PairShopShelves(cells):s.ShopPattern>0&&PairEnds(cells,s.ShopPattern));
             if(!paired&&!divided)ClusterShop(cells);
+            bool handOver=s.ShopPattern==Stock.HandOver;
             if(s.ShopClosed)cells=s.ShopBelts?ChainShop(cells):WeaveChains(ChainShop(cells),s.ShopGaps);
+            // A small shop has nothing to stand across from the links.
+            else if(handOver)cells=WeaveChains(ChainShop(cells),true);
             var lanes=ShopLanes(cells);
             // Adjacent workshops with one producer and one consumer can
             // share a direct sorter. Keep every multi-consumer trunk intact.
             var direct=new List<ShopLane>();
-            bool woven=s.ShopClosed&&!s.ShopBelts&&!sideShelves;
+            bool woven=(handOver||s.ShopClosed&&!s.ShopBelts)&&!sideShelves;
             if(westShop||paired||woven){
                 foreach(var l in lanes.Values.Where(l=>!l.Import&&l.Ports.Count==2)){
                     var a=l.Ports.First(t=>t.Supply).Cell;

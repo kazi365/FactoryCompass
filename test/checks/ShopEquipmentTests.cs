@@ -85,7 +85,12 @@ public static partial class ChainTests {
                 if(tag=="tower-more"){
                     var few=firsts["tower-wide"+(live?"-game":"-offline")];
                     A(q.TowerIn&&q.Docks>3&&q.Docks<=ShopPlanner.TowerLimit,name+" more stations "+q.Docks);
-                    A(q.Parts<few[0]*.6&&q.Forecast(o.Chain,o.Stock).First.Values.Max()<few[1]/4,name+" smaller and quicker than three stations");
+                    // A quarter was asked for while the shelf of planetary stations was
+                    // forecast to share evenly with the interstellar ones: 98 seconds,
+                    // where the game's own code needed up to 99 minutes. It is 591 now.
+                    A(q.Parts<few[0]*.6&&q.Forecast(o.Chain,o.Stock).First.Values.Max()<Math.Min(660,few[1]/3),name+" smaller and quicker than three stations");
+                    A(entries.Any(b=>Stock.IsArm(b.itemId)&&b.filterId==GameIds.PLS&&b.inputObj.recipeId>0&&b.outputObj.recipeId>0),
+                        name+" planetary stations handed on without a belt");
                 }else if(tower){
                     A(q.TowerIn&&q.Docks==3&&entries.Count(b=>b.itemId==GameIds.ILS)==3,name+" original tower preset");
                     A(q.Layouts.Strips.Single().Feeds.Length<=ShopPlanner.FeedLimit(s),name+" tower slots");

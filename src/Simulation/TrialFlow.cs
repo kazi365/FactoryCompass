@@ -81,7 +81,6 @@ namespace FactoryCompass
             // Where a sorter takes from a belt that serves several.
             public BeltStop Stop;
             public bool Half, Drain;
-            public FeedLink OtherOutput;
         }
 
         // One place on a belt at which goods are taken. What was on the belt here
@@ -306,15 +305,9 @@ namespace FactoryCompass
         {
             var flow = SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null, coldStart: TimeWholeBatches);
             // Nobody knows whether a shelf or the next recipe is served first.
-            if (!ByTurns(inventory) || Shelf.Count == 0 || !plan.Steps.Any(n => n.IsFinal && n.Input > 0)) return flow;
+            if (!IntegratedMall || Shelf.Count == 0 || !plan.Steps.Any(n => n.IsFinal && n.Input > 0)) return flow;
             return Later(flow, SimulateFlow(plan, inventory, cancel, inspect, duration, rejectBlocked, null, coldStart: TimeWholeBatches, shelvesFirst: true));
         }
-
-        // Shops in sections are chosen so that either order does. In the others a
-        // long belt to the next recipe may have to fill first, which took 99 minutes
-        // in the game's own code. Their planner knows no way around it and would
-        // turn the shop down, so they keep the even split (docs/KnownLimits.md).
-        bool ByTurns(Stock inventory) { return IntegratedMall && (InSections || inventory.ShopClosed); }
 
         // The slower of two runs, and for every shelf the later first piece.
         static FlowResult Later(FlowResult a, FlowResult b)
@@ -982,8 +975,7 @@ namespace FactoryCompass
                         link.Speed = Math.Min(link.Speed, desired * link.Share / all);
             }
 
-            bool turns=ByTurns(inventory);
-            if(refill&&turns){
+            if(refill){
                 // Of the sorters that wait at one machine the one that comes first
                 // takes the product (FactorySystem.GameTickInserters goes by their
                 // numbers, PlanetFactory.PickFrom hands out one piece). The numbers
@@ -995,15 +987,6 @@ namespace FactoryCompass
                     if(handed.Contains(link.From)&&bins.Contains(link.To))link.Rank=shelvesFirst?0:9999;
             }
             var ordered = links.OrderBy(x => x.Rank).ToArray();
-            if(refill&&!turns){
-                // An assembler can stock a building and feed an upgrade on
-                // the same tick. Iteration order must not make the shelf
-                // take every fractional cycle until it fills (e.g. Tesla towers).
-                foreach(var plant in plants.Where(p=>p.Item.IsFinal&&p.Item.Input>0)){
-                    var outlets=ordered.Where(link=>link.From==plant.Output).ToArray();
-                    if(outlets.Length==2)outlets[0].OtherOutput=outlets[1];
-                }
-            }
             foreach (var stage in sink)
             {
                 result.Made[stage.Id] = result.Rate[stage.Id] = 0;
@@ -1145,12 +1128,6 @@ namespace FactoryCompass
                         }
                         if (link.Half)
                             rate = Math.Min(rate, Math.Min(there, link.From.Rate - link.From.Sent) * .5);
-                        if(link.OtherOutput!=null){
-                            var other=link.OtherOutput;
-                            double available=Math.Min(there,link.From.Rate-link.From.Sent);
-                            double reserve=Math.Min(available*.5,Math.Min(other.Speed,other.To.Room-other.To.Qty));
-                            rate=Math.Min(rate,available-Math.Max(0,reserve));
-                        }
                         double sent = link.From.Move(link.To, rate);
                         if (link.Stop != null) link.Stop.Taken += sent;
                         if (measureLinks)

@@ -721,7 +721,7 @@ namespace FactoryCompass {
             // initially supplies its last customer sooner.
             var small=compact;
             Improve(selected);
-            if(!Prompt(best)&&small!=null&&small!=selected&&(stock.Mode==2||stock.Dock>0))
+            if(!Prompt(best)&&small!=null&&!small.External.SetEquals(selected.External)&&(stock.Mode==2||stock.Dock>0))
                 Improve(small);
             return best;
         }
@@ -773,7 +773,18 @@ namespace FactoryCompass {
             if((root.Machines.Count&1)!=0)
                 TryLayout(selected.External,2,Stock.SplitBranches,root);
         }
+        // The shelf of a building that another one is made of stays empty until
+        // the belt to the next machine is full of these. So the same shop is also
+        // drawn with sorters from machine to machine. It may need more ground.
+        bool upgrades;
         ShopPlan TryLayout(HashSet<int> buy,int parallel=0,int pattern=0,Need paired=null,bool verifyRefill=false){
+            upgrades=false;
+            var option=DrawLayout(buy,parallel,pattern,paired,verifyRefill);
+            if(pattern!=0||!upgrades)return option;
+            var direct=DrawLayout(buy,parallel,Stock.HandOver,paired,verifyRefill);
+            return option==null||direct!=null&&Better(direct,option)?direct:option;
+        }
+        ShopPlan DrawLayout(HashSet<int> buy,int parallel,int pattern,Need paired,bool verifyRefill){
             try{
                 if(canceled())throw new OperationCanceledException();
                 var plan=Graph(buy,false,parallel,paired);
@@ -795,7 +806,9 @@ namespace FactoryCompass {
                     FitEnvelope(option,canceled);
                     sheet=option.Layout;
                 }
-                if(Fits(option)&&option.Service==null&&(verifyRefill||sheet.Units.Values.Sum(u=>u.Count)<=32))
+                // One building made of another: the wait decides, not the ground.
+                upgrades=stock.Limits.Count>0&&plan.Steps.Any(n=>n.IsFinal&&n.Input>1e-7);
+                if(Fits(option)&&option.Service==null&&(verifyRefill||upgrades||sheet.Units.Values.Sum(u=>u.Count)<=32))
                     option.Service=sheet.Forecast(plan,s,canceled,false,verifyRefill?RefillWindow:0);
                 if(verifyRefill&&(!Fits(option)||!Restocked(option)))return null;
                 if(pattern==Stock.SplitBranches&&(best.Service==null||option.Service==null||option.Service.Fulfilment<.999999||
