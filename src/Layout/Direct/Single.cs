@@ -197,7 +197,7 @@ namespace FactoryCompass
         sealed class Route
         {
             public Band Row;
-            public double Rate;
+            public double Rate, PeakInput;
             public int Id, Dy, Dir, Port;
             public bool Out, Spray, Extra, Shared;
             public int Y
@@ -284,7 +284,12 @@ namespace FactoryCompass
                 // Leave surge headroom when adding a second consumer. A
                 // dedicated full belt may still serve one high-rate band.
                 double shared=s.Shelves>0 ? Math.Min(cap,bandwidth*SerialFill) : cap;
-                var line = SeparateFolds && independent ? null : lines.FirstOrDefault(v => v.Rate + consumer.Rate <= shared + 1e-7);
+                // Empty buffers let every rounded row run at its installed
+                // speed. Do not put another row behind taps that can drain
+                // the feed. Keep recipe rates separate from this lane budget.
+                var line = SeparateFolds && independent ? null : lines.FirstOrDefault(v =>
+                    v.Rate + consumer.Rate <= shared + 1e-7 &&
+                    (!s.ShopClosed || !independent || v.Sinks.Sum(t=>t.PeakInput)+consumer.PeakInput<=cap+1e-7));
                 if (line == null)
                 {
                     line = new Circuit
@@ -301,7 +306,7 @@ namespace FactoryCompass
             return lines;
         }
 
-        void AddBand(Need stage, List<Request> jobs, Circuit path, double load, int layers)
+        void AddBand(Need stage, List<Request> jobs, Circuit path, double load, int layers, double installed)
         {
             var recipe = stage.Recipe;
             int first = PadY(stage.Kind);
@@ -382,6 +387,7 @@ namespace FactoryCompass
                     Row = band,
                     Port = lane % 3,
                     Rate = load * recipe.Qty[index] / (stage.Gain * recipe.Amount(stage.Id)),
+                    PeakInput = installed * recipe.Qty[index] / (stage.Gain * recipe.Amount(stage.Id)),
                     Spray = s.Applies(recipe)
                 };
                 if (inputRoute.Spray)
@@ -513,7 +519,12 @@ namespace FactoryCompass
                 // for a pause, however many stand idle on the lane beside it.
                 // So the spare ones are shared out by rate.
                 var last = new int[lines.Count];
-                if (stage.InstalledMinimum > 0)
+                List<double> peaks=null;
+                // Secondary consumers would compete with existing branches
+                // for their parts. Increase capacity only at direct inputs.
+                if(s.ShelfPeaks!=null&&stage.Recipe.In.All(id=>InletPolicy.TowerFeed(s,id)))
+                    s.ShelfPeaks.TryGetValue(stage.Id,out peaks);
+                if (stage.InstalledMinimum > 0 || peaks!=null)
                 {
                     double one = UnitCapacity(plan, stage, stage.Machines[0]), total = lines.Sum(p => p.Rate), so = 0;
                     var need = lines.Select(p => (int)Math.Ceiling(p.Rate / one - 1e-7)).ToArray();
@@ -526,6 +537,22 @@ namespace FactoryCompass
                     {
                         for (int spare = stage.InstalledMinimum - need.Sum(); spare > 0; spare--)
                             need[Enumerable.Range(0, need.Length).OrderBy(i => need[i] / lines[i].Rate).First()]++;
+                        if(peaks!=null){
+                            var outlets=lines.Where(p=>p.Finish).ToList();
+                            // SendOut rounds up. Equal port labels can trade
+                            // places during routing, so protect every match.
+                            var rates=outlets.Zip(peaks,(p,q)=>new{Rate=Math.Ceiling(p.Rate-1e-7),Peak=q})
+                                .ToLookup(x=>x.Rate,x=>x.Peak);
+                            for(int i=0;i<lines.Count;i++)if(lines[i].Finish){
+                                // Balance the relative increases between the
+                                // design rate (including reserve) and peak draw.
+                                // The outlet cannot deliver more than its taps.
+                                double peak=rates[Math.Ceiling(lines[i].Rate-1e-7)].DefaultIfEmpty(0).Max();
+                                double planned=lines[i].Rate*Math.Max(1,stage.Reserve/stage.Rate);
+                                double cold=Math.Min(Math.Min(bandwidth,peak),Math.Sqrt(planned*peak));
+                                need[i]=Math.Max(need[i],(int)Math.Ceiling(cold/one-1e-7));
+                            }
+                        }
                         for (int i = 0, all = 0; i < last.Length; i++)
                             last[i] = all += Math.Max(need[i], (int)Math.Ceiling(lines[i].Rate * stage.Reserve / stage.Rate / one - 1e-7));
                     }
@@ -543,7 +570,7 @@ namespace FactoryCompass
                     {
                         int requested = s.IntegratedMall && path.Finish && path==lines.Last()
                             ? Math.Max(0,stage.MinCount-storedMachines) : 0;
-                        if(stage.InstalledMinimum>0)
+                        if(stage.InstalledMinimum>0 || peaks!=null)
                             requested=Math.Max(requested,last[lines.IndexOf(path)]-cursor);
                         int model = stage.Machines[Math.Min(cursor, stage.Machines.Count - 1)].FixedMachine;
                         int layers = stage.Kind == 2 ? heights[model] : 1;
@@ -558,6 +585,8 @@ namespace FactoryCompass
                                 break;
                             if (units.Count > 0 && Math.Min(remain, groupCapacity + capacity) * ratio > bandwidth + 1e-6)
                                 break;
+                            if (units.Count > 0 && peaks!=null && (groupCapacity+capacity)*ratio > bandwidth+1e-6)
+                                break;
                             units.Add(job);
                             groupCapacity += capacity;
                             cursor++;
@@ -568,7 +597,7 @@ namespace FactoryCompass
                         if(s.IntegratedMall && path.Finish)storedMachines+=units.Count;
                         if (amount < 1e-7 || rows.Count > 160 || cursor > LayoutLimits.PageParts)
                             throw new TooLarge("一体图过大，请多选几种外接料", amount < 1e-7 ? 1 : TooLarge.Hopeless);
-                        AddBand(stage, units, path, amount, layers);
+                        AddBand(stage, units, path, amount, layers, groupCapacity);
                         if (s.Shelves > 0)
                             rows.Last().Even = Math.Max(1, units.Sum(u => RatedCapacity(plan, stage, u)) * stage.Rate / (stage.Capacity * amount));
                         if (fold != null && units.Count >= FoldLeast && amount <= fold.Made * units.Count * (1 + 1e-6)) FoldBand(rows.Last(), path, fold);

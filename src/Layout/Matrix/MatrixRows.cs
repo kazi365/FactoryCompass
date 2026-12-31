@@ -122,7 +122,7 @@ namespace FactoryCompass {
                         }
                         double rate=Math.Min(left,Math.Min(maxRate,capacity));
                         if(rate<1e-7 || rows.Count>=160)throw new InvalidOperationException("矩阵行数超限");
-                        AddBand(n,jobs,path,rate,depth);
+                        AddBand(n,jobs,path,rate,depth,capacity);
                         var b=rows.Last();
                         b.Pitch=pitch;b.Width=(jobs.Count-1)/depth*pitch;
                         path.Peak+=capacity;left-=rate;

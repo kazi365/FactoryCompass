@@ -94,16 +94,19 @@ namespace FactoryCompass {
             // What the sections nearer the product take, one entry for every
             // belt that asks for it.
             var wanted=new Dictionary<int,List<double>>();
+            var peaks=new Dictionary<int,List<double>>();
             var sections=new List<List<ChainSheets>>();
             // The shelves of a shop are drawn already. What they take is made
             // by the sections after them.
             if(shelves!=null)foreach(var x in shelves){
                 NoteHeads(x,made,wanted);
+                ShelfPeaks(x,plan,made,peaks);
                 sections.Add(new List<ChainSheets>{x});
             }
             foreach(var group in CutSteps(plan,count,shelves!=null)){
                 if(stop())throw new OperationCanceledException();
                 var local=SectionStock(plan,source,group,made,wanted,rows);
+                if(peaks.Count>0)local.ShelfPeaks=peaks;
                 local.FoldLongRows=shelves!=null;
                 var outside=new HashSet<int>(group.SelectMany(n=>n.Recipe.In).Where(id=>group.All(n=>n.Id!=id)));
                 Func<SupplyChain> sub=()=>new SupplyChain(plan.Data,local,kind=>group.First(n=>n.Recipe.Type==kind).Kind,
@@ -160,6 +163,44 @@ namespace FactoryCompass {
             if(best!=null)why="";
             else if(problem!="")why=problem;
             return best;
+        }
+
+        internal static IEnumerable<BlueprintBuilding> ShelfTargets(BlueprintBuilding head,ILookup<BlueprintBuilding,BlueprintBuilding> taps){
+            var seen=new HashSet<BlueprintBuilding>();
+            var next=new Queue<BlueprintBuilding>();
+            next.Enqueue(head);
+            while(next.Count>0){
+                var b=next.Dequeue();
+                if(!seen.Add(b))continue;
+                if(b.recipeId>0){yield return b;continue;}
+                if(!Stock.IsBelt(b.itemId))continue;
+                if(b.outputObj!=null)next.Enqueue(b.outputObj);
+                foreach(var target in taps[b])next.Enqueue(target);
+            }
+        }
+        // Shelf inlets are first in the same per-item order as NoteHeads.
+        // Reserve output for simultaneous draws, not for a single idle tap.
+        static void ShelfPeaks(ChainSheets x,SupplyChain plan,HashSet<int> made,Dictionary<int,List<double>> peaks){
+            var page=x.Layouts.Pages[0];
+            var taps=page.buildings.Where(b=>Stock.IsArm(b.itemId)&&b.inputObj!=null&&b.outputObj!=null)
+                .ToLookup(b=>b.inputObj,b=>b.outputObj);
+            var recipes=plan.Steps.Where(n=>n.OnShelf).ToLookup(n=>n.Recipe.Id);
+            foreach(var head in Heads(page).Where(b=>made.Contains(b.parameters[0]))){
+                int id=head.parameters[0];
+                int targets=0;
+                double rate=0;
+                foreach(var target in ShelfTargets(head,taps)){
+                    var n=recipes[target.recipeId].FirstOrDefault();
+                    if(n==null)continue;
+                    int index=Array.IndexOf(n.Recipe.In,id);
+                    if(index<0)continue;
+                    targets++;
+                    rate+=Math.Min(n.SorterLimit,n.Capacity/n.Machines.Count)*n.Recipe.Qty[index]/(n.Gain*n.Recipe.Amount(n.Id));
+                }
+                List<double> lanes;
+                if(!peaks.TryGetValue(id,out lanes))peaks[id]=lanes=new List<double>();
+                lanes.Add(targets>1?rate:0);
+            }
         }
 
         static void NoteHeads(ChainSheets x,HashSet<int> made,Dictionary<int,List<double>> wanted){

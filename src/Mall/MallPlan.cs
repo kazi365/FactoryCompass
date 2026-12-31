@@ -66,6 +66,7 @@ namespace FactoryCompass {
         // much of them each belt takes.
         internal HashSet<int> BeltGoods;
         internal Dictionary<int,double[]> ExitLanes;
+        internal Dictionary<int,List<double>> ShelfPeaks;
         public Func<int,int> Stack=id=>100;
         public int Startup(bool send){return Math.Min(10,Math.Max(1,(int)Math.Ceiling((send?3:4)*48.0/(Math.Max(.1,CourierSpeed)*Math.Max(1,Carry)))));}
         public double CourierSpeed=6;

@@ -4,6 +4,14 @@ using System.Linq;
 using FactoryCompass;
 
 namespace FactoryCompass {
+    internal sealed partial class Layout {
+        internal static int[][] ShopFeedRows(Stock stock,SupplyChain plan){
+            var l=new Layout(stock);
+            l.SelectLineBelt();
+            l.Expand(plan,false);
+            return l.paths.Where(c=>c.External).Select(c=>c.Sinks.Select(r=>r.Row.Jobs.Count).ToArray()).ToArray();
+        }
+    }
     public sealed partial class ChainSheets {
         // One piece a second enters a belt. After 5 seconds it gets to a sorter that
         // takes .4 of it, and after 12 to one that would take everything.
@@ -73,7 +81,41 @@ public static partial class ChainTests {
             // A closed shop makes its parts in line sections, outside the shelf
             // layout. An empty bag must not turn their main feeds into slow belts.
             Stock basis;
-            Vanilla(fixture,out basis);
+            var planner=Vanilla(fixture,out basis);
+            // Two exits ordered at 870/min each round up to eight 120/min
+            // smelters apiece. They cannot both take ore from one 1800/min belt.
+            var cold=basis.Fresh();
+            cold.InGame=cold.ShopClosed=cold.PreferShopTech=cold.Factory=cold.Single=true;
+            cold.BeltTier=3;cold.ArmTier=3;cold.Dock=2;cold.StationStack=1;
+            cold.ShopMachines[1]=2315;
+            cold.ExitLanes=new Dictionary<int,double[]>{{1101,new[]{870.0,870.0}}};
+            var ingots=new SupplyChain(planner,cold,k=>k,new Dictionary<int,int>{{1101,1}},1740,
+                new HashSet<int>{1001},new PlantBalance(),false,false,new Dictionary<int,double>());
+            var feeds=Layout.ShopFeedRows(cold,ingots);
+            Console.WriteLine("Cold shop feed rows "+string.Join(" / ",feeds.Select(a=>string.Join("+",a))));
+            A(feeds.SelectMany(a=>a).Sum()==16,"rounded smelter rows");
+            A(feeds.All(a=>a.Sum()*120<=1800),"cold shop ore peak exceeds a belt");
+            var stacked=cold.Fresh();stacked.StationStack=2;
+            A(Layout.ShopFeedRows(stacked,ingots).Length==1,"two layers can serve both rows");
+            var exact=cold.Fresh();
+            exact.ExitLanes=new Dictionary<int,double[]>{{1101,new[]{810.0,930.0}}};
+            var boundaryRows=Layout.ShopFeedRows(exact,ingots);
+            A(boundaryRows.Length==1&&boundaryRows[0].Sum()==15,"a full belt still fits");
+            var shared=exact.Fresh();
+            shared.ShelfPeaks=new Dictionary<int,List<double>>{{1101,new List<double>{1800,0}}};
+            var reserved=Layout.ShopFeedRows(shared,ingots).SelectMany(a=>a).ToArray();
+            A(reserved.Sum()>15&&reserved.Contains(8),"reserve only on the shared shelf exit");
+            var equal=shared.Fresh();
+            equal.ExitLanes=new Dictionary<int,double[]>{{1101,new[]{869.1,869.9}}};
+            var tied=Layout.ShopFeedRows(equal,ingots).SelectMany(a=>a).ToArray();
+            A(tied.Length==2&&tied[0]==tied[1]&&tied[0]>8,"outlets with the same label can trade places");
+            var tap=new BlueprintBuilding{itemId=2001};
+            var relay=new BlueprintBuilding{itemId=2001,outputObj=new BlueprintBuilding{itemId=2001}};
+            var direct=new BlueprintBuilding{recipeId=1};
+            var far=new BlueprintBuilding{recipeId=2};
+            var links=new[]{new[]{tap,direct},new[]{tap,relay},new[]{relay.outputObj,far},new[]{relay.outputObj,tap}};
+            var reached=ChainSheets.ShelfTargets(tap,links.ToLookup(a=>a[0],a=>a[1])).ToArray();
+            A(reached.Length==2&&reached.Contains(direct)&&reached.Contains(far),"count direct and relayed shelf consumers once");
             var line=basis.Fresh();
             line.InGame=line.ShopClosed=line.PreferShopTech=true;
             line.IntegratedMall=false;line.Bag=id=>0;
