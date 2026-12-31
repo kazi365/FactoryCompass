@@ -79,8 +79,8 @@ namespace FactoryCompass {
         }
         struct Solid {internal int Id,Piece;internal LatitudeBox Box;}
         // Rotation and the bend of a row, at most, for parts so many cells apart.
-        static double Lean(double dx){return Math.Abs(dx)*.029;}
-        static double Bend(double dx){return dx*dx*.0145;}
+        internal static double Lean(double dx){return Math.Abs(dx)*.029;}
+        internal static double Bend(double dx){return dx*dx*.0145;}
         void Bodies(){
             var solid=new List<Solid>();
             var belts=new Dictionary<int,List<int>>();

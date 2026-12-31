@@ -84,6 +84,22 @@ namespace FactoryCompass
             internal void Roof(int cell) { fixedCell[cell + layer] = true; }
             internal bool Taken(int cell, bool up) { return fixedCell[up ? cell + layer : cell]; }
 
+            // Takes over a way from an earlier board where the ground is free.
+            internal void Keep(Gap gap, List<float[]> cells)
+            {
+                var path = new List<int>();
+                foreach (var c in cells)
+                {
+                    int x = (int)c[0], y = (int)c[1];
+                    if (x < 0 || y < 0 || x >= width || y >= height) return;
+                    int p = At(x, y);
+                    bool half = c[2] != (int)c[2];
+                    if (half ? fixedCell[p] || fixedCell[p + layer] : fixedCell[p + (int)c[2] * layer]) return;
+                    path.Add(p + (half ? fixedCell.Length : (int)c[2] * layer));
+                }
+                gap.Cells.AddRange(path);
+            }
+
             // 0 denotes any reachable outer port. Search outwards for both
             // directions, preserving the direction of the complete belt.
             internal Gap Join(int a, int b)
@@ -294,6 +310,11 @@ namespace FactoryCompass
             // each of these rounds. Nine in ten of the others are given up
             // early, and those took four fifths of the time of a large shop.
             static readonly int[][] Hopeless={new[]{1,170},new[]{2,100},new[]{3,65},new[]{5,38},new[]{8,25},new[]{11,19},new[]{17,10},new[]{29,3}};
+            // Belts that keep their ways settle sooner. Of 850 such boards that came
+            // out, nine in ten had no more contested cells after each round. The
+            // others took nine tenths of the time.
+            internal bool Settled;
+            static readonly int[] Settling={70,32,20,12,10,8,7,6,6,5,5,4,3,3,3,2,2,2};
             string RouteAll()
             {
                 int n = fixedCell.Length;
@@ -301,6 +322,8 @@ namespace FactoryCompass
                 used = new int[n]; fee = new int[n]; visits = new Visit[n];
                 queue = new Item[Math.Min(n,256)];
                 if (Hug) PriceOpenGround();
+                penalty = joined?40:28;
+                foreach (var gap in links) if (gap.Cells.Count > 0) Mark(gap,1);
                 var order = links.OrderBy(g => g.Target == 0 ? Edge(g.Source) : Estimate(g.Source,g.Target)).ToArray();
                 int rise=joined?6:12;
                 for (int pass = 0; pass < (joined?58:Patient?PatientRounds:Rounds); ++pass)
@@ -310,6 +333,7 @@ namespace FactoryCompass
                     if(joined && pass%5==4)Array.Reverse(order);
                     foreach (var gap in order)
                     {
+                        if (pass == 0 && gap.Cells.Count > 0 && !Contested(gap)) continue;
                         if (pass > 0 && (joined ? pass%7!=0 : !Patient || pass<13 || pass%7!=6) && !Contested(gap)) continue;
                         Mark(gap,-1); gap.Cells.Clear();
                         if (!Find(gap)) return "工序带口不通";
@@ -324,6 +348,7 @@ namespace FactoryCompass
                             if(used[p]>1) {clear=false;fee[p]+=36;}
                         }
                     if (clear) return null;
+                    if(Settled&&pass<Settling.Length&&used.Count(u=>u>1)>Settling[pass])break;
                     if(!Patient)continue;
                     var most=Array.Find(Hopeless,h=>h[0]==pass);
                     if(most!=null&&used.Count(u=>u>1)>Math.Max(2,most[1]*links.Count/100))break;

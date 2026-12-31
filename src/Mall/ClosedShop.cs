@@ -142,7 +142,7 @@ namespace FactoryCompass {
             // One section may wait for a part while the same machines stand
             // still in another. Then the last shelf takes hours, and another
             // number of sections often does better.
-            ChainSheets late=null;SupplyChain lateChain=null;double lateCost=0;
+            ChainSheets late=null;SupplyChain lateChain=null;List<ChainSheets> latePages=null;double lateCost=0;
             foreach(double span in sizes){
                 var whole=RateShelves(plans,lines,source,pages,orders.Keys,span);
                 double cells=whole.Steps.Where(n=>!n.OnShelf).Sum(n=>(double)Layout.StepCells(n));
@@ -160,6 +160,7 @@ namespace FactoryCompass {
                 var counts=new[]{middle,middle+1,middle-1,middle+2,middle+3}.Where(n=>n>0&&n<=most)
                     .SelectMany(n=>sides.Select(x=>new{Count=n,Pages=x})).ToArray();
                 ChainSheets best=null;double least=0;bool shortfall=false;
+                var good=new List<Rival>();
                 for(int at=0;at<counts.Length&&best==null&&!shortfall&&late==null;at+=AtOnce){
                     if(stop!=null&&stop())throw new OperationCanceledException();
                     var some=counts.Skip(at).Take(AtOnce).ToArray();
@@ -193,9 +194,10 @@ namespace FactoryCompass {
                         double cost=ShopCost(set);
                         if(set.Trial.Seconds>LateBy*span*60+600||set.OpenSpill>0){
                             why="补得太慢";
-                            if((source.Limit<=0||set.Parts<=source.Limit)&&(late==null||cost<lateCost)){late=set;lateChain=chains[i];lateCost=cost;}
+                            if((source.Limit<=0||set.Parts<=source.Limit)&&(late==null||cost<lateCost)){late=set;lateChain=chains[i];latePages=some[i].Pages;lateCost=cost;}
                             continue;
                         }
+                        good.Add(new Rival{Set=set,Chain=chains[i],Shelves=some[i].Pages,Cost=cost,Pile=pile});
                         if(best!=null&&cost>=least)continue;
                         best=set;chain=chains[i];least=cost;
                     }
@@ -207,11 +209,16 @@ namespace FactoryCompass {
                     if(late!=null||scarce!=null&&shortfall&&++tried==2)break;
                     continue;
                 }
+                best.Rivals=good.OrderBy(x=>x.Cost).Take(RivalsKept).ToList();
                 if(source.Limit<=0||best.Parts<=source.Limit){why="";return best;}
                 if(source.ShopUpgrades)return null;
                 if(large==null||best.Parts<large.Parts){large=best;largeChain=chain;largeCells=cells;}
             }
-            if(late!=null){why="";chain=lateChain;return late;}
+            if(late!=null){
+                why="";chain=lateChain;
+                late.Rivals=new List<Rival>{new Rival{Set=late,Chain=lateChain,Shelves=latePages,Cost=lateCost,Pile=pile}};
+                return late;
+            }
             if(scarce!=null){
                 var slow=scarce.Shelf.Where(p=>PlantBalance.At(scarce.Trial.Made,p.Key)<p.Value*.999999).Select(p=>source.Name(p.Key)).ToArray();
                 scarce.Constraints.Insert(0,"补得慢："+string.Join("、",slow.Take(3).ToArray())+(slow.Length>3?"等 "+slow.Length+" 种":""));
@@ -350,7 +357,7 @@ namespace FactoryCompass {
         // Nobody waits at a shop for its hydrogen, and a refinery that cannot
         // get rid of it stops. Tanks take in what one filling of the shelves
         // leaves over. The last one can still be emptied by a belt.
-        void StoreSpill(Dictionary<int,double> spill,Dictionary<BlueprintBuilding,int> sides){
+        void StoreSpill(Dictionary<int,double> spill,Dictionary<BlueprintBuilding,int> sides,int rows){
             const int Rim=9;
             if(!s.Unlocked(Tank))return;
             // The rows of refineries end side by side. The tank of the first
@@ -364,7 +371,7 @@ namespace FactoryCompass {
                     waiting.Remove(end);
                     for(int i=0;i<count;i++){
                         ShiftParts(Rim);
-                        var next=AddTank(tip,Rim,waiting);
+                        var next=AddTank(tip,Rim,waiting,rows);
                         ShiftParts(0);
                         if(next==null)break;
                         tip=next;one.SpillTanks++;
@@ -381,7 +388,8 @@ namespace FactoryCompass {
             int dx=rim-(int)Math.Floor(parts.Min(b=>b.localOffset_x)),dy=rim-(int)Math.Floor(parts.Min(b=>b.localOffset_y));
             foreach(var b in parts){b.localOffset_x+=dx;b.localOffset_x2+=dx;b.localOffset_y+=dy;b.localOffset_y2+=dy;}
         }
-        BlueprintBuilding AddTank(BlueprintBuilding tip,int rim,List<BlueprintBuilding> waiting){
+        const int NoRows=1000000;
+        BlueprintBuilding AddTank(BlueprintBuilding tip,int rim,List<BlueprintBuilding> waiting,int rows){
             int w=(int)Math.Ceiling(parts.Max(b=>b.localOffset_x))+1+rim,h=(int)Math.Ceiling(parts.Max(b=>b.localOffset_y))+1+rim;
             int tx=(int)Math.Round(tip.localOffset_x),ty=(int)Math.Round(tip.localOffset_y);
             var board=SectionBoard(w,h);
@@ -411,6 +419,8 @@ namespace FactoryCompass {
                 // counts, which is a long way to a free place inside.
                 int wider=Math.Max(0,Math.Max(rim-(x-2),x+2-(w-1-rim))),longer=Math.Max(0,Math.Max(rim-(y-2),y+2-(h-1-rim)));
                 int grown=wider*(h-2*rim)+longer*(w-2*rim);
+                // The ground may have no more rows. Any other place comes first.
+                if(longer>0&&h-2*rim+longer>rows)grown+=NoRows;
                 for(int d=0;d<4;d++)spots.Add(new[]{x,y,d,
                     Math.Abs(x+2*AxisX[d]-tx)+Math.Abs(y+2*AxisY[d]-ty)+grown,grown});
             }

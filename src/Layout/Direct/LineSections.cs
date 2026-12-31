@@ -132,16 +132,22 @@ namespace FactoryCompass {
             // together afterwards. Draw the best few and measure them.
             string problem="";
             var sites=Layout.SectionSites(source,forms,made,rows,stop,out why).ToArray();
+            Func<Layout.SectionSite,ChainSheets> mount=site=>{
+                var set=new ChainSheets(source.Facilities){Joined=true,Variant=source.Variant,InSections=true,
+                    TowerIn=sections.Any(x=>x[0].TowerIn),TowerOut=sections.Any(x=>x[0].TowerOut)};
+                if(shelves!=null)set.Spill=Layout.SpillRoom(new ShopDemand(plan,shelves.SelectMany(x=>x.Shelf).ToDictionary(p=>p.Key,p=>p.Value)));
+                set.Append(new Layout(source.Fresh()).MountSections(plan,set,site,made,rows),0);
+                set.Complete(plan,source);
+                return set;
+            };
             var faults=new string[sites.Length];
             var sets=Workers.Map(sites.Length,i=>{
                 if(stop())throw new OperationCanceledException();
                 var site=sites[i];
                 try{
-                    var set=new ChainSheets(source.Facilities){Joined=true,Variant=source.Variant,InSections=true,
-                        TowerIn=sections.Any(x=>x[0].TowerIn),TowerOut=sections.Any(x=>x[0].TowerOut)};
-                    if(shelves!=null)set.Spill=Layout.SpillRoom(new ShopDemand(plan,shelves.SelectMany(x=>x.Shelf).ToDictionary(p=>p.Key,p=>p.Value)));
-                    set.Append(new Layout(source.Fresh()).MountSections(plan,set,site,made,rows),0);
-                    set.Complete(plan,source);
+                    var set=mount(site);
+                    if(shelves!=null)set.Closer=halt=>Layout.Tighten(forms,site,made,rows,SheetZone(source).Narrowest,halt)
+                        .Select(x=>new Func<ChainSheets>(()=>mount(x))).ToList();
                     return set;
                 }catch(InvalidOperationException ex){faults[i]=ex.Message;}
                  catch(InvalidDataException ex){faults[i]=ex.Message;}

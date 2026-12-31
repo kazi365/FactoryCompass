@@ -135,7 +135,9 @@ namespace FactoryCompass
 
             internal void Connect()
             {
-                string error = session == null ? RouteAll() : session.Solve(this);
+                // Solved boards are known by their pins and free cells, not by the ways
+                // they started with or by how long they were tried.
+                string error = session == null || Settled || Patient ? RouteAll() : session.Solve(this);
                 if (error != null) throw new InvalidOperationException(error);
             }
         }

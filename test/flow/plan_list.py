@@ -55,7 +55,7 @@ SHOP_PARTS = ['choice-5-metal', 'choice-5-parts', 'choice-23-iron', 'choice-23-s
 # The dear shops take a minute each, so a process gets only a few.
 SHOP_SPLIT = 23
 # Steps that plan with helper threads, as in the game, and how many cores they count for. All others plan in turn.
-THREADS = {'Parallel': 4, 'speed': 1, 'MineGame-lines': 4, **{f'MineGame-lines-{i}': 6 for i in (11, 12, 13, 14)}, 'MineGame-rings-11': 4, 'MineGame-rings-12': 4}
+THREADS = {'Parallel': 4, 'ShopRow-same': 4, 'speed': 1, 'MineGame-lines': 4, **{f'MineGame-lines-{i}': 6 for i in (11, 12, 13, 14)}, 'MineGame-rings-11': 4, 'MineGame-rings-12': 4}
 
 LONG = [
     ('MineGame-work', 'MineGameChecks', M + ['-Part', 'Work', '-Seeds', '12']),
@@ -115,6 +115,7 @@ LONG = [
     ('ShopPort', 'ShopPortChecks', F),
     ('ShopRow-sheet', 'ShopRowChecks', F + ['-Part', 'Sheet']),
     ('ShopRow-close', 'ShopRowChecks', F + ['-Part', 'Close']),
+    ('ShopRow-same', 'ShopRowChecks', F + ['-Part', 'Same']),
     ('Matrix', 'MatrixChecks', F),
     ('ShopEquipment', 'ShopEquipmentChecks', F + ['-Blueprints', '{out}/shop']),
     ('StarterMatrix', 'StarterMatrixChecks', F),
@@ -316,7 +317,7 @@ TITLES = {
     'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
     'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'Optimization-pool': '缓存规则', 'Optimization-cold': '缓存与重新搜索一致', 'EarlySupply': '前期供料', 'EarlySupply-sheets': '前期大图', 'EarlySupply-levels': '手选等级', 'ModuleSupply': '物流塔供料',
     'StarterShop': '前期超市', 'Parallel': '并行出图', 'PlanShelf': '已出的图', 'Inlet': '指定入口', 'Inlet-tower': '指定物流塔的大图', 'Inlet-mixed': '混接的大图', 'Inlet-tower-z1': '指定物流塔的高纬大图', 'Inlet-mixed-z1': '混接的高纬大图', **{f'ShopCombination-{i}': f'超市组合 {i + 1}/{SHOP_SPLIT}' for i in range(SHOP_SPLIT)}, 'SharedFeed': '共用进料', 'Topology': '连线',
-    'Steel': '钢材', 'ShopPort': '超市入口', 'ShopRow': '货架取货的先后', 'ShopRow-sheet': '超市的排布', 'ShopRow-close': '超市零件段排紧', 'Matrix': '矩阵', 'ShopEquipment': '超市设备', 'StarterMatrix': '前期矩阵',
+    'Steel': '钢材', 'ShopPort': '超市入口', 'ShopRow': '货架取货的先后', 'ShopRow-sheet': '超市的排布', 'ShopRow-close': '超市零件段排紧', 'ShopRow-same': '超市出图与线程数无关', 'Matrix': '矩阵', 'ShopEquipment': '超市设备', 'StarterMatrix': '前期矩阵',
     'SorterCapacity-Offline': '分拣器运力 1', 'SorterCapacity-InGame': '分拣器运力 2', 'SorterCapacity-regular-Offline': '分拣器运力 3', 'SorterCapacity-regular-InGame': '分拣器运力 4',
     'ProcessMerge-partial': '工序合并 1', 'ProcessMerge-depth-4': '工序合并 2', 'ProcessMerge-depth-5': '工序合并 3', 'ProcessMerge-depth-6': '工序合并 4',
     'ProcessMerge-Normal': '工序合并 5', 'ProcessMerge-Fog': '工序合并 6', 'ProcessMerge-pinned': '工序合并 7', 'ProcessMerge-low': '工序合并 8',

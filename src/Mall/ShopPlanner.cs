@@ -258,6 +258,8 @@ namespace FactoryCompass {
                 if(automatic&&mode>=4&&s.Bag(Device(mode))<sheet.Docks)continue;
                 if(s.Limit>0&&sheet.Parts>s.Limit){large=large==0?sheet.Parts:Math.Min(large,sheet.Parts);continue;}
                 large=0;blocked="";
+                // Takes seconds, so only the sheet that is handed out gets it.
+                sheet=ChainSheets.DrawTogether(sheet,own,outside,automatic&&mode>=4?s.Bag(Device(mode)):int.MaxValue,stop,ref chain);
                 var made=new HashSet<int>(chain.Active.Where(n=>n.Import>1e-7&&!Raw(n.Id)).Select(n=>n.Id));
                 return new ShopPlan{Chain=chain,Layout=sheet,Stock=own,External=made,Service=sheet.Trial};
             }

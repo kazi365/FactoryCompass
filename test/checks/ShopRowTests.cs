@@ -42,17 +42,51 @@ public static partial class ChainTests {
             new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>(),()=>false);
     }
     public static void ShopRows(string fixture,string part){
+        if(part=="Same"){
+            // The game plans with helpers at work and may have none to spare.
+            var texts=new List<string>();
+            int helpers=Workers.Helpers;
+            foreach(int many in new[]{helpers,0}){
+                Workers.Helpers=many;
+                try{
+                    var one=RowShop(fixture,0,2003,2013,2020,2103,2206,2303,2305,2309);
+                    texts.Add(BlueprintCopy.Body(one.Layout.Layouts.Pages.Single()));
+                    Console.WriteLine(many+" helpers: "+one.Layout.Area+" cells, "+one.Layout.Docks+" towers");
+                }finally{Workers.Helpers=helpers;}
+            }
+            A(helpers>0,"helpers at work");
+            A(texts[0]==texts[1],"the same shop with helpers and without");
+            return;
+        }
         if(part=="Close"){
             // Every second one of 45 goods. No close rows passed the trial for the
             // thirteen steps from glass to titanium alloy, so they stood far apart
-            // and the sheet took 27,200 cells.
+            // and the sheet took 27,200 cells. With aisles of one width between the
+            // sections it still took 23,400.
             var many=RowShop(fixture,0,2001,2003,2012,2014,2030,2101,2103,2105,2107,2202,2204,2206,2209,2211,2213,2302,2304,2306,2308,2310,2312,2314,2901);
             Console.WriteLine("23 kinds on "+many.Layout.Area+" cells, full "+many.Layout.Trial.Seconds+" s");
             A(many.Layout.Trial.Fulfilment>=.999999&&!many.Layout.Trial.HasFatalStop,"all 23 shelves fill");
-            A(many.Layout.Area<=25000,"close rows for the parts of 23 kinds: "+many.Layout.Area);
+            A(many.Layout.Area<=23000,"close rows and aisles for 23 kinds: "+many.Layout.Area);
             return;
         }
         if(part=="Order"){
+            // Five cells east, up a ramp, two cells east and three north.
+            var way=new List<float[]>();
+            for(int x=0;x<5;x++)way.Add(new float[]{x,0,0});
+            way.Add(new float[]{5,0,.5f});
+            for(int x=6;x<9;x++)way.Add(new float[]{x,0,1});
+            for(int y=1;y<4;y++)way.Add(new float[]{8,y,1});
+            foreach(int axis in new[]{0,1})foreach(int by in new[]{-9,-3,-2,2,7}){
+                var next=Layout.StretchWay(way,axis,by);
+                // Three cells of a straight piece can go when one has to stay.
+                A((next!=null)==(axis==0?by>=-3:by>=-2),"way along "+axis+" by "+by);
+                if(next==null)continue;
+                A(next.Count==way.Count+by,"every cell between the ends counts: "+next.Count);
+                A(next.Skip(1).Zip(next,(b,a)=>Math.Abs(b[0]-a[0])+Math.Abs(b[1]-a[1])).All(d=>d==1),"no gap in a stretched way");
+                A(next.Count(c=>c[2]==.5f)==1,"the ramp stays");
+                var end=next.Last();
+                A(end[0]==8+(axis==0?by:0)&&end[1]==3+(axis==1?by:0),"the end moves with its section");
+            }
             var seen=ChainSheets.BeltStopSample();
             A(seen.Take(13).All(v=>v<1e-9)&&seen[13]>0,"nothing reaches the end of a belt before its time: "+string.Join(" ",seen.Take(16)));
             A(Enumerable.Range(20,41).All(i=>Math.Abs(seen[i]-.6)<1e-9),"the end of a belt gets what the first sorter leaves");
@@ -93,7 +127,8 @@ public static partial class ChainTests {
             " tanks "+tanks.Length+" beyond "+beyond+" full "+shop.Layout.Trial.Seconds+" s");
         A(shop.Layout.Trial.Fulfilment>=.999999&&!shop.Layout.Trial.HasFatalStop,"all shelves fill");
         A(folded>0,"long rows of the parts share their belts");
-        A(shop.Layout.Area<=25000,"a shop of 14 kinds from ore on 25,000 cells: "+shop.Layout.Area);
+        // 23,142 before the sections were drawn together.
+        A(shop.Layout.Area<=22300,"a shop of 14 kinds from ore on 22,300 cells: "+shop.Layout.Area);
         // Belts beside the outermost machines take two cells anyway.
         A(beyond<=2,"tanks stand between the rows, not outside");
     }

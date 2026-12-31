@@ -146,6 +146,7 @@ namespace FactoryCompass {
             // bodies stand out of it. This is where the page starts and ends.
             internal int Left,Low,Top;
             internal readonly List<int[]> Cells=new List<int[]>(),Towers=new List<int[]>();
+            internal readonly List<SolidBody> Solid=new List<SolidBody>();
             internal readonly List<SectionPort> Heads=new List<SectionPort>(),Tails=new List<SectionPort>(),Ends=new List<SectionPort>();
         }
         internal sealed class SectionPort { internal int Section,Part,Id,Rate,X,Y; }
@@ -182,6 +183,7 @@ namespace FactoryCompass {
             form.Heads.AddRange(g.WaitingHeads().Select(port));
             var ends=new HashSet<int>(x.Discharge.Where(p=>plan.Nodes[p.Value].IsFinal).Select(p=>p.Key).Concat(x.SideOutlets.Keys));
             foreach(var b in all){
+                form.Solid.AddRange(SolidBodies(b,-left,-low));
                 if(Tower(b.itemId))form.Towers.Add(new[]{(int)Math.Round(b.localOffset_x)-left,(int)Math.Round(b.localOffset_y)-low,b.itemId});
                 if(b.outputObj!=null||!Stock.IsBelt(b.itemId))continue;
                 if(ends.Contains(b.index))form.Ends.Add(new SectionPort{Part=b.index,
@@ -284,10 +286,10 @@ namespace FactoryCompass {
         const int BeltsPerAisle=11;
         const int MostSites=4,SiteBatch=6,EnoughSites=2,ManySections=8;
 
-        static SectionSite RouteSections(List<List<SectionForm>> shapes,SectionPacking.Plan plan,HashSet<int> made,int rows,bool patient){
+        static SectionSite RouteSections(List<List<SectionForm>> shapes,SectionPacking.Plan plan,HashSet<int> made,int rows,bool patient,SectionSite prior=null){
             var site=new SectionSite{Plan=plan,Links=new List<SectionLink>(),RimX=SectionRim,RimY=Math.Max(0,Math.Min(SectionRim,(rows-plan.Tall)/2)),
                 Forms=shapes.Select((x,i)=>x[plan.Spots[i].Shape]).ToArray()};
-            var board=new PatchBoard(plan.Across+2*site.RimX,plan.Tall+2*site.RimY,false){Hug=true,Patient=patient};
+            var board=new PatchBoard(plan.Across+2*site.RimX,plan.Tall+2*site.RimY,false){Hug=true,Patient=patient,Settled=prior!=null};
             var heads=new List<SectionPort>();var tails=new List<SectionPort>();var ends=new List<SectionPort>();
             for(int i=0;i<site.Forms.Length;i++){
                 var form=site.Forms[i];
@@ -315,6 +317,7 @@ namespace FactoryCompass {
                 for(int i=0;i<into.Length;i++)join(from[i],into[i]);
             }
             foreach(var end in ends)join(end,null);
+            if(prior!=null)KeepWays(prior,site,board,paths);
             board.Connect();
             int left=site.RimX,right=site.RimX+plan.Across-1,belts=0;
             int low=site.RimY+site.Forms.Select((f,i)=>plan.Spots[i].Y+f.Low).Min(),top=site.RimY+site.Forms.Select((f,i)=>plan.Spots[i].Y+f.Top).Max();
@@ -381,7 +384,7 @@ namespace FactoryCompass {
             while(owner.Count<parts.Count)owner.Add(-1);
             // Outlets are kept by building here, their numbers change.
             SqueezeSections(owner.ToArray(),sections.Count);
-            if(set.Spill!=null)StoreSpill(set.Spill,sides);
+            if(set.Spill!=null)StoreSpill(set.Spill,sides,rows);
             return FinishSections(plan,sections,made,exits,sides,rows);
         }
 
@@ -442,6 +445,24 @@ namespace FactoryCompass {
                 int least=(int)Math.Ceiling(Math.Sqrt(pitch*pitch-beside*beside));
                 grid.Limit(body[a.index],body[b.index],Math.Max(0,axis(b)-axis(a)-least));
             }
+
+            // Other bodies can be wider than their cells too. That only shows in
+            // shops, where sections are moved close before.
+            double cell=ChainSheets.SheetZone(s).Narrowest;
+            var solid=!s.ShopClosed?new KeyValuePair<int,SolidBody>[0]:parts.Where(b=>section[b.index]>=0)
+                .SelectMany(b=>SolidBodies(b,0,0).Select(x=>new KeyValuePair<int,SolidBody>(section[b.index],x))).ToArray();
+            var slack=new Dictionary<int,int>();
+            foreach(var a in solid)foreach(var b in solid){
+                if(a.Key==b.Key)continue;
+                double x=b.Value.X-a.Value.X,y=b.Value.Y-a.Value.Y,lies=horizontal?x:y,beside=horizontal?y:x;
+                if(lies<0||Math.Abs(beside)>BodiesReach)continue;
+                int least=BodiesReach;
+                while(least>=0&&!Meet(a.Value,b.Value,horizontal?least:beside,horizontal?beside:least,cell))least--;
+                if(least<0)continue;
+                int pair=a.Key*sections+b.Key,room=Math.Max(0,(int)Math.Floor(lies+.01)-least-1),known;
+                if(!slack.TryGetValue(pair,out known)||room<known)slack[pair]=room;
+            }
+            foreach(var p in slack)grid.Limit(p.Key/sections,p.Key%sections,p.Value);
 
             var previous=new BlueprintBuilding[parts.Count];
             foreach(var b in parts)
