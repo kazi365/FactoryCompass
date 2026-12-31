@@ -42,6 +42,16 @@ public static partial class ChainTests {
             new HashSet<int>(),new HashSet<int>(),new Dictionary<int,LocalFeed>(),()=>false);
     }
     public static void ShopRows(string fixture,string part){
+        if(part=="Close"){
+            // Every second one of 45 goods. No close rows passed the trial for the
+            // thirteen steps from glass to titanium alloy, so they stood far apart
+            // and the sheet took 27,200 cells.
+            var many=RowShop(fixture,0,2001,2003,2012,2014,2030,2101,2103,2105,2107,2202,2204,2206,2209,2211,2213,2302,2304,2306,2308,2310,2312,2314,2901);
+            Console.WriteLine("23 kinds on "+many.Layout.Area+" cells, full "+many.Layout.Trial.Seconds+" s");
+            A(many.Layout.Trial.Fulfilment>=.999999&&!many.Layout.Trial.HasFatalStop,"all 23 shelves fill");
+            A(many.Layout.Area<=25000,"close rows for the parts of 23 kinds: "+many.Layout.Area);
+            return;
+        }
         if(part=="Order"){
             var seen=ChainSheets.BeltStopSample();
             A(seen.Take(13).All(v=>v<1e-9)&&seen[13]>0,"nothing reaches the end of a belt before its time: "+string.Join(" ",seen.Take(16)));

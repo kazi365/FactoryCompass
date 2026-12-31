@@ -274,7 +274,10 @@ namespace FactoryCompass {
                 var flow=pick.ForecastLine(sub,s,stop,false,true);
                 if(!AutoPlan.Safe(flow)){
                     // Judge by what it makes once its belts are full.
-                    flow=pick.Forecast(sub,s,stop,false,7200);
+                    // The shelves stop taking once their belts are full. With exits
+                    // that never do, the first one emptied the section and all its
+                    // close rows seemed to make nothing.
+                    flow=local.FoldLongRows?pick.SimulateFlow(sub,s,stop,false,7200,false,null,true):pick.Forecast(sub,s,stop,false,7200);
                     if(flow.SideBlocked>0)return x;
                     // Open exits take all they can get, unlike the next
                     // section. The trial of the whole line decides.

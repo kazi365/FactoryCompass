@@ -3,8 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$GameRoot,
     [Parameter(Mandatory)][string]$Fixture,
-    # Order plans a tiny shop, Sheet a whole one from ore.
-    [ValidateSet('Order','Sheet')][string]$Part='Order'
+    # Order plans a tiny shop, Sheet and Close a whole one from ore.
+    [ValidateSet('Order','Sheet','Close')][string]$Part='Order'
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'ResolveSources.ps1')
