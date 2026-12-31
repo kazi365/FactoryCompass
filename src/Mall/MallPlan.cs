@@ -131,8 +131,10 @@ namespace FactoryCompass {
         public int Left(int id) { int n; Used.TryGetValue(id,out n); return Bag(id)-n; }
         public int Take(int[] ids,int n=1,bool strict=false) {
             int forced=ids==Belts?BeltTier:ids==Arms?ArmTier:0;
-            // The parts of a shop are made with the machines chosen for it.
-            if((IntegratedMall || ShopClosed && Array.IndexOf(Pools,ids)>=0) && Tier==0 && ids.Length>1 && forced==0){
+            // Upstream sections lose the shelf flag. Keep their trunk speed
+            // consistent with the shop before sizing lanes against belt capacity.
+            bool shopSection=ShopClosed&&(Array.IndexOf(Pools,ids)>=0 || ids==Belts&&PreferShopTech);
+            if((IntegratedMall || shopSection) && Tier==0 && ids.Length>1 && forced==0){
                 int family=Array.IndexOf(Pools,ids),manual;
                 if(family>=0 && shopMachines!=null && shopMachines.TryGetValue(family,out manual)){
                     forced=Array.IndexOf(ids,manual)+1;

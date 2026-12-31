@@ -70,6 +70,32 @@ public static partial class ChainTests {
             return;
         }
         if(part=="Order"){
+            // A closed shop makes its parts in line sections, outside the shelf
+            // layout. An empty bag must not turn their main feeds into slow belts.
+            Stock basis;
+            Vanilla(fixture,out basis);
+            var line=basis.Fresh();
+            line.InGame=line.ShopClosed=line.PreferShopTech=true;
+            line.IntegratedMall=false;line.Bag=id=>0;
+            foreach(int tier in Enumerable.Range(1,Stock.Belts.Length)){
+                line.Unlocked=id=>Array.IndexOf(Stock.Belts,id)<tier;
+                for(int choice=0;choice<=tier;choice++){
+                    var sample=line.Fresh();sample.BeltTier=choice;
+                    A(sample.Take(Stock.Belts)==Stock.Belts[(choice==0?tier:choice)-1],
+                      "closed shop feed, unlocked "+tier+", selected "+choice);
+                }
+                if(tier<Stock.Belts.Length){
+                    var locked=line.Fresh();locked.BeltTier=tier+1;
+                    bool rejected=false;
+                    try{locked.Take(Stock.Belts);}catch(InvalidOperationException){rejected=true;}
+                    A(rejected,"unavailable manual belt must be rejected");
+                }
+            }
+            var starter=line.Fresh();starter.PreferShopTech=false;
+            starter.Bag=id=>id==Stock.Belts[0]?100:0;
+            A(starter.Take(Stock.Belts)==Stock.Belts[0],"starter shop uses available belts");
+            line.ShopClosed=false;
+            A(line.Take(Stock.Belts)==Stock.Belts[0],"a regular line still follows inventory");
             // Five cells east, up a ramp, two cells east and three north.
             var way=new List<float[]>();
             for(int x=0;x<5;x++)way.Add(new float[]{x,0,0});
