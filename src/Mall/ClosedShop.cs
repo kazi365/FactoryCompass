@@ -426,15 +426,14 @@ namespace FactoryCompass {
                 }
                 return some;
             };
+            // The first outside belt cell already uses this margin.
+            int reach=PortCell(Tank);
             for(int y=3;y<h-3;y++)for(int x=3;x<w-3;x++){
                 if(!free(x-3,y-3,x+3,y+3))continue;
                 // A tank outside makes the whole sheet longer. All of that ground
                 // counts, which is a long way to a free place inside.
                 int wider=Math.Max(0,Math.Max(rim-(x-2),x+2-(w-1-rim))),longer=Math.Max(0,Math.Max(rim-(y-2),y+2-(h-1-rim)));
                 int grown=wider*(h-2*rim)+longer*(w-2*rim);
-                // A tank port lies two cells from its centre. A belt along
-                // the outer machines already needs this strip of ground.
-                const int reach=2;
                 int edge=right<left?0:(int)Math.Ceiling(Math.Max(0,Math.Max(left-x,x-right)-reach)*(high-low)+
                     Math.Max(0,Math.Max(low-y,y-high)-reach)*(right-left));
                 // The ground may have no more rows. Any other place comes first.
@@ -448,7 +447,7 @@ namespace FactoryCompass {
                 int x=spot[0],y=spot[1],d=spot[2];
                 board=SectionBoard(w,h);
                 for(int i=x-2;i<=x+2;i++)for(int j=y-2;j<=y+2;j++){int cell=board.At(i,j);board.Reserve(cell);board.Roof(cell);}
-                int px=x+2*AxisX[d],py=y+2*AxisY[d];
+                int px=x+reach*AxisX[d],py=y+reach*AxisY[d];
                 var way=board.Join(board.At(tx,ty),board.At(px,py));
                 foreach(var b in waiting)board.Join(board.At((int)Math.Round(b.localOffset_x),(int)Math.Round(b.localOffset_y)),0);
                 try{board.Connect();}catch(InvalidOperationException){continue;}
