@@ -92,7 +92,7 @@ namespace FactoryCompass
                 if(s.FoldPorts && joinsDirect.Count>=s.FoldLinks)break;
                 var a = c.Sources[0].Row; var b = c.Sinks[0].Row;
                 var left = map[a]; var right = map[b];
-                if (a.N.Kind > 1 || b.N.Kind > 1 || a.Jobs.Count != 1 || b.Jobs.Count != 1 ||
+                if (a.Lower != null || b.Lower != null || a.N.Kind > 1 || b.N.Kind > 1 || a.Jobs.Count != 1 || b.Jobs.Count != 1 ||
                     c.Sinks[0].Rate*Math.Max(a.Even,b.Even)>ArmTransport.Rate(s,s.Fresh().Take(Stock.Arms),2)+1e-7 ||
                     left == right || left.Width + right.Width + 1 > targetSpan) continue;
                 if (left.Stages.Last() == a && right.Stages.First() == b)
@@ -116,7 +116,11 @@ namespace FactoryCompass
         List<Shelf> Shelves(List<Block> blocks, int width, int gap)
         {
             var owner = new Dictionary<Band, Block>();
-            foreach (var block in blocks) foreach (var b in block.Stages) owner[b] = block;
+            foreach (var block in blocks) foreach (var b in block.Stages)
+            {
+                owner[b] = block;
+                if (b.Lower != null) owner[b.Lower] = block;
+            }
             var near = blocks.ToDictionary(b => b, b => new HashSet<Block>());
             foreach (var c in paths)
             {
@@ -323,12 +327,13 @@ namespace FactoryCompass
             if (blocks.Count>50 || aligned) return;
             var owner=blocks.SelectMany(b=>b.Stages.Select(r=>new { b,r }))
                 .ToDictionary(p=>p.r,p=>p.b);
+            foreach(var r in owner.Keys.Where(r=>r.Lower!=null).ToArray())owner[r.Lower]=owner[r];
             var edges=new List<SpanLink>();
             foreach(var net in paths)
             foreach(var a in net.Sources)
             foreach(var b in net.Sinks)
                 if(owner[a.Row]!=owner[b.Row])edges.Add(new SpanLink{
-                    A=owner[a.Row],B=owner[b.Row],From=a.Row,To=b.Row});
+                    A=owner[a.Row],B=owner[b.Row],From=a.Row.Upper??a.Row,To=b.Row.Upper??b.Row});
             if (edges.Count==0 || edges.Count>100)return;
             int best=Wiring(edges), budget=280;
             foreach(var panel in racks){
@@ -371,6 +376,12 @@ namespace FactoryCompass
             {
                 row.Y = block.Y;
                 row.Offset += block.X;
+                if (row.Lower == null) continue;
+                row.Lower.Y = row.Y - row.Fold.Drop;
+                row.Lower.Offset = row.Offset + row.Fold.Shift;
+            }
+            foreach (var row in block.Stages.SelectMany(b => b.Lower == null ? new[] { b } : new[] { b, b.Lower }))
+            {
                 for (int i = 0; i < row.Jobs.Count; i++)
                 {
                     int x = row.Offset + i / row.Layers * row.Pitch;
@@ -413,6 +424,13 @@ namespace FactoryCompass
                 int stub=board.At(tap.Begin,b.Y);
                 board.Reserve(stub);
                 return new TapRun{ Tap=tap,Lo=stub,Hi=stub };
+            }
+            if (tap.Lane >= 0)
+            {
+                var at = FoldTaps(tap).Select(p => (int)Math.Round(p.X)).ToArray();
+                int lo = at.Min(), hi = at.Max();
+                for (int i = lo; i <= hi; i++) board.Reserve(board.At(i,tap.Y));
+                return new TapRun { Tap = tap, Lo = board.At(lo,tap.Y), Hi = board.At(hi,tap.Y) };
             }
             int side = tap.Dy > 0 ? 0 : 2;
             int x = (int)Math.Round(Position(b,b.Units.First(),side,tap.Port).X);
@@ -800,6 +818,8 @@ namespace FactoryCompass
             var nets=PinShelves(out board);
             board.Connect();
             foreach (var run in nets) EmitRun(run,board);
+            // The blocks are made of whole rows. What follows counts the machines of both halves.
+            rows.AddRange(rows.Where(r => r.Lower != null).Select(r => r.Lower).ToArray());
             if (aligned) Coating();
             one.Perimeter = true;
         }

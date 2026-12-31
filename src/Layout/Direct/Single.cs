@@ -189,6 +189,9 @@ namespace FactoryCompass
             public List<Request> Jobs = new List<Request>();
             public List<BlueprintBuilding> Units = new List<BlueprintBuilding>();
             public List<Route> Positions = new List<Route>();
+            // The lower half of a folded row knows the upper one, and the other way round.
+            public FoldPlan Fold;
+            public Band Lower, Upper;
         }
 
         sealed class Route
@@ -207,6 +210,8 @@ namespace FactoryCompass
 
             public int Begin, End;
             public Route Next, Twin;
+            // Which of the belts between two folded halves, or none.
+            public int Lane = -1;
             public int Join, Deck;
             public bool Cross, EntryCross, ExitCross;
         }
@@ -481,6 +486,7 @@ namespace FactoryCompass
                     maxWidth = Math.Min(maxWidth, s.RowSpan);
                 int pitch = Pitch(stage.Kind);
                 int columns = sixInputs ? 1 : Math.Max(1, maxWidth / pitch);
+                var fold = FoldFor(plan, stage);
                 if (s.SiteWidth > 0)
                 {
                     // The old side-lane allowance can split a row before its
@@ -499,6 +505,8 @@ namespace FactoryCompass
                     int folds = (stage.Machines.Count + columns - 1) / columns;
                     columns = (stage.Machines.Count + folds - 1) / folds;
                 }
+                // A folded row is half as long as its machines side by side.
+                if (fold != null) columns *= 2;
                 double ratio = Math.Max(1, stage.Recipe.Qty.Max() / (stage.Gain * stage.Recipe.Amount(stage.Id)));
                 // A lane whose machines only just meet its rate never makes up
                 // for a pause, however many stand idle on the lane beside it.
@@ -562,6 +570,7 @@ namespace FactoryCompass
                         AddBand(stage, units, path, amount, layers);
                         if (s.Shelves > 0)
                             rows.Last().Even = Math.Max(1, units.Sum(u => RatedCapacity(plan, stage, u)) * stage.Rate / (stage.Capacity * amount));
+                        if (fold != null && units.Count >= FoldLeast) FoldBand(rows.Last(), path, fold);
                         path.Peak += groupCapacity;
                         remain -= amount;
                     }
@@ -886,6 +895,11 @@ namespace FactoryCompass
         readonly HashSet<int> extraSockets = new HashSet<int>();
         void Attach(Route route, Dictionary<int, BlueprintBuilding> cells)
         {
+            if (route.Lane >= 0)
+            {
+                AttachFold(route, cells);
+                return;
+            }
             if (route.Twin != null)
                 Attach(route.Twin, cells);
             int side = route.Dy > 0 ? 0 : 2;

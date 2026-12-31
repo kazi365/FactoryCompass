@@ -396,12 +396,21 @@ namespace FactoryCompass {
             var spots=new List<int[]>();
             for(int y=3;y<h-3;y++)for(int x=3;x<w-3;x++){
                 if(!free(x-3,y-3,x+3,y+3))continue;
-                // A tank outside makes the whole sheet longer.
-                bool beyond=x-2<rim||y-2<rim||x+2>=w-rim||y+2>=h-rim;
+                // A tank outside makes the whole sheet longer. All of that ground
+                // counts, which is a long way to a free place inside.
+                int wider=Math.Max(0,Math.Max(rim-(x-2),x+2-(w-1-rim))),longer=Math.Max(0,Math.Max(rim-(y-2),y+2-(h-1-rim)));
+                int grown=wider*(h-2*rim)+longer*(w-2*rim);
                 for(int d=0;d<4;d++)spots.Add(new[]{x,y,d,
-                    Math.Abs(x+2*AxisX[d]-tx)+Math.Abs(y+2*AxisY[d]-ty)+(beyond?60:0)});
+                    Math.Abs(x+2*AxisX[d]-tx)+Math.Abs(y+2*AxisY[d]-ty)+grown});
             }
-            foreach(var spot in spots.OrderBy(p=>p[3]).Where((p,i)=>i<8||i%16==0).Take(40)){
+            // The places next to one that no belt reaches are mostly cut off too.
+            var tries=new List<int[]>();
+            foreach(var p in spots.OrderBy(p=>p[3])){
+                if(tries.Count>=8&&tries.Any(q=>Math.Abs(q[0]-p[0])<4&&Math.Abs(q[1]-p[1])<4))continue;
+                tries.Add(p);
+                if(tries.Count==48)break;
+            }
+            foreach(var spot in tries){
                 int x=spot[0],y=spot[1],d=spot[2];
                 board=SectionBoard(w,h);
                 for(int i=x-2;i<=x+2;i++)for(int j=y-2;j<=y+2;j++){int cell=board.At(i,j);board.Reserve(cell);board.Roof(cell);}

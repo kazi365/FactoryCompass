@@ -27,6 +27,7 @@ QUICK = [
     ('MineGame-batch', 'MineGameChecks', M + ['-Part', 'Batch', '-Seeds', '11']),
     ('ResourceSurvey', 'ResourceSurveyChecks', G),
     ('ShopRouteLevel', 'ShopRouteLevelChecks', G),
+    ('ShopRow', 'ShopRowChecks', F),
     ('UpdateFile', 'UpdateFileChecks', []),
     ('BlueprintUpgrade', 'BlueprintUpgradeChecks', F),
     ('PowerPlant', 'PowerPlantChecks', F),
@@ -112,6 +113,7 @@ LONG = [
     ('Topology', 'TopologyChecks', F + ['-Output', '{out}/topology']),
     ('Steel', 'SteelChecks', F),
     ('ShopPort', 'ShopPortChecks', F),
+    ('ShopRow-sheet', 'ShopRowChecks', F + ['-Part', 'Sheet']),
     ('Matrix', 'MatrixChecks', F),
     ('ShopEquipment', 'ShopEquipmentChecks', F + ['-Blueprints', '{out}/shop']),
     ('StarterMatrix', 'StarterMatrixChecks', F),
@@ -276,7 +278,7 @@ SPEED = {'white-1000': 25, 'purple-1000-closed': 22, 'purple-1000-z1': 18, 'whit
 MEDIUM = {
     'verify-upgrade', 'verify-chain', 'verify-network', 'SorterCapacity-InGame', 'EarlySupply', 'EarlySupply-sheets', 'EarlySupply-levels', 'ModuleSupply',
     'StarterShop', 'Optimization-plans', 'Optimization-pool', 'Optimization-scale', 'Parallel', 'Inlet', 'Inlet-tower', 'ProcessMerge-partial', 'ProcessMerge-low',
-    'Latitude-0', 'Latitude-2', 'Latitude-3', 'SharedFeed', 'Topology', 'Steel', 'ShopPort', 'Matrix', 'ShopEquipment', 'StarterMatrix', 'StarterSet-late',
+    'Latitude-0', 'Latitude-2', 'Latitude-3', 'SharedFeed', 'Topology', 'Steel', 'ShopPort', 'ShopRow-sheet', 'Matrix', 'ShopEquipment', 'StarterMatrix', 'StarterSet-late',
     *(f'ShopCombination-{i}' for i in (9, 10, 11, 14, 15, 20, 21, 22)),  # the cheap ones, 32 of the 92 shops
     # orders: open lines, sprayed, by belt, high up, with interstellar towers, closed ones, what the panel starts with and the first goals
     'white-60', 'white-1000', 'yellow-1000', 'chip-60', 'purple-500-mid', 'purple-1000-z1', 'purple-1000-z2', 'yellow-1000-spray-z1', 'plane-filter-240-spray',
@@ -313,7 +315,7 @@ TITLES = {
     'SpecialSupply': '特殊原料', 'Geometry': '图纸碰撞', 'Optimization-search': '选图规则', 'Optimization-facility': '用电与塔位',
     'Optimization-plans': '选图结果', 'Optimization-scale': '大产量出图', 'Optimization-cache': '缓存与耗时', 'Optimization-pool': '缓存规则', 'Optimization-cold': '缓存与重新搜索一致', 'EarlySupply': '前期供料', 'EarlySupply-sheets': '前期大图', 'EarlySupply-levels': '手选等级', 'ModuleSupply': '物流塔供料',
     'StarterShop': '前期超市', 'Parallel': '并行出图', 'PlanShelf': '已出的图', 'Inlet': '指定入口', 'Inlet-tower': '指定物流塔的大图', 'Inlet-mixed': '混接的大图', 'Inlet-tower-z1': '指定物流塔的高纬大图', 'Inlet-mixed-z1': '混接的高纬大图', **{f'ShopCombination-{i}': f'超市组合 {i + 1}/{SHOP_SPLIT}' for i in range(SHOP_SPLIT)}, 'SharedFeed': '共用进料', 'Topology': '连线',
-    'Steel': '钢材', 'ShopPort': '超市入口', 'Matrix': '矩阵', 'ShopEquipment': '超市设备', 'StarterMatrix': '前期矩阵',
+    'Steel': '钢材', 'ShopPort': '超市入口', 'ShopRow': '货架取货的先后', 'ShopRow-sheet': '超市的排布', 'Matrix': '矩阵', 'ShopEquipment': '超市设备', 'StarterMatrix': '前期矩阵',
     'SorterCapacity-Offline': '分拣器运力 1', 'SorterCapacity-InGame': '分拣器运力 2', 'SorterCapacity-regular-Offline': '分拣器运力 3', 'SorterCapacity-regular-InGame': '分拣器运力 4',
     'ProcessMerge-partial': '工序合并 1', 'ProcessMerge-depth-4': '工序合并 2', 'ProcessMerge-depth-5': '工序合并 3', 'ProcessMerge-depth-6': '工序合并 4',
     'ProcessMerge-Normal': '工序合并 5', 'ProcessMerge-Fog': '工序合并 6', 'ProcessMerge-pinned': '工序合并 7', 'ProcessMerge-low': '工序合并 8',

@@ -30,7 +30,7 @@ function Get-FactorySources {
         'GameIds','Planner','MallPlan','Bus','Compact','Layout',
         'Priority','SupplyChain','ChainSheets','Choices','TrialFlow','Special',
         'AutoPlan','RecipeSearch','ShopRows','ShopPlanner','Single','Outlets',
-        'Recovery','GridPower','Trunks','PairRows','Stations','EditLine',
+        'Recovery','GridPower','Trunks','PairRows','FoldedPairs','Stations','EditLine',
         'ArmTransport','FlowAudit','Fractionator','SelfLoop','FractionFlow','TowerModules',
         'Objectives','StretchLines','PackedTrunk','ProcessSearch','Geometry','CourierLinks'
     )

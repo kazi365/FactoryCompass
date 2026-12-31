@@ -104,6 +104,7 @@ namespace FactoryCompass {
             foreach(var group in CutSteps(plan,count,shelves!=null)){
                 if(stop())throw new OperationCanceledException();
                 var local=SectionStock(plan,source,group,made,wanted,rows);
+                local.FoldLongRows=shelves!=null;
                 var outside=new HashSet<int>(group.SelectMany(n=>n.Recipe.In).Where(id=>group.All(n=>n.Id!=id)));
                 Func<SupplyChain> sub=()=>new SupplyChain(plan.Data,local,kind=>group.First(n=>n.Recipe.Type==kind).Kind,
                     local.Rates.Keys.ToDictionary(id=>id,id=>1),local.Rates.Values.First(),outside,new PlantBalance(),false,false,reserve);

@@ -78,8 +78,35 @@ namespace FactoryCompass
             public double Speed, Share, Flow;
             public int Index = -1;
             public int Rank, Wait, Transit;
+            // Where a sorter takes from a belt that serves several.
+            public BeltStop Stop;
             public bool Half, Drain;
-            public FeedLink OtherOutput;
+        }
+
+        // One place on a belt at which goods are taken. What was on the belt here
+        // and stayed on it reaches the next place after the time between them.
+        sealed class BeltStop
+        {
+            public BeltStop Before;
+            public int Travel;
+            public double Taken, Arrived;
+            public double[] Passed;
+
+            internal void Reach(int second, double[] entered)
+            {
+                // This second is only written down once it is over.
+                int since = second - Math.Max(1, Travel);
+                var history = Before == null ? entered : Before.Passed;
+                Arrived = since < 0 ? 0 : history[since % history.Length];
+            }
+
+            // Goods that got here and that nobody took, here or further on.
+            internal double Free(double taken)
+            {
+                double free = Arrived - taken;
+                for (var stop = Before; stop != null; stop = stop.Before) free += stop.Taken;
+                return free;
+            }
         }
 
         sealed class Plant
@@ -926,16 +953,18 @@ namespace FactoryCompass
                         link.Speed = Math.Min(link.Speed, desired * link.Share / all);
             }
 
-            var ordered = links.OrderBy(x => x.Rank).ToArray();
             if(refill){
-                // An assembler can stock a building and feed an upgrade on
-                // the same tick. Iteration order must not make the shelf
-                // take every fractional cycle until it fills (e.g. Tesla towers).
-                foreach(var plant in plants.Where(p=>p.Item.IsFinal&&p.Item.Input>0)){
-                    var outlets=ordered.Where(link=>link.From==plant.Output).ToArray();
-                    if(outlets.Length==2)outlets[0].OtherOutput=outlets[1];
-                }
+                // Of the sorters that wait at one machine the first in the list takes
+                // the product (FactorySystem.GameTickInserters, PlanetFactory.PickFrom),
+                // and the list follows the order in which the player's drones built
+                // them. A station on its way to the next recipe may win every time:
+                // with a belt between, all 58 of a quarter of an hour went there.
+                // Count on the worse order, in which the shelf comes last.
+                var handed=new HashSet<Buffer>(plants.Where(p=>p.Item.IsFinal&&p.Item.Input>0).Select(p=>p.Output));
+                foreach(var link in links)
+                    if(handed.Contains(link.From)&&bins.Contains(link.To))link.Rank=9999;
             }
+            var ordered = links.OrderBy(x => x.Rank).ToArray();
             foreach (var stage in sink)
             {
                 result.Made[stage.Id] = result.Rate[stage.Id] = 0;
@@ -959,12 +988,24 @@ namespace FactoryCompass
             }
             int measureFrom = result.Seconds - window, mainStops = 0;
             var cells = buffers.ToArray();
-            // A common reservoir does not identify which upstream pickup took
-            // which item. Do not charge a downstream delay to a different tap.
+            // Where several take from one belt, each waits for what has come as far
+            // as its own place, less what others took on the way. On slow belts
+            // hundreds of motors and turbines were under way in the game's own
+            // code, and without them a shop was forecast 3.5 minutes too early.
+            var stops=new List<KeyValuePair<Buffer,BeltStop[]>>();
             if(coldStart)foreach(var track in ordered.Where(x=>x.From.Arrivals!=null).GroupBy(x=>x.From)){
                 if(track.Count()==1)continue;
-                track.Key.Arrivals=null;
-                foreach(var link in track)link.Transit=0;
+                // Whatever takes the rest stands at the end of the belt.
+                int end=track.Max(x=>x.Transit),before=0;
+                BeltStop last=null;
+                var line=new List<BeltStop>();
+                foreach(var place in track.GroupBy(x=>x.Index<0?end:x.Transit).OrderBy(g=>g.Key)){
+                    var stop=new BeltStop{Before=last,Travel=place.Key-before};
+                    if(last!=null)last.Passed=new double[stop.Travel+1];
+                    foreach(var link in place){link.Stop=stop;link.Transit=0;}
+                    line.Add(stop);last=stop;before=place.Key;
+                }
+                stops.Add(new KeyValuePair<Buffer,BeltStop[]>(track.Key,line.ToArray()));
             }
             var travelling = cells.Where(b=>b.Arrivals!=null).ToArray();
             var units = plants.ToArray();
@@ -1039,6 +1080,9 @@ namespace FactoryCompass
                     buffer.Qty = Math.Min(buffer.Room, buffer.Qty + stage.Borrow / 60);
                 }
 
+                foreach (var line in stops)
+                    foreach (var stop in line.Value) stop.Reach(second, line.Key.Arrivals);
+
                 bool measureLinks=collectLoads && second>measureFrom;
                 foreach (var link in ordered)
                     if (second >= link.Wait)
@@ -1053,15 +1097,16 @@ namespace FactoryCompass
                             if (free <= 0) continue;
                             rate = Math.Min(rate, free);
                         }
+                        if (link.Stop != null)
+                        {
+                            double free = link.Stop.Free(link.From.Taken);
+                            if (free <= 0) continue;
+                            rate = Math.Min(rate, free);
+                        }
                         if (link.Half)
                             rate = Math.Min(rate, Math.Min(link.From.Qty, link.From.Rate - link.From.Sent) * .5);
-                        if(link.OtherOutput!=null){
-                            var other=link.OtherOutput;
-                            double available=Math.Min(link.From.Qty,link.From.Rate-link.From.Sent);
-                            double reserve=Math.Min(available*.5,Math.Min(other.Speed,other.To.Room-other.To.Qty));
-                            rate=Math.Min(rate,available-Math.Max(0,reserve));
-                        }
                         double sent = link.From.Move(link.To, rate);
+                        if (link.Stop != null) link.Stop.Taken += sent;
                         if (measureLinks)
                         {
                             link.Flow += sent;
@@ -1071,6 +1116,9 @@ namespace FactoryCompass
 
                 foreach(var belt in travelling)
                     belt.Arrivals[second % belt.Arrivals.Length]=belt.Taken+belt.Qty;
+                foreach (var line in stops)
+                    foreach (var stop in line.Value)
+                        if (stop.Passed != null) stop.Passed[second % stop.Passed.Length] = stop.Arrived - stop.Taken;
                 if(probe && fixedInputs)
                     for(int i=0;i<cells.Length;i++)afterLinks[i]=cells[i].Qty;
                 if (courier != null) courier.Tick(second);
