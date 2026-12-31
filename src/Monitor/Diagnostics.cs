@@ -22,7 +22,21 @@ namespace FactoryCompass {
         }
     }
     internal sealed class FactoryScan {
-        readonly Dictionary<Tuple<int,int,string>,Observation> history=new Dictionary<Tuple<int,int,string>,Observation>();
+        // A lookup happens for each alert and each belt inspected, even on a
+        // quiet planet. The key must compare all three fields without boxing.
+        struct Symptom : IEquatable<Symptom> {
+            readonly int entity,item;
+            readonly string note;
+            internal Symptom(int entity,int item,string note){this.entity=entity;this.item=item;this.note=note;}
+            public bool Equals(Symptom other){
+                return entity==other.entity&&item==other.item&&note==other.note;
+            }
+            public override bool Equals(object other){return other is Symptom&&Equals((Symptom)other);}
+            public override int GetHashCode(){
+                unchecked{return ((entity*397)^item)*397^(note==null?0:note.GetHashCode());}
+            }
+        }
+        readonly Dictionary<Symptom,Observation> history=new Dictionary<Symptom,Observation>();
         public Diagnosis PowerIssue;
         internal int GridSamples;
         internal readonly Dictionary<int,int> ProducerCounts=new Dictionary<int,int>();
@@ -111,7 +125,7 @@ namespace FactoryCompass {
             if(entity<=0||entity>=Factory.entityCursor||Factory.entityPool[entity].id!=entity)return;
             // One lab can lack several matrices, and a station can lack both
             // drones and vessels. Count each facility once per symptom.
-            var key=Tuple.Create(entity,item,msg);
+            var key=new Symptom(entity,item,msg);
             Observation prior;
             int count=1,seen=1;
             bool shown=false;
@@ -183,7 +197,7 @@ namespace FactoryCompass {
                 var a=sys.assemblerPool[i];if(a.id!=i||a.recipeId<=0)continue;
                 var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                 Workshops++;int product=r.Results[0];
-                Used.UnionWith(r.Items);
+                foreach(int item in r.Items)Used.Add(item);
                 if(register!=null)register(a.entityId,a.recipeId);
                 rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,product);
                 for(int j=0;j<r.Results.Length;j++)if(Array.IndexOf(r.Results,r.Results[j])==j)CountProducer(r.Results[j]);
@@ -205,7 +219,7 @@ namespace FactoryCompass {
                 if(!a.researchMode&&a.recipeId>0){
                     var r=LDB.recipes.Select(a.recipeId);if(r==null||r.Results.Length==0)continue;
                     Labs++;int product=r.Results[0];
-                    Used.UnionWith(r.Items);
+                    foreach(int item in r.Items)Used.Add(item);
                     if(register!=null)register(a.entityId,a.recipeId);
                     rates[a.entityId]=OutputRate(a.recipeExecuteData,a.speedOverride>0?a.speedOverride:a.speed,a.extraSpeed,product);
                     for(int j=0;j<r.Results.Length;j++)if(Array.IndexOf(r.Results,r.Results[j])==j)CountProducer(r.Results[j]);
@@ -332,21 +346,28 @@ namespace FactoryCompass {
                     int key=path.belts[0];if(key<1||key>=t.beltCursor||t.beltPool[key].id!=key)continue;
                     int eid=t.beltPool[key].entityId;
                     int len=Math.Min(10000,Math.Min(path.pathLength,path.buffer.Length)),marks=0;
-                    if(len<60){history.Remove(Tuple.Create(eid,0,"带上货物密集"));continue;}
+                    if(len<60){history.Remove(new Symptom(eid,0,"带上货物密集"));continue;}
                     Paths++;budget-=len;
                     for(int k=0;k<len;k++)if(path.buffer[k]==CargoPath.kCargoSign)marks++;
                     int percent=Math.Min(100,100*marks*CargoPath.kCargoLength/len);
                     if(percent>=85)Flag(3,eid,0,0,"带上货物密集","看下游是否取货，满带也能正常运行",percent);
-                    else history.Remove(Tuple.Create(eid,0,"带上货物密集"));
+                    else history.Remove(new Symptom(eid,0,"带上货物密集"));
                 }
                 Partial=remaining>0;
             }
             int seen=0;
-            foreach(var entry in history.ToArray()){
+            List<Symptom> expired=null;
+            foreach(var entry in history){
                 if((seen++&63)==0)yield return 0;
                 var r=entry.Value;int id=r.Entity;
-                if(r.Item>0?r.Sample!=Samples:id>=f.entityCursor||f.entityPool[id].id!=id||f.entityPool[id].beltId<=0||t==null)
-                    history.Remove(entry.Key);
+                if(r.Item>0?r.Sample!=Samples:id>=f.entityCursor||f.entityPool[id].id!=id||f.entityPool[id].beltId<=0||t==null){
+                    if(expired==null)expired=new List<Symptom>();
+                    expired.Add(entry.Key);
+                }
+            }
+            if(expired!=null)foreach(var key in expired){
+                if((seen++&63)==0)yield return 0;
+                history.Remove(key);
             }
         }
         List<Observation> Listing(bool early){

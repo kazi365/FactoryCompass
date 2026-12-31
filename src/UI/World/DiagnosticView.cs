@@ -40,15 +40,19 @@ namespace FactoryCompass {
             if(f==null||diagnosticSample!=null||!diagnosticsUi.Scan.Due(f,GameMain.gameTick,viewed))return;
             diagnosticSample=CollectDiagnostics(f,GameMain.gameTick).GetEnumerator();
         }
+        // The recipe catalog and unmodified machine speeds belong to the
+        // plugin's planner. Never cache the factory or a live entity here.
+        Dictionary<int,Formula> diagnosticRecipes;
+        Dictionary<int,double> diagnosticSpeeds;
         IEnumerable<int> CollectDiagnostics(PlanetFactory f,long tick){
             var next=new FactoryScan();var balance=new PlantBalance();
-            var types=planner.Recipes.Values.SelectMany(v=>v).Concat(planner.Loops.Values)
+            if(diagnosticRecipes==null)diagnosticRecipes=planner.Recipes.Values.SelectMany(v=>v).Concat(planner.Loops.Values)
                 .GroupBy(q=>q.Id).ToDictionary(q=>q.Key,q=>q.First());
-            var speeds=planner.Machines.Values.SelectMany(q=>q).GroupBy(m=>m.Id).ToDictionary(q=>q.Key,q=>q.First().Speed);
+            if(diagnosticSpeeds==null)diagnosticSpeeds=planner.Machines.Values.SelectMany(q=>q).GroupBy(m=>m.Id).ToDictionary(q=>q.Key,q=>(double)q.First().Speed);
             Action<int,int> register=(entity,recipe)=>{
                 if(entity<1||entity>=f.entityCursor||f.entityPool[entity].id!=entity)return;
                 Formula form;double speed;
-                if(types.TryGetValue(recipe,out form)&&speeds.TryGetValue(f.entityPool[entity].protoId,out speed))
+                if(diagnosticRecipes.TryGetValue(recipe,out form)&&diagnosticSpeeds.TryGetValue(f.entityPool[entity].protoId,out speed))
                     balance.Count(form,speed);
             };
             foreach(var step in next.Sample(f,tick,diagnosticsUi.Scan,register))yield return step;
@@ -69,11 +73,12 @@ namespace FactoryCompass {
         // Nobody asked for this reading, so a failure must neither close the
         // panel nor come back every frame.
         float quietAfter;
-        void ReadQuietly(long deadline){
+        void ReadQuietly(PlanetFactory f,long deadline){
             if(Time.unscaledTime<quietAfter)return;
             try{
-                ReadScan(false);
-                ScanBudget.Step(ref diagnosticSample,ScanBudget.Quiet(deadline));
+                if(samplingFactory!=f||diagnosticsUi.Scan==null||
+                    (diagnosticSample==null&&diagnosticsUi.Scan.Due(f,GameMain.gameTick,false)))ReadScan(false);
+                if(diagnosticSample!=null)ScanBudget.Step(ref diagnosticSample,ScanBudget.Quiet(deadline));
             }catch(Exception ex){
                 quietAfter=Time.unscaledTime+60;
                 ResetDiagnosticSample();
@@ -100,7 +105,7 @@ namespace FactoryCompass {
                 }
                 return;
             }
-            if(!visible||!priority&&!ViewingMonitor(MonitorTab.Acceptance)){ReadQuietly(deadline);return;}
+            if(!visible||!priority&&!ViewingMonitor(MonitorTab.Acceptance)){ReadQuietly(f,deadline);return;}
             if(samplingFactory!=f||diagnosticsUi.Scan==null)ReadScan();
             if(diagnosticCamera.Dragging)return;
             if(priority&&inventoryRead!=null)ScanBudget.Step(ref inventoryRead,deadline);

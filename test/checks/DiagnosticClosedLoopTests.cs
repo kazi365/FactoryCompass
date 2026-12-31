@@ -263,6 +263,10 @@ namespace FactoryCompass {
         // With the panel closed the planet is read less often. A machine that
         // happens to pause at every one of a few samples is not a fault.
         static void Background(PlanetFactory f,FactorySystem sys){
+            var store=typeof(FactoryScan).GetField("history",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            var key=store.FieldType.GetGenericArguments()[0];
+            Check(key.IsValueType&&typeof(IEquatable<>).MakeGenericType(key).IsAssignableFrom(key),
+                "polling a factory must not allocate a tuple or box a key for each symptom");
             var quiet=new FactoryScan();
             // Polled every frame, as the plugin does.
             for(int t=0;t<=660;t++)if(quiet.Due(f,t,false))quiet.Read(f,t);
